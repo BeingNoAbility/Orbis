@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'frb_generated.dart';
+import 'models.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_web.dart';
 
@@ -24,25 +25,311 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   });
 
   @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
+  RustStreamSink<TransferProgressEvent>
+  dco_decode_StreamSink_transfer_progress_event_Sse(dynamic raw);
+
+  @protected
+  String dco_decode_String(dynamic raw);
+
+  @protected
+  bool dco_decode_bool(dynamic raw);
+
+  @protected
+  PlaybackProgress dco_decode_box_autoadd_playback_progress(dynamic raw);
+
+  @protected
+  ServerConfig dco_decode_box_autoadd_server_config(dynamic raw);
+
+  @protected
+  Capabilities dco_decode_capabilities(dynamic raw);
+
+  @protected
+  DirPage dco_decode_dir_page(dynamic raw);
+
+  @protected
+  FileEntry dco_decode_file_entry(dynamic raw);
+
+  @protected
+  FileType dco_decode_file_type(dynamic raw);
+
+  @protected
+  int dco_decode_i_32(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<FileEntry> dco_decode_list_file_entry(dynamic raw);
+
+  @protected
+  Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<ServerConfig> dco_decode_list_server_config(dynamic raw);
+
+  @protected
+  List<TransferTask> dco_decode_list_transfer_task(dynamic raw);
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  PlaybackProgress? dco_decode_opt_box_autoadd_playback_progress(dynamic raw);
+
+  @protected
+  PlaybackProgress dco_decode_playback_progress(dynamic raw);
+
+  @protected
+  ServerConfig dco_decode_server_config(dynamic raw);
+
+  @protected
+  ServerType dco_decode_server_type(dynamic raw);
+
+  @protected
+  TransferDirection dco_decode_transfer_direction(dynamic raw);
+
+  @protected
+  TransferProgressEvent dco_decode_transfer_progress_event(dynamic raw);
+
+  @protected
+  TransferStatus dco_decode_transfer_status(dynamic raw);
+
+  @protected
+  TransferTask dco_decode_transfer_task(dynamic raw);
+
+  @protected
+  int dco_decode_u_8(dynamic raw);
+
+  @protected
   void dco_decode_unit(dynamic raw);
 
   @protected
-  void sse_decode_unit(SseDeserializer deserializer);
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer);
+  RustStreamSink<TransferProgressEvent>
+  sse_decode_StreamSink_transfer_progress_event_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  String sse_decode_String(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
-  void sse_encode_unit(void self, SseSerializer serializer);
+  PlaybackProgress sse_decode_box_autoadd_playback_progress(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ServerConfig sse_decode_box_autoadd_server_config(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Capabilities sse_decode_capabilities(SseDeserializer deserializer);
+
+  @protected
+  DirPage sse_decode_dir_page(SseDeserializer deserializer);
+
+  @protected
+  FileEntry sse_decode_file_entry(SseDeserializer deserializer);
+
+  @protected
+  FileType sse_decode_file_type(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<FileEntry> sse_decode_list_file_entry(SseDeserializer deserializer);
+
+  @protected
+  Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<ServerConfig> sse_decode_list_server_config(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TransferTask> sse_decode_list_transfer_task(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  PlaybackProgress? sse_decode_opt_box_autoadd_playback_progress(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PlaybackProgress sse_decode_playback_progress(SseDeserializer deserializer);
+
+  @protected
+  ServerConfig sse_decode_server_config(SseDeserializer deserializer);
+
+  @protected
+  ServerType sse_decode_server_type(SseDeserializer deserializer);
+
+  @protected
+  TransferDirection sse_decode_transfer_direction(SseDeserializer deserializer);
+
+  @protected
+  TransferProgressEvent sse_decode_transfer_progress_event(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TransferStatus sse_decode_transfer_status(SseDeserializer deserializer);
+
+  @protected
+  TransferTask sse_decode_transfer_task(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_8(SseDeserializer deserializer);
+
+  @protected
+  void sse_decode_unit(SseDeserializer deserializer);
+
+  @protected
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_transfer_progress_event_Sse(
+    RustStreamSink<TransferProgressEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_String(String self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_playback_progress(
+    PlaybackProgress self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_server_config(
+    ServerConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_capabilities(Capabilities self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_dir_page(DirPage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_file_entry(FileEntry self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_file_type(FileType self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
-  void sse_encode_bool(bool self, SseSerializer serializer);
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_file_entry(
+    List<FileEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_8_strict(
+    Uint8List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_server_config(
+    List<ServerConfig> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_transfer_task(
+    List<TransferTask> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_playback_progress(
+    PlaybackProgress? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_playback_progress(
+    PlaybackProgress self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_server_config(ServerConfig self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_server_type(ServerType self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_transfer_direction(
+    TransferDirection self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_transfer_progress_event(
+    TransferProgressEvent self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_transfer_status(
+    TransferStatus self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_transfer_task(TransferTask self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_8(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_unit(void self, SseSerializer serializer);
 }
 
 // Section: wire_class

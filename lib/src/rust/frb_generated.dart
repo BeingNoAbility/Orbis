@@ -11,6 +11,7 @@ import 'dart:convert';
 import 'frb_generated.dart';
 import 'frb_generated.io.dart'
     if (dart.library.js_interop) 'frb_generated.web.dart';
+import 'models.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
@@ -67,7 +68,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 253340781;
+  int get rustContentHash => -1140351063;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -79,7 +80,80 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
-  Future<void> crateApiCoreApiInitApp();
+  Future<void> crateApiCoreApiCancelTransfer({required String taskId});
+
+  Future<void> crateApiCoreApiCreateFolder({
+    required String serverId,
+    required String path,
+  });
+
+  Future<void> crateApiCoreApiDeleteItems({
+    required String serverId,
+    required String dirPath,
+    required List<String> names,
+  });
+
+  Future<void> crateApiCoreApiDeleteServer({required String serverId});
+
+  Future<TransferTask> crateApiCoreApiEnqueueDownload({
+    required String serverId,
+    required String remotePath,
+    required String localPath,
+  });
+
+  Future<PlaybackProgress?> crateApiCoreApiGetPlaybackProgress({
+    required String serverId,
+    required String remotePath,
+  });
+
+  Future<void> crateApiCoreApiInitCore({required String dataDir});
+
+  Future<DirPage> crateApiCoreApiListDirectory({
+    required String serverId,
+    required String path,
+    required int page,
+    required int perPage,
+    required bool refresh,
+    String? password,
+  });
+
+  Future<List<ServerConfig>> crateApiCoreApiListServers();
+
+  Future<List<TransferTask>> crateApiCoreApiListTransfers();
+
+  Future<void> crateApiCoreApiRenameItem({
+    required String serverId,
+    required String path,
+    required String newName,
+  });
+
+  Future<String> crateApiCoreApiResolvePlaybackUrl({
+    required String serverId,
+    required String path,
+    String? password,
+  });
+
+  Future<void> crateApiCoreApiSavePlaybackProgress({
+    required PlaybackProgress progress,
+  });
+
+  Future<DirPage> crateApiCoreApiSearchFiles({
+    required String serverId,
+    required String parent,
+    required String keyword,
+    required int page,
+    required int perPage,
+  });
+
+  Stream<TransferProgressEvent> crateApiCoreApiSubscribeTransferProgress();
+
+  Future<Capabilities> crateApiCoreApiTestServerConnection({
+    required ServerConfig config,
+  });
+
+  Future<ServerConfig> crateApiCoreApiUpsertServer({
+    required ServerConfig config,
+  });
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -91,11 +165,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
-  Future<void> crateApiCoreApiInitApp() {
+  Future<void> crateApiCoreApiCancelTransfer({required String taskId}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(taskId, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -105,17 +180,811 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
-          decodeErrorData: null,
+          decodeErrorData: sse_decode_String,
         ),
-        constMeta: kCrateApiCoreApiInitAppConstMeta,
+        constMeta: kCrateApiCoreApiCancelTransferConstMeta,
+        argValues: [taskId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiCancelTransferConstMeta =>
+      const TaskConstMeta(debugName: "cancel_transfer", argNames: ["taskId"]);
+
+  @override
+  Future<void> crateApiCoreApiCreateFolder({
+    required String serverId,
+    required String path,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(serverId, serializer);
+          sse_encode_String(path, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 2,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiCreateFolderConstMeta,
+        argValues: [serverId, path],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiCreateFolderConstMeta =>
+      const TaskConstMeta(
+        debugName: "create_folder",
+        argNames: ["serverId", "path"],
+      );
+
+  @override
+  Future<void> crateApiCoreApiDeleteItems({
+    required String serverId,
+    required String dirPath,
+    required List<String> names,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(serverId, serializer);
+          sse_encode_String(dirPath, serializer);
+          sse_encode_list_String(names, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 3,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiDeleteItemsConstMeta,
+        argValues: [serverId, dirPath, names],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiDeleteItemsConstMeta => const TaskConstMeta(
+    debugName: "delete_items",
+    argNames: ["serverId", "dirPath", "names"],
+  );
+
+  @override
+  Future<void> crateApiCoreApiDeleteServer({required String serverId}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(serverId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 4,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiDeleteServerConstMeta,
+        argValues: [serverId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiDeleteServerConstMeta =>
+      const TaskConstMeta(debugName: "delete_server", argNames: ["serverId"]);
+
+  @override
+  Future<TransferTask> crateApiCoreApiEnqueueDownload({
+    required String serverId,
+    required String remotePath,
+    required String localPath,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(serverId, serializer);
+          sse_encode_String(remotePath, serializer);
+          sse_encode_String(localPath, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 5,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_transfer_task,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiEnqueueDownloadConstMeta,
+        argValues: [serverId, remotePath, localPath],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiEnqueueDownloadConstMeta =>
+      const TaskConstMeta(
+        debugName: "enqueue_download",
+        argNames: ["serverId", "remotePath", "localPath"],
+      );
+
+  @override
+  Future<PlaybackProgress?> crateApiCoreApiGetPlaybackProgress({
+    required String serverId,
+    required String remotePath,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(serverId, serializer);
+          sse_encode_String(remotePath, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 6,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_playback_progress,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiGetPlaybackProgressConstMeta,
+        argValues: [serverId, remotePath],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiGetPlaybackProgressConstMeta =>
+      const TaskConstMeta(
+        debugName: "get_playback_progress",
+        argNames: ["serverId", "remotePath"],
+      );
+
+  @override
+  Future<void> crateApiCoreApiInitCore({required String dataDir}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dataDir, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiInitCoreConstMeta,
+        argValues: [dataDir],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiInitCoreConstMeta =>
+      const TaskConstMeta(debugName: "init_core", argNames: ["dataDir"]);
+
+  @override
+  Future<DirPage> crateApiCoreApiListDirectory({
+    required String serverId,
+    required String path,
+    required int page,
+    required int perPage,
+    required bool refresh,
+    String? password,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(serverId, serializer);
+          sse_encode_String(path, serializer);
+          sse_encode_i_32(page, serializer);
+          sse_encode_i_32(perPage, serializer);
+          sse_encode_bool(refresh, serializer);
+          sse_encode_opt_String(password, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 8,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_dir_page,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiListDirectoryConstMeta,
+        argValues: [serverId, path, page, perPage, refresh, password],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiListDirectoryConstMeta =>
+      const TaskConstMeta(
+        debugName: "list_directory",
+        argNames: [
+          "serverId",
+          "path",
+          "page",
+          "perPage",
+          "refresh",
+          "password",
+        ],
+      );
+
+  @override
+  Future<List<ServerConfig>> crateApiCoreApiListServers() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 9,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_server_config,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiListServersConstMeta,
         argValues: [],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCoreApiInitAppConstMeta =>
-      const TaskConstMeta(debugName: "init_app", argNames: []);
+  TaskConstMeta get kCrateApiCoreApiListServersConstMeta =>
+      const TaskConstMeta(debugName: "list_servers", argNames: []);
+
+  @override
+  Future<List<TransferTask>> crateApiCoreApiListTransfers() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 10,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_transfer_task,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiListTransfersConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiListTransfersConstMeta =>
+      const TaskConstMeta(debugName: "list_transfers", argNames: []);
+
+  @override
+  Future<void> crateApiCoreApiRenameItem({
+    required String serverId,
+    required String path,
+    required String newName,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(serverId, serializer);
+          sse_encode_String(path, serializer);
+          sse_encode_String(newName, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiRenameItemConstMeta,
+        argValues: [serverId, path, newName],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiRenameItemConstMeta => const TaskConstMeta(
+    debugName: "rename_item",
+    argNames: ["serverId", "path", "newName"],
+  );
+
+  @override
+  Future<String> crateApiCoreApiResolvePlaybackUrl({
+    required String serverId,
+    required String path,
+    String? password,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(serverId, serializer);
+          sse_encode_String(path, serializer);
+          sse_encode_opt_String(password, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 12,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiResolvePlaybackUrlConstMeta,
+        argValues: [serverId, path, password],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiResolvePlaybackUrlConstMeta =>
+      const TaskConstMeta(
+        debugName: "resolve_playback_url",
+        argNames: ["serverId", "path", "password"],
+      );
+
+  @override
+  Future<void> crateApiCoreApiSavePlaybackProgress({
+    required PlaybackProgress progress,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_playback_progress(progress, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 13,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiSavePlaybackProgressConstMeta,
+        argValues: [progress],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiSavePlaybackProgressConstMeta =>
+      const TaskConstMeta(
+        debugName: "save_playback_progress",
+        argNames: ["progress"],
+      );
+
+  @override
+  Future<DirPage> crateApiCoreApiSearchFiles({
+    required String serverId,
+    required String parent,
+    required String keyword,
+    required int page,
+    required int perPage,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(serverId, serializer);
+          sse_encode_String(parent, serializer);
+          sse_encode_String(keyword, serializer);
+          sse_encode_i_32(page, serializer);
+          sse_encode_i_32(perPage, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 14,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_dir_page,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiSearchFilesConstMeta,
+        argValues: [serverId, parent, keyword, page, perPage],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiSearchFilesConstMeta => const TaskConstMeta(
+    debugName: "search_files",
+    argNames: ["serverId", "parent", "keyword", "page", "perPage"],
+  );
+
+  @override
+  Stream<TransferProgressEvent> crateApiCoreApiSubscribeTransferProgress() {
+    final sink = RustStreamSink<TransferProgressEvent>();
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_StreamSink_transfer_progress_event_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 15,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: sse_decode_String,
+          ),
+          constMeta: kCrateApiCoreApiSubscribeTransferProgressConstMeta,
+          argValues: [sink],
+          apiImpl: this,
+        ),
+      ),
+    );
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiCoreApiSubscribeTransferProgressConstMeta =>
+      const TaskConstMeta(
+        debugName: "subscribe_transfer_progress",
+        argNames: ["sink"],
+      );
+
+  @override
+  Future<Capabilities> crateApiCoreApiTestServerConnection({
+    required ServerConfig config,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_server_config(config, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_capabilities,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiTestServerConnectionConstMeta,
+        argValues: [config],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiTestServerConnectionConstMeta =>
+      const TaskConstMeta(
+        debugName: "test_server_connection",
+        argNames: ["config"],
+      );
+
+  @override
+  Future<ServerConfig> crateApiCoreApiUpsertServer({
+    required ServerConfig config,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_server_config(config, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 17,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_server_config,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiUpsertServerConstMeta,
+        argValues: [config],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiUpsertServerConstMeta =>
+      const TaskConstMeta(debugName: "upsert_server", argNames: ["config"]);
+
+  @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return AnyhowException(raw as String);
+  }
+
+  @protected
+  RustStreamSink<TransferProgressEvent>
+  dco_decode_StreamSink_transfer_progress_event_Sse(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
+  String dco_decode_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as String;
+  }
+
+  @protected
+  bool dco_decode_bool(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as bool;
+  }
+
+  @protected
+  PlaybackProgress dco_decode_box_autoadd_playback_progress(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_playback_progress(raw);
+  }
+
+  @protected
+  ServerConfig dco_decode_box_autoadd_server_config(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_server_config(raw);
+  }
+
+  @protected
+  Capabilities dco_decode_capabilities(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return Capabilities(
+      supportsPagination: dco_decode_bool(arr[0]),
+      supportsServerSearch: dco_decode_bool(arr[1]),
+      supportsThumbnails: dco_decode_bool(arr[2]),
+      supportsDirectLink: dco_decode_bool(arr[3]),
+      supportsOfflineDl: dco_decode_bool(arr[4]),
+    );
+  }
+
+  @protected
+  DirPage dco_decode_dir_page(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return DirPage(
+      path: dco_decode_String(arr[0]),
+      entries: dco_decode_list_file_entry(arr[1]),
+      total: dco_decode_i_64(arr[2]),
+      page: dco_decode_i_32(arr[3]),
+      perPage: dco_decode_i_32(arr[4]),
+      hasMore: dco_decode_bool(arr[5]),
+      fromCache: dco_decode_bool(arr[6]),
+    );
+  }
+
+  @protected
+  FileEntry dco_decode_file_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    return FileEntry(
+      name: dco_decode_String(arr[0]),
+      path: dco_decode_String(arr[1]),
+      isDir: dco_decode_bool(arr[2]),
+      size: dco_decode_i_64(arr[3]),
+      modifiedAt: dco_decode_i_64(arr[4]),
+      fileType: dco_decode_file_type(arr[5]),
+      thumbUrl: dco_decode_opt_String(arr[6]),
+      etag: dco_decode_opt_String(arr[7]),
+      sign: dco_decode_opt_String(arr[8]),
+    );
+  }
+
+  @protected
+  FileType dco_decode_file_type(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return FileType.values[raw as int];
+  }
+
+  @protected
+  int dco_decode_i_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeI64(raw);
+  }
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
+  List<FileEntry> dco_decode_list_file_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_file_entry).toList();
+  }
+
+  @protected
+  Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as Uint8List;
+  }
+
+  @protected
+  List<ServerConfig> dco_decode_list_server_config(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_server_config).toList();
+  }
+
+  @protected
+  List<TransferTask> dco_decode_list_transfer_task(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_transfer_task).toList();
+  }
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_String(raw);
+  }
+
+  @protected
+  PlaybackProgress? dco_decode_opt_box_autoadd_playback_progress(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_playback_progress(raw);
+  }
+
+  @protected
+  PlaybackProgress dco_decode_playback_progress(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return PlaybackProgress(
+      serverId: dco_decode_String(arr[0]),
+      remotePath: dco_decode_String(arr[1]),
+      positionMs: dco_decode_i_64(arr[2]),
+      durationMs: dco_decode_i_64(arr[3]),
+      updatedAt: dco_decode_i_64(arr[4]),
+    );
+  }
+
+  @protected
+  ServerConfig dco_decode_server_config(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    return ServerConfig(
+      id: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      serverType: dco_decode_server_type(arr[2]),
+      baseUrl: dco_decode_String(arr[3]),
+      username: dco_decode_String(arr[4]),
+      password: dco_decode_String(arr[5]),
+      rootPath: dco_decode_String(arr[6]),
+      allowInsecureTls: dco_decode_bool(arr[7]),
+      maxConcurrency: dco_decode_i_32(arr[8]),
+      createdAt: dco_decode_i_64(arr[9]),
+      updatedAt: dco_decode_i_64(arr[10]),
+    );
+  }
+
+  @protected
+  ServerType dco_decode_server_type(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return ServerType.values[raw as int];
+  }
+
+  @protected
+  TransferDirection dco_decode_transfer_direction(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return TransferDirection.values[raw as int];
+  }
+
+  @protected
+  TransferProgressEvent dco_decode_transfer_progress_event(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return TransferProgressEvent(
+      taskId: dco_decode_String(arr[0]),
+      transferredBytes: dco_decode_i_64(arr[1]),
+      totalBytes: dco_decode_i_64(arr[2]),
+      speedBytesPerSec: dco_decode_i_64(arr[3]),
+      status: dco_decode_transfer_status(arr[4]),
+      errorMessage: dco_decode_opt_String(arr[5]),
+    );
+  }
+
+  @protected
+  TransferStatus dco_decode_transfer_status(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return TransferStatus.values[raw as int];
+  }
+
+  @protected
+  TransferTask dco_decode_transfer_task(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    return TransferTask(
+      id: dco_decode_String(arr[0]),
+      serverId: dco_decode_String(arr[1]),
+      direction: dco_decode_transfer_direction(arr[2]),
+      remotePath: dco_decode_String(arr[3]),
+      localPath: dco_decode_String(arr[4]),
+      fileName: dco_decode_String(arr[5]),
+      totalBytes: dco_decode_i_64(arr[6]),
+      transferredBytes: dco_decode_i_64(arr[7]),
+      status: dco_decode_transfer_status(arr[8]),
+      errorMessage: dco_decode_opt_String(arr[9]),
+      etag: dco_decode_opt_String(arr[10]),
+      createdAt: dco_decode_i_64(arr[11]),
+      updatedAt: dco_decode_i_64(arr[12]),
+    );
+  }
+
+  @protected
+  int dco_decode_u_8(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
 
   @protected
   void dco_decode_unit(dynamic raw) {
@@ -124,14 +993,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_decode_unit(SseDeserializer deserializer) {
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_String(deserializer);
+    return AnyhowException(inner);
   }
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer) {
+  RustStreamSink<TransferProgressEvent>
+  sse_decode_StreamSink_transfer_progress_event_Sse(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getInt32();
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
+  String sse_decode_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_list_prim_u_8_strict(deserializer);
+    return utf8.decoder.convert(inner);
   }
 
   @protected
@@ -141,8 +1022,416 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_unit(void self, SseSerializer serializer) {
+  PlaybackProgress sse_decode_box_autoadd_playback_progress(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_playback_progress(deserializer));
+  }
+
+  @protected
+  ServerConfig sse_decode_box_autoadd_server_config(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_server_config(deserializer));
+  }
+
+  @protected
+  Capabilities sse_decode_capabilities(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_supportsPagination = sse_decode_bool(deserializer);
+    var var_supportsServerSearch = sse_decode_bool(deserializer);
+    var var_supportsThumbnails = sse_decode_bool(deserializer);
+    var var_supportsDirectLink = sse_decode_bool(deserializer);
+    var var_supportsOfflineDl = sse_decode_bool(deserializer);
+    return Capabilities(
+      supportsPagination: var_supportsPagination,
+      supportsServerSearch: var_supportsServerSearch,
+      supportsThumbnails: var_supportsThumbnails,
+      supportsDirectLink: var_supportsDirectLink,
+      supportsOfflineDl: var_supportsOfflineDl,
+    );
+  }
+
+  @protected
+  DirPage sse_decode_dir_page(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_path = sse_decode_String(deserializer);
+    var var_entries = sse_decode_list_file_entry(deserializer);
+    var var_total = sse_decode_i_64(deserializer);
+    var var_page = sse_decode_i_32(deserializer);
+    var var_perPage = sse_decode_i_32(deserializer);
+    var var_hasMore = sse_decode_bool(deserializer);
+    var var_fromCache = sse_decode_bool(deserializer);
+    return DirPage(
+      path: var_path,
+      entries: var_entries,
+      total: var_total,
+      page: var_page,
+      perPage: var_perPage,
+      hasMore: var_hasMore,
+      fromCache: var_fromCache,
+    );
+  }
+
+  @protected
+  FileEntry sse_decode_file_entry(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_path = sse_decode_String(deserializer);
+    var var_isDir = sse_decode_bool(deserializer);
+    var var_size = sse_decode_i_64(deserializer);
+    var var_modifiedAt = sse_decode_i_64(deserializer);
+    var var_fileType = sse_decode_file_type(deserializer);
+    var var_thumbUrl = sse_decode_opt_String(deserializer);
+    var var_etag = sse_decode_opt_String(deserializer);
+    var var_sign = sse_decode_opt_String(deserializer);
+    return FileEntry(
+      name: var_name,
+      path: var_path,
+      isDir: var_isDir,
+      size: var_size,
+      modifiedAt: var_modifiedAt,
+      fileType: var_fileType,
+      thumbUrl: var_thumbUrl,
+      etag: var_etag,
+      sign: var_sign,
+    );
+  }
+
+  @protected
+  FileType sse_decode_file_type(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return FileType.values[inner];
+  }
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getInt32();
+  }
+
+  @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getPlatformInt64();
+  }
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <String>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<FileEntry> sse_decode_list_file_entry(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <FileEntry>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_file_entry(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getUint8List(len_);
+  }
+
+  @protected
+  List<ServerConfig> sse_decode_list_server_config(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ServerConfig>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_server_config(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<TransferTask> sse_decode_list_transfer_task(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <TransferTask>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_transfer_task(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_String(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  PlaybackProgress? sse_decode_opt_box_autoadd_playback_progress(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_playback_progress(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  PlaybackProgress sse_decode_playback_progress(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_serverId = sse_decode_String(deserializer);
+    var var_remotePath = sse_decode_String(deserializer);
+    var var_positionMs = sse_decode_i_64(deserializer);
+    var var_durationMs = sse_decode_i_64(deserializer);
+    var var_updatedAt = sse_decode_i_64(deserializer);
+    return PlaybackProgress(
+      serverId: var_serverId,
+      remotePath: var_remotePath,
+      positionMs: var_positionMs,
+      durationMs: var_durationMs,
+      updatedAt: var_updatedAt,
+    );
+  }
+
+  @protected
+  ServerConfig sse_decode_server_config(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_serverType = sse_decode_server_type(deserializer);
+    var var_baseUrl = sse_decode_String(deserializer);
+    var var_username = sse_decode_String(deserializer);
+    var var_password = sse_decode_String(deserializer);
+    var var_rootPath = sse_decode_String(deserializer);
+    var var_allowInsecureTls = sse_decode_bool(deserializer);
+    var var_maxConcurrency = sse_decode_i_32(deserializer);
+    var var_createdAt = sse_decode_i_64(deserializer);
+    var var_updatedAt = sse_decode_i_64(deserializer);
+    return ServerConfig(
+      id: var_id,
+      name: var_name,
+      serverType: var_serverType,
+      baseUrl: var_baseUrl,
+      username: var_username,
+      password: var_password,
+      rootPath: var_rootPath,
+      allowInsecureTls: var_allowInsecureTls,
+      maxConcurrency: var_maxConcurrency,
+      createdAt: var_createdAt,
+      updatedAt: var_updatedAt,
+    );
+  }
+
+  @protected
+  ServerType sse_decode_server_type(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return ServerType.values[inner];
+  }
+
+  @protected
+  TransferDirection sse_decode_transfer_direction(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return TransferDirection.values[inner];
+  }
+
+  @protected
+  TransferProgressEvent sse_decode_transfer_progress_event(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_taskId = sse_decode_String(deserializer);
+    var var_transferredBytes = sse_decode_i_64(deserializer);
+    var var_totalBytes = sse_decode_i_64(deserializer);
+    var var_speedBytesPerSec = sse_decode_i_64(deserializer);
+    var var_status = sse_decode_transfer_status(deserializer);
+    var var_errorMessage = sse_decode_opt_String(deserializer);
+    return TransferProgressEvent(
+      taskId: var_taskId,
+      transferredBytes: var_transferredBytes,
+      totalBytes: var_totalBytes,
+      speedBytesPerSec: var_speedBytesPerSec,
+      status: var_status,
+      errorMessage: var_errorMessage,
+    );
+  }
+
+  @protected
+  TransferStatus sse_decode_transfer_status(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return TransferStatus.values[inner];
+  }
+
+  @protected
+  TransferTask sse_decode_transfer_task(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_serverId = sse_decode_String(deserializer);
+    var var_direction = sse_decode_transfer_direction(deserializer);
+    var var_remotePath = sse_decode_String(deserializer);
+    var var_localPath = sse_decode_String(deserializer);
+    var var_fileName = sse_decode_String(deserializer);
+    var var_totalBytes = sse_decode_i_64(deserializer);
+    var var_transferredBytes = sse_decode_i_64(deserializer);
+    var var_status = sse_decode_transfer_status(deserializer);
+    var var_errorMessage = sse_decode_opt_String(deserializer);
+    var var_etag = sse_decode_opt_String(deserializer);
+    var var_createdAt = sse_decode_i_64(deserializer);
+    var var_updatedAt = sse_decode_i_64(deserializer);
+    return TransferTask(
+      id: var_id,
+      serverId: var_serverId,
+      direction: var_direction,
+      remotePath: var_remotePath,
+      localPath: var_localPath,
+      fileName: var_fileName,
+      totalBytes: var_totalBytes,
+      transferredBytes: var_transferredBytes,
+      status: var_status,
+      errorMessage: var_errorMessage,
+      etag: var_etag,
+      createdAt: var_createdAt,
+      updatedAt: var_updatedAt,
+    );
+  }
+
+  @protected
+  int sse_decode_u_8(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getUint8();
+  }
+
+  @protected
+  void sse_decode_unit(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+  }
+
+  @protected
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.message, serializer);
+  }
+
+  @protected
+  void sse_encode_StreamSink_transfer_progress_event_Sse(
+    RustStreamSink<TransferProgressEvent> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_transfer_progress_event,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_String(String self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_prim_u_8_strict(utf8.encoder.convert(self), serializer);
+  }
+
+  @protected
+  void sse_encode_bool(bool self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putUint8(self ? 1 : 0);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_playback_progress(
+    PlaybackProgress self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_playback_progress(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_server_config(
+    ServerConfig self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_server_config(self, serializer);
+  }
+
+  @protected
+  void sse_encode_capabilities(Capabilities self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.supportsPagination, serializer);
+    sse_encode_bool(self.supportsServerSearch, serializer);
+    sse_encode_bool(self.supportsThumbnails, serializer);
+    sse_encode_bool(self.supportsDirectLink, serializer);
+    sse_encode_bool(self.supportsOfflineDl, serializer);
+  }
+
+  @protected
+  void sse_encode_dir_page(DirPage self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.path, serializer);
+    sse_encode_list_file_entry(self.entries, serializer);
+    sse_encode_i_64(self.total, serializer);
+    sse_encode_i_32(self.page, serializer);
+    sse_encode_i_32(self.perPage, serializer);
+    sse_encode_bool(self.hasMore, serializer);
+    sse_encode_bool(self.fromCache, serializer);
+  }
+
+  @protected
+  void sse_encode_file_entry(FileEntry self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.path, serializer);
+    sse_encode_bool(self.isDir, serializer);
+    sse_encode_i_64(self.size, serializer);
+    sse_encode_i_64(self.modifiedAt, serializer);
+    sse_encode_file_type(self.fileType, serializer);
+    sse_encode_opt_String(self.thumbUrl, serializer);
+    sse_encode_opt_String(self.etag, serializer);
+    sse_encode_opt_String(self.sign, serializer);
+  }
+
+  @protected
+  void sse_encode_file_type(FileType self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected
@@ -152,8 +1441,182 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_bool(bool self, SseSerializer serializer) {
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putUint8(self ? 1 : 0);
+    serializer.buffer.putPlatformInt64(self);
+  }
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_String(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_file_entry(
+    List<FileEntry> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_file_entry(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_prim_u_8_strict(
+    Uint8List self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putUint8List(self);
+  }
+
+  @protected
+  void sse_encode_list_server_config(
+    List<ServerConfig> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_server_config(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_transfer_task(
+    List<TransferTask> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_transfer_task(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_String(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_playback_progress(
+    PlaybackProgress? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_playback_progress(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_playback_progress(
+    PlaybackProgress self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.serverId, serializer);
+    sse_encode_String(self.remotePath, serializer);
+    sse_encode_i_64(self.positionMs, serializer);
+    sse_encode_i_64(self.durationMs, serializer);
+    sse_encode_i_64(self.updatedAt, serializer);
+  }
+
+  @protected
+  void sse_encode_server_config(ServerConfig self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_server_type(self.serverType, serializer);
+    sse_encode_String(self.baseUrl, serializer);
+    sse_encode_String(self.username, serializer);
+    sse_encode_String(self.password, serializer);
+    sse_encode_String(self.rootPath, serializer);
+    sse_encode_bool(self.allowInsecureTls, serializer);
+    sse_encode_i_32(self.maxConcurrency, serializer);
+    sse_encode_i_64(self.createdAt, serializer);
+    sse_encode_i_64(self.updatedAt, serializer);
+  }
+
+  @protected
+  void sse_encode_server_type(ServerType self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_transfer_direction(
+    TransferDirection self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_transfer_progress_event(
+    TransferProgressEvent self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.taskId, serializer);
+    sse_encode_i_64(self.transferredBytes, serializer);
+    sse_encode_i_64(self.totalBytes, serializer);
+    sse_encode_i_64(self.speedBytesPerSec, serializer);
+    sse_encode_transfer_status(self.status, serializer);
+    sse_encode_opt_String(self.errorMessage, serializer);
+  }
+
+  @protected
+  void sse_encode_transfer_status(
+    TransferStatus self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_transfer_task(TransferTask self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.serverId, serializer);
+    sse_encode_transfer_direction(self.direction, serializer);
+    sse_encode_String(self.remotePath, serializer);
+    sse_encode_String(self.localPath, serializer);
+    sse_encode_String(self.fileName, serializer);
+    sse_encode_i_64(self.totalBytes, serializer);
+    sse_encode_i_64(self.transferredBytes, serializer);
+    sse_encode_transfer_status(self.status, serializer);
+    sse_encode_opt_String(self.errorMessage, serializer);
+    sse_encode_opt_String(self.etag, serializer);
+    sse_encode_i_64(self.createdAt, serializer);
+    sse_encode_i_64(self.updatedAt, serializer);
+  }
+
+  @protected
+  void sse_encode_u_8(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putUint8(self);
+  }
+
+  @protected
+  void sse_encode_unit(void self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
   }
 }

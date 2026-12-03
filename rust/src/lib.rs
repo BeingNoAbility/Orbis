@@ -11,6 +11,7 @@ pub mod db;
 pub mod error;
 pub mod models;
 pub mod proxy;
+pub mod state;
 pub mod storage;
 pub mod transfer;
 

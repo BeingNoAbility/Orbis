@@ -4,9 +4,141 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import '../models.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-/// Temporary placeholder so the FRB v2.13.0 scaffold stays compilable during Step 1.
-/// Step 5 replaces this module with the real `AppCore` FFI facade.
-Future<void> initApp() => RustLib.instance.api.crateApiCoreApiInitApp();
+// These functions are ignored because they are not marked as `pub`: `core_or_ffi`, `core`, `ffi_async`, `ffi`, `require_id`, `to_ffi`
+
+/// Initializes the global core (idempotent).
+Future<void> initCore({required String dataDir}) =>
+    RustLib.instance.api.crateApiCoreApiInitCore(dataDir: dataDir);
+
+/// Lists configured sites.
+Future<List<ServerConfig>> listServers() =>
+    RustLib.instance.api.crateApiCoreApiListServers();
+
+/// Inserts or updates a site and returns the normalized configuration.
+Future<ServerConfig> upsertServer({required ServerConfig config}) =>
+    RustLib.instance.api.crateApiCoreApiUpsertServer(config: config);
+
+/// Deletes a site and everything cascading from it.
+Future<void> deleteServer({required String serverId}) =>
+    RustLib.instance.api.crateApiCoreApiDeleteServer(serverId: serverId);
+
+/// Verifies connectivity/credentials of a candidate configuration.
+Future<Capabilities> testServerConnection({required ServerConfig config}) =>
+    RustLib.instance.api.crateApiCoreApiTestServerConnection(config: config);
+
+/// Lists a directory page, serving from cache when fresh and `refresh` is false.
+Future<DirPage> listDirectory({
+  required String serverId,
+  required String path,
+  required int page,
+  required int perPage,
+  required bool refresh,
+  String? password,
+}) => RustLib.instance.api.crateApiCoreApiListDirectory(
+  serverId: serverId,
+  path: path,
+  page: page,
+  perPage: perPage,
+  refresh: refresh,
+  password: password,
+);
+
+/// Server-side search inside a parent directory.
+Future<DirPage> searchFiles({
+  required String serverId,
+  required String parent,
+  required String keyword,
+  required int page,
+  required int perPage,
+}) => RustLib.instance.api.crateApiCoreApiSearchFiles(
+  serverId: serverId,
+  parent: parent,
+  keyword: keyword,
+  page: page,
+  perPage: perPage,
+);
+
+/// Creates a folder and invalidates its parent listing.
+Future<void> createFolder({required String serverId, required String path}) =>
+    RustLib.instance.api.crateApiCoreApiCreateFolder(
+      serverId: serverId,
+      path: path,
+    );
+
+/// Renames an item inside its parent directory.
+Future<void> renameItem({
+  required String serverId,
+  required String path,
+  required String newName,
+}) => RustLib.instance.api.crateApiCoreApiRenameItem(
+  serverId: serverId,
+  path: path,
+  newName: newName,
+);
+
+/// Deletes several items from one directory.
+Future<void> deleteItems({
+  required String serverId,
+  required String dirPath,
+  required List<String> names,
+}) => RustLib.instance.api.crateApiCoreApiDeleteItems(
+  serverId: serverId,
+  dirPath: dirPath,
+  names: names,
+);
+
+/// Resolves a playable loopback URL for a media file.
+Future<String> resolvePlaybackUrl({
+  required String serverId,
+  required String path,
+  String? password,
+}) => RustLib.instance.api.crateApiCoreApiResolvePlaybackUrl(
+  serverId: serverId,
+  path: path,
+  password: password,
+);
+
+/// Queues a download and returns the pending task.
+Future<TransferTask> enqueueDownload({
+  required String serverId,
+  required String remotePath,
+  required String localPath,
+}) => RustLib.instance.api.crateApiCoreApiEnqueueDownload(
+  serverId: serverId,
+  remotePath: remotePath,
+  localPath: localPath,
+);
+
+/// Lists the transfer queue.
+Future<List<TransferTask>> listTransfers() =>
+    RustLib.instance.api.crateApiCoreApiListTransfers();
+
+/// Cancels a queued or running transfer.
+Future<void> cancelTransfer({required String taskId}) =>
+    RustLib.instance.api.crateApiCoreApiCancelTransfer(taskId: taskId);
+
+/// Streams progress events to Dart.
+///
+/// This function is intentionally **synchronous**: it only needs to `spawn` the
+/// forwarding task onto the runtime captured during `init_core`.
+Stream<TransferProgressEvent> subscribeTransferProgress() =>
+    RustLib.instance.api.crateApiCoreApiSubscribeTransferProgress();
+
+/// Persists the resume position of a file.
+Future<void> savePlaybackProgress({required PlaybackProgress progress}) =>
+    RustLib.instance.api.crateApiCoreApiSavePlaybackProgress(
+      progress: progress,
+    );
+
+/// Reads the resume position of a file.
+Future<PlaybackProgress?> getPlaybackProgress({
+  required String serverId,
+  required String remotePath,
+}) => RustLib.instance.api.crateApiCoreApiGetPlaybackProgress(
+  serverId: serverId,
+  remotePath: remotePath,
+);
