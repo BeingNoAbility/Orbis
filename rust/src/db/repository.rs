@@ -1,0 +1,522 @@
+//! Synchronous CRUD surface of the Orbis SQLite store.
+//!
+//! Every function here is a plain `fn` that locks the connection mutex for the
+//! duration of one short SQLite operation and then releases it. This is what
+//! keeps the Stage-1 red line "no `std::sync::MutexGuard` across `.await`"
+//! enforceable: async callers simply `await` nothing while inside.
+
+use rusqlite::{params, OptionalExtension, Row};
+
+use super::Database;
+use crate::error::{CoreError, CoreResult};
+use crate::models::{
+    DirPage, FileEntry, PlaybackProgress, ServerConfig, ServerType, TransferDirection,
+    TransferStatus, TransferTask,
+};
+
+/// Snapshot of a cached directory listing row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirCacheRow {
+    pub path: String,
+    pub entries: Vec<FileEntry>,
+    pub total: i64,
+    pub fetched_at: i64,
+}
+
+impl DirCacheRow {
+    /// Builds a [`DirPage`] from this cache row, marking it as cache-served.
+    pub fn to_dir_page(&self, page: i32, per_page: i32) -> DirPage {
+        let has_more = per_page > 0 && i64::from(page) * i64::from(per_page) < self.total;
+        DirPage {
+            path: self.path.clone(),
+            entries: self.entries.clone(),
+            total: self.total,
+            page,
+            per_page,
+            has_more,
+            from_cache: true,
+        }
+    }
+}
+
+const SERVER_COLUMNS: &str = "id, name, server_type, base_url, username, password, root_path, \
+                              allow_insecure_tls, max_concurrency, created_at, updated_at";
+
+const TASK_COLUMNS: &str = "id, server_id, direction, remote_path, local_path, file_name, \
+                            total_bytes, transferred_bytes, status, error_message, etag, \
+                            created_at, updated_at";
+
+impl Database {
+    // ------------------------------------------------------------------ servers
+
+    /// Inserts or replaces a server row and returns the stored configuration.
+    pub fn upsert_server(&self, config: &ServerConfig) -> CoreResult<ServerConfig> {
+        let config = config.clone().normalized();
+        if config.id.trim().is_empty() {
+            return Err(CoreError::InvalidArgument(
+                "server id must not be empty".to_string(),
+            ));
+        }
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO servers (
+                    id, name, server_type, base_url, username, password, root_path,
+                    allow_insecure_tls, max_concurrency, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                 ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    server_type = excluded.server_type,
+                    base_url = excluded.base_url,
+                    username = excluded.username,
+                    password = excluded.password,
+                    root_path = excluded.root_path,
+                    allow_insecure_tls = excluded.allow_insecure_tls,
+                    max_concurrency = excluded.max_concurrency,
+                    updated_at = excluded.updated_at",
+                params![
+                    config.id,
+                    config.name,
+                    config.server_type.as_str(),
+                    config.base_url,
+                    config.username,
+                    config.password,
+                    config.root_path,
+                    i64::from(config.allow_insecure_tls),
+                    i64::from(config.max_concurrency),
+                    config.created_at,
+                    config.updated_at,
+                ],
+            )?;
+            Ok(())
+        })?;
+        Ok(config)
+    }
+
+    /// Lists every configured server ordered by creation time.
+    pub fn list_servers(&self) -> CoreResult<Vec<ServerConfig>> {
+        self.with_conn(|conn| {
+            let sql =
+                format!("SELECT {SERVER_COLUMNS} FROM servers ORDER BY created_at ASC, id ASC");
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map([], row_to_server)?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })
+    }
+
+    /// Fetches one server by id.
+    pub fn get_server(&self, server_id: &str) -> CoreResult<Option<ServerConfig>> {
+        self.with_conn(|conn| {
+            let sql = format!("SELECT {SERVER_COLUMNS} FROM servers WHERE id = ?1");
+            let found = conn
+                .query_row(&sql, params![server_id], row_to_server)
+                .optional()?;
+            Ok(found)
+        })
+    }
+
+    /// Deletes a server; dependent rows disappear through `ON DELETE CASCADE`.
+    pub fn delete_server(&self, server_id: &str) -> CoreResult<()> {
+        self.with_conn(|conn| {
+            conn.execute("DELETE FROM servers WHERE id = ?1", params![server_id])?;
+            Ok(())
+        })
+    }
+
+    // --------------------------------------------------------------- dir cache
+
+    /// Stores (or replaces) the cached listing of a directory.
+    pub fn put_dir_cache(
+        &self,
+        server_id: &str,
+        dir_path: &str,
+        entries: &[FileEntry],
+        total: i64,
+        fetched_at: i64,
+    ) -> CoreResult<()> {
+        let entries_json = serde_json::to_string(entries)
+            .map_err(|e| CoreError::Database(format!("failed to encode dir cache: {e}")))?;
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO dir_cache (server_id, dir_path, entries_json, total, fetched_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(server_id, dir_path) DO UPDATE SET
+                    entries_json = excluded.entries_json,
+                    total = excluded.total,
+                    fetched_at = excluded.fetched_at",
+                params![server_id, dir_path, entries_json, total, fetched_at],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Reads a cached listing, optionally rejecting entries older than `max_age_ms`.
+    pub fn get_dir_cache(
+        &self,
+        server_id: &str,
+        dir_path: &str,
+        now_ms: i64,
+        max_age_ms: Option<i64>,
+    ) -> CoreResult<Option<DirCacheRow>> {
+        let row = self.with_conn(|conn| {
+            let found = conn
+                .query_row(
+                    "SELECT dir_path, entries_json, total, fetched_at
+                     FROM dir_cache WHERE server_id = ?1 AND dir_path = ?2",
+                    params![server_id, dir_path],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)?,
+                            row.get::<_, i64>(3)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            Ok(found)
+        })?;
+
+        let Some((path, entries_json, total, fetched_at)) = row else {
+            return Ok(None);
+        };
+        if let Some(max_age) = max_age_ms {
+            if now_ms.saturating_sub(fetched_at) > max_age {
+                return Ok(None);
+            }
+        }
+        let entries: Vec<FileEntry> = serde_json::from_str(&entries_json)
+            .map_err(|e| CoreError::Database(format!("corrupt dir cache payload: {e}")))?;
+        Ok(Some(DirCacheRow {
+            path,
+            entries,
+            total,
+            fetched_at,
+        }))
+    }
+
+    /// Drops one directory (or every directory of a server when `dir_path` is `None`).
+    pub fn invalidate_dir_cache(&self, server_id: &str, dir_path: Option<&str>) -> CoreResult<()> {
+        self.with_conn(|conn| {
+            match dir_path {
+                Some(path) => {
+                    conn.execute(
+                        "DELETE FROM dir_cache WHERE server_id = ?1 AND dir_path = ?2",
+                        params![server_id, path],
+                    )?;
+                }
+                None => {
+                    conn.execute(
+                        "DELETE FROM dir_cache WHERE server_id = ?1",
+                        params![server_id],
+                    )?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    // --------------------------------------------------------- folder passwords
+
+    /// Remembers the password protecting a folder prefix.
+    pub fn save_folder_password(
+        &self,
+        server_id: &str,
+        path_prefix: &str,
+        password: &str,
+        updated_at: i64,
+    ) -> CoreResult<()> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO folder_passwords (server_id, path_prefix, password, updated_at)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(server_id, path_prefix) DO UPDATE SET
+                    password = excluded.password,
+                    updated_at = excluded.updated_at",
+                params![server_id, path_prefix, password, updated_at],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Looks up a previously saved folder password.
+    pub fn get_folder_password(
+        &self,
+        server_id: &str,
+        path_prefix: &str,
+    ) -> CoreResult<Option<String>> {
+        self.with_conn(|conn| {
+            let found = conn
+                .query_row(
+                    "SELECT password FROM folder_passwords WHERE server_id = ?1 AND path_prefix = ?2",
+                    params![server_id, path_prefix],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+            Ok(found)
+        })
+    }
+
+    // ----------------------------------------------------------- transfer tasks
+
+    /// Inserts or replaces a transfer task row.
+    pub fn upsert_transfer_task(&self, task: &TransferTask) -> CoreResult<()> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO transfer_tasks (
+                    id, server_id, direction, remote_path, local_path, file_name,
+                    total_bytes, transferred_bytes, status, error_message, etag,
+                    created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                 ON CONFLICT(id) DO UPDATE SET
+                    server_id = excluded.server_id,
+                    direction = excluded.direction,
+                    remote_path = excluded.remote_path,
+                    local_path = excluded.local_path,
+                    file_name = excluded.file_name,
+                    total_bytes = excluded.total_bytes,
+                    transferred_bytes = excluded.transferred_bytes,
+                    status = excluded.status,
+                    error_message = excluded.error_message,
+                    etag = excluded.etag,
+                    updated_at = excluded.updated_at",
+                params![
+                    task.id,
+                    task.server_id,
+                    task.direction.as_str(),
+                    task.remote_path,
+                    task.local_path,
+                    task.file_name,
+                    task.total_bytes,
+                    task.transferred_bytes,
+                    task.status.as_str(),
+                    task.error_message,
+                    task.etag,
+                    task.created_at,
+                    task.updated_at,
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Fetches one transfer task by id.
+    pub fn get_transfer_task(&self, task_id: &str) -> CoreResult<Option<TransferTask>> {
+        self.with_conn(|conn| {
+            let sql = format!("SELECT {TASK_COLUMNS} FROM transfer_tasks WHERE id = ?1");
+            let found = conn
+                .query_row(&sql, params![task_id], row_to_transfer_task)
+                .optional()?;
+            Ok(found)
+        })
+    }
+
+    /// Lists transfer tasks, newest first.
+    pub fn list_transfer_tasks(&self) -> CoreResult<Vec<TransferTask>> {
+        self.with_conn(|conn| {
+            let sql = format!(
+                "SELECT {TASK_COLUMNS} FROM transfer_tasks ORDER BY created_at DESC, id ASC"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map([], row_to_transfer_task)?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })
+    }
+
+    /// Updates byte counters and status in one short statement.
+    pub fn update_transfer_progress(
+        &self,
+        task_id: &str,
+        transferred_bytes: i64,
+        total_bytes: i64,
+        status: TransferStatus,
+        error_message: Option<&str>,
+        updated_at: i64,
+    ) -> CoreResult<()> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE transfer_tasks
+                 SET transferred_bytes = ?2, total_bytes = ?3, status = ?4,
+                     error_message = ?5, updated_at = ?6
+                 WHERE id = ?1",
+                params![
+                    task_id,
+                    transferred_bytes,
+                    total_bytes,
+                    status.as_str(),
+                    error_message,
+                    updated_at
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Updates only the status (and optional error message) of a task.
+    pub fn update_transfer_status(
+        &self,
+        task_id: &str,
+        status: TransferStatus,
+        error_message: Option<&str>,
+        updated_at: i64,
+    ) -> CoreResult<()> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE transfer_tasks
+                 SET status = ?2, error_message = ?3, updated_at = ?4
+                 WHERE id = ?1",
+                params![task_id, status.as_str(), error_message, updated_at],
+            )?;
+            Ok(())
+        })
+    }
+
+    // ----------------------------------------------------------- chunk tracking
+
+    /// Records the deterministic chunk layout of a task (Stage-2 resume support).
+    pub fn save_transfer_chunks(
+        &self,
+        task_id: &str,
+        chunks: &[(i32, i64, i64)],
+    ) -> CoreResult<()> {
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute(
+                "DELETE FROM transfer_chunks WHERE task_id = ?1",
+                params![task_id],
+            )?;
+            {
+                let mut stmt = tx.prepare(
+                    "INSERT INTO transfer_chunks
+                        (task_id, chunk_index, start_byte, end_byte, downloaded_bytes, completed)
+                     VALUES (?1, ?2, ?3, ?4, 0, 0)",
+                )?;
+                for (index, start, end) in chunks {
+                    stmt.execute(params![task_id, index, start, end])?;
+                }
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Lists the recorded chunk rows of a task as `(index, start, end, completed)`.
+    pub fn list_transfer_chunks(&self, task_id: &str) -> CoreResult<Vec<(i32, i64, i64, bool)>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT chunk_index, start_byte, end_byte, completed
+                 FROM transfer_chunks WHERE task_id = ?1 ORDER BY chunk_index ASC",
+            )?;
+            let rows = stmt.query_map(params![task_id], |row| {
+                Ok((
+                    row.get::<_, i32>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)? != 0,
+                ))
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })
+    }
+
+    // -------------------------------------------------------- playback progress
+
+    /// Upserts the resume position of a played file.
+    pub fn save_playback_progress(&self, progress: &PlaybackProgress) -> CoreResult<()> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO playback_progress
+                    (server_id, remote_path, position_ms, duration_ms, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(server_id, remote_path) DO UPDATE SET
+                    position_ms = excluded.position_ms,
+                    duration_ms = excluded.duration_ms,
+                    updated_at = excluded.updated_at",
+                params![
+                    progress.server_id,
+                    progress.remote_path,
+                    progress.position_ms,
+                    progress.duration_ms,
+                    progress.updated_at
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Reads the resume position of a file.
+    pub fn get_playback_progress(
+        &self,
+        server_id: &str,
+        remote_path: &str,
+    ) -> CoreResult<Option<PlaybackProgress>> {
+        self.with_conn(|conn| {
+            let found = conn
+                .query_row(
+                    "SELECT server_id, remote_path, position_ms, duration_ms, updated_at
+                     FROM playback_progress WHERE server_id = ?1 AND remote_path = ?2",
+                    params![server_id, remote_path],
+                    |row| {
+                        Ok(PlaybackProgress {
+                            server_id: row.get(0)?,
+                            remote_path: row.get(1)?,
+                            position_ms: row.get(2)?,
+                            duration_ms: row.get(3)?,
+                            updated_at: row.get(4)?,
+                        })
+                    },
+                )
+                .optional()?;
+            Ok(found)
+        })
+    }
+}
+
+fn row_to_server(row: &Row<'_>) -> rusqlite::Result<ServerConfig> {
+    let server_type: String = row.get(2)?;
+    let allow_insecure_tls: i64 = row.get(7)?;
+    Ok(ServerConfig {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        server_type: ServerType::from_db(&server_type),
+        base_url: row.get(3)?,
+        username: row.get(4)?,
+        password: row.get(5)?,
+        root_path: row.get(6)?,
+        allow_insecure_tls: allow_insecure_tls != 0,
+        max_concurrency: row.get::<_, i64>(8)? as i32,
+        created_at: row.get(9)?,
+        updated_at: row.get(10)?,
+    })
+}
+
+fn row_to_transfer_task(row: &Row<'_>) -> rusqlite::Result<TransferTask> {
+    let direction: String = row.get(2)?;
+    let status: String = row.get(8)?;
+    Ok(TransferTask {
+        id: row.get(0)?,
+        server_id: row.get(1)?,
+        direction: TransferDirection::from_db(&direction),
+        remote_path: row.get(3)?,
+        local_path: row.get(4)?,
+        file_name: row.get(5)?,
+        total_bytes: row.get(6)?,
+        transferred_bytes: row.get(7)?,
+        status: TransferStatus::from_db(&status),
+        error_message: row.get(9)?,
+        etag: row.get(10)?,
+        created_at: row.get(11)?,
+        updated_at: row.get(12)?,
+    })
+}

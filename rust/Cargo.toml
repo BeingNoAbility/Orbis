@@ -4,7 +4,9 @@ version = "0.1.0"
 edition = "2021"
 
 [lib]
-crate-type = ["cdylib", "staticlib"]
+# "rlib" is required so the `tests/` integration suite can link the crate;
+# cdylib/staticlib remain the artifacts Cargokit ships to Flutter.
+crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
 flutter_rust_bridge = "=2.13.0"
