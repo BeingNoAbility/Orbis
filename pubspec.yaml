@@ -16,6 +16,7 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_rust_bridge: 2.13.0
+  material_ui: ^1.12.0
   rust_lib_orbis:
     path: rust_builder
   flutter_riverpod: ^3.5.0

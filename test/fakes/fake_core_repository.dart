@@ -1,0 +1,403 @@
+import 'dart:async';
+
+import 'package:orbis/core/bridge/core_repository.dart';
+import 'package:orbis/src/rust/models.dart';
+
+/// Pure in-memory [CoreRepository] used by every headless test.
+///
+/// It pre-seeds one OpenList site and a multi-type directory tree so widget and
+/// provider tests never touch a native `.so`.
+class FakeCoreRepository implements CoreRepository {
+  /// Creates the fake with a seeded site and directory tree.
+  FakeCoreRepository({
+    List<ServerConfig>? servers,
+    Map<String, List<FileEntry>>? tree,
+  }) : _servers = servers ?? <ServerConfig>[_seedServer()],
+       _tree = tree ?? _seedTree();
+
+  /// Builds the default OpenList site used by tests.
+  static ServerConfig _seedServer() => const ServerConfig(
+    id: 'srv-openlist',
+    name: 'Living Room NAS',
+    serverType: ServerType.openList,
+    baseUrl: 'http://192.168.1.10:5244',
+    username: 'orbis',
+    password: 'secret',
+    rootPath: '/',
+    allowInsecureTls: false,
+    maxConcurrency: 4,
+    createdAt: 1700000000000,
+    updatedAt: 1700000000000,
+  );
+
+  /// Builds the default directory tree.
+  static Map<String, List<FileEntry>> _seedTree() {
+    return <String, List<FileEntry>>{
+      '/': const <FileEntry>[
+        FileEntry(
+          name: 'Movies',
+          path: '/Movies',
+          isDir: true,
+          size: 0,
+          modifiedAt: 1714560000,
+          fileType: FileType.directory,
+          thumbUrl: null,
+          etag: null,
+          sign: null,
+        ),
+        FileEntry(
+          name: 'Music',
+          path: '/Music',
+          isDir: true,
+          size: 0,
+          modifiedAt: 1714560100,
+          fileType: FileType.directory,
+          thumbUrl: null,
+          etag: null,
+          sign: null,
+        ),
+        FileEntry(
+          name: 'readme.txt',
+          path: '/readme.txt',
+          isDir: false,
+          size: 2048,
+          modifiedAt: 1714560200,
+          fileType: FileType.text,
+          thumbUrl: null,
+          etag: null,
+          sign: null,
+        ),
+      ],
+      '/Movies': const <FileEntry>[
+        FileEntry(
+          name: 'demo.mkv',
+          path: '/Movies/demo.mkv',
+          isDir: false,
+          size: 1073741824,
+          modifiedAt: 1714649400,
+          fileType: FileType.video,
+          thumbUrl: 'http://192.168.1.10:5244/d/demo.mkv?type=thumb',
+          etag: '"etag-demo"',
+          sign: 'sign-demo',
+        ),
+        FileEntry(
+          name: 'poster.jpg',
+          path: '/Movies/poster.jpg',
+          isDir: false,
+          size: 524288,
+          modifiedAt: 1714649500,
+          fileType: FileType.image,
+          thumbUrl: null,
+          etag: null,
+          sign: null,
+        ),
+      ],
+      '/Music': const <FileEntry>[
+        FileEntry(
+          name: 'track.flac',
+          path: '/Music/track.flac',
+          isDir: false,
+          size: 41943040,
+          modifiedAt: 1714649600,
+          fileType: FileType.audio,
+          thumbUrl: null,
+          etag: null,
+          sign: null,
+        ),
+      ],
+      '/Private': const <FileEntry>[],
+    };
+  }
+
+  final List<ServerConfig> _servers;
+  final Map<String, List<FileEntry>> _tree;
+  final Map<String, PlaybackProgress> _progress = <String, PlaybackProgress>{};
+  final List<TransferTask> _transfers = <TransferTask>[];
+  final StreamController<TransferProgressEvent> _progressEvents =
+      StreamController<TransferProgressEvent>.broadcast();
+
+  /// Directories whose listing answers `[PASSWORD_REQUIRED]`.
+  final Set<String> lockedDirectories = <String>{'/Private'};
+
+  /// Number of `listDirectory` calls, for cache/refresh assertions.
+  int listDirectoryCalls = 0;
+
+  /// When true every call throws.
+  bool failEverything = false;
+
+  /// Injects a progress event as if the Rust engine emitted it.
+  void emitProgress(TransferProgressEvent event) => _progressEvents.add(event);
+
+  /// Disposes the internal stream controller.
+  Future<void> dispose() => _progressEvents.close();
+
+  @override
+  Future<void> initCore(String dataDir) async {}
+
+  @override
+  Future<List<ServerConfig>> listServers() async {
+    _guard();
+    return List<ServerConfig>.unmodifiable(_servers);
+  }
+
+  @override
+  Future<ServerConfig> upsertServer(ServerConfig config) async {
+    _guard();
+    final stored = ServerConfig(
+      id: config.id.isEmpty ? 'srv-${_servers.length + 1}' : config.id,
+      name: config.name,
+      serverType: config.serverType,
+      baseUrl: config.baseUrl,
+      username: config.username,
+      password: config.password,
+      rootPath: config.rootPath,
+      allowInsecureTls: config.allowInsecureTls,
+      maxConcurrency: config.maxConcurrency,
+      createdAt: config.createdAt,
+      updatedAt: config.updatedAt,
+    );
+    _servers
+      ..removeWhere((server) => server.id == stored.id)
+      ..add(stored);
+    return stored;
+  }
+
+  @override
+  Future<void> deleteServer(String serverId) async {
+    _guard();
+    _servers.removeWhere((server) => server.id == serverId);
+  }
+
+  @override
+  Future<Capabilities> testServerConnection(ServerConfig config) async {
+    _guard();
+    return const Capabilities(
+      supportsPagination: true,
+      supportsServerSearch: true,
+      supportsThumbnails: true,
+      supportsDirectLink: true,
+      supportsOfflineDl: true,
+    );
+  }
+
+  @override
+  Future<DirPage> listDirectory({
+    required String serverId,
+    required String path,
+    required int page,
+    required int perPage,
+    required bool refresh,
+    String? password,
+  }) async {
+    _guard();
+    listDirectoryCalls += 1;
+    if (lockedDirectories.contains(path) &&
+        (password == null || password.isEmpty)) {
+      throw Exception('[PASSWORD_REQUIRED] $path');
+    }
+    final entries = _tree[path] ?? const <FileEntry>[];
+    return DirPage(
+      path: path,
+      entries: entries,
+      total: entries.length,
+      page: page,
+      perPage: perPage,
+      hasMore: false,
+      fromCache: !refresh,
+    );
+  }
+
+  @override
+  Future<DirPage> searchFiles({
+    required String serverId,
+    required String parent,
+    required String keyword,
+    required int page,
+    required int perPage,
+  }) async {
+    _guard();
+    final needle = keyword.toLowerCase();
+    final matches = <FileEntry>[
+      for (final entries in _tree.values)
+        for (final entry in entries)
+          if (entry.path.startsWith(parent) &&
+              entry.name.toLowerCase().contains(needle))
+            entry,
+    ];
+    return DirPage(
+      path: parent,
+      entries: matches,
+      total: matches.length,
+      page: page,
+      perPage: perPage,
+      hasMore: false,
+      fromCache: false,
+    );
+  }
+
+  @override
+  Future<void> createFolder({
+    required String serverId,
+    required String path,
+  }) async {
+    _guard();
+    final parent = _parentOf(path);
+    final name = path.split('/').last;
+    _tree[parent] = <FileEntry>[
+      ...?_tree[parent],
+      FileEntry(
+        name: name,
+        path: path,
+        isDir: true,
+        size: 0,
+        modifiedAt: 1714650000,
+        fileType: FileType.directory,
+        thumbUrl: null,
+        etag: null,
+        sign: null,
+      ),
+    ];
+    _tree.putIfAbsent(path, () => const <FileEntry>[]);
+  }
+
+  @override
+  Future<void> renameItem({
+    required String serverId,
+    required String path,
+    required String newName,
+  }) async {
+    _guard();
+    final parent = _parentOf(path);
+    final entries = _tree[parent] ?? const <FileEntry>[];
+    _tree[parent] = <FileEntry>[
+      for (final entry in entries)
+        if (entry.path == path)
+          FileEntry(
+            name: newName,
+            path: parent == '/' ? '/$newName' : '$parent/$newName',
+            isDir: entry.isDir,
+            size: entry.size,
+            modifiedAt: entry.modifiedAt,
+            fileType: entry.fileType,
+            thumbUrl: entry.thumbUrl,
+            etag: entry.etag,
+            sign: entry.sign,
+          )
+        else
+          entry,
+    ];
+  }
+
+  @override
+  Future<void> deleteItems({
+    required String serverId,
+    required String dirPath,
+    required List<String> names,
+  }) async {
+    _guard();
+    _tree[dirPath] = <FileEntry>[
+      for (final entry in _tree[dirPath] ?? const <FileEntry>[])
+        if (!names.contains(entry.name)) entry,
+    ];
+  }
+
+  @override
+  Future<String> resolvePlaybackUrl({
+    required String serverId,
+    required String path,
+    String? password,
+  }) async {
+    _guard();
+    return 'http://127.0.0.1:12345/stream/test-token/session-1?path=$path';
+  }
+
+  @override
+  Future<TransferTask> enqueueDownload({
+    required String serverId,
+    required String remotePath,
+    required String localPath,
+  }) async {
+    _guard();
+    final task = TransferTask(
+      id: 'task-${_transfers.length + 1}',
+      serverId: serverId,
+      direction: TransferDirection.download,
+      remotePath: remotePath,
+      localPath: localPath,
+      fileName: remotePath.split('/').last,
+      totalBytes: 4096,
+      transferredBytes: 0,
+      status: TransferStatus.pending,
+      errorMessage: null,
+      etag: null,
+      createdAt: 1714650000000,
+      updatedAt: 1714650000000,
+    );
+    _transfers.insert(0, task);
+    return task;
+  }
+
+  @override
+  Future<List<TransferTask>> listTransfers() async {
+    _guard();
+    return List<TransferTask>.unmodifiable(_transfers);
+  }
+
+  @override
+  Future<void> cancelTransfer(String taskId) async {
+    _guard();
+    for (var index = 0; index < _transfers.length; index += 1) {
+      final task = _transfers[index];
+      if (task.id != taskId) continue;
+      _transfers[index] = TransferTask(
+        id: task.id,
+        serverId: task.serverId,
+        direction: task.direction,
+        remotePath: task.remotePath,
+        localPath: task.localPath,
+        fileName: task.fileName,
+        totalBytes: task.totalBytes,
+        transferredBytes: task.transferredBytes,
+        status: TransferStatus.cancelled,
+        errorMessage: task.errorMessage,
+        etag: task.etag,
+        createdAt: task.createdAt,
+        updatedAt: task.updatedAt,
+      );
+    }
+  }
+
+  @override
+  Stream<TransferProgressEvent> subscribeTransferProgress() =>
+      _progressEvents.stream;
+
+  @override
+  Future<void> savePlaybackProgress(PlaybackProgress progress) async {
+    _guard();
+    _progress['${progress.serverId}:${progress.remotePath}'] = progress;
+  }
+
+  @override
+  Future<PlaybackProgress?> getPlaybackProgress({
+    required String serverId,
+    required String remotePath,
+  }) async {
+    _guard();
+    return _progress['$serverId:$remotePath'];
+  }
+
+  void _guard() {
+    if (failEverything) {
+      throw Exception('[ERROR] fake failure');
+    }
+  }
+
+  static String _parentOf(String path) {
+    final segments = path
+        .split('/')
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    if (segments.length <= 1) return '/';
+    return '/${segments.sublist(0, segments.length - 1).join('/')}';
+  }
+}

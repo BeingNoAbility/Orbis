@@ -1,24 +1,20 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:orbis/app.dart';
+import 'package:orbis/core/bridge/rust_core_repository.dart';
+import 'package:orbis/src/rust/frb_generated.dart';
+import 'package:path_provider/path_provider.dart';
 
-/// Step 1 placeholder entry point.
-/// Step 6 replaces this with the real `OrbisApp` (design system + Riverpod 3 +
-/// `RustLib.init()` + `initCore(...)`).
+/// Boots the native core, then runs the UI.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const OrbisBootstrapApp());
-}
+  MediaKit.ensureInitialized();
+  await RustLib.init();
 
-class OrbisBootstrapApp extends StatelessWidget {
-  const OrbisBootstrapApp({super.key});
+  final supportDirectory = await getApplicationSupportDirectory();
+  final dataDir = '${supportDirectory.path}/orbis';
+  await const RustCoreRepository().initCore(dataDir);
 
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Orbis',
-      debugShowCheckedModeBanner: false,
-      home: const Scaffold(
-        body: Center(child: Text('Orbis — High-Performance OpenList & WebDAV Client')),
-      ),
-    );
-  }
+  runApp(const ProviderScope(child: OrbisApp()));
 }

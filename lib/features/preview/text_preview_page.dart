@@ -1,0 +1,150 @@
+import 'dart:convert';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbis/core/providers/core_providers.dart';
+import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/features/preview/http_reader.dart';
+
+/// Maximum number of bytes read for a text preview (keeps huge logs off the heap).
+const int maxTextPreviewBytes = 256 * 1024;
+
+/// Lightweight text preview: reads at most [maxTextPreviewBytes] through the proxy.
+class TextPreviewPage extends ConsumerStatefulWidget {
+  /// Creates the page.
+  const TextPreviewPage({
+    required this.remotePath,
+    required this.displayName,
+    super.key,
+  });
+
+  /// Virtual path of the text file.
+  final String remotePath;
+
+  /// Name shown in the app bar.
+  final String displayName;
+
+  @override
+  ConsumerState<TextPreviewPage> createState() => _TextPreviewPageState();
+}
+
+class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
+  String? _text;
+  String? _error;
+  bool _truncated = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null) {
+      setState(() => _error = 'No server selected');
+      return;
+    }
+    try {
+      final url = await ref
+          .read(coreRepositoryProvider)
+          .resolvePlaybackUrl(serverId: serverId, path: widget.remotePath);
+      final response = await readPreviewBytes(url);
+      final bytes = response.length > maxTextPreviewBytes
+          ? response.sublist(0, maxTextPreviewBytes)
+          : response;
+      if (!mounted) return;
+      setState(() {
+        _text = utf8.decode(bytes, allowMalformed: true);
+        _truncated = response.length > maxTextPreviewBytes;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          widget.displayName.isEmpty ? widget.remotePath : widget.displayName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        actions: [
+          if (_truncated)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12),
+              child: Center(child: Text('truncated to 256 KB')),
+            ),
+        ],
+      ),
+      body: _buildBody(context),
+    );
+  }
+
+  Widget _buildBody(BuildContext context) {
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(_error!, textAlign: TextAlign.center),
+        ),
+      );
+    }
+    final text = _text;
+    if (text == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return Scrollbar(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: SelectableText(
+          text,
+          style: const TextStyle(
+            fontFamily: 'monospace',
+            fontSize: 13,
+            height: 1.45,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Minimal byte-level GET against the loopback proxy.
+///
+/// Kept dependency-free on purpose: the proxy already carries every auth header,
+/// so no repository call is needed beyond resolving the URL.
+Future<List<int>> readPreviewBytes(String url) async {
+  final client = HttpClientFactory.instance();
+  return client.getBytes(Uri.parse(url), maxBytes: maxTextPreviewBytes + 1);
+}
+
+/// Indirection so tests can swap the HTTP transport without a real socket.
+abstract interface class TextPreviewHttpClient {
+  /// Fetches up to [maxBytes] bytes of [uri].
+  Future<List<int>> getBytes(Uri uri, {required int maxBytes});
+}
+
+/// Holds the active text-preview transport.
+class HttpClientFactory {
+  /// Currently installed client.
+  static TextPreviewHttpClient instance() => _instance;
+
+  static TextPreviewHttpClient _instance = const _IoTextPreviewHttpClient();
+
+  /// Replaces the transport (tests only).
+  static void override(TextPreviewHttpClient client) => _instance = client;
+}
+
+class _IoTextPreviewHttpClient implements TextPreviewHttpClient {
+  const _IoTextPreviewHttpClient();
+
+  @override
+  Future<List<int>> getBytes(Uri uri, {required int maxBytes}) {
+    return IoHttpReader.read(uri, maxBytes: maxBytes);
+  }
+}
