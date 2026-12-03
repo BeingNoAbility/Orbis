@@ -10,5 +10,6 @@ pub mod api;
 pub mod db;
 pub mod error;
 pub mod models;
+pub mod storage;
 
 mod frb_generated;

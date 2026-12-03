@@ -1,0 +1,61 @@
+//! The protocol-agnostic storage contract.
+
+use async_trait::async_trait;
+
+use crate::error::{CoreError, CoreResult};
+use crate::models::{Capabilities, DirPage, FileEntry, ResolvedStream};
+
+/// Everything Orbis can do against a remote site.
+///
+/// Stage 1 ships two implementations (OpenList native REST + WebDAV); Stage 2
+/// adds SMB/SFTP/S3 behind the very same trait.
+#[async_trait]
+pub trait StorageProvider: Send + Sync {
+    /// Feature matrix of the underlying protocol.
+    fn capabilities(&self) -> Capabilities;
+
+    /// Verifies that credentials and connectivity work.
+    async fn test_connection(&self) -> CoreResult<()>;
+
+    /// Lists one directory page.
+    async fn list_dir(
+        &self,
+        path: &str,
+        page: i32,
+        per_page: i32,
+        refresh: bool,
+        password: Option<&str>,
+    ) -> CoreResult<DirPage>;
+
+    /// Returns metadata for a single path.
+    async fn stat(&self, path: &str, password: Option<&str>) -> CoreResult<FileEntry>;
+
+    /// Resolves a directly consumable URL plus the headers it needs.
+    async fn resolve_stream(
+        &self,
+        path: &str,
+        password: Option<&str>,
+    ) -> CoreResult<ResolvedStream>;
+
+    /// Creates a directory.
+    async fn mkdir(&self, path: &str) -> CoreResult<()>;
+
+    /// Renames an item inside its parent directory.
+    async fn rename(&self, path: &str, new_name: &str) -> CoreResult<()>;
+
+    /// Deletes several items inside one directory.
+    async fn delete(&self, dir_path: &str, names: &[String]) -> CoreResult<()>;
+
+    /// Server-side search; drivers without support keep this default.
+    async fn search(
+        &self,
+        _parent: &str,
+        _keyword: &str,
+        _page: i32,
+        _per_page: i32,
+    ) -> CoreResult<DirPage> {
+        Err(CoreError::Unsupported(
+            "server-side search not supported".to_string(),
+        ))
+    }
+}

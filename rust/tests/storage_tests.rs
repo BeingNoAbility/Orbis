@@ -1,0 +1,751 @@
+//! Integration tests for the OpenList and WebDAV drivers, driven by `wiremock`.
+//!
+//! Every test exercises the real driver code against a mock HTTP server, so the
+//! request bodies, headers and error mappings are asserted end-to-end.
+
+use std::sync::Arc;
+
+use rust_lib_orbis::error::CoreError;
+use rust_lib_orbis::models::{
+    Capabilities, FileType, ResolvedStream, ServerConfig, ServerType, TransferDirection,
+    TransferStatus, TransferTask,
+};
+use rust_lib_orbis::storage::openlist::OpenListProvider;
+use rust_lib_orbis::storage::provider::StorageProvider;
+use rust_lib_orbis::storage::webdav::WebDavProvider;
+use serde_json::json;
+use wiremock::matchers::{body_partial_json, header, method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn openlist_config(base_url: &str) -> ServerConfig {
+    ServerConfig {
+        id: "srv-openlist".to_string(),
+        name: "Local OpenList".to_string(),
+        server_type: ServerType::OpenList,
+        base_url: base_url.to_string(),
+        username: "admin".to_string(),
+        password: "admin".to_string(),
+        root_path: "/".to_string(),
+        allow_insecure_tls: false,
+        max_concurrency: 4,
+        created_at: 0,
+        updated_at: 0,
+    }
+}
+
+fn webdav_config(base_url: &str) -> ServerConfig {
+    ServerConfig {
+        id: "srv-webdav".to_string(),
+        name: "Local WebDAV".to_string(),
+        server_type: ServerType::WebDav,
+        base_url: base_url.to_string(),
+        username: "alice".to_string(),
+        password: "s3cret".to_string(),
+        root_path: "/".to_string(),
+        allow_insecure_tls: false,
+        max_concurrency: 4,
+        created_at: 0,
+        updated_at: 0,
+    }
+}
+
+fn provider(base_url: &str) -> Arc<dyn StorageProvider> {
+    Arc::new(OpenListProvider::new(openlist_config(base_url)).expect("openlist provider"))
+}
+
+fn dav(base_url: &str) -> Arc<dyn StorageProvider> {
+    Arc::new(WebDavProvider::new(webdav_config(base_url)).expect("webdav provider"))
+}
+
+/// Mounts the standard OpenList login endpoint.
+async fn mount_login(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/api/auth/login"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 200,
+            "message": "success",
+            "data": { "token": "token-abc" }
+        })))
+        .mount(server)
+        .await;
+}
+
+// ---------------------------------------------------------------------------
+// 1. OpenList login + list_dir
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn openlist_login_then_list_dir_maps_entries() {
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/fs/list"))
+        .and(header("Authorization", "token-abc"))
+        .and(body_partial_json(json!({
+            "path": "/Movies",
+            "password": "",
+            "page": 1,
+            "per_page": 2,
+            "refresh": false
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 200,
+            "message": "success",
+            "data": {
+                "content": [
+                    {
+                        "name": "Action",
+                        "size": 0,
+                        "is_dir": true,
+                        "modified": "2024-05-01T10:00:00Z",
+                        "thumb": "",
+                        "sign": ""
+                    },
+                    {
+                        "name": "demo.mkv",
+                        "size": 1048576,
+                        "is_dir": false,
+                        "modified": "2024-05-02 11:30:00",
+                        "thumb": "/d/demo.mkv?type=thumb",
+                        "sign": "sig-1"
+                    }
+                ],
+                "total": 5
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    let page = provider(&server.uri())
+        .list_dir("/Movies", 1, 2, false, None)
+        .await
+        .expect("list_dir");
+
+    assert_eq!(page.path, "/Movies");
+    assert_eq!(page.entries.len(), 2);
+    assert_eq!(page.total, 5);
+    assert!(page.has_more, "1 * 2 < 5 must report more pages");
+    assert!(!page.from_cache);
+
+    let dir = &page.entries[0];
+    assert_eq!(dir.name, "Action");
+    assert!(dir.is_dir);
+    assert_eq!(dir.file_type, FileType::Directory);
+    assert_eq!(dir.path, "/Movies/Action");
+    assert_eq!(dir.modified_at, 1_714_557_600);
+    assert!(dir.thumb_url.is_none(), "empty thumb must map to None");
+
+    let file = &page.entries[1];
+    assert_eq!(file.file_type, FileType::Video);
+    assert_eq!(file.size, 1_048_576);
+    assert_eq!(file.sign.as_deref(), Some("sig-1"));
+    assert_eq!(
+        file.thumb_url.as_deref(),
+        Some(format!("{}/d/demo.mkv?type=thumb", server.uri()).as_str())
+    );
+    assert_eq!(file.modified_at, 1_714_649_400);
+}
+
+// ---------------------------------------------------------------------------
+// 2. OpenList empty directory returns `content: null`
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn openlist_null_content_is_an_empty_directory() {
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/fs/list"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 200,
+            "message": "success",
+            "data": { "content": null, "total": 0 }
+        })))
+        .mount(&server)
+        .await;
+
+    let page = provider(&server.uri())
+        .list_dir("/Empty", 1, 100, true, None)
+        .await
+        .expect("list_dir must not fail on null content");
+
+    assert!(page.entries.is_empty());
+    assert_eq!(page.total, 0);
+    assert!(!page.has_more);
+}
+
+// ---------------------------------------------------------------------------
+// 3. OpenList fs/get -> resolve_stream
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn openlist_resolve_stream_extracts_raw_url_and_headers() {
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/fs/get"))
+        .and(body_partial_json(json!({ "path": "/Movies/demo.mkv" })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 200,
+            "message": "success",
+            "data": {
+                "name": "demo.mkv",
+                "size": 2048,
+                "is_dir": false,
+                "modified": "2024-05-02T11:30:00Z",
+                "raw_url": "/d/demo.mkv?sign=sig-1",
+                "sign": "sig-1",
+                "thumb": "",
+                "header": {
+                    "X-Custom-Auth": "custom-value",
+                    "Referer": "http://openlist.local/"
+                }
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    let resolved: ResolvedStream = provider(&server.uri())
+        .resolve_stream("/Movies/demo.mkv", None)
+        .await
+        .expect("resolve_stream");
+
+    assert_eq!(
+        resolved.url,
+        format!("{}/d/demo.mkv?sign=sig-1", server.uri())
+    );
+    assert_eq!(resolved.content_length, Some(2048));
+    assert!(resolved.accept_ranges);
+    assert_eq!(resolved.headers.len(), 2);
+    let map: std::collections::HashMap<_, _> = resolved
+        .headers
+        .iter()
+        .map(|h| (h.name.clone(), h.value.clone()))
+        .collect();
+    assert_eq!(
+        map.get("X-Custom-Auth").map(String::as_str),
+        Some("custom-value")
+    );
+    assert_eq!(
+        map.get("Referer").map(String::as_str),
+        Some("http://openlist.local/")
+    );
+}
+
+#[tokio::test]
+async fn openlist_resolve_stream_accepts_json_encoded_header() {
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/fs/get"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 200,
+            "message": "success",
+            "data": {
+                "name": "demo.mkv",
+                "size": 10,
+                "is_dir": false,
+                "modified": "",
+                "raw_url": "https://cdn.example.com/demo.mkv",
+                "sign": "",
+                "thumb": "",
+                "header": "{\"X-From-String\":\"yes\"}"
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    let resolved = provider(&server.uri())
+        .resolve_stream("/demo.mkv", None)
+        .await
+        .expect("resolve_stream");
+    assert_eq!(resolved.url, "https://cdn.example.com/demo.mkv");
+    assert_eq!(resolved.headers.len(), 1);
+    assert_eq!(resolved.headers[0].name, "X-From-String");
+    assert_eq!(resolved.headers[0].value, "yes");
+}
+
+// ---------------------------------------------------------------------------
+// 4. OpenList password-protected folder
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn openlist_password_error_maps_to_password_required() {
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/fs/list"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 403,
+            "message": "password is incorrect",
+            "data": null
+        })))
+        .mount(&server)
+        .await;
+
+    let err = provider(&server.uri())
+        .list_dir("/Private", 1, 100, false, Some("wrong"))
+        .await
+        .expect_err("must fail");
+
+    match err {
+        CoreError::PasswordRequired(path) => assert_eq!(path, "/Private"),
+        other => panic!("expected PasswordRequired, got {other:?}"),
+    }
+    assert_eq!(
+        CoreError::PasswordRequired("/Private".to_string()).to_ffi_string(),
+        "[PASSWORD_REQUIRED] /Private"
+    );
+}
+
+#[tokio::test]
+async fn openlist_auth_code_retries_once_after_clearing_token() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/auth/login"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 200,
+            "message": "success",
+            "data": { "token": "token-1" }
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/auth/login"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 200,
+            "message": "success",
+            "data": { "token": "token-2" }
+        })))
+        .mount(&server)
+        .await;
+
+    // First listing attempt answers 401, forcing a re-login and one retry.
+    Mock::given(method("POST"))
+        .and(path("/api/fs/list"))
+        .and(header("Authorization", "token-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 401,
+            "message": "token expired",
+            "data": null
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/fs/list"))
+        .and(header("Authorization", "token-2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 200,
+            "message": "success",
+            "data": { "content": [], "total": 0 }
+        })))
+        .mount(&server)
+        .await;
+
+    let page = provider(&server.uri())
+        .list_dir("/", 1, 100, true, None)
+        .await
+        .expect("retry after 401 must succeed");
+    assert!(page.entries.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// 5. OpenList search / mkdir / rename / delete
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn openlist_search_mkdir_rename_delete_round_trip() {
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/fs/search"))
+        .and(body_partial_json(json!({
+            "parent": "/Movies",
+            "keywords": "demo",
+            "scope": 0,
+            "page": 1,
+            "per_page": 50,
+            "password": ""
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 200,
+            "message": "success",
+            "data": {
+                "content": [
+                    { "parent": "/Movies/Action", "name": "demo.mkv", "is_dir": false, "size": 42 }
+                ],
+                "total": 1
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/fs/mkdir"))
+        .and(body_partial_json(json!({ "path": "/Movies/NewFolder" })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 200, "message": "success", "data": null
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/fs/rename"))
+        .and(body_partial_json(json!({
+            "path": "/Movies/demo.mkv",
+            "name": "renamed.mkv"
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 200, "message": "success", "data": null
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/fs/remove"))
+        .and(body_partial_json(json!({
+            "dir": "/Movies",
+            "names": ["demo.mkv", "poster.jpg"]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 200, "message": "success", "data": null
+        })))
+        .mount(&server)
+        .await;
+
+    let driver = provider(&server.uri());
+
+    let found = driver
+        .search("/Movies", "demo", 1, 50)
+        .await
+        .expect("search");
+    assert_eq!(found.entries.len(), 1);
+    assert_eq!(found.entries[0].path, "/Movies/Action/demo.mkv");
+    assert_eq!(found.entries[0].file_type, FileType::Video);
+    assert_eq!(found.total, 1);
+
+    driver.mkdir("/Movies/NewFolder").await.expect("mkdir");
+    driver
+        .rename("/Movies/demo.mkv", "renamed.mkv")
+        .await
+        .expect("rename");
+    driver
+        .delete(
+            "/Movies",
+            &["demo.mkv".to_string(), "poster.jpg".to_string()],
+        )
+        .await
+        .expect("delete");
+}
+
+#[tokio::test]
+async fn openlist_missing_path_maps_to_not_found() {
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/api/fs/list"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 404, "message": "object not found", "data": null
+        })))
+        .mount(&server)
+        .await;
+
+    let err = provider(&server.uri())
+        .list_dir("/missing", 1, 10, false, None)
+        .await
+        .expect_err("must fail");
+    assert!(matches!(err, CoreError::NotFound(p) if p == "/missing"));
+}
+
+// ---------------------------------------------------------------------------
+// 6. WebDAV PROPFIND
+// ---------------------------------------------------------------------------
+
+const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:" xmlns:lp1="DAV:">
+  <D:response>
+    <D:href>/dav/Movies/</D:href>
+    <D:propstat>
+      <D:prop>
+        <D:displayname>Movies</D:displayname>
+        <lp1:getcontentlength>0</lp1:getcontentlength>
+        <D:getlastmodified>Wed, 01 May 2024 10:00:00 GMT</D:getlastmodified>
+        <D:resourcetype><D:collection/></D:resourcetype>
+      </D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+  <d:response>
+    <d:href>/dav/Movies/%E6%B5%8B%E8%AF%95.mkv</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:displayname>%E6%B5%8B%E8%AF%95.mkv</d:displayname>
+        <d:getcontentlength>4096</d:getcontentlength>
+        <d:getlastmodified>Thu, 02 May 2024 11:30:00 GMT</d:getlastmodified>
+        <d:getetag>"etag-42"</d:getetag>
+        <d:resourcetype/>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+  <D:response>
+    <D:href>/dav/Movies/Sub/</D:href>
+    <D:propstat>
+      <D:prop>
+        <D:displayname>Sub</D:displayname>
+        <D:getcontentlength>0</D:getcontentlength>
+        <D:getlastmodified>Fri, 03 May 2024 09:00:00 GMT</D:getlastmodified>
+        <D:resourcetype><D:collection/></D:resourcetype>
+      </D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>"#;
+
+#[tokio::test]
+async fn webdav_propfind_parses_mixed_namespaces_and_filters_self() {
+    let server = MockServer::start().await;
+    Mock::given(method("PROPFIND"))
+        .and(path("/dav/Movies/"))
+        .and(header("Depth", "1"))
+        .and(header(
+            "Authorization",
+            // base64("alice:s3cret")
+            "Basic YWxpY2U6czNjcmV0",
+        ))
+        .respond_with(
+            ResponseTemplate::new(207)
+                .insert_header("Content-Type", "application/xml; charset=utf-8")
+                .set_body_string(PROPFIND_BODY),
+        )
+        .mount(&server)
+        .await;
+
+    let config = ServerConfig {
+        base_url: format!("{}/dav", server.uri()),
+        ..webdav_config(&server.uri())
+    };
+    let driver = WebDavProvider::new(config).expect("webdav provider");
+
+    let page = driver
+        .list_dir("/Movies", 1, 100, false, None)
+        .await
+        .expect("propfind");
+
+    assert_eq!(page.path, "/Movies");
+    assert_eq!(
+        page.entries.len(),
+        2,
+        "the self-referencing /Movies/ entry must be filtered out"
+    );
+
+    let file = page
+        .entries
+        .iter()
+        .find(|e| e.name == "测试.mkv")
+        .expect("percent-decoded Chinese filename");
+    assert_eq!(file.path, "/Movies/测试.mkv");
+    assert_eq!(file.size, 4096);
+    assert_eq!(file.file_type, FileType::Video);
+    assert_eq!(file.etag.as_deref(), Some("\"etag-42\""));
+    assert_eq!(file.modified_at, 1_714_649_400);
+
+    let sub = page
+        .entries
+        .iter()
+        .find(|e| e.name == "Sub")
+        .expect("collection entry");
+    assert!(sub.is_dir);
+    assert_eq!(sub.file_type, FileType::Directory);
+}
+
+#[tokio::test]
+async fn webdav_unauthorized_maps_to_auth_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("PROPFIND"))
+        .respond_with(ResponseTemplate::new(401).set_body_string("Unauthorized"))
+        .mount(&server)
+        .await;
+
+    let err = dav(&server.uri())
+        .list_dir("/", 1, 10, false, None)
+        .await
+        .expect_err("must fail");
+    assert!(matches!(err, CoreError::Auth(_)), "got {err:?}");
+}
+
+// ---------------------------------------------------------------------------
+// 7. WebDAV MKCOL / MOVE / DELETE
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn webdav_mkcol_move_delete_send_correct_requests() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("MKCOL"))
+        .and(path("/NewFolder/"))
+        .and(header("Authorization", "Basic YWxpY2U6czNjcmV0"))
+        .respond_with(ResponseTemplate::new(201))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("MOVE"))
+        .and(path("/demo.mkv"))
+        .and(header(
+            "Destination",
+            format!("{}/renamed.mkv", server.uri()).as_str(),
+        ))
+        .and(header("Overwrite", "F"))
+        .respond_with(ResponseTemplate::new(201))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("DELETE"))
+        .and(path("/demo.mkv"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+
+    let driver = dav(&server.uri());
+    driver.mkdir("/NewFolder").await.expect("mkcol");
+    driver
+        .rename("/demo.mkv", "renamed.mkv")
+        .await
+        .expect("move");
+    driver
+        .delete("/", &["demo.mkv".to_string()])
+        .await
+        .expect("delete");
+}
+
+#[tokio::test]
+async fn webdav_url_encodes_path_segments() {
+    let config = ServerConfig {
+        base_url: "http://127.0.0.1:9/dav".to_string(),
+        ..webdav_config("http://127.0.0.1:9")
+    };
+    let driver = WebDavProvider::new(config).expect("provider");
+    assert_eq!(
+        driver.url_for("/Movies/测试 demo.mkv"),
+        "http://127.0.0.1:9/dav/Movies/%E6%B5%8B%E8%AF%95%20demo.mkv"
+    );
+    assert_eq!(driver.url_for("/"), "http://127.0.0.1:9/dav");
+    assert_eq!(
+        driver.url_for("/a-b_c.d~e"),
+        "http://127.0.0.1:9/dav/a-b_c.d~e",
+        "RFC 3986 unreserved characters must stay literal"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 8. HTTP 429 + Retry-After
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn http_429_maps_to_rate_limited_with_retry_after() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/auth/login"))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("Retry-After", "5")
+                .set_body_string("slow down"),
+        )
+        .mount(&server)
+        .await;
+
+    let err = provider(&server.uri())
+        .test_connection()
+        .await
+        .expect_err("must fail");
+    match err {
+        CoreError::RateLimited { retry_after_secs } => {
+            assert_eq!(retry_after_secs, Some(5));
+        }
+        other => panic!("expected RateLimited, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn webdav_429_maps_to_rate_limited_with_retry_after() {
+    let server = MockServer::start().await;
+    Mock::given(method("PROPFIND"))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("Retry-After", "5")
+                .set_body_string("slow down"),
+        )
+        .mount(&server)
+        .await;
+
+    let err = dav(&server.uri())
+        .test_connection()
+        .await
+        .expect_err("must fail");
+    match err {
+        CoreError::RateLimited { retry_after_secs } => assert_eq!(retry_after_secs, Some(5)),
+        other => panic!("expected RateLimited, got {other:?}"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Capabilities & search defaults
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn capabilities_match_protocol_features() {
+    let openlist: Capabilities = provider("http://127.0.0.1:9").capabilities();
+    assert!(openlist.supports_pagination);
+    assert!(openlist.supports_server_search);
+    assert!(openlist.supports_thumbnails);
+    assert!(openlist.supports_direct_link);
+    assert!(openlist.supports_offline_dl);
+
+    let webdav = dav("http://127.0.0.1:9").capabilities();
+    assert!(!webdav.supports_pagination);
+    assert!(!webdav.supports_server_search);
+    assert!(!webdav.supports_thumbnails);
+    assert!(webdav.supports_direct_link);
+}
+
+#[tokio::test]
+async fn webdav_search_is_unsupported() {
+    let err = dav("http://127.0.0.1:9")
+        .search("/", "x", 1, 10)
+        .await
+        .expect_err("must be unsupported");
+    assert!(matches!(err, CoreError::Unsupported(_)));
+    assert_eq!(
+        err.to_ffi_string(),
+        "[UNSUPPORTED] server-side search not supported"
+    );
+}
+
+#[tokio::test]
+async fn transfer_task_defaults_are_frb_friendly() {
+    let task = TransferTask {
+        id: "t".into(),
+        server_id: "s".into(),
+        direction: TransferDirection::Download,
+        remote_path: "/a".into(),
+        local_path: "/tmp/a".into(),
+        file_name: "a".into(),
+        total_bytes: i64::MAX,
+        transferred_bytes: 0,
+        status: TransferStatus::Pending,
+        error_message: None,
+        etag: None,
+        created_at: 0,
+        updated_at: 0,
+    };
+    // i64 (not u64) keeps the Dart binding a plain `int` instead of `BigInt`.
+    assert_eq!(task.total_bytes, 9_223_372_036_854_775_807);
+}

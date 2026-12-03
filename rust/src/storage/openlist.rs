@@ -1,0 +1,641 @@
+//! OpenList native REST driver.
+//!
+//! Contract notes that must not be "guessed":
+//! * every response is wrapped in `{code, message, data}`;
+//! * an empty directory returns `content: null` (not `[]`);
+//! * `code` mirrors HTTP semantics even when the HTTP status is `200`.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use serde::Deserialize;
+use tokio::sync::RwLock;
+
+use super::build_http_client;
+use super::provider::StorageProvider;
+use crate::error::{CoreError, CoreResult};
+use crate::models::{
+    file_name_of, infer_file_type, join_virtual_path, normalize_base_url, normalize_virtual_path,
+    parent_virtual_path, Capabilities, DirPage, FileEntry, HeaderPair, ResolvedStream,
+    ServerConfig,
+};
+
+/// OpenList wraps every payload in this envelope.
+#[derive(Debug, Deserialize)]
+struct ApiResp<T> {
+    code: i32,
+    #[serde(default)]
+    message: String,
+    data: Option<T>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LoginData {
+    #[serde(default)]
+    token: String,
+}
+
+/// Listing payload. `content` is `Option` because OpenList returns JSON `null`
+/// for empty directories instead of `[]`.
+#[derive(Debug, Deserialize)]
+struct FsListData {
+    #[serde(default)]
+    content: Option<Vec<OpenListItem>>,
+    #[serde(default)]
+    total: i64,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenListItem {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    size: i64,
+    #[serde(default)]
+    is_dir: bool,
+    #[serde(default)]
+    modified: String,
+    #[serde(default)]
+    sign: Option<String>,
+    #[serde(default)]
+    thumb: Option<String>,
+}
+
+/// `/api/fs/get` payload.
+#[derive(Debug, Deserialize)]
+struct FsGetData {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    size: i64,
+    #[serde(default)]
+    is_dir: bool,
+    #[serde(default)]
+    modified: String,
+    #[serde(default)]
+    raw_url: Option<String>,
+    #[serde(default)]
+    sign: Option<String>,
+    #[serde(default)]
+    thumb: Option<String>,
+    /// Some OpenList builds emit an object, others a JSON-encoded string.
+    #[serde(default)]
+    header: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FsSearchData {
+    #[serde(default)]
+    content: Option<Vec<SearchItem>>,
+    #[serde(default)]
+    total: i64,
+}
+
+#[derive(Debug, Deserialize)]
+struct SearchItem {
+    #[serde(default)]
+    parent: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    is_dir: bool,
+    #[serde(default)]
+    size: i64,
+}
+
+/// OpenList native driver.
+pub struct OpenListProvider {
+    config: ServerConfig,
+    base_url: String,
+    http: reqwest::Client,
+    token: RwLock<Option<String>>,
+}
+
+impl std::fmt::Debug for OpenListProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenListProvider")
+            .field("base_url", &self.base_url)
+            .finish_non_exhaustive()
+    }
+}
+
+impl OpenListProvider {
+    /// Builds a driver from a stored site configuration.
+    pub fn new(config: ServerConfig) -> CoreResult<Self> {
+        let config = config.normalized();
+        let base_url = normalize_base_url(&config.base_url);
+        if base_url.is_empty() {
+            return Err(CoreError::InvalidArgument(
+                "OpenList base_url must not be empty".to_string(),
+            ));
+        }
+        let http = build_http_client(config.allow_insecure_tls)?;
+        Ok(Self {
+            config,
+            base_url,
+            http,
+            token: RwLock::new(None),
+        })
+    }
+
+    /// Builds a driver around an injected HTTP client (used by tests).
+    pub fn with_client(config: ServerConfig, http: reqwest::Client) -> CoreResult<Self> {
+        let config = config.normalized();
+        let base_url = normalize_base_url(&config.base_url);
+        if base_url.is_empty() {
+            return Err(CoreError::InvalidArgument(
+                "OpenList base_url must not be empty".to_string(),
+            ));
+        }
+        Ok(Self {
+            config,
+            base_url,
+            http,
+            token: RwLock::new(None),
+        })
+    }
+
+    fn anonymous(&self) -> bool {
+        self.config.username.trim().is_empty()
+    }
+
+    fn endpoint(&self, path: &str) -> String {
+        format!("{}{}", self.base_url, path)
+    }
+
+    /// Full URL for a possibly-relative `raw_url` returned by `/api/fs/get`.
+    fn absolute_url(&self, raw: &str) -> String {
+        if raw.starts_with("http://") || raw.starts_with("https://") {
+            raw.to_string()
+        } else if raw.starts_with('/') {
+            format!("{}{}", self.base_url, raw)
+        } else {
+            format!("{}/{}", self.base_url, raw)
+        }
+    }
+
+    /// Returns the cached token, logging in once if required.
+    async fn ensure_token(&self) -> CoreResult<Option<String>> {
+        if self.anonymous() {
+            return Ok(None);
+        }
+        if let Some(token) = self.token.read().await.clone() {
+            return Ok(Some(token));
+        }
+        self.login().await.map(Some)
+    }
+
+    /// Performs `POST /api/auth/login` and caches the token.
+    async fn login(&self) -> CoreResult<String> {
+        let body = serde_json::json!({
+            "username": self.config.username,
+            "password": self.config.password,
+        });
+        let resp = self
+            .http
+            .post(self.endpoint("/api/auth/login"))
+            .json(&body)
+            .send()
+            .await?;
+        let status = resp.status();
+        if status.as_u16() == 429 {
+            return Err(CoreError::RateLimited {
+                retry_after_secs: retry_after_secs(&resp),
+            });
+        }
+        let parsed: ApiResp<LoginData> = resp.json().await?;
+        let token = match (parsed.code, parsed.data) {
+            (200, Some(data)) if !data.token.is_empty() => data.token,
+            (code, _) => {
+                return Err(map_code(code, &parsed.message, "/api/auth/login"));
+            }
+        };
+        *self.token.write().await = Some(token.clone());
+        Ok(token)
+    }
+
+    /// Drops the cached token (called when upstream answers `code == 401`).
+    async fn clear_token(&self) {
+        *self.token.write().await = None;
+    }
+
+    /// Sends one authenticated JSON POST and decodes the `data` envelope.
+    async fn post<T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+        password_path: &str,
+    ) -> CoreResult<T> {
+        match self.post_once::<T>(path, &body, password_path).await {
+            // TODO(STAGE2-ARCHITECT): Replace simple retry with Singleflight auth refresh lock
+            Err(CoreError::Auth(_)) => {
+                self.clear_token().await;
+                self.post_once::<T>(path, &body, password_path).await
+            }
+            other => other,
+        }
+    }
+
+    async fn post_once<T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+        password_path: &str,
+    ) -> CoreResult<T> {
+        let token = self.ensure_token().await?;
+        let mut req = self.http.post(self.endpoint(path)).json(body);
+        if let Some(token) = token {
+            req = req.header(reqwest::header::AUTHORIZATION, token);
+        }
+        let resp = req.send().await?;
+        let status = resp.status();
+        if status.as_u16() == 429 {
+            return Err(CoreError::RateLimited {
+                retry_after_secs: retry_after_secs(&resp),
+            });
+        }
+        let parsed: ApiResp<T> = resp.json().await?;
+        match (parsed.code, parsed.data) {
+            (200, Some(data)) => Ok(data),
+            (200, None) => Err(CoreError::Upstream {
+                status: 200,
+                message: format!("{path}: empty data payload"),
+            }),
+            (code, _) => Err(map_code(code, &parsed.message, password_path)),
+        }
+    }
+
+    /// Sends an authenticated JSON POST whose success payload is `data: null`.
+    async fn post_mutation(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+        password_path: &str,
+    ) -> CoreResult<()> {
+        match self.post_mutation_once(path, &body, password_path).await {
+            // TODO(STAGE2-ARCHITECT): Replace simple retry with Singleflight auth refresh lock
+            Err(CoreError::Auth(_)) => {
+                self.clear_token().await;
+                self.post_mutation_once(path, &body, password_path).await
+            }
+            other => other,
+        }
+    }
+
+    async fn post_mutation_once(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+        password_path: &str,
+    ) -> CoreResult<()> {
+        let token = self.ensure_token().await?;
+        let mut req = self.http.post(self.endpoint(path)).json(body);
+        if let Some(token) = token {
+            req = req.header(reqwest::header::AUTHORIZATION, token);
+        }
+        let resp = req.send().await?;
+        let status = resp.status();
+        if status.as_u16() == 429 {
+            return Err(CoreError::RateLimited {
+                retry_after_secs: retry_after_secs(&resp),
+            });
+        }
+        let parsed: ApiResp<serde_json::Value> = resp.json().await?;
+        if parsed.code == 200 {
+            return Ok(());
+        }
+        Err(map_code(parsed.code, &parsed.message, password_path))
+    }
+
+    fn root_prefix(&self) -> String {
+        let root = normalize_virtual_path(&self.config.root_path);
+        if root == "/" {
+            String::new()
+        } else {
+            root
+        }
+    }
+
+    /// Maps a virtual path into the path the server expects (root_path applied).
+    fn remote_path(&self, path: &str) -> String {
+        let normalized = normalize_virtual_path(path);
+        let prefix = self.root_prefix();
+        if prefix.is_empty() {
+            normalized
+        } else if normalized == "/" {
+            prefix
+        } else {
+            format!("{prefix}{normalized}")
+        }
+    }
+
+    /// Maps a server path back into Orbis virtual space.
+    fn virtual_path(&self, remote: &str) -> String {
+        let remote = normalize_virtual_path(remote);
+        let prefix = self.root_prefix();
+        if prefix.is_empty() {
+            return remote;
+        }
+        if remote == prefix {
+            return "/".to_string();
+        }
+        match remote.strip_prefix(&prefix) {
+            Some(rest) if rest.starts_with('/') => rest.to_string(),
+            _ => remote,
+        }
+    }
+
+    fn to_entry(&self, item: &OpenListItem, parent: &str) -> FileEntry {
+        let path = join_virtual_path(parent, &item.name);
+        let modified_at = parse_unix_seconds(&item.modified);
+        let thumb_url = item
+            .thumb
+            .as_ref()
+            .filter(|t| !t.is_empty())
+            .map(|t| self.absolute_url(t));
+        FileEntry {
+            name: item.name.clone(),
+            path,
+            is_dir: item.is_dir,
+            size: item.size,
+            modified_at,
+            file_type: infer_file_type(&item.name, item.is_dir),
+            thumb_url,
+            etag: None,
+            sign: item.sign.clone(),
+        }
+    }
+}
+
+/// Parses `Retry-After` (seconds form) into `Option<i64>`.
+fn retry_after_secs(resp: &reqwest::Response) -> Option<i64> {
+    resp.headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<i64>().ok())
+}
+
+/// Maps an OpenList business `code` into a [`CoreError`].
+fn map_code(code: i32, message: &str, path: &str) -> CoreError {
+    match code {
+        401 => CoreError::Auth(message.to_string()),
+        403 if message.to_ascii_lowercase().contains("password") => {
+            CoreError::PasswordRequired(path.to_string())
+        }
+        403 => CoreError::Auth(message.to_string()),
+        404 => CoreError::NotFound(path.to_string()),
+        other => CoreError::Upstream {
+            status: u16::try_from(other).unwrap_or(500),
+            message: message.to_string(),
+        },
+    }
+}
+
+/// Parses OpenList `modified` timestamps (RFC3339 or `YYYY-MM-DD HH:MM:SS`).
+fn parse_unix_seconds(raw: &str) -> i64 {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return 0;
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) {
+        return dt.timestamp();
+    }
+    if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S") {
+        return dt.and_utc().timestamp();
+    }
+    if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S") {
+        return dt.and_utc().timestamp();
+    }
+    0
+}
+
+/// Normalizes the `header` field of `/api/fs/get` into `Vec<HeaderPair>`.
+fn header_pairs(value: Option<serde_json::Value>) -> Vec<HeaderPair> {
+    let Some(value) = value else {
+        return Vec::new();
+    };
+    let object: Option<serde_json::Map<String, serde_json::Value>> = match value {
+        serde_json::Value::Object(map) => Some(map),
+        serde_json::Value::String(raw) => serde_json::from_str::<serde_json::Value>(&raw)
+            .ok()
+            .and_then(|parsed| parsed.as_object().cloned()),
+        _ => None,
+    };
+    let Some(map) = object else {
+        return Vec::new();
+    };
+    map.into_iter()
+        .filter_map(|(name, value)| {
+            let value = match value {
+                serde_json::Value::String(s) => s,
+                other => other.to_string(),
+            };
+            if name.trim().is_empty() {
+                None
+            } else {
+                Some(HeaderPair { name, value })
+            }
+        })
+        .collect()
+}
+
+#[async_trait]
+impl StorageProvider for OpenListProvider {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            supports_pagination: true,
+            supports_server_search: true,
+            supports_thumbnails: true,
+            supports_direct_link: true,
+            supports_offline_dl: true,
+        }
+    }
+
+    async fn test_connection(&self) -> CoreResult<()> {
+        if self.anonymous() {
+            self.list_dir("/", 1, 1, true, None).await.map(|_| ())
+        } else {
+            self.login().await.map(|_| ())
+        }
+    }
+
+    async fn list_dir(
+        &self,
+        path: &str,
+        page: i32,
+        per_page: i32,
+        refresh: bool,
+        password: Option<&str>,
+    ) -> CoreResult<DirPage> {
+        let remote = self.remote_path(path);
+        let body = serde_json::json!({
+            "path": remote,
+            "password": password.unwrap_or(""),
+            "page": page.max(1),
+            "per_page": per_page.max(0),
+            "refresh": refresh,
+        });
+        let data: FsListData = self.post("/api/fs/list", body, path).await?;
+        let items = data.content.unwrap_or_default();
+        let entries: Vec<FileEntry> = items.iter().map(|item| self.to_entry(item, path)).collect();
+        let total = if data.total > 0 {
+            data.total
+        } else {
+            entries.len() as i64
+        };
+        let has_more = per_page > 0 && i64::from(page.max(1)) * i64::from(per_page) < total;
+        Ok(DirPage {
+            path: normalize_virtual_path(path),
+            entries,
+            total,
+            page: page.max(1),
+            per_page,
+            has_more,
+            from_cache: false,
+        })
+    }
+
+    async fn stat(&self, path: &str, password: Option<&str>) -> CoreResult<FileEntry> {
+        let remote = self.remote_path(path);
+        let body = serde_json::json!({
+            "path": remote,
+            "password": password.unwrap_or(""),
+        });
+        let data: FsGetData = self.post("/api/fs/get", body, path).await?;
+        let name = if data.name.is_empty() {
+            file_name_of(path)
+        } else {
+            data.name.clone()
+        };
+        Ok(FileEntry {
+            name: name.clone(),
+            path: normalize_virtual_path(path),
+            is_dir: data.is_dir,
+            size: data.size,
+            modified_at: parse_unix_seconds(&data.modified),
+            file_type: infer_file_type(&name, data.is_dir),
+            thumb_url: data
+                .thumb
+                .filter(|t| !t.is_empty())
+                .map(|t| self.absolute_url(&t)),
+            etag: None,
+            sign: data.sign,
+        })
+    }
+
+    async fn resolve_stream(
+        &self,
+        path: &str,
+        password: Option<&str>,
+    ) -> CoreResult<ResolvedStream> {
+        let remote = self.remote_path(path);
+        let body = serde_json::json!({
+            "path": remote,
+            "password": password.unwrap_or(""),
+        });
+        let data: FsGetData = self.post("/api/fs/get", body, path).await?;
+        let raw_url = data.raw_url.filter(|u| !u.is_empty()).ok_or_else(|| {
+            CoreError::Unsupported(format!("OpenList returned no raw_url for {path}"))
+        })?;
+        let headers = header_pairs(data.header);
+        Ok(ResolvedStream {
+            url: self.absolute_url(&raw_url),
+            headers,
+            content_length: if data.size > 0 { Some(data.size) } else { None },
+            accept_ranges: true,
+            expires_at: None,
+        })
+    }
+
+    async fn mkdir(&self, path: &str) -> CoreResult<()> {
+        let remote = self.remote_path(path);
+        let body = serde_json::json!({ "path": remote });
+        self.post_mutation("/api/fs/mkdir", body, path).await
+    }
+
+    async fn rename(&self, path: &str, new_name: &str) -> CoreResult<()> {
+        let parent = parent_virtual_path(path);
+        let remote_parent = self.remote_path(&parent);
+        let remote = if remote_parent == "/" {
+            format!("/{}", file_name_of(path))
+        } else {
+            format!("{}/{}", remote_parent, file_name_of(path))
+        };
+        let body = serde_json::json!({ "path": remote, "name": new_name });
+        self.post_mutation("/api/fs/rename", body, path).await
+    }
+
+    async fn delete(&self, dir_path: &str, names: &[String]) -> CoreResult<()> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let remote = self.remote_path(dir_path);
+        let body = serde_json::json!({ "dir": remote, "names": names });
+        self.post_mutation("/api/fs/remove", body, dir_path).await
+    }
+
+    async fn search(
+        &self,
+        parent: &str,
+        keyword: &str,
+        page: i32,
+        per_page: i32,
+    ) -> CoreResult<DirPage> {
+        let remote = self.remote_path(parent);
+        let body = serde_json::json!({
+            "parent": remote,
+            "keywords": keyword,
+            "scope": 0,
+            "page": page.max(1),
+            "per_page": per_page.max(1),
+            "password": "",
+        });
+        let data: FsSearchData = self.post("/api/fs/search", body, parent).await?;
+        let items = data.content.unwrap_or_default();
+        let entries: Vec<FileEntry> = items
+            .iter()
+            .map(|item| {
+                let parent_virtual = self.virtual_path(&item.parent);
+                let path = join_virtual_path(&parent_virtual, &item.name);
+                FileEntry {
+                    name: item.name.clone(),
+                    path,
+                    is_dir: item.is_dir,
+                    size: item.size,
+                    modified_at: 0,
+                    file_type: infer_file_type(&item.name, item.is_dir),
+                    thumb_url: None,
+                    etag: None,
+                    sign: None,
+                }
+            })
+            .collect();
+        let total = if data.total > 0 {
+            data.total
+        } else {
+            entries.len() as i64
+        };
+        let has_more = per_page > 0 && i64::from(page.max(1)) * i64::from(per_page) < total;
+        Ok(DirPage {
+            path: normalize_virtual_path(parent),
+            entries,
+            total,
+            page: page.max(1),
+            per_page,
+            has_more,
+            from_cache: false,
+        })
+    }
+}
+
+/// Convenience alias so callers can hold the driver behind an `Arc`.
+pub type SharedOpenListProvider = Arc<OpenListProvider>;
+
+/// Re-exported for tests that need to build raw request maps.
+pub fn json_header_map(pairs: &[HeaderPair]) -> HashMap<String, String> {
+    pairs
+        .iter()
+        .map(|pair| (pair.name.clone(), pair.value.clone()))
+        .collect()
+}

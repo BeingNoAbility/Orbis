@@ -1,0 +1,621 @@
+//! WebDAV streaming driver.
+//!
+//! `PROPFIND` responses are parsed with `quick_xml`'s pull reader: no DOM tree,
+//! no regex, constant memory regardless of directory size. Namespace prefixes
+//! (`D:`, `d:`, `lp1:`, …) are normalized away by [`local_name`].
+
+use async_trait::async_trait;
+use base64::Engine as _;
+use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
+use quick_xml::events::Event;
+use quick_xml::Reader;
+
+use super::build_http_client;
+use super::provider::StorageProvider;
+use crate::error::{CoreError, CoreResult};
+use crate::models::{
+    file_name_of, infer_file_type, join_virtual_path, normalize_base_url, normalize_virtual_path,
+    parent_virtual_path, Capabilities, DirPage, FileEntry, HeaderPair, ResolvedStream,
+    ServerConfig,
+};
+
+/// Characters that stay literal when percent-encoding a path segment.
+///
+/// `NON_ALPHANUMERIC` keeps only ASCII letters/digits; WebDAV servers expect the
+/// RFC 3986 unreserved set (`-`, `_`, `.`, `~`) to survive verbatim.
+const SEGMENT_SAFE: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
+/// WebDAV driver.
+pub struct WebDavProvider {
+    config: ServerConfig,
+    base_url: String,
+    base_path: String,
+    http: reqwest::Client,
+    authorization: Option<String>,
+}
+
+impl std::fmt::Debug for WebDavProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebDavProvider")
+            .field("base_url", &self.base_url)
+            .finish_non_exhaustive()
+    }
+}
+
+impl WebDavProvider {
+    /// Builds a driver from a stored site configuration.
+    pub fn new(config: ServerConfig) -> CoreResult<Self> {
+        let http = build_http_client(config.allow_insecure_tls)?;
+        Self::with_client(config, http)
+    }
+
+    /// Builds a driver around an injected HTTP client (used by tests).
+    pub fn with_client(config: ServerConfig, http: reqwest::Client) -> CoreResult<Self> {
+        let config = config.normalized();
+        let base_url = normalize_base_url(&config.base_url);
+        if base_url.is_empty() {
+            return Err(CoreError::InvalidArgument(
+                "WebDAV base_url must not be empty".to_string(),
+            ));
+        }
+        let (origin, base_path) = split_origin_and_path(&base_url);
+        let authorization = if config.username.trim().is_empty() {
+            None
+        } else {
+            let raw = format!("{}:{}", config.username, config.password);
+            Some(format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD.encode(raw)
+            ))
+        };
+        Ok(Self {
+            config,
+            base_url: origin,
+            base_path,
+            http,
+            authorization,
+        })
+    }
+
+    /// The site configuration this driver was built from.
+    pub fn config(&self) -> &ServerConfig {
+        &self.config
+    }
+
+    /// Builds the absolute URL of a virtual path, encoding every segment.
+    pub fn url_for(&self, path: &str) -> String {
+        let mut url = String::new();
+        url.push_str(&self.base_url);
+        url.push_str(&self.base_path);
+        let normalized = normalize_virtual_path(path);
+        for segment in normalized.split('/').filter(|s| !s.is_empty()) {
+            url.push('/');
+            url.push_str(&utf8_percent_encode(segment, SEGMENT_SAFE).to_string());
+        }
+        if url.is_empty() {
+            url.push('/');
+        }
+        url
+    }
+
+    /// Builds the absolute URL of a *collection*, always ending with `/`.
+    ///
+    /// WebDAV treats a trailing slash as "this is a collection", and several
+    /// servers answer `404` on `PROPFIND`/`MKCOL` without it.
+    pub fn url_for_dir(&self, path: &str) -> String {
+        let url = self.url_for(path);
+        if url.ends_with('/') {
+            url
+        } else {
+            format!("{url}/")
+        }
+    }
+
+    /// Applies Basic auth when credentials are configured.
+    fn authorize(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match &self.authorization {
+            Some(value) => builder.header(reqwest::header::AUTHORIZATION, value),
+            None => builder,
+        }
+    }
+
+    fn map_status(&self, status: u16, message: &str, path: &str) -> CoreError {
+        match status {
+            401 => CoreError::Auth(if message.is_empty() {
+                "unauthorized".to_string()
+            } else {
+                message.to_string()
+            }),
+            403 if message.to_ascii_lowercase().contains("password") => {
+                CoreError::PasswordRequired(path.to_string())
+            }
+            403 => CoreError::Auth(if message.is_empty() {
+                "forbidden".to_string()
+            } else {
+                message.to_string()
+            }),
+            404 => CoreError::NotFound(path.to_string()),
+            429 => CoreError::RateLimited {
+                retry_after_secs: None,
+            },
+            other => CoreError::Upstream {
+                status: other,
+                message: message.to_string(),
+            },
+        }
+    }
+
+    /// Executes a request and turns non-success statuses into [`CoreError`].
+    async fn send_checked(
+        &self,
+        builder: reqwest::RequestBuilder,
+        path: &str,
+        accept: &[u16],
+    ) -> CoreResult<reqwest::Response> {
+        let resp = builder.send().await?;
+        let status = resp.status();
+        if status.as_u16() == 429 {
+            return Err(CoreError::RateLimited {
+                retry_after_secs: resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.trim().parse::<i64>().ok()),
+            });
+        }
+        if accept.contains(&status.as_u16()) || status.is_success() {
+            return Ok(resp);
+        }
+        let code = status.as_u16();
+        let body = resp.text().await.unwrap_or_default();
+        Err(self.map_status(code, &body, path))
+    }
+
+    /// Runs a `PROPFIND` with the given depth and parses the multistatus body.
+    async fn propfind(&self, path: &str, depth: &str) -> CoreResult<Vec<DavEntry>> {
+        let url = self.url_for_dir(path);
+        let body = r#"<?xml version="1.0" encoding="utf-8"?>
+<D:propfind xmlns:D="DAV:">
+  <D:prop>
+    <D:displayname/>
+    <D:getcontentlength/>
+    <D:getlastmodified/>
+    <D:getetag/>
+    <D:resourcetype/>
+  </D:prop>
+</D:propfind>"#;
+        let resp = self
+            .authorize(
+                self.http
+                    .request(
+                        reqwest::Method::from_bytes(b"PROPFIND").map_err(|e| {
+                            CoreError::InvalidArgument(format!("invalid PROPFIND method: {e}"))
+                        })?,
+                        &url,
+                    )
+                    .header("Depth", depth)
+                    .header(
+                        reqwest::header::CONTENT_TYPE,
+                        "application/xml; charset=utf-8",
+                    )
+                    .body(body),
+            )
+            .send()
+            .await?;
+        let status = resp.status();
+        if status.as_u16() == 429 {
+            return Err(CoreError::RateLimited {
+                retry_after_secs: resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.trim().parse::<i64>().ok()),
+            });
+        }
+        if !status.is_success() {
+            let code = status.as_u16();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(self.map_status(code, &text, path));
+        }
+        let body_text = resp.text().await?;
+        // A bare `200 OK` (no body) is legal for Depth:0 probes on some servers.
+        if body_text.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let xml = body_text;
+        parse_multistatus(&xml, &self.base_path, path)
+    }
+}
+
+#[async_trait]
+impl StorageProvider for WebDavProvider {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            supports_pagination: false,
+            supports_server_search: false,
+            supports_thumbnails: false,
+            supports_direct_link: true,
+            supports_offline_dl: true,
+        }
+    }
+
+    async fn test_connection(&self) -> CoreResult<()> {
+        self.propfind("/", "0").await.map(|_| ())
+    }
+
+    async fn list_dir(
+        &self,
+        path: &str,
+        page: i32,
+        per_page: i32,
+        _refresh: bool,
+        _password: Option<&str>,
+    ) -> CoreResult<DirPage> {
+        let target = normalize_virtual_path(path);
+        let dav_entries = self.propfind(&target, "1").await?;
+        let entries: Vec<FileEntry> = dav_entries
+            .into_iter()
+            .filter(|entry| !same_path(&entry.path, &target))
+            .map(|entry| {
+                let name = if entry.display_name.is_empty() {
+                    file_name_of(&entry.path)
+                } else {
+                    entry.display_name.clone()
+                };
+                FileEntry {
+                    name: name.clone(),
+                    path: join_virtual_path(&target, &name),
+                    is_dir: entry.is_collection,
+                    size: entry.content_length,
+                    modified_at: entry.modified_at,
+                    file_type: infer_file_type(&name, entry.is_collection),
+                    thumb_url: None,
+                    etag: entry.etag,
+                    sign: None,
+                }
+            })
+            .collect();
+        let total = entries.len() as i64;
+        Ok(DirPage {
+            path: target,
+            entries,
+            total,
+            page: page.max(1),
+            per_page,
+            has_more: false,
+            from_cache: false,
+        })
+    }
+
+    async fn stat(&self, path: &str, _password: Option<&str>) -> CoreResult<FileEntry> {
+        let target = normalize_virtual_path(path);
+        let dav_entries = self.propfind(&target, "0").await?;
+        let entry = dav_entries
+            .into_iter()
+            .next()
+            .ok_or_else(|| CoreError::NotFound(target.clone()))?;
+        let name = if entry.display_name.is_empty() {
+            file_name_of(&target)
+        } else {
+            entry.display_name.clone()
+        };
+        Ok(FileEntry {
+            name: name.clone(),
+            path: target,
+            is_dir: entry.is_collection,
+            size: entry.content_length,
+            modified_at: entry.modified_at,
+            file_type: infer_file_type(&name, entry.is_collection),
+            thumb_url: None,
+            etag: entry.etag,
+            sign: None,
+        })
+    }
+
+    async fn resolve_stream(
+        &self,
+        path: &str,
+        _password: Option<&str>,
+    ) -> CoreResult<ResolvedStream> {
+        let target = normalize_virtual_path(path);
+        let url = self.url_for(&target);
+        let head = self.authorize(self.http.head(&url)).send().await?;
+        let status = head.status();
+        if status.as_u16() == 429 {
+            return Err(CoreError::RateLimited {
+                retry_after_secs: head
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.trim().parse::<i64>().ok()),
+            });
+        }
+        if !status.is_success() {
+            let code = status.as_u16();
+            return Err(self.map_status(code, "", &target));
+        }
+        let content_length = head
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<i64>().ok());
+        let accept_ranges = head
+            .headers()
+            .get(reqwest::header::ACCEPT_RANGES)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.to_ascii_lowercase().contains("bytes"))
+            .unwrap_or(true);
+        let etag = head
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.to_string());
+        let mut headers = Vec::new();
+        if let Some(value) = &self.authorization {
+            headers.push(HeaderPair {
+                name: "Authorization".to_string(),
+                value: value.clone(),
+            });
+        }
+        if let Some(etag) = etag {
+            headers.push(HeaderPair {
+                name: "If-Match".to_string(),
+                value: etag,
+            });
+        }
+        Ok(ResolvedStream {
+            url,
+            headers,
+            content_length,
+            accept_ranges,
+            expires_at: None,
+        })
+    }
+
+    async fn mkdir(&self, path: &str) -> CoreResult<()> {
+        let target = normalize_virtual_path(path);
+        let url = self.url_for_dir(&target);
+        let method = custom_method("MKCOL")?;
+        let request = self.authorize(self.http.request(method, &url));
+        self.send_checked(request, &target, &[200, 201, 204])
+            .await?;
+        Ok(())
+    }
+
+    async fn rename(&self, path: &str, new_name: &str) -> CoreResult<()> {
+        let target = normalize_virtual_path(path);
+        let parent = parent_virtual_path(&target);
+        let destination = join_virtual_path(&parent, new_name);
+        let source_url = self.url_for(&target);
+        let destination_url = self.url_for(&destination);
+        let method = custom_method("MOVE")?;
+        let request = self
+            .authorize(self.http.request(method, &source_url))
+            .header("Destination", destination_url)
+            .header("Overwrite", "F");
+        self.send_checked(request, &target, &[201, 204]).await?;
+        Ok(())
+    }
+
+    async fn delete(&self, dir_path: &str, names: &[String]) -> CoreResult<()> {
+        let parent = normalize_virtual_path(dir_path);
+        for name in names {
+            let target = join_virtual_path(&parent, name);
+            let url = self.url_for(&target);
+            self.send_checked(self.authorize(self.http.delete(&url)), &target, &[200, 204])
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+/// One parsed `<response>` element of a WebDAV multistatus document.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct DavEntry {
+    pub href: String,
+    pub path: String,
+    pub display_name: String,
+    pub content_length: i64,
+    pub modified_at: i64,
+    pub etag: Option<String>,
+    pub is_collection: bool,
+}
+
+/// Normalizes an XML tag name to its lowercased local name.
+///
+/// `D:response`, `d:response` and `lp1:response` all become `response`.
+pub fn local_name(raw: &[u8]) -> String {
+    let name = String::from_utf8_lossy(raw);
+    let local = match name.rsplit_once(':') {
+        Some((_, local)) => local,
+        None => name.as_ref(),
+    };
+    local.to_ascii_lowercase()
+}
+
+/// Parses a WebDAV `multistatus` body with a streaming pull reader.
+pub fn parse_multistatus(
+    xml: &str,
+    base_path: &str,
+    request_path: &str,
+) -> CoreResult<Vec<DavEntry>> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+
+    let mut entries: Vec<DavEntry> = Vec::new();
+    let mut current: Option<DavEntry> = None;
+    let mut capture: Option<&'static str> = None;
+    let mut buffer = String::new();
+    let mut buf = Vec::new();
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(event)) => {
+                let name = local_name(event.name().as_ref());
+                match name.as_str() {
+                    "response" => {
+                        current = Some(DavEntry::default());
+                    }
+                    "href" => capture = Some("href"),
+                    "displayname" => capture = Some("displayname"),
+                    "getcontentlength" => capture = Some("getcontentlength"),
+                    "getlastmodified" => capture = Some("getlastmodified"),
+                    "getetag" => capture = Some("getetag"),
+                    _ => {}
+                }
+                buffer.clear();
+            }
+            Ok(Event::Empty(event)) => {
+                // `<D:collection/>` marks a directory without any text content.
+                if local_name(event.name().as_ref()) == "collection" {
+                    if let Some(entry) = current.as_mut() {
+                        entry.is_collection = true;
+                    }
+                }
+            }
+            Ok(Event::Text(event)) => {
+                if capture.is_some() {
+                    // `decode()` resolves entity references (`&amp;`, `&lt;`, …).
+                    let decoded = event.decode().unwrap_or_default();
+                    buffer.push_str(decoded.as_ref());
+                }
+            }
+            Ok(Event::CData(event)) => {
+                if capture.is_some() {
+                    buffer.push_str(&String::from_utf8_lossy(&event));
+                }
+            }
+            Ok(Event::End(event)) => {
+                let name = local_name(event.name().as_ref());
+                match name.as_str() {
+                    "href" | "displayname" | "getcontentlength" | "getlastmodified" | "getetag" => {
+                        if let (Some(entry), Some(field)) = (current.as_mut(), capture) {
+                            let value = buffer.trim().to_string();
+                            match field {
+                                "href" => entry.href = value,
+                                "displayname" => {
+                                    // Some servers percent-encode the display name.
+                                    entry.display_name =
+                                        percent_decode_str(&value).decode_utf8_lossy().to_string();
+                                }
+                                "getcontentlength" => {
+                                    entry.content_length = value.parse::<i64>().unwrap_or(0)
+                                }
+                                "getlastmodified" => {
+                                    entry.modified_at = parse_http_date(&value);
+                                }
+                                "getetag" => {
+                                    entry.etag = if value.is_empty() { None } else { Some(value) }
+                                }
+                                _ => {}
+                            }
+                        }
+                        capture = None;
+                        buffer.clear();
+                    }
+                    "response" => {
+                        if let Some(mut entry) = current.take() {
+                            entry.path = href_to_virtual_path(&entry.href, base_path);
+                            // Drop the self-referencing entry for the requested dir.
+                            if !same_path(&entry.path, request_path) {
+                                entries.push(entry);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::Eof) => break,
+            Ok(_) => {}
+            Err(e) => {
+                return Err(CoreError::Upstream {
+                    status: 0,
+                    message: format!("malformed WebDAV multistatus XML: {e}"),
+                })
+            }
+        }
+        buf.clear();
+    }
+
+    Ok(entries)
+}
+
+/// Converts a raw `href` into a normalized virtual path.
+fn href_to_virtual_path(href: &str, base_path: &str) -> String {
+    let without_scheme = match href.find("://") {
+        Some(idx) => match href[idx + 3..].find('/') {
+            Some(slash) => &href[idx + 3 + slash..],
+            None => "/",
+        },
+        None => href,
+    };
+    let decoded = percent_decode_str(without_scheme)
+        .decode_utf8_lossy()
+        .to_string();
+    let decoded = match decoded.find(['?', '#']) {
+        Some(idx) => decoded[..idx].to_string(),
+        None => decoded,
+    };
+    let stripped = if base_path.is_empty() {
+        decoded
+    } else {
+        match decoded.strip_prefix(base_path) {
+            Some(rest) => rest.to_string(),
+            None => decoded,
+        }
+    };
+    normalize_virtual_path(&stripped)
+}
+
+/// Compares two virtual paths ignoring trailing slashes and case of the slash.
+fn same_path(a: &str, b: &str) -> bool {
+    normalize_virtual_path(a) == normalize_virtual_path(b)
+}
+
+/// Parses an RFC 2822/HTTP date, degrading to `0` on failure.
+fn parse_http_date(raw: &str) -> i64 {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return 0;
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc2822(raw) {
+        return dt.timestamp();
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) {
+        return dt.timestamp();
+    }
+    0
+}
+
+/// Splits `http://host:port/base/path` into the origin and the base path.
+fn split_origin_and_path(url: &str) -> (String, String) {
+    let Some(scheme_end) = url.find("://") else {
+        return (url.trim_end_matches('/').to_string(), String::new());
+    };
+    let after_scheme = scheme_end + 3;
+    match url[after_scheme..].find('/') {
+        Some(offset) => {
+            let origin = url[..after_scheme + offset]
+                .trim_end_matches('/')
+                .to_string();
+            let path = url[after_scheme + offset..]
+                .trim_end_matches('/')
+                .to_string();
+            (origin, path)
+        }
+        None => (url.trim_end_matches('/').to_string(), String::new()),
+    }
+}
+
+/// Builds a WebDAV verb such as `PROPFIND`, `MKCOL` or `MOVE`.
+fn custom_method(verb: &str) -> CoreResult<reqwest::Method> {
+    reqwest::Method::from_bytes(verb.as_bytes())
+        .map_err(|e| CoreError::InvalidArgument(format!("invalid WebDAV method {verb}: {e}")))
+}
+
+/// Convenience alias so callers can hold the driver behind an `Arc`.
+pub type SharedWebDavProvider = std::sync::Arc<WebDavProvider>;
