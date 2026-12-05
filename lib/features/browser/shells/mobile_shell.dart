@@ -181,44 +181,11 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                       ),
                     ],
                   ),
-                  PopupMenuButton<String>(
-                    tooltip: 'Sites',
+                  IconButton(
+                    tooltip: strings.sitesTooltip,
                     icon: const Icon(Icons.swap_horiz),
-                    onSelected: (value) {
-                      if (value == '__add__') {
-                        ServerFormDialog.show(context);
-                        return;
-                      }
-                      ref.read(activeServerIdProvider.notifier).select(value);
-                      ref.read(browserProvider.notifier).navigateTo('/');
-                    },
-                    itemBuilder: (context) => <PopupMenuEntry<String>>[
-                      for (final server in servers)
-                        PopupMenuItem<String>(
-                          value: server.id,
-                          child: Row(
-                            children: [
-                              if (server.id == activeId)
-                                const Icon(Icons.check, size: 16)
-                              else
-                                const SizedBox(width: 16),
-                              const SizedBox(width: 8),
-                              Text(server.name),
-                            ],
-                          ),
-                        ),
-                      const PopupMenuDivider(),
-                      const PopupMenuItem<String>(
-                        value: '__add__',
-                        child: Row(
-                          children: [
-                            Icon(Icons.add, size: 16),
-                            SizedBox(width: 8),
-                            Text('Add site'),
-                          ],
-                        ),
-                      ),
-                    ],
+                    onPressed: () =>
+                        _showSitesSheet(context, servers, activeId),
                   ),
                 ],
               ],
@@ -758,6 +725,74 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       case 'delete':
         await ref.read(browserProvider.notifier).delete(<FileEntry>[entry]);
     }
+  }
+
+  Future<void> _showSitesSheet(
+    BuildContext context,
+    List<ServerConfig> servers,
+    String? activeId,
+  ) async {
+    final strings = ref.read(appStringsProvider);
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
+          children: [
+            for (final server in servers)
+              ListTile(
+                leading: Icon(
+                  server.id == activeId
+                      ? Icons.check_circle_rounded
+                      : Icons.dns_outlined,
+                ),
+                title: Text(server.name),
+                subtitle: Text(server.baseUrl),
+                onTap: () {
+                  ref.read(activeServerIdProvider.notifier).select(server.id);
+                  ref.read(browserProvider.notifier).navigateTo('/');
+                  Navigator.of(sheetCtx).pop();
+                },
+                onLongPress: () {
+                  Navigator.of(sheetCtx).pop();
+                  ServerFormDialog.show(context, existing: server);
+                },
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: strings.editSite,
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      onPressed: () {
+                        Navigator.of(sheetCtx).pop();
+                        ServerFormDialog.show(context, existing: server);
+                      },
+                    ),
+                    IconButton(
+                      tooltip: strings.deleteSite,
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      onPressed: () {
+                        Navigator.of(sheetCtx).pop();
+                        ref.read(serverListProvider.notifier).remove(server.id);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.add),
+              title: Text(strings.addSite),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                ServerFormDialog.show(context);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _promptSearch(BuildContext context) async {

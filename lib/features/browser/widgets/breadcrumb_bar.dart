@@ -163,13 +163,9 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
       child: Row(
         children: [
           Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onDoubleTap: _startEditing,
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(children: children),
-              ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: children),
             ),
           ),
           IconButton(

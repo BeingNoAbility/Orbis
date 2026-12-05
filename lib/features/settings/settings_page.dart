@@ -1,29 +1,29 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
-import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/preview/player_backend.dart';
-import 'package:orbis/features/servers/server_form_dialog.dart';
-import 'package:orbis/src/rust/models.dart';
 
-/// 2B Modern Frosted Settings page: Appearance & Language, Sites, ICU4X natural
-/// collation locale, playback engine selection, keychain status, and app info.
+/// 2B Modern Frosted Settings page:
+/// Appearance & DPI font scaling, Language (System/ZH/EN), Browsing & Tray,
+/// Privacy & History, Directory ICU4X sorting, Playback & Subtitles,
+/// Customizable Shortcuts & Mouse controls, Security, and About.
+/// (Site editing/deletion lives directly in the sidebar / site switcher menu.)
 class SettingsPage extends ConsumerWidget {
   /// Creates the page.
   const SettingsPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final servers = ref.watch(serverListProvider);
+    final settings = ref.watch(appSettingsProvider);
+    final settingsNotifier = ref.read(appSettingsProvider.notifier);
     final engine = ref.watch(playerEnginePreferenceProvider);
     final secretStore = ref.watch(secretStoreProvider);
     final sortLocale = ref.watch(sortLocaleProvider);
-    final themeMode = ref.watch(themeModeProvider);
-    final language = ref.watch(appLanguageProvider);
     final strings = ref.watch(appStringsProvider);
     final library = ref.watch(libraryProvider);
     final subCodepage = ref.watch(subtitleCodepageProvider);
@@ -62,36 +62,88 @@ class SettingsPage extends ConsumerWidget {
                               label: Text(strings.themeDark),
                             ),
                           ],
-                          selected: <ThemeMode>{themeMode},
-                          onSelectionChanged: (selected) {
-                            ref
-                                .read(themeModeProvider.notifier)
-                                .select(selected.first);
-                          },
+                          selected: <ThemeMode>{settings.themeMode},
+                          onSelectionChanged: (selected) =>
+                              settingsNotifier.setThemeMode(selected.first),
                         ),
                       ),
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.translate_outlined),
                         title: Text(strings.languageLabel),
-                        trailing: SegmentedButton<AppLanguage>(
-                          segments: const <ButtonSegment<AppLanguage>>[
-                            ButtonSegment<AppLanguage>(
-                              value: AppLanguage.en,
+                        trailing: SegmentedButton<AppLanguagePreference>(
+                          segments: <ButtonSegment<AppLanguagePreference>>[
+                            ButtonSegment<AppLanguagePreference>(
+                              value: AppLanguagePreference.system,
+                              label: Text(strings.languageSystem),
+                            ),
+                            const ButtonSegment<AppLanguagePreference>(
+                              value: AppLanguagePreference.en,
                               label: Text('English'),
                             ),
-                            ButtonSegment<AppLanguage>(
-                              value: AppLanguage.zh,
+                            const ButtonSegment<AppLanguagePreference>(
+                              value: AppLanguagePreference.zh,
                               label: Text('简体中文'),
                             ),
                           ],
-                          selected: <AppLanguage>{language},
-                          onSelectionChanged: (selected) {
-                            ref
-                                .read(appLanguageProvider.notifier)
-                                .select(selected.first);
+                          selected: <AppLanguagePreference>{
+                            settings.languagePreference,
                           },
+                          onSelectionChanged: (selected) => settingsNotifier
+                              .setLanguagePreference(selected.first),
                         ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.text_fields_rounded),
+                        title: Text(strings.fontSizeLabel),
+                        subtitle: Text(strings.fontSizeSubtitle),
+                        trailing: SegmentedButton<double>(
+                          segments: const <ButtonSegment<double>>[
+                            ButtonSegment<double>(
+                              value: 0.90,
+                              label: Text('90%'),
+                            ),
+                            ButtonSegment<double>(
+                              value: 1.00,
+                              label: Text('100%'),
+                            ),
+                            ButtonSegment<double>(
+                              value: 1.10,
+                              label: Text('110%'),
+                            ),
+                            ButtonSegment<double>(
+                              value: 1.25,
+                              label: Text('125%'),
+                            ),
+                          ],
+                          selected: <double>{
+                            _nearestScale(settings.uiFontScale),
+                          },
+                          onSelectionChanged: (selected) =>
+                              settingsNotifier.setUiFontScale(selected.first),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  _SettingsGroupCard(
+                    title: strings.browsingSection,
+                    children: [
+                      SwitchListTile(
+                        secondary: const Icon(Icons.photo_library_outlined),
+                        title: Text(strings.gridPreviewTitle),
+                        subtitle: Text(strings.gridPreviewSubtitle),
+                        value: settings.gridInlinePreview,
+                        onChanged: settingsNotifier.setGridInlinePreview,
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.minimize_rounded),
+                        title: Text(strings.closeToTrayTitle),
+                        subtitle: Text(strings.closeToTraySubtitle),
+                        value: settings.closeToTray,
+                        onChanged: settingsNotifier.setCloseToTray,
                       ),
                     ],
                   ),
@@ -112,7 +164,7 @@ class SettingsPage extends ConsumerWidget {
                       ListTile(
                         leading: const Icon(Icons.delete_sweep_outlined),
                         title: Text(strings.clearHistoryTitle),
-                        subtitle: Text('${library.history.length} items'),
+                        subtitle: Text('${library.history.length}'),
                         enabled: library.history.isNotEmpty,
                         onTap: () {
                           ref.read(libraryProvider.notifier).clearHistory();
@@ -120,67 +172,6 @@ class SettingsPage extends ConsumerWidget {
                             SnackBar(content: Text(strings.historyCleared)),
                           );
                         },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  _SettingsGroupCard(
-                    title: strings.sitesSection,
-                    children: [
-                      servers.when(
-                        loading: () => const Padding(
-                          padding: EdgeInsets.all(20),
-                          child: Center(child: CircularProgressIndicator()),
-                        ),
-                        error: (error, _) =>
-                            ListTile(title: Text(error.toString())),
-                        data: (list) => Column(
-                          children: [
-                            for (var i = 0; i < list.length; i++) ...[
-                              ListTile(
-                                leading: Icon(switch (list[i].serverType) {
-                                  ServerType.openList => Icons.cloud_outlined,
-                                  ServerType.webDav => Icons.dns_outlined,
-                                  ServerType.smb => Icons.lan_outlined,
-                                }),
-                                title: Text(list[i].name),
-                                subtitle: Text(list[i].baseUrl),
-                                trailing: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    IconButton(
-                                      tooltip: strings.editTooltip,
-                                      icon: const Icon(
-                                        Icons.edit_outlined,
-                                        size: 18,
-                                      ),
-                                      onPressed: () => ServerFormDialog.show(
-                                        context,
-                                        existing: list[i],
-                                      ),
-                                    ),
-                                    IconButton(
-                                      tooltip: strings.deleteTooltip,
-                                      icon: const Icon(
-                                        Icons.delete_outline,
-                                        size: 18,
-                                      ),
-                                      onPressed: () => ref
-                                          .read(serverListProvider.notifier)
-                                          .remove(list[i].id),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const Divider(height: 1),
-                            ],
-                            ListTile(
-                              leading: const Icon(Icons.add),
-                              title: Text(strings.addSite),
-                              onTap: () => ServerFormDialog.show(context),
-                            ),
-                          ],
-                        ),
                       ),
                     ],
                   ),
@@ -198,34 +189,36 @@ class SettingsPage extends ConsumerWidget {
                           borderRadius: BorderRadius.circular(
                             AppTheme.radiusMd,
                           ),
-                          items: const <DropdownMenuItem<String?>>[
+                          items: <DropdownMenuItem<String?>>[
                             DropdownMenuItem<String?>(
                               value: null,
-                              child: Text('Auto (Pinyin / System)'),
+                              child: Text(
+                                strings.isZh ? '自动（跟随系统/拼音）' : 'Auto (System)',
+                              ),
                             ),
-                            DropdownMenuItem<String?>(
+                            const DropdownMenuItem<String?>(
                               value: 'zh-u-co-pinyin',
-                              child: Text('中文拼音 (zh-pinyin)'),
+                              child: Text('中文拼音'),
                             ),
-                            DropdownMenuItem<String?>(
+                            const DropdownMenuItem<String?>(
                               value: 'zh-u-co-stroke',
-                              child: Text('中文笔画 (zh-stroke)'),
+                              child: Text('中文笔画'),
                             ),
-                            DropdownMenuItem<String?>(
+                            const DropdownMenuItem<String?>(
                               value: 'en-US',
-                              child: Text('English (en-US)'),
+                              child: Text('English'),
                             ),
-                            DropdownMenuItem<String?>(
+                            const DropdownMenuItem<String?>(
                               value: 'ja-JP',
-                              child: Text('日本語 (ja-JP)'),
+                              child: Text('日本語'),
                             ),
-                            DropdownMenuItem<String?>(
+                            const DropdownMenuItem<String?>(
                               value: 'ko-KR',
-                              child: Text('한국어 (ko-KR)'),
+                              child: Text('한국어'),
                             ),
-                            DropdownMenuItem<String?>(
+                            const DropdownMenuItem<String?>(
                               value: 'de-DE',
-                              child: Text('Deutsch (de-DE)'),
+                              child: Text('Deutsch'),
                             ),
                           ],
                           onChanged: (value) {
@@ -244,10 +237,8 @@ class SettingsPage extends ConsumerWidget {
                     children: [
                       ListTile(
                         leading: const Icon(Icons.subtitles_outlined),
-                        title: const Text('Subtitle Encoding (Anti-Garble)'),
-                        subtitle: const Text(
-                          'Auto-detect UTF-8 / GB18030 / Big5 / Shift-JIS to prevent CJK mojibake',
-                        ),
+                        title: Text(strings.subtitleEncodingTitle),
+                        subtitle: Text(strings.subtitleEncodingSubtitle),
                         trailing: DropdownButton<SubtitleCodepagePreference>(
                           value: subCodepage,
                           underline: const SizedBox.shrink(),
@@ -274,28 +265,28 @@ class SettingsPage extends ConsumerWidget {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.font_download_outlined),
-                        title: const Text('Subtitle CJK Font (TV & Desktop)'),
-                        subtitle: const Text(
-                          'Fallback font for libass/libmpv; custom .ttf/.otf also loaded from app fonts/ folder',
-                        ),
+                        title: Text(strings.subtitleFontTitle),
+                        subtitle: Text(strings.subtitleFontSubtitle),
                         trailing: DropdownButton<String>(
                           value: subFont,
                           underline: const SizedBox.shrink(),
                           borderRadius: BorderRadius.circular(
                             AppTheme.radiusMd,
                           ),
-                          items: const <DropdownMenuItem<String>>[
-                            DropdownMenuItem(
+                          items: <DropdownMenuItem<String>>[
+                            const DropdownMenuItem(
                               value: 'Noto Sans CJK SC',
                               child: Text('Noto Sans CJK SC'),
                             ),
-                            DropdownMenuItem(
+                            const DropdownMenuItem(
                               value: 'Source Han Sans SC',
                               child: Text('Source Han Sans SC'),
                             ),
                             DropdownMenuItem(
                               value: '',
-                              child: Text('System Default'),
+                              child: Text(
+                                strings.isZh ? '跟随系统字体' : 'System Default',
+                              ),
                             ),
                           ],
                           onChanged: (value) {
@@ -312,11 +303,10 @@ class SettingsPage extends ConsumerWidget {
                         leading: const Icon(Icons.video_settings_outlined),
                         title: Text(strings.playerEngineTitle),
                         subtitle: Text(switch (engine) {
-                          PlayerEnginePreference.auto => 'Auto (libmpv primary · Media3 TV hardware fallback)',
-                          PlayerEnginePreference.mediaKit =>
-                            'media_kit (libmpv)',
-                          PlayerEnginePreference.media3 =>
-                            'AndroidX Media3 (TV Hardware Decode)',
+                          PlayerEnginePreference.auto =>
+                            strings.isZh ? '自动（优先 libmpv，TV 端支持 Media3 硬解回退）' : 'Auto (libmpv primary · Media3 TV hardware fallback)',
+                          PlayerEnginePreference.mediaKit => 'libmpv',
+                          PlayerEnginePreference.media3 => 'AndroidX Media3',
                         }),
                         trailing: SegmentedButton<PlayerEnginePreference>(
                           segments:
@@ -341,6 +331,57 @@ class SettingsPage extends ConsumerWidget {
                                 .select(selected.first);
                           },
                         ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  _SettingsGroupCard(
+                    title: strings.shortcutsSection,
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.mouse_outlined),
+                        title: Text(
+                          strings.isZh ? '鼠标手势与侧键' : 'Mouse Gestures',
+                        ),
+                        subtitle: Text(strings.mouseShortcutsSummary),
+                      ),
+                      const Divider(height: 1),
+                      for (final entry in _shortcutLabels(strings).entries) ...[
+                        ListTile(
+                          dense: true,
+                          leading: const Icon(
+                            Icons.keyboard_outlined,
+                            size: 18,
+                          ),
+                          title: Text(entry.value),
+                          trailing: OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                            ),
+                            onPressed: () => _captureShortcut(
+                              context,
+                              ref,
+                              actionId: entry.key,
+                              actionLabel: entry.value,
+                              prompt: strings.pressNewKeyHint,
+                            ),
+                            child: Text(
+                              settings.shortcuts[entry.key] ??
+                                  defaultAppShortcuts[entry.key] ??
+                                  '',
+                            ),
+                          ),
+                        ),
+                        const Divider(height: 1),
+                      ],
+                      ListTile(
+                        leading: const Icon(Icons.restart_alt_rounded),
+                        title: Text(strings.resetShortcuts),
+                        onTap: settingsNotifier.resetShortcuts,
                       ),
                     ],
                   ),
@@ -377,6 +418,113 @@ class SettingsPage extends ConsumerWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  static double _nearestScale(double scale) {
+    const presets = <double>[0.90, 1.00, 1.10, 1.25];
+    var best = 1.00;
+    var bestDiff = 999.0;
+    for (final p in presets) {
+      final d = (scale - p).abs();
+      if (d < bestDiff) {
+        bestDiff = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  static Map<String, String> _shortcutLabels(dynamic strings) {
+    final zh = strings.isZh as bool;
+    return <String, String>{
+      'playPause': zh ? '播放 / 暂停' : 'Play / Pause',
+      'fullscreen': zh ? '全屏切换' : 'Toggle Fullscreen',
+      'seekBack': zh ? '快退 10 秒' : 'Seek Back 10s',
+      'seekForward': zh ? '快进 10 秒' : 'Seek Forward 10s',
+      'newTab': zh ? '新建标签页' : 'New Tab',
+      'closeTab': zh ? '关闭标签页' : 'Close Tab',
+      'refresh': zh ? '刷新目录' : 'Refresh Folder',
+      'focusSearch': zh ? '聚焦搜索框' : 'Focus Search',
+    };
+  }
+
+  Future<void> _captureShortcut(
+    BuildContext context,
+    WidgetRef ref, {
+    required String actionId,
+    required String actionLabel,
+    required String prompt,
+  }) async {
+    final captured = await showDialog<String>(
+      context: context,
+      builder: (ctx) => _KeyCaptureDialog(title: actionLabel, prompt: prompt),
+    );
+    if (captured != null && captured.isNotEmpty) {
+      ref.read(appSettingsProvider.notifier).setShortcut(actionId, captured);
+    }
+  }
+}
+
+class _KeyCaptureDialog extends StatefulWidget {
+  const _KeyCaptureDialog({required this.title, required this.prompt});
+
+  final String title;
+  final String prompt;
+
+  @override
+  State<_KeyCaptureDialog> createState() => _KeyCaptureDialogState();
+}
+
+class _KeyCaptureDialogState extends State<_KeyCaptureDialog> {
+  final FocusNode _focus = FocusNode();
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return KeyboardListener(
+      focusNode: _focus,
+      autofocus: true,
+      onKeyEvent: (event) {
+        if (event is! KeyDownEvent) return;
+        final key = event.logicalKey;
+        if (key == LogicalKeyboardKey.escape) {
+          Navigator.of(context).pop();
+          return;
+        }
+        if (key == LogicalKeyboardKey.controlLeft ||
+            key == LogicalKeyboardKey.controlRight ||
+            key == LogicalKeyboardKey.shiftLeft ||
+            key == LogicalKeyboardKey.shiftRight ||
+            key == LogicalKeyboardKey.altLeft ||
+            key == LogicalKeyboardKey.altRight) {
+          return;
+        }
+        final keys = HardwareKeyboard.instance.logicalKeysPressed;
+        final ctrl =
+            keys.contains(LogicalKeyboardKey.controlLeft) ||
+            keys.contains(LogicalKeyboardKey.controlRight);
+        final alt =
+            keys.contains(LogicalKeyboardKey.altLeft) ||
+            keys.contains(LogicalKeyboardKey.altRight);
+        final label = key.keyLabel.isEmpty ? key.debugName ?? '' : key.keyLabel;
+        if (label.isEmpty) return;
+        final parts = <String>[
+          if (ctrl) 'Ctrl',
+          if (alt) 'Alt',
+          label == ' ' ? 'Space' : label,
+        ];
+        Navigator.of(context).pop(parts.join('+'));
+      },
+      child: AlertDialog(
+        title: Text(widget.title),
+        content: Text(widget.prompt),
       ),
     );
   }

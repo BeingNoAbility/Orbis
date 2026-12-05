@@ -173,9 +173,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Natural Sort Locale (ICU4X)'), findsOneWidget);
-    await tester.tap(find.text('Auto (Pinyin / System)'));
+    await tester.scrollUntilVisible(
+      find.text('Auto (System)'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Auto (System)'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('中文拼音 (zh-pinyin)').last);
+    await tester.tap(find.text('中文拼音').last);
     await tester.pumpAndSettle();
 
     expect(container.read(sortLocaleProvider), 'zh-u-co-pinyin');

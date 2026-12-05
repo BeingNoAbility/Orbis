@@ -1,27 +1,49 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
 
-/// Session-scoped in-memory cache of resolved local folder covers
-/// (`serverId:dirPath` -> cover URL or `null` when none exists).
-/// Prevents redundant network/SQLite lookups while scrolling.
-final Map<String, String?> _folderCoverCache = <String, String?>{};
+const int _maxCoverCacheEntries = 240;
 
-/// Clears the in-memory folder cover cache (used by tests or site switch).
-void clearFolderCoverCache() => _folderCoverCache.clear();
+/// Bounded LRU session cache for resolved local folder covers & inline image
+/// preview URLs (`serverId:kind:path` -> URL or `null`).
+final LinkedHashMap<String, String?> _artworkUrlCache =
+    LinkedHashMap<String, String?>();
+
+String? _cacheGet(String key) {
+  if (!_artworkUrlCache.containsKey(key)) return null;
+  final val = _artworkUrlCache.remove(key);
+  _artworkUrlCache[key] = val;
+  return val;
+}
+
+void _cachePut(String key, String? value) {
+  _artworkUrlCache.remove(key);
+  _artworkUrlCache[key] = value;
+  while (_artworkUrlCache.length > _maxCoverCacheEntries) {
+    _artworkUrlCache.remove(_artworkUrlCache.keys.first);
+  }
+}
+
+/// Clears the in-memory artwork URL cache (used by tests or site switch).
+void clearFolderCoverCache() => _artworkUrlCache.clear();
 
 /// Performance-safe cover/poster artwork widget for files and directories.
 ///
 /// - For files with `thumbUrl`, renders a memory-capped (`cacheWidth: 360`)
 ///   thumbnail with graceful fallback to a tinted gradient + icon.
+/// - For images without `thumbUrl` when `gridInlinePreview` is enabled,
+///   lazily resolves the local loopback proxy URL (cached in a 240-entry LRU)
+///   and decodes at `cacheWidth: 360`.
 /// - For directories, lazily resolves lightweight local covers (`folder.jpg`,
 ///   `poster.jpg`, `cover.png`, `backdrop.jpg`, `fanart.jpg`) with zero
-///   external scraping and caches the result in memory.
+///   external scraping.
 class EntryArtwork extends ConsumerStatefulWidget {
   /// Creates the artwork widget.
   const EntryArtwork({
@@ -58,108 +80,134 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
   @override
   void initState() {
     super.initState();
-    _initCover();
+    _resolveIfNeeded();
   }
 
   @override
   void didUpdateWidget(covariant EntryArtwork oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.entry.path != widget.entry.path ||
-        oldWidget.entry.thumbUrl != widget.entry.thumbUrl) {
+        oldWidget.entry.thumbUrl != widget.entry.thumbUrl ||
+        oldWidget.entry.isDir != widget.entry.isDir) {
       _resolvedUrl = null;
-      _initCover();
+      _resolveIfNeeded();
     }
   }
 
-  void _initCover() {
-    final direct = widget.entry.thumbUrl;
-    if (direct != null && direct.isNotEmpty) {
-      _resolvedUrl = direct;
+  void _resolveIfNeeded() {
+    final thumb = widget.entry.thumbUrl;
+    if (thumb != null && thumb.isNotEmpty) {
+      _resolvedUrl = thumb;
       return;
     }
-    if (!widget.entry.isDir) return;
     final serverId = ref.read(activeServerIdProvider);
     if (serverId == null) return;
-    final key = '$serverId:${widget.entry.path}';
-    if (_folderCoverCache.containsKey(key)) {
-      _resolvedUrl = _folderCoverCache[key];
+
+    if (widget.entry.isDir) {
+      final key = '$serverId:dir:${widget.entry.path}';
+      if (_artworkUrlCache.containsKey(key)) {
+        _resolvedUrl = _cacheGet(key);
+        return;
+      }
+      unawaited(
+        ref
+            .read(coreRepositoryProvider)
+            .resolveFolderCover(serverId: serverId, dirPath: widget.entry.path)
+            .then((url) {
+              _cachePut(key, url);
+              if (mounted && url != null && url.isNotEmpty) {
+                setState(() => _resolvedUrl = url);
+              }
+            })
+            .catchError((_) {
+              _cachePut(key, null);
+            }),
+      );
       return;
     }
-    unawaited(_resolveFolderCover(serverId, widget.entry.path, key));
-  }
 
-  Future<void> _resolveFolderCover(
-    String serverId,
-    String dirPath,
-    String key,
-  ) async {
-    try {
-      final url = await ref
-          .read(coreRepositoryProvider)
-          .resolveFolderCover(serverId: serverId, dirPath: dirPath);
-      _folderCoverCache[key] = url;
-      if (!mounted || widget.entry.path != dirPath) return;
-      if (url != null && url.isNotEmpty) {
-        setState(() => _resolvedUrl = url);
+    // Inline image preview in Thumbnail Grid (guarded by user's gridInlinePreview toggle).
+    final inlinePreview = ref.read(appSettingsProvider).gridInlinePreview;
+    if (inlinePreview && widget.entry.fileType == FileType.image) {
+      final key = '$serverId:img:${widget.entry.path}';
+      if (_artworkUrlCache.containsKey(key)) {
+        _resolvedUrl = _cacheGet(key);
+        return;
       }
-    } catch (_) {
-      _folderCoverCache[key] = null;
+      unawaited(
+        ref
+            .read(coreRepositoryProvider)
+            .resolvePlaybackUrl(serverId: serverId, path: widget.entry.path)
+            .then((url) {
+              _cachePut(key, url);
+              if (mounted && url.isNotEmpty) {
+                setState(() => _resolvedUrl = url);
+              }
+            })
+            .catchError((_) {
+              _cachePut(key, null);
+            }),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final tint = colorForFileType(widget.entry.fileType, scheme);
-    final url = _resolvedUrl;
+    final inlinePreview = ref.watch(appSettingsProvider).gridInlinePreview;
+    final url =
+        widget.entry.thumbUrl ??
+        ((widget.entry.isDir || inlinePreview) ? _resolvedUrl : null);
 
-    final fallback = DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(widget.borderRadius),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: widget.darkFallback
-              ? <Color>[
-                  tint.withValues(alpha: widget.focused ? 0.34 : 0.20),
-                  const Color(0xFF0E1420),
-                ]
-              : <Color>[
-                  tint.withValues(alpha: 0.20),
-                  tint.withValues(alpha: 0.06),
-                ],
-        ),
-      ),
-      child: Center(
-        child: Icon(
-          iconForFileType(widget.entry.fileType),
-          size: widget.iconSize,
-          color: widget.focused ? const Color(0xFF60A5FA) : tint,
-        ),
-      ),
-    );
-
-    if (url == null || url.isEmpty) {
+    if (url != null && url.isNotEmpty) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(widget.borderRadius),
-        child: fallback,
+        child: Image.network(
+          url,
+          fit: BoxFit.cover,
+          cacheWidth: 360,
+          filterQuality: FilterQuality.low,
+          errorBuilder: (_, _, _) => _buildFallback(context),
+        ),
       );
     }
+    return _buildFallback(context);
+  }
 
+  Widget _buildFallback(BuildContext context) {
+    final isDark =
+        widget.darkFallback || Theme.of(context).brightness == Brightness.dark;
+    final tint = colorForFileType(
+      widget.entry.fileType,
+      Theme.of(context).colorScheme,
+    );
     return ClipRRect(
       borderRadius: BorderRadius.circular(widget.borderRadius),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          fallback,
-          Image.network(
-            url,
-            fit: BoxFit.cover,
-            cacheWidth: 360,
-            filterQuality: FilterQuality.low,
-            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: widget.darkFallback
+                ? <Color>[
+                    tint.withValues(alpha: widget.focused ? 0.42 : 0.28),
+                    const Color(0xFF0E1525),
+                  ]
+                : <Color>[
+                    tint.withValues(alpha: isDark ? 0.24 : 0.16),
+                    tint.withValues(alpha: isDark ? 0.08 : 0.05),
+                  ],
           ),
-        ],
+          borderRadius: BorderRadius.circular(widget.borderRadius),
+        ),
+        child: Center(
+          child: Icon(
+            iconForFileType(widget.entry.fileType),
+            size: widget.iconSize,
+            color: widget.darkFallback && widget.focused
+                ? const Color(0xFF60A5FA)
+                : tint,
+          ),
+        ),
       ),
     );
   }

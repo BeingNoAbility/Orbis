@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="sphereGrad" x1="120" y1="96" x2="396" y2="412" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#93C5FD" stop-opacity="0.92"/>
+      <stop offset="48%" stop-color="#3B82F6" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#0EA5A4" stop-opacity="0.88"/>
+    </linearGradient>
+    <linearGradient id="prismGrad" x1="256" y1="142" x2="256" y2="350" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="55%" stop-color="#60A5FA" stop-opacity="0.75"/>
+      <stop offset="100%" stop-color="#14B8A6" stop-opacity="0.92"/>
+    </linearGradient>
+    <linearGradient id="ringGrad" x1="72" y1="358" x2="444" y2="148" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0EA5A4"/>
+    </linearGradient>
+    <linearGradient id="highlightGrad" x1="168" y1="124" x2="292" y2="268" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.78"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Back arc of luminous orbital ring -->
+  <path d="M 96 346 C 52 292, 118 184, 240 128 C 350 78, 434 96, 444 152"
+        stroke="url(#ringGrad)" stroke-width="26" stroke-linecap="round" opacity="0.55"/>
+
+  <!-- Frosted glass sphere -->
+  <circle cx="256" cy="256" r="144" fill="url(#sphereGrad)"/>
+  <circle cx="256" cy="256" r="144" stroke="#E0F2FE" stroke-opacity="0.55" stroke-width="5"/>
+
+  <!-- Inner frosted prism / play-inspired geometry -->
+  <path d="M 256 144 L 354 326 L 158 326 Z" fill="url(#prismGrad)" stroke="#FFFFFF" stroke-opacity="0.82" stroke-width="4" stroke-linejoin="round"/>
+
+  <!-- Specular glass highlight -->
+  <ellipse cx="212" cy="186" rx="76" ry="44" transform="rotate(-24 212 186)" fill="url(#highlightGrad)"/>
+
+  <!-- Front arc of luminous orbital ring crossing over the sphere -->
+  <path d="M 444 152 C 464 218, 390 326, 268 382 C 166 428, 108 400, 96 346"
+        stroke="url(#ringGrad)" stroke-width="28" stroke-linecap="round"/>
+  <path d="M 444 152 C 464 218, 390 326, 268 382 C 166 428, 108 400, 96 346"
+        stroke="#E0F2FE" stroke-opacity="0.52" stroke-width="6" stroke-linecap="round"/>
+</svg>

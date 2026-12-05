@@ -86,12 +86,12 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
-        find.text('Subtitle CJK Font (TV & Desktop)'),
+        find.text('Subtitle Fallback Font'),
         250,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('Subtitle Encoding (Anti-Garble)'), findsOneWidget);
-      expect(find.text('Subtitle CJK Font (TV & Desktop)'), findsOneWidget);
+      expect(find.text('Subtitle Encoding'), findsOneWidget);
+      expect(find.text('Subtitle Fallback Font'), findsOneWidget);
       expect(
         container.read(subtitleCodepageProvider),
         SubtitleCodepagePreference.auto,

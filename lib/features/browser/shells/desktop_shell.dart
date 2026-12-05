@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
@@ -63,6 +64,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   bool _inspectorOpen = false;
   int _speedLimitBps = 0;
   String _localFilter = '';
+  final List<String> _navBackStack = <String>[];
+  final List<String> _navForwardStack = <String>[];
+  String _trackedNavPath = '/';
   int _nextTabId = 2;
   final List<_BrowserTab> _tabs = <_BrowserTab>[_BrowserTab(id: 1, path: '/')];
   int _activeTabIndex = 0;
@@ -276,6 +280,164 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     }
   }
 
+  void _recordNavPath(String currentPath) {
+    if (currentPath != _trackedNavPath) {
+      _navBackStack.add(_trackedNavPath);
+      if (_navBackStack.length > 40) _navBackStack.removeAt(0);
+      _navForwardStack.clear();
+      _trackedNavPath = currentPath;
+    }
+  }
+
+  void _navigateBack() {
+    if (_navBackStack.isEmpty) {
+      ref.read(browserProvider.notifier).goUp();
+      return;
+    }
+    final prev = _navBackStack.removeLast();
+    _navForwardStack.add(_trackedNavPath);
+    _trackedNavPath = prev;
+    ref.read(browserProvider.notifier).navigateTo(prev);
+  }
+
+  void _navigateForward() {
+    if (_navForwardStack.isEmpty) return;
+    final next = _navForwardStack.removeLast();
+    _navBackStack.add(_trackedNavPath);
+    _trackedNavPath = next;
+    ref.read(browserProvider.notifier).navigateTo(next);
+  }
+
+  Future<void> _showBlankContextMenu(
+    BuildContext context,
+    Offset globalPosition,
+  ) async {
+    final strings = ref.read(appStringsProvider);
+    final settings = ref.read(appSettingsProvider);
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final position = RelativeRect.fromRect(
+      Rect.fromPoints(globalPosition, globalPosition),
+      Offset.zero & overlay.size,
+    );
+    final action = await showMenu<String>(
+      context: context,
+      position: position,
+      items: <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(
+          value: 'refresh',
+          child: Row(
+            children: [
+              const Icon(Icons.refresh_rounded, size: 17),
+              const SizedBox(width: 10),
+              Text(strings.refresh),
+            ],
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'new_folder',
+          child: Row(
+            children: [
+              const Icon(Icons.create_new_folder_outlined, size: 17),
+              const SizedBox(width: 10),
+              Text(strings.newFolder),
+            ],
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'upload',
+          child: Row(
+            children: [
+              const Icon(Icons.upload_file_outlined, size: 17),
+              const SizedBox(width: 10),
+              Text(strings.uploadFile),
+            ],
+          ),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem<String>(
+          value: 'toggle_view',
+          child: Row(
+            children: [
+              Icon(
+                _viewMode == DesktopViewMode.details
+                    ? Icons.grid_view_outlined
+                    : Icons.view_list_outlined,
+                size: 17,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  _viewMode == DesktopViewMode.details
+                      ? strings.switchToGrid
+                      : strings.switchToList,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'toggle_grid_preview',
+          child: Row(
+            children: [
+              Icon(
+                settings.gridInlinePreview
+                    ? Icons.check_box_outlined
+                    : Icons.check_box_outline_blank,
+                size: 17,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  strings.toggleGridPreview,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'select_all',
+          child: Row(
+            children: [
+              const Icon(Icons.select_all_rounded, size: 17),
+              const SizedBox(width: 10),
+              Text(strings.selectAll),
+            ],
+          ),
+        ),
+      ],
+    );
+    if (!context.mounted || action == null) return;
+    final state = ref.read(browserProvider);
+    switch (action) {
+      case 'refresh':
+        await ref.read(browserProvider.notifier).refresh();
+      case 'new_folder':
+        await _promptNewFolder(context, ref);
+      case 'upload':
+        await _promptUpload(context, ref, state.path);
+      case 'toggle_view':
+        setState(() {
+          _viewMode = _viewMode == DesktopViewMode.details
+              ? DesktopViewMode.grid
+              : DesktopViewMode.details;
+        });
+      case 'toggle_grid_preview':
+        ref
+            .read(appSettingsProvider.notifier)
+            .setGridInlinePreview(!settings.gridInlinePreview);
+      case 'select_all':
+        setState(() {
+          _selectedPaths
+            ..clear()
+            ..addAll(state.entries.map((e) => e.path));
+        });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final drawerOpen = ref.watch(transferDrawerProvider);
@@ -283,6 +445,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final notifier = ref.read(browserProvider.notifier);
     _syncSelectionForState(state);
     _syncActiveTab(state);
+    _recordNavPath(state.path);
     final selected = _selectedEntries(state);
     final inspectedEntry = selected.length == 1
         ? selected.first
@@ -323,6 +486,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             notifier.clearSearch();
           }
         },
+        const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true):
+            _navigateBack,
+        const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true):
+            _navigateForward,
         const SingleActivator(LogicalKeyboardKey.backspace): () {
           if (!_searchFocus.hasFocus && !state.isAtRoot) {
             notifier.goUp();
@@ -347,98 +514,112 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       child: Focus(
         focusNode: _shellFocus,
         autofocus: true,
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          body: AppTheme.micaBackdrop(
-            context,
-            child: Padding(
-              padding: const EdgeInsets.all(AppTheme.gutter),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 238,
-                    child: AppTheme.frostedPanel(
-                      context,
-                      child: _SiteSidebar(
-                        onOpenEntry: widget.onOpenEntry,
-                        pinnedFolders: ref
-                            .watch(libraryProvider)
-                            .favoritesFor(ref.watch(activeServerIdProvider))
-                            .where((f) => f.isDir)
-                            .map((f) => f.toFileEntry())
-                            .toList(growable: false),
-                        onOpenPinned: (path) =>
-                            ref.read(browserProvider.notifier).navigateTo(path),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: AppTheme.gutter),
-                  Expanded(
-                    child: AppTheme.frostedPanel(
-                      context,
-                      elevated: true,
-                      child: Column(
-                        children: [
-                          _tabStrip(context),
-                          const Divider(height: 1),
-                          _toolbar(context),
-                          if (_selectedPaths.isNotEmpty)
-                            _selectionBar(context, state),
-                          const Divider(height: 1),
-                          Expanded(child: _content(context)),
-                          const Divider(height: 1),
-                          _statusBar(context, state, selected),
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (_inspectorOpen) ...[
-                    const SizedBox(width: AppTheme.gutter),
+        child: Listener(
+          onPointerDown: (event) {
+            if (event.buttons == kBackMouseButton) {
+              _navigateBack();
+            } else if (event.buttons == kForwardMouseButton) {
+              _navigateForward();
+            }
+          },
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            body: AppTheme.micaBackdrop(
+              context,
+              child: Padding(
+                padding: const EdgeInsets.all(AppTheme.gutter),
+                child: Row(
+                  children: [
                     SizedBox(
-                      width: 284,
+                      width: 238,
                       child: AppTheme.frostedPanel(
                         context,
-                        child: _InspectorPane(
-                          entry: inspectedEntry,
-                          onClose: () => setState(() => _inspectorOpen = false),
-                          onOpen: inspectedEntry == null
-                              ? null
-                              : () => _open(inspectedEntry),
-                          onDownload:
-                              inspectedEntry == null || inspectedEntry.isDir
-                              ? null
-                              : () => _enqueueDownload(
-                                  context,
-                                  ref,
-                                  inspectedEntry,
-                                ),
-                          onRename: inspectedEntry == null
-                              ? null
-                              : () =>
-                                    _promptRename(context, ref, inspectedEntry),
-                          onDelete: inspectedEntry == null
-                              ? null
-                              : () async {
-                                  await ref
-                                      .read(browserProvider.notifier)
-                                      .delete(<FileEntry>[inspectedEntry]);
-                                  _clearSelection();
-                                },
+                        child: _SiteSidebar(
+                          onOpenEntry: widget.onOpenEntry,
+                          pinnedFolders: ref
+                              .watch(libraryProvider)
+                              .favoritesFor(ref.watch(activeServerIdProvider))
+                              .where((f) => f.isDir)
+                              .map((f) => f.toFileEntry())
+                              .toList(growable: false),
+                          onOpenPinned: (path) => ref
+                              .read(browserProvider.notifier)
+                              .navigateTo(path),
                         ),
                       ),
                     ),
-                  ],
-                  if (drawerOpen) ...[
                     const SizedBox(width: AppTheme.gutter),
-                    SizedBox(
-                      width: 304,
+                    Expanded(
                       child: AppTheme.frostedPanel(
                         context,
-                        child: const TransfersPanel(compact: true),
+                        elevated: true,
+                        child: Column(
+                          children: [
+                            _tabStrip(context),
+                            const Divider(height: 1),
+                            _toolbar(context),
+                            if (_selectedPaths.isNotEmpty)
+                              _selectionBar(context, state),
+                            const Divider(height: 1),
+                            Expanded(child: _content(context)),
+                            const Divider(height: 1),
+                            _statusBar(context, state, selected),
+                          ],
+                        ),
                       ),
                     ),
+                    if (_inspectorOpen) ...[
+                      const SizedBox(width: AppTheme.gutter),
+                      SizedBox(
+                        width: 284,
+                        child: AppTheme.frostedPanel(
+                          context,
+                          child: _InspectorPane(
+                            entry: inspectedEntry,
+                            onClose: () =>
+                                setState(() => _inspectorOpen = false),
+                            onOpen: inspectedEntry == null
+                                ? null
+                                : () => _open(inspectedEntry),
+                            onDownload:
+                                inspectedEntry == null || inspectedEntry.isDir
+                                ? null
+                                : () => _enqueueDownload(
+                                    context,
+                                    ref,
+                                    inspectedEntry,
+                                  ),
+                            onRename: inspectedEntry == null
+                                ? null
+                                : () => _promptRename(
+                                    context,
+                                    ref,
+                                    inspectedEntry,
+                                  ),
+                            onDelete: inspectedEntry == null
+                                ? null
+                                : () async {
+                                    await ref
+                                        .read(browserProvider.notifier)
+                                        .delete(<FileEntry>[inspectedEntry]);
+                                    _clearSelection();
+                                  },
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (drawerOpen) ...[
+                      const SizedBox(width: AppTheme.gutter),
+                      SizedBox(
+                        width: 304,
+                        child: AppTheme.frostedPanel(
+                          context,
+                          child: const TransfersPanel(compact: true),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),
@@ -583,7 +764,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             ),
           ),
           IconButton(
-            tooltip: 'New tab (Ctrl+T)',
+            tooltip: '${ref.watch(appStringsProvider).newTabTooltip} (Ctrl+T)',
             visualDensity: VisualDensity.compact,
             iconSize: 16,
             onPressed: _openNewTab,
@@ -597,6 +778,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   Widget _toolbar(BuildContext context) {
     final state = ref.watch(browserProvider);
     final notifier = ref.read(browserProvider.notifier);
+    final strings = ref.watch(appStringsProvider);
     return Container(
       height: 54,
       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -604,7 +786,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       child: Row(
         children: [
           IconButton(
-            tooltip: 'Back to parent',
+            tooltip: strings.backToParent,
             visualDensity: VisualDensity.compact,
             onPressed: state.isAtRoot ? null : notifier.goUp,
             icon: const Icon(Icons.arrow_upward, size: 18),
@@ -625,7 +807,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
               controller: _search,
               focusNode: _searchFocus,
               decoration: InputDecoration(
-                hintText: 'Search this folder',
+                hintText: strings.searchThisFolder,
                 prefixIcon: const Icon(Icons.search, size: 16),
                 contentPadding: const EdgeInsets.symmetric(vertical: 4),
                 suffixIcon: (state.isSearching || _localFilter.isNotEmpty)
@@ -647,8 +829,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           const SizedBox(width: 6),
           IconButton(
             tooltip: _viewMode == DesktopViewMode.details
-                ? 'Switch to thumbnail grid'
-                : 'Switch to details list',
+                ? strings.switchToGrid
+                : strings.switchToList,
             visualDensity: VisualDensity.compact,
             onPressed: () {
               setState(() {
@@ -665,7 +847,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             ),
           ),
           IconButton(
-            tooltip: 'Inspector pane',
+            tooltip: strings.inspectorPane,
             visualDensity: VisualDensity.compact,
             onPressed: () => setState(() => _inspectorOpen = !_inspectorOpen),
             icon: Icon(
@@ -677,19 +859,19 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             ),
           ),
           IconButton(
-            tooltip: 'Upload file',
+            tooltip: strings.uploadFile,
             visualDensity: VisualDensity.compact,
             onPressed: () => _promptUpload(context, ref, state.path),
             icon: const Icon(Icons.upload_file_outlined, size: 18),
           ),
           IconButton(
-            tooltip: 'New folder',
+            tooltip: strings.newFolder,
             visualDensity: VisualDensity.compact,
             onPressed: () => _promptNewFolder(context, ref),
             icon: const Icon(Icons.create_new_folder_outlined, size: 18),
           ),
           IconButton(
-            tooltip: 'Transfers',
+            tooltip: strings.transfers,
             visualDensity: VisualDensity.compact,
             onPressed: () => ref.read(transferDrawerProvider.notifier).toggle(),
             icon: Icon(
@@ -723,11 +905,16 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         ),
         const Divider(height: 1),
         Expanded(
-          child: state.entries.isEmpty
-              ? const Center(child: Text('This folder is empty'))
-              : _viewMode == DesktopViewMode.details
-              ? _buildDetailsList(context, state)
-              : _buildThumbnailGrid(context, state),
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onSecondaryTapDown: (details) =>
+                _showBlankContextMenu(context, details.globalPosition),
+            child: state.entries.isEmpty
+                ? Center(child: Text(ref.watch(appStringsProvider).emptyFolder))
+                : _viewMode == DesktopViewMode.details
+                ? _buildDetailsList(context, state)
+                : _buildThumbnailGrid(context, state),
+          ),
         ),
       ],
     );
@@ -1414,6 +1601,7 @@ class _SiteSidebar extends ConsumerWidget {
     final scheme = theme.colorScheme;
     final servers = ref.watch(serverListProvider);
     final activeId = ref.watch(activeServerIdProvider);
+    final strings = ref.watch(appStringsProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1452,9 +1640,9 @@ class _SiteSidebar extends ConsumerWidget {
             ),
             data: (list) {
               if (list.isEmpty) {
-                return const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text('No sites yet'),
+                return Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(strings.isZh ? '暂无站点' : 'No sites yet'),
                 );
               }
               return ListView.builder(
@@ -1465,91 +1653,102 @@ class _SiteSidebar extends ConsumerWidget {
                   final selected = server.id == activeId;
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 4),
-                    child: Material(
-                      color: selected
-                          ? scheme.primary.withValues(alpha: 0.14)
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                      child: InkWell(
+                    child: GestureDetector(
+                      onSecondaryTapDown: (details) => _showSiteContextMenu(
+                        context,
+                        ref,
+                        details.globalPosition,
+                        server,
+                      ),
+                      child: Material(
+                        color: selected
+                            ? scheme.primary.withValues(alpha: 0.14)
+                            : Colors.transparent,
                         borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                        onTap: () {
-                          ref
-                              .read(activeServerIdProvider.notifier)
-                              .select(server.id);
-                          ref.read(browserProvider.notifier).navigateTo('/');
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(
+                            AppTheme.radiusMd,
                           ),
-                          decoration: selected
-                              ? BoxDecoration(
-                                  borderRadius: BorderRadius.circular(
-                                    AppTheme.radiusMd,
-                                  ),
-                                  border: Border.all(
-                                    color: scheme.primary.withValues(
-                                      alpha: 0.28,
+                          onTap: () {
+                            ref
+                                .read(activeServerIdProvider.notifier)
+                                .select(server.id);
+                            ref.read(browserProvider.notifier).navigateTo('/');
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            decoration: selected
+                                ? BoxDecoration(
+                                    borderRadius: BorderRadius.circular(
+                                      AppTheme.radiusMd,
                                     ),
+                                    border: Border.all(
+                                      color: scheme.primary.withValues(
+                                        alpha: 0.28,
+                                      ),
+                                    ),
+                                  )
+                                : null,
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 3,
+                                  height: 20,
+                                  decoration: BoxDecoration(
+                                    color: selected
+                                        ? scheme.primary
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(2),
                                   ),
-                                )
-                              : null,
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 3,
-                                height: 20,
-                                decoration: BoxDecoration(
+                                ),
+                                const SizedBox(width: 8),
+                                Icon(
+                                  switch (server.serverType) {
+                                    ServerType.openList => Icons.cloud_outlined,
+                                    ServerType.webDav => Icons.dns_outlined,
+                                    ServerType.smb => Icons.lan_outlined,
+                                  },
+                                  size: 18,
                                   color: selected
                                       ? scheme.primary
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(2),
+                                      : scheme.onSurfaceVariant,
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              Icon(
-                                switch (server.serverType) {
-                                  ServerType.openList => Icons.cloud_outlined,
-                                  ServerType.webDav => Icons.dns_outlined,
-                                  ServerType.smb => Icons.lan_outlined,
-                                },
-                                size: 18,
-                                color: selected
-                                    ? scheme.primary
-                                    : scheme.onSurfaceVariant,
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      server.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(
-                                            fontWeight: selected
-                                                ? FontWeight.w600
-                                                : FontWeight.w500,
-                                          ),
-                                    ),
-                                    Text(
-                                      switch (server.serverType) {
-                                        ServerType.openList => 'OpenList',
-                                        ServerType.webDav => 'WebDAV',
-                                        ServerType.smb => 'SMB (Beta)',
-                                      },
-                                      style: theme.textTheme.labelSmall
-                                          ?.copyWith(
-                                            color: scheme.onSurfaceVariant,
-                                          ),
-                                    ),
-                                  ],
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        server.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              fontWeight: selected
+                                                  ? FontWeight.w600
+                                                  : FontWeight.w500,
+                                            ),
+                                      ),
+                                      Text(
+                                        switch (server.serverType) {
+                                          ServerType.openList => 'OpenList',
+                                          ServerType.webDav => 'WebDAV',
+                                          ServerType.smb => 'SMB (Beta)',
+                                        },
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -1565,7 +1764,7 @@ class _SiteSidebar extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
             child: Text(
-              'Quick Access',
+              strings.quickAccess,
               style: theme.textTheme.labelSmall?.copyWith(
                 color: scheme.primary,
                 fontWeight: FontWeight.w700,
@@ -1593,12 +1792,12 @@ class _SiteSidebar extends ConsumerWidget {
                 child: OutlinedButton.icon(
                   onPressed: () => ServerFormDialog.show(context),
                   icon: const Icon(Icons.add, size: 16),
-                  label: const Text('Add site'),
+                  label: Text(strings.addSite),
                 ),
               ),
               const SizedBox(width: 6),
               IconButton(
-                tooltip: 'Settings',
+                tooltip: strings.settings,
                 visualDensity: VisualDensity.compact,
                 onPressed: () => context.push('/settings'),
                 icon: const Icon(Icons.settings_outlined, size: 18),
@@ -1609,9 +1808,82 @@ class _SiteSidebar extends ConsumerWidget {
       ],
     );
   }
+
+  Future<void> _showSiteContextMenu(
+    BuildContext context,
+    WidgetRef ref,
+    Offset position,
+    ServerConfig server,
+  ) async {
+    final strings = ref.read(appStringsProvider);
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (overlay == null) return;
+    final action = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(position.dx, position.dy, 1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(
+          value: 'edit',
+          child: Row(
+            children: [
+              const Icon(Icons.edit_outlined, size: 17),
+              const SizedBox(width: 10),
+              Text(strings.editSite),
+            ],
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'delete',
+          child: Row(
+            children: [
+              Icon(
+                Icons.delete_outline,
+                size: 17,
+                color: Theme.of(context).colorScheme.error,
+              ),
+              const SizedBox(width: 10),
+              Text(
+                strings.deleteSite,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+    if (!context.mounted || action == null) return;
+    if (action == 'edit') {
+      await ServerFormDialog.show(context, existing: server);
+    } else if (action == 'delete') {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(strings.confirmDeleteTitle),
+          content: Text(strings.confirmDeleteBody(server.name)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(strings.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(strings.delete),
+            ),
+          ],
+        ),
+      );
+      if (confirmed == true) {
+        await ref.read(serverListProvider.notifier).remove(server.id);
+      }
+    }
+  }
 }
 
-class _SortHeader extends StatelessWidget {
+class _SortHeader extends ConsumerWidget {
   const _SortHeader({
     required this.field,
     required this.ascending,
@@ -1623,8 +1895,9 @@ class _SortHeader extends StatelessWidget {
   final ValueChanged<SortField> onSort;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final strings = ref.watch(appStringsProvider);
     Widget cell(String label, SortField target, {int flex = 1}) {
       final active = field == target;
       return Expanded(
@@ -1664,9 +1937,9 @@ class _SortHeader extends StatelessWidget {
       color: AppTheme.chromeSurface(context),
       child: Row(
         children: [
-          cell('Name', SortField.name, flex: 3),
-          cell('Size', SortField.size),
-          cell('Modified', SortField.modifiedAt, flex: 2),
+          cell(strings.colName, SortField.name, flex: 3),
+          cell(strings.colSize, SortField.size),
+          cell(strings.colModified, SortField.modifiedAt, flex: 2),
         ],
       ),
     );

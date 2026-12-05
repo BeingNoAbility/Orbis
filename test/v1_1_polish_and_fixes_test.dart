@@ -1,0 +1,220 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
+import 'package:orbis/core/providers/core_providers.dart';
+import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/shells/desktop_shell.dart';
+import 'package:orbis/features/preview/media_player_page.dart';
+import 'package:orbis/features/preview/player_backend.dart';
+
+import 'fakes/fake_core_repository.dart';
+
+class _SimplePlayerBackend implements PlayerBackend {
+  final StreamController<PlaybackStatus> _c =
+      StreamController<PlaybackStatus>.broadcast();
+  PlaybackStatus _s = const PlaybackStatus(
+    state: PlaybackState.playing,
+    duration: Duration(minutes: 20),
+  );
+  int playCalls = 0;
+  int pauseCalls = 0;
+
+  @override
+  PlaybackStatus get status => _s;
+  @override
+  Stream<PlaybackStatus> get statusStream => _c.stream;
+
+  void _emit(PlaybackStatus next) {
+    _s = next;
+    if (!_c.isClosed) _c.add(next);
+  }
+
+  @override
+  Future<void> open(String url, {bool autoPlay = true}) async =>
+      _emit(_s.copyWith(state: PlaybackState.playing));
+  @override
+  Future<void> play() async {
+    playCalls++;
+    _emit(_s.copyWith(state: PlaybackState.playing));
+  }
+
+  @override
+  Future<void> pause() async {
+    pauseCalls++;
+    _emit(_s.copyWith(state: PlaybackState.paused));
+  }
+
+  @override
+  Future<void> seek(Duration position) async =>
+      _emit(_s.copyWith(position: position));
+  @override
+  Future<void> setHardwareDecode({required bool enabled}) async {}
+  @override
+  Future<void> setRate(double rate) async {}
+  @override
+  Future<void> setVolume(double volume) async {}
+  @override
+  Future<void> setAudioTrack(String trackId) async {}
+  @override
+  Future<void> setSubtitleTrack(String? trackId) async {}
+  @override
+  Future<void> loadExternalSubtitle(
+    String uri, {
+    String? title,
+    String? language,
+  }) async {}
+  @override
+  Future<void> setSubtitleDelay(Duration delay) async {}
+  @override
+  Future<void> setFitMode(VideoFitMode mode) async {}
+  @override
+  Future<void> dispose() => _c.close();
+}
+
+void main() {
+  test('AppSettingsNotifier follows OS locale by default and persists language, font scale, tray, and shortcuts', () async {
+    final storage = MemorySettingsStorage();
+    final c1 = ProviderContainer(
+      overrides: [settingsStorageProvider.overrideWithValue(storage)],
+    );
+    final s0 = c1.read(appSettingsProvider);
+    expect(
+      s0.resolveLanguage(systemLocale: const Locale('zh', 'CN')),
+      AppLanguage.zh,
+    );
+    expect(
+      s0.resolveLanguage(systemLocale: const Locale('en', 'US')),
+      AppLanguage.en,
+    );
+
+    final n1 = c1.read(appSettingsProvider.notifier);
+    n1.setLanguagePreference(AppLanguagePreference.zh);
+    n1.setUiFontScale(1.10);
+    n1.setGridInlinePreview(false);
+    n1.setCloseToTray(true);
+    n1.setShortcut('fullscreen', 'Alt+Enter');
+    c1.dispose();
+
+    // Re-create container backed by the same storage -> settings persist!
+    final c2 = ProviderContainer(
+      overrides: [settingsStorageProvider.overrideWithValue(storage)],
+    );
+    addTearDown(c2.dispose);
+    c2.read(appSettingsProvider);
+    await Future<void>.delayed(Duration.zero);
+    final restored = c2.read(appSettingsProvider);
+    expect(restored.languagePreference, AppLanguagePreference.zh);
+    expect(restored.uiFontScale, 1.10);
+    expect(restored.gridInlinePreview, isFalse);
+    expect(restored.closeToTray, isTrue);
+    expect(restored.shortcuts['fullscreen'], 'Alt+Enter');
+  });
+
+  testWidgets(
+    'MediaPlayerPage has fullscreen button, no Skip Intro, double-click pauses, and auto-hides controls',
+    (tester) async {
+      final repo = FakeCoreRepository();
+      final backend = _SimplePlayerBackend();
+      final container = ProviderContainer(
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(repo),
+          settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+          playerBackendFactoryProvider.overrideWithValue(() => backend),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(activeServerIdProvider.notifier).select('srv-openlist');
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: const MediaPlayerPage(
+              remotePath: '/Movies/Demo.mkv',
+              displayName: 'Demo.mkv',
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // Skip Intro (+85s) removed; Fullscreen button present.
+      expect(find.text('+85s'), findsNothing);
+      expect(find.text('Fullscreen'), findsOneWidget);
+
+      // Double-tap stage toggles pause.
+      final center = tester.getCenter(find.byType(MediaPlayerPage));
+      await tester.tapAt(center);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(center);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(backend.pauseCalls, 1);
+
+      // Resume and verify auto-hide timer hides controls after 3.3s.
+      await backend.play();
+      await tester.pump(const Duration(milliseconds: 3500));
+      await tester.pump(const Duration(milliseconds: 300));
+      final opacities = tester.widgetList<AnimatedOpacity>(
+        find.byType(AnimatedOpacity),
+      );
+      expect(opacities.every((o) => o.opacity == 0), isTrue);
+    },
+  );
+
+  testWidgets(
+    'DesktopShell supports right-clicking site to edit and right-clicking blank area',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final repo = FakeCoreRepository();
+      final container = ProviderContainer(
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(repo),
+          settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(activeServerIdProvider.notifier).select('srv-openlist');
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: DesktopShell(onOpenEntry: (_) {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Right-click site in sidebar -> shows Edit site & Delete site.
+      final siteCenter = tester.getCenter(find.text('Living Room NAS'));
+      await tester.tapAt(siteCenter, buttons: kSecondaryMouseButton);
+      await tester.pumpAndSettle();
+      expect(find.text('Edit site'), findsOneWidget);
+      expect(find.text('Delete site'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      // Right-click blank area in file pane -> shows Refresh / New folder / Grid image preview.
+      await tester.tapAt(
+        const Offset(900, 700),
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Refresh'), findsOneWidget);
+      expect(find.text('Grid image preview'), findsOneWidget);
+    },
+  );
+}

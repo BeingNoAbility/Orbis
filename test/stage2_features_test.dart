@@ -184,6 +184,13 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('OS Keychain (Test Vault)'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Media3'),
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('Media3'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Media3'));
     await tester.pumpAndSettle();
     expect(

@@ -197,7 +197,12 @@ abstract final class AppTheme {
           width: 1,
         ),
       ),
-      child: padding != null ? Padding(padding: padding, child: child) : child,
+      child: Material(
+        type: MaterialType.transparency,
+        child: padding != null
+            ? Padding(padding: padding, child: child)
+            : child,
+      ),
     );
 
     if (!enableBlur) {
@@ -267,6 +272,13 @@ abstract final class AppTheme {
       brightness: brightness,
       visualDensity: VisualDensity.compact,
       splashFactory: InkSparkle.splashFactory,
+      fontFamilyFallback: const <String>[
+        'Microsoft YaHei UI',
+        'PingFang SC',
+        'Noto Sans CJK SC',
+        'Segoe UI',
+        'Roboto',
+      ],
     );
     return base.copyWith(
       scaffoldBackgroundColor: isDark
@@ -351,6 +363,21 @@ abstract final class AppTheme {
         linearTrackColor: scheme.surfaceContainerHighest,
       ),
       focusColor: focusRing.withValues(alpha: 0.28),
+      popupMenuTheme: PopupMenuThemeData(
+        color: isDark
+            ? const Color(0xFF172133).withValues(alpha: 0.95)
+            : const Color(0xFFFAFCFF).withValues(alpha: 0.96),
+        elevation: 8,
+        shadowColor: Colors.black.withValues(alpha: isDark ? 0.45 : 0.14),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radiusLg),
+          side: BorderSide(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.14)
+                : const Color(0xFF0F172A).withValues(alpha: 0.09),
+          ),
+        ),
+      ),
       buttonTheme: ButtonThemeData(
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radiusMd),

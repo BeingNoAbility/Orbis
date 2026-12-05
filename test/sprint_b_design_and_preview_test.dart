@@ -57,7 +57,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(container.read(appLanguageProvider), AppLanguage.zh);
       expect(find.text('设置'), findsOneWidget);
-      expect(find.text('外观与语言'), findsOneWidget);
+      expect(find.text('外观与显示'), findsOneWidget);
     },
   );
 

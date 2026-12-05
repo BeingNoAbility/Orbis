@@ -1432,4 +1432,27 @@ async fn proxy_streams_direct_range_provider_like_smb() {
         .unwrap();
     assert_eq!(resp2.status(), 206);
     assert_eq!(&resp2.bytes().await.unwrap()[..], &payload[40_000..50_000]);
+
+    // 3. HEAD request (what libmpv sends on Windows before opening!) must return 200 OK
+    let head_resp = client.head(&url).send().await.unwrap();
+    assert_eq!(head_resp.status(), 200);
+    assert_eq!(
+        head_resp
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .unwrap(),
+        &payload.len().to_string()
+    );
+    assert_eq!(
+        head_resp
+            .headers()
+            .get(reqwest::header::ACCEPT_RANGES)
+            .unwrap(),
+        "bytes"
+    );
+
+    // 4. Full-body GET without Range header must return 200 OK with full payload
+    let full_resp = client.get(&url).send().await.unwrap();
+    assert_eq!(full_resp.status(), 200);
+    assert_eq!(full_resp.bytes().await.unwrap().len(), payload.len());
 }

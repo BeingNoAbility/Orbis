@@ -4,6 +4,7 @@ import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/core/bridge/rust_core_repository.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/platform/form_factor.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/security/secret_store.dart';
 import 'package:orbis/features/preview/media3_backend.dart';
 import 'package:orbis/features/preview/media_kit_backend.dart';
@@ -18,13 +19,13 @@ enum SubtitleCodepagePreference {
   utf8('utf-8', 'UTF-8'),
 
   /// Simplified Chinese legacy encoding (GBK / GB18030).
-  gb18030('gb18030', 'GB18030 / GBK (简体)'),
+  gb18030('gb18030', 'GB18030 / GBK'),
 
   /// Traditional Chinese legacy encoding (Big5).
-  big5('big5', 'Big5 (繁体)'),
+  big5('big5', 'Big5'),
 
   /// Japanese legacy encoding (Shift-JIS).
-  shiftJis('shift-jis', 'Shift-JIS (日本語)');
+  shiftJis('shift-jis', 'Shift-JIS');
 
   const SubtitleCodepagePreference(this.mpvValue, this.label);
 
@@ -36,9 +37,6 @@ enum SubtitleCodepagePreference {
 }
 
 /// The bridge to the Rust core.
-///
-/// Overridden in tests with a pure in-memory fake, which is what keeps
-/// `flutter test` free of any native library.
 final coreRepositoryProvider = Provider<CoreRepository>(
   (ref) => const RustCoreRepository(),
 );
@@ -49,18 +47,16 @@ final secretStoreProvider = Provider<SecretStore>(
 );
 
 /// Forces a specific shell regardless of the real window size.
-///
-/// `null` (the default) means "derive it from the platform and viewport".
 final formFactorOverrideProvider = Provider<AppFormFactor?>((ref) => null);
 
-/// Active theme mode (System / Light / Dark).
+/// Persisted theme mode proxy (delegates to [appSettingsProvider]).
 class ThemeModeNotifier extends Notifier<ThemeMode> {
   @override
-  ThemeMode build() => ThemeMode.system;
+  ThemeMode build() => ref.watch(appSettingsProvider).themeMode;
 
-  /// Updates the active theme mode.
+  /// Updates the active theme mode and persists to disk.
   void select(ThemeMode mode) {
-    state = mode;
+    ref.read(appSettingsProvider.notifier).setThemeMode(mode);
   }
 }
 
@@ -69,18 +65,24 @@ final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
   ThemeModeNotifier.new,
 );
 
-/// Active UI language (English / Simplified Chinese).
+/// Resolved UI language proxy (delegates to [appSettingsProvider], auto-follows OS locale).
 class AppLanguageNotifier extends Notifier<AppLanguage> {
   @override
-  AppLanguage build() => AppLanguage.en;
+  AppLanguage build() => ref.watch(appSettingsProvider).resolveLanguage();
 
-  /// Updates the active UI display language.
+  /// Forces Simplified Chinese or English and persists to disk.
   void select(AppLanguage language) {
-    state = language;
+    ref
+        .read(appSettingsProvider.notifier)
+        .setLanguagePreference(
+          language == AppLanguage.zh
+              ? AppLanguagePreference.zh
+              : AppLanguagePreference.en,
+        );
   }
 }
 
-/// Global UI language provider.
+/// Global resolved UI language provider.
 final appLanguageProvider = NotifierProvider<AppLanguageNotifier, AppLanguage>(
   AppLanguageNotifier.new,
 );
@@ -141,8 +143,6 @@ final subtitleFontProvider = NotifierProvider<SubtitleFontNotifier, String>(
 );
 
 /// Creates the media player backend according to [playerEnginePreferenceProvider].
-///
-/// Overridden in tests so no `libmpv` handle is ever opened headlessly.
 final playerBackendFactoryProvider = Provider<PlayerBackendFactory>((ref) {
   final pref = ref.watch(playerEnginePreferenceProvider);
   final codepage = ref.watch(subtitleCodepageProvider);

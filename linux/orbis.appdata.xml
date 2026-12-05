@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.orbis.orbis</id>
+  <name>Orbis</name>
+  <summary>High-Performance OpenList, WebDAV &amp; SMB 3.1.1 Client</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <description>
+    <p>
+      Orbis is a cross-platform Flutter + Rust client for OpenList, WebDAV, and SMB 3.1.1
+      featuring sliding-window local proxy streaming, ICU4X natural/Pinyin sorting,
+      and a modern frosted Fluent UI.
+    </p>
+  </description>
+  <launchable type="desktop-id">orbis.desktop</launchable>
+</component>

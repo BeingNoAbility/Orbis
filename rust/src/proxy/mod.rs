@@ -568,6 +568,45 @@ fn parse_byte_range(raw: &str, total_len: u64) -> Option<(u64, u64)> {
     Some((start, end))
 }
 
+fn guess_mime_from_url(url: &str) -> &'static str {
+    let lower = url.to_ascii_lowercase();
+    if lower.ends_with(".mp4") || lower.ends_with(".m4v") {
+        "video/mp4"
+    } else if lower.ends_with(".mkv") {
+        "video/x-matroska"
+    } else if lower.ends_with(".webm") {
+        "video/webm"
+    } else if lower.ends_with(".avi") {
+        "video/x-msvideo"
+    } else if lower.ends_with(".mov") {
+        "video/quicktime"
+    } else if lower.ends_with(".ts") || lower.ends_with(".m2ts") {
+        "video/mp2t"
+    } else if lower.ends_with(".mp3") {
+        "audio/mpeg"
+    } else if lower.ends_with(".flac") {
+        "audio/flac"
+    } else if lower.ends_with(".wav") {
+        "audio/wav"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else if lower.ends_with(".srt") || lower.ends_with(".ass") || lower.ends_with(".vtt") {
+        "text/plain; charset=utf-8"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+fn is_direct_non_http_stream(url: &str) -> bool {
+    !(url.starts_with("http://") || url.starts_with("https://"))
+}
+
 /// `HEAD /stream/{token}/{session_id}` — returns metadata headers without body.
 async fn handle_head(
     State(state): State<ProxyState>,
@@ -583,6 +622,28 @@ async fn handle_head(
             None => return StatusCode::NOT_FOUND.into_response(),
         }
     };
+
+    let (resolved, _) = session.current_stream().await;
+    if is_direct_non_http_stream(&resolved.url) {
+        let mut response = Response::new(Body::empty());
+        *response.status_mut() = StatusCode::OK;
+        if let Some(len) = resolved.content_length {
+            if let Ok(v) = HeaderValue::from_str(&len.max(0).to_string()) {
+                response
+                    .headers_mut()
+                    .insert(axum::http::header::CONTENT_LENGTH, v);
+            }
+        }
+        response.headers_mut().insert(
+            axum::http::header::ACCEPT_RANGES,
+            HeaderValue::from_static("bytes"),
+        );
+        response.headers_mut().insert(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static(guess_mime_from_url(&resolved.url)),
+        );
+        return response;
+    }
 
     let upstream = match send_with_refresh(&state, &session, reqwest::Method::HEAD, None).await {
         Ok(r) => r,
@@ -619,6 +680,43 @@ async fn handle_stream(
     let range_str = headers
         .get(axum::http::header::RANGE)
         .and_then(|v| v.to_str().ok());
+
+    // Direct non-HTTP streams (e.g. SMB 3.1.1) MUST always be served via the
+    // direct-range BlockCache path (never fall through to reqwest HTTP).
+    if is_direct_non_http_stream(&resolved.url) {
+        let total_len = resolved.content_length.unwrap_or(0).max(0) as u64;
+        if total_len == 0 {
+            let mut resp = Response::new(Body::empty());
+            *resp.status_mut() = StatusCode::OK;
+            resp.headers_mut().insert(
+                axum::http::header::CONTENT_LENGTH,
+                HeaderValue::from_static("0"),
+            );
+            resp.headers_mut().insert(
+                axum::http::header::CONTENT_TYPE,
+                HeaderValue::from_static(guess_mime_from_url(&resolved.url)),
+            );
+            return resp;
+        }
+        let block_size = state.config.block_size.max(1) as u64;
+        if let Some(raw_range) = range_str {
+            if let Some((req_start, req_end)) = parse_byte_range(raw_range, total_len) {
+                return serve_from_window_cache(
+                    state, session, req_start, req_end, total_len, block_size,
+                )
+                .await;
+            }
+            return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+        }
+        let mut resp =
+            serve_from_window_cache(state, session, 0, total_len - 1, total_len, block_size).await;
+        // Full-body GET without Range header should return 200 OK instead of 206.
+        if resp.status() == StatusCode::PARTIAL_CONTENT {
+            *resp.status_mut() = StatusCode::OK;
+            resp.headers_mut().remove(axum::http::header::CONTENT_RANGE);
+        }
+        return resp;
+    }
 
     // Activate sliding-window RingBuffer cache when file spans multiple blocks and Range is requested.
     if let (Some(raw_range), Some(total_i64)) = (range_str, resolved.content_length) {

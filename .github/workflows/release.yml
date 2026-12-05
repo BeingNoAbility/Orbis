@@ -75,17 +75,25 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Ensure Android NDK is available
+      - name: Configure pre-installed Android SDK & NDK
         run: |
-          if [ -z "${ANDROID_NDK_HOME:-}" ] && [ -n "${ANDROID_NDK_LATEST_HOME:-}" ]; then
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+          CMDLINE_BIN="$(find "${SDK_DIR}/cmdline-tools" -maxdepth 3 -name sdkmanager 2>/dev/null | head -n 1)"
+          if [ -n "${CMDLINE_BIN}" ]; then
+            yes | "${CMDLINE_BIN}" --licenses > /dev/null || true
+          fi
+          if [ -n "${ANDROID_NDK_LATEST_HOME:-}" ] && [ -d "${ANDROID_NDK_LATEST_HOME}" ]; then
             echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME}" >> "$GITHUB_ENV"
           elif [ -z "${ANDROID_NDK_HOME:-}" ]; then
-            yes | sdkmanager --licenses > /dev/null || true
-            sdkmanager "ndk;27.0.12077973"
-            echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/27.0.12077973" >> "$GITHUB_ENV"
+            FOUND_NDK="$(ls -d "${SDK_DIR}/ndk/"* 2>/dev/null | sort -V | tail -n 1)"
+            if [ -n "${FOUND_NDK}" ]; then
+              echo "ANDROID_NDK_HOME=${FOUND_NDK}" >> "$GITHUB_ENV"
+            elif [ -n "${CMDLINE_BIN}" ]; then
+              "${CMDLINE_BIN}" "ndk;27.0.12077973"
+              echo "ANDROID_NDK_HOME=${SDK_DIR}/ndk/27.0.12077973" >> "$GITHUB_ENV"
+            fi
           fi
 
       - name: Install Rust toolchain with Android targets
@@ -165,9 +173,10 @@ jobs:
       - name: Package tar.gz and AppImage
         run: |
           tar -czf orbis-linux-x64.tar.gz -C build/linux/x64/release/bundle .
-          mkdir -p AppDir/usr/bin AppDir/usr/lib AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/256x256/apps
+          mkdir -p AppDir/usr/bin AppDir/usr/lib AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/256x256/apps AppDir/usr/share/metainfo
           cp -r build/linux/x64/release/bundle/* AppDir/usr/bin/
           cp linux/orbis.png AppDir/usr/share/icons/hicolor/256x256/apps/orbis.png
+          cp linux/orbis.appdata.xml AppDir/usr/share/metainfo/orbis.appdata.xml
           cat << 'DESKTOP' > AppDir/usr/share/applications/orbis.desktop
           [Desktop Entry]
           Name=Orbis
