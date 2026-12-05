@@ -433,9 +433,11 @@ abstract final class PlayerErrorClassifier {
   /// to initialize (e.g. preferring EAC3 / AC3 / AAC / Opus / FLAC over TrueHD).
   static MediaTrackInfo? pickFallbackAudioTrack(
     List<MediaTrackInfo> tracks,
-    String failedCodec,
-  ) {
+    String failedCodec, {
+    String? preferredLanguage,
+  }) {
     final blocked = failedCodec.toLowerCase();
+    final prefLang = (preferredLanguage ?? '').trim().toLowerCase();
     final candidates = tracks
         .where((t) {
           final codec = (t.codec ?? '').toLowerCase();
@@ -449,14 +451,27 @@ abstract final class PlayerErrorClassifier {
 
     int score(MediaTrackInfo t) {
       final c = (t.codec ?? '').toLowerCase();
-      if (c.contains('eac3')) return 100;
-      if (c.contains('ac3')) return 95;
-      if (c.contains('aac')) return 90;
-      if (c.contains('opus')) return 85;
-      if (c.contains('flac')) return 80;
-      if (c.contains('dts')) return 70;
-      if (c.contains('mp3')) return 60;
-      return 50;
+      var base = 50;
+      if (c.contains('eac3')) {
+        base = 100;
+      } else if (c.contains('ac3')) {
+        base = 95;
+      } else if (c.contains('aac')) {
+        base = 90;
+      } else if (c.contains('opus')) {
+        base = 85;
+      } else if (c.contains('flac')) {
+        base = 80;
+      } else if (c.contains('dts')) {
+        base = 70;
+      } else if (c.contains('mp3')) {
+        base = 60;
+      }
+      final lang = (t.language ?? '').trim().toLowerCase();
+      if (prefLang.isNotEmpty && lang == prefLang) {
+        base += 50;
+      }
+      return base;
     }
 
     candidates.sort((a, b) => score(b).compareTo(score(a)));

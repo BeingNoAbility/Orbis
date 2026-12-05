@@ -12,13 +12,13 @@ import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/preview/media_kit_backend.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/preview/sidecar_subtitle_matcher.dart';
 import 'package:orbis/src/rust/models.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 /// Orbis Cinema Player:
 /// - Auto-hiding 2B obsidian frosted top bar & bottom control dock (wakes on mouse
@@ -82,7 +82,7 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   bool _controlsVisible = true;
   bool _isFullscreen = false;
   PlaybackState? _lastPlaybackState;
-  bool _truehdChecked = false;
+  String? _lastCheckedAudioSig;
   bool _autoNextEnabled = true;
   bool _advancingEpisode = false;
   int _lastSavedPositionMs = -1;
@@ -203,30 +203,36 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
       _persistProgress(status, force: false);
       // Proactive TrueHD check: if active track is TrueHD and passthrough is off,
       // automatically switch to a compatible fallback track (AC3/EAC3/AAC/FLAC).
-      if (!_truehdChecked && status.audioTracks.isNotEmpty) {
-        _truehdChecked = true;
-        final passthrough = ref.read(appSettingsProvider).audioPassthrough;
-        if (!passthrough) {
-          final active =
-              status.audioTracks
-                  .where((t) => t.id == status.activeAudioTrackId)
-                  .firstOrNull ??
-              status.audioTracks.first;
-          final codec = (active.codec ?? '').toLowerCase();
-          final title = (active.title ?? '').toLowerCase();
-          if (codec.contains('truehd') || title.contains('truehd')) {
-            final fallback = PlayerErrorClassifier.pickFallbackAudioTrack(
-              status.audioTracks,
-              active.id,
-            );
-            if (fallback != null && fallback.id != active.id) {
-              unawaited(backend.setAudioTrack(fallback.id));
-              final strings = ref.read(appStringsProvider);
-              _showHud(
-                strings.isZh
-                    ? '已自动切换兼容音轨：${fallback.displayLabel}'
-                    : 'Switched to compatible audio: ${fallback.displayLabel}',
+      if (status.audioTracks.isNotEmpty) {
+        final active =
+            status.audioTracks
+                .where((t) => t.id == status.activeAudioTrackId)
+                .firstOrNull ??
+            status.audioTracks.first;
+        final sig = '${active.id}|${active.codec ?? ''}|${active.title ?? ''}';
+        if (sig != _lastCheckedAudioSig) {
+          _lastCheckedAudioSig = sig;
+          final passthrough = ref.read(appSettingsProvider).audioPassthrough;
+          if (!passthrough) {
+            final codec = (active.codec ?? '').toLowerCase();
+            final title = (active.title ?? '').toLowerCase();
+            if (codec.contains('truehd') ||
+                codec.contains('mlp') ||
+                title.contains('truehd')) {
+              final fallback = PlayerErrorClassifier.pickFallbackAudioTrack(
+                status.audioTracks,
+                'truehd',
+                preferredLanguage: active.language,
               );
+              if (fallback != null && fallback.id != active.id) {
+                unawaited(backend.setAudioTrack(fallback.id));
+                final strings = ref.read(appStringsProvider);
+                _showHud(
+                  strings.isZh
+                      ? '已自动切换兼容音轨：${fallback.displayLabel}'
+                      : 'Switched to compatible audio: ${fallback.displayLabel}',
+                );
+              }
             }
           }
         }
@@ -1514,14 +1520,44 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   }
 
   Future<void> _openExternally() async {
-    final url = _proxyUrl;
-    if (url == null) return;
-    final uri = Uri.parse(url);
-    if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not launch an external player')),
+    final serverId = _serverId;
+    if (serverId == null) return;
+    final strings = ref.read(appStringsProvider);
+    _showHud(
+      strings.isZh
+          ? '正在缓存到本地（详见传输进度），完成后自动调用本机播放器…'
+          : 'Caching locally (see Transfers), opening native app when ready…',
+    );
+    try {
+      final localPath = await NativeFileBridge.cacheViaTransferQueue(
+        ref: ref,
+        serverId: serverId,
+        entry: FileEntry(
+          name: _currentName,
+          path: _currentPath,
+          isDir: false,
+          size: 0,
+          modifiedAt: 0,
+          fileType: _isAudio ? FileType.audio : FileType.video,
+        ),
       );
+      final ok = await NativeFileBridge.openWithNativeApp(localPath);
+      if (!ok && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              strings.isZh
+                  ? '无法调用系统默认应用打开此文件'
+                  : 'Could not launch a native external app',
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
     }
   }
 

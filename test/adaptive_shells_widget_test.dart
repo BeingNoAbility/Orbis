@@ -297,6 +297,10 @@ void main() {
 
       // Enter Movies folder, then press Backspace to return to root.
       await tester.tap(find.text('Movies'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.text('Movies'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.text('Movies'));
       await tester.pumpAndSettle();
       expect(container.read(browserProvider).path, '/Movies');
 

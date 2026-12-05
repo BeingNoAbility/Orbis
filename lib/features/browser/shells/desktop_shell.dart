@@ -4,7 +4,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/platform/shortcut_matcher.dart';
@@ -66,6 +65,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   DesktopViewMode _viewMode = DesktopViewMode.details;
   double _gridTileExtent = 184;
   bool _inspectorOpen = false;
+  DateTime? _lastEntryMenuAt;
   int _speedLimitBps = 0;
   String _localFilter = '';
   final List<String> _navBackStack = <String>[];
@@ -219,6 +219,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     Offset globalPosition,
     FileEntry entry,
   ) async {
+    _lastEntryMenuAt = DateTime.now();
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
     final position = RelativeRect.fromRect(
       Rect.fromPoints(globalPosition, globalPosition),
@@ -227,6 +228,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final action = await showMenu<String>(
       context: context,
       position: position,
+      popUpAnimationStyle: const AnimationStyle(
+        duration: Duration(milliseconds: 80),
+        reverseDuration: Duration(milliseconds: 60),
+      ),
       items: () {
         final strings = ref.read(appStringsProvider);
         return <PopupMenuEntry<String>>[
@@ -252,6 +257,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             PopupMenuItem<String>(
               value: 'open_external',
               child: Text(strings.openExternalApp),
+            ),
+            PopupMenuItem<String>(
+              value: 'copy_file',
+              child: Text(
+                strings.isZh ? '复制文件到电脑 (Ctrl+C)' : 'Copy File (Ctrl+C)',
+              ),
             ),
             PopupMenuItem<String>(
               value: 'copy_link',
@@ -386,6 +397,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     BuildContext context,
     Offset globalPosition,
   ) async {
+    final last = _lastEntryMenuAt;
+    if (last != null && DateTime.now().difference(last).inMilliseconds < 250) {
+      return;
+    }
     final strings = ref.read(appStringsProvider);
     final settings = ref.read(appSettingsProvider);
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
@@ -396,6 +411,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final action = await showMenu<String>(
       context: context,
       position: position,
+      popUpAnimationStyle: const AnimationStyle(
+        duration: Duration(milliseconds: 80),
+        reverseDuration: Duration(milliseconds: 60),
+      ),
       items: <PopupMenuEntry<String>>[
         PopupMenuItem<String>(
           value: 'refresh',
@@ -619,6 +638,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
               notifier.goUp();
             }
             return KeyEventResult.handled;
+          }
+          if (key == LogicalKeyboardKey.enter ||
+              key == LogicalKeyboardKey.numpadEnter) {
+            final picked = _selectedEntries(state);
+            if (picked.length == 1) {
+              _open(picked.first);
+              return KeyEventResult.handled;
+            }
           }
           if (key == LogicalKeyboardKey.delete) {
             final picked = _selectedEntries(state);
@@ -1065,6 +1092,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         final entry = entries[index];
         final isSelected = _selectedPaths.contains(entry.path);
         return GestureDetector(
+          onDoubleTap: () => _open(entry),
           onSecondaryTapDown: (details) =>
               _showContextMenu(context, details.globalPosition, entry),
           child: FileListTile(
@@ -1248,6 +1276,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   void _open(FileEntry entry) {
     if (entry.isDir) {
+      _clearFilterState();
+      _clearSelection();
       ref.read(browserProvider.notifier).enterDirectory(entry);
     } else {
       widget.onOpenEntry(entry);
@@ -1265,6 +1295,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         widget.onOpenEntry(entry);
       case 'open_external':
         await _openExternally(context, ref, entry);
+      case 'copy_file':
+        setState(() {
+          _selectedPaths
+            ..clear()
+            ..add(entry.path);
+        });
+        await _copySelectedFilesToOsClipboard(ref.read(browserProvider));
       case 'copy_link':
         await _copyStreamLink(context, ref, entry);
       case 'download':
@@ -1340,17 +1377,42 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   ) async {
     final serverId = ref.read(activeServerIdProvider);
     if (serverId == null) return;
-    final url = await ref
-        .read(coreRepositoryProvider)
-        .resolvePlaybackUrl(serverId: serverId, path: entry.path);
-    final ok = await launchUrl(
-      Uri.parse(url),
-      mode: LaunchMode.externalApplication,
-    );
-    if (!ok && context.mounted) {
+    final strings = ref.read(appStringsProvider);
+    ref.read(transferDrawerProvider.notifier).setOpen(true);
+    if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open in an external app')),
+        SnackBar(
+          content: Text(
+            strings.isZh
+                ? '正在缓存 ${entry.name}（详见右侧传输进度），完成后自动调用本机应用打开…'
+                : 'Caching ${entry.name} (see Transfers), will open with default app…',
+          ),
+        ),
       );
+    }
+    try {
+      final localPath = await NativeFileBridge.cacheViaTransferQueue(
+        ref: ref,
+        serverId: serverId,
+        entry: entry,
+      );
+      final ok = await NativeFileBridge.openWithNativeApp(localPath);
+      if (!ok && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              strings.isZh
+                  ? '无法调用系统默认应用打开 ${entry.name}'
+                  : 'Could not open ${entry.name} in a native app',
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
     }
   }
 
