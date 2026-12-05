@@ -38,7 +38,16 @@ class Media3Backend implements PlayerBackend {
 
   @override
   Future<void> open(String url, {bool autoPlay = true}) async {
-    _emit(_status.copyWith(state: PlaybackState.opening, clearError: true));
+    _emit(
+      _status.copyWith(
+        state: PlaybackState.opening,
+        position: Duration.zero,
+        duration: Duration.zero,
+        subtitleDelay: Duration.zero,
+        clearError: true,
+        clearSubtitleTrack: true,
+      ),
+    );
     try {
       await _channel.invokeMethod<void>('open', <String, Object>{
         'url': url,
@@ -109,6 +118,110 @@ class Media3Backend implements PlayerBackend {
     } on MissingPluginException {
       // Ignored on non-Android hosts.
     }
+  }
+
+  @override
+  Future<void> setRate(double rate) async {
+    final clamped = rate.clamp(0.25, 4.0);
+    _emit(_status.copyWith(rate: clamped));
+    try {
+      await _channel.invokeMethod<void>('setRate', <String, Object>{
+        'rate': clamped,
+      });
+    } on MissingPluginException {
+      // Ignored on non-Android hosts.
+    }
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    final clamped = volume.clamp(0.0, 100.0);
+    _emit(_status.copyWith(volume: clamped));
+    try {
+      await _channel.invokeMethod<void>('setVolume', <String, Object>{
+        'volume': clamped / 100.0,
+      });
+    } on MissingPluginException {
+      // Ignored on non-Android hosts.
+    }
+  }
+
+  @override
+  Future<void> setAudioTrack(String trackId) async {
+    _emit(_status.copyWith(activeAudioTrackId: trackId));
+    try {
+      await _channel.invokeMethod<void>('setAudioTrack', <String, Object>{
+        'trackId': trackId,
+      });
+    } on MissingPluginException {
+      // Ignored on non-Android hosts.
+    }
+  }
+
+  @override
+  Future<void> setSubtitleTrack(String? trackId) async {
+    _emit(
+      _status.copyWith(
+        activeSubtitleTrackId: trackId,
+        clearSubtitleTrack: trackId == null || trackId == 'no',
+      ),
+    );
+    try {
+      await _channel.invokeMethod<void>('setSubtitleTrack', <String, Object?>{
+        'trackId': trackId,
+      });
+    } on MissingPluginException {
+      // Ignored on non-Android hosts.
+    }
+  }
+
+  @override
+  Future<void> loadExternalSubtitle(
+    String uri, {
+    String? title,
+    String? language,
+  }) async {
+    final existing = _status.subtitleTracks.any((t) => t.id == uri);
+    final updatedList = existing
+        ? _status.subtitleTracks
+        : <MediaTrackInfo>[
+            ..._status.subtitleTracks,
+            MediaTrackInfo(
+              id: uri,
+              title: title ?? 'External subtitle',
+              language: language,
+              isExternal: true,
+              uri: uri,
+            ),
+          ];
+    _emit(
+      _status.copyWith(subtitleTracks: updatedList, activeSubtitleTrackId: uri),
+    );
+    try {
+      await _channel.invokeMethod<void>(
+        'loadExternalSubtitle',
+        <String, Object?>{'uri': uri, 'title': title, 'language': language},
+      );
+    } on MissingPluginException {
+      // Ignored on non-Android hosts.
+    }
+  }
+
+  @override
+  Future<void> setSubtitleDelay(Duration delay) async {
+    _emit(_status.copyWith(subtitleDelay: delay));
+    try {
+      await _channel.invokeMethod<void>('setSubtitleDelay', <String, Object>{
+        'delayMs': delay.inMilliseconds,
+      });
+    } on MissingPluginException {
+      // Ignored on non-Android hosts.
+    }
+  }
+
+  @override
+  Future<void> setFitMode(VideoFitMode mode) async {
+    _emit(_status.copyWith(fitMode: mode));
   }
 
   @override

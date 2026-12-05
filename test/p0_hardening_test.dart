@@ -76,6 +76,50 @@ class _RecordingPlayerBackend implements PlayerBackend {
   Future<void> setHardwareDecode({required bool enabled}) async {}
 
   @override
+  Future<void> setRate(double rate) async {
+    emitStatus(_status.copyWith(rate: rate));
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    emitStatus(_status.copyWith(volume: volume));
+  }
+
+  @override
+  Future<void> setAudioTrack(String trackId) async {
+    emitStatus(_status.copyWith(activeAudioTrackId: trackId));
+  }
+
+  @override
+  Future<void> setSubtitleTrack(String? trackId) async {
+    emitStatus(
+      _status.copyWith(
+        activeSubtitleTrackId: trackId,
+        clearSubtitleTrack: trackId == null,
+      ),
+    );
+  }
+
+  @override
+  Future<void> loadExternalSubtitle(
+    String uri, {
+    String? title,
+    String? language,
+  }) async {
+    emitStatus(_status.copyWith(activeSubtitleTrackId: uri));
+  }
+
+  @override
+  Future<void> setSubtitleDelay(Duration delay) async {
+    emitStatus(_status.copyWith(subtitleDelay: delay));
+  }
+
+  @override
+  Future<void> setFitMode(VideoFitMode mode) async {
+    emitStatus(_status.copyWith(fitMode: mode));
+  }
+
+  @override
   Future<void> dispose() async {
     await _controller.close();
   }

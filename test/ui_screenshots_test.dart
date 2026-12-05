@@ -31,6 +31,15 @@ class _PreviewFakePlayerBackend implements PlayerBackend {
     position: Duration(minutes: 14, seconds: 25),
     duration: Duration(hours: 1, minutes: 52, seconds: 10),
     hardwareDecode: true,
+    audioTracks: <MediaTrackInfo>[
+      MediaTrackInfo(id: '1', title: 'Japanese', language: 'ja', codec: 'aac'),
+      MediaTrackInfo(id: '2', title: 'Chinese', language: 'zh', codec: 'ac3'),
+    ],
+    activeAudioTrackId: '1',
+    subtitleTracks: <MediaTrackInfo>[
+      MediaTrackInfo(id: '1', title: '简体中文', language: 'zh', codec: 'ass'),
+    ],
+    activeSubtitleTrackId: '1',
   );
 
   @override
@@ -65,6 +74,55 @@ class _PreviewFakePlayerBackend implements PlayerBackend {
   @override
   Future<void> setHardwareDecode({required bool enabled}) async {
     _status = _status.copyWith(hardwareDecode: enabled);
+    _controller.add(_status);
+  }
+
+  @override
+  Future<void> setRate(double rate) async {
+    _status = _status.copyWith(rate: rate);
+    _controller.add(_status);
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    _status = _status.copyWith(volume: volume);
+    _controller.add(_status);
+  }
+
+  @override
+  Future<void> setAudioTrack(String trackId) async {
+    _status = _status.copyWith(activeAudioTrackId: trackId);
+    _controller.add(_status);
+  }
+
+  @override
+  Future<void> setSubtitleTrack(String? trackId) async {
+    _status = _status.copyWith(
+      activeSubtitleTrackId: trackId,
+      clearSubtitleTrack: trackId == null,
+    );
+    _controller.add(_status);
+  }
+
+  @override
+  Future<void> loadExternalSubtitle(
+    String uri, {
+    String? title,
+    String? language,
+  }) async {
+    _status = _status.copyWith(activeSubtitleTrackId: uri);
+    _controller.add(_status);
+  }
+
+  @override
+  Future<void> setSubtitleDelay(Duration delay) async {
+    _status = _status.copyWith(subtitleDelay: delay);
+    _controller.add(_status);
+  }
+
+  @override
+  Future<void> setFitMode(VideoFitMode mode) async {
+    _status = _status.copyWith(fitMode: mode);
     _controller.add(_status);
   }
 

@@ -27,8 +27,14 @@ abstract final class AppTheme {
   /// Gap used by shells between floating frosted panels.
   static const double gutter = 10;
 
-  /// Corner radius shared by floating panels, cards and dialogs.
-  static const double radius = 14;
+  /// 4-tier unified corner radius design tokens.
+  static const double radiusSm = 6;
+  static const double radiusMd = 10;
+  static const double radiusLg = 14;
+  static const double radiusXl = 18;
+
+  /// Default corner radius shared by floating panels, cards and dialogs.
+  static const double radius = radiusLg;
 
   /// TV cinema deep stage background.
   static const Color tvCanvas = Color(0xFF080C14);
@@ -125,7 +131,7 @@ abstract final class AppTheme {
   static Widget frostedPanel(
     BuildContext context, {
     required Widget child,
-    double borderRadius = radius,
+    double borderRadius = radiusLg,
     double blurSigma = 16,
     bool elevated = false,
   }) {
@@ -167,6 +173,45 @@ abstract final class AppTheme {
             child: child,
           ),
         ),
+      ),
+    );
+  }
+
+  /// Dark obsidian frosted-glass chrome for media/image cinema overlays.
+  ///
+  /// Uses a single-pass blur on floating control bars (never on video frames)
+  /// so the player feels seamlessly unified with Orbis's 2B Modern Frosted aesthetic.
+  static Widget cinemaGlass({
+    required Widget child,
+    double borderRadius = radiusLg,
+    double blurSigma = 16,
+    bool enableBlur = true,
+    EdgeInsetsGeometry? padding,
+  }) {
+    final surface = DecoratedBox(
+      decoration: BoxDecoration(
+        color: const Color(0xFF0C1322).withValues(alpha: 0.78),
+        borderRadius: BorderRadius.circular(borderRadius),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.14),
+          width: 1,
+        ),
+      ),
+      child: padding != null ? Padding(padding: padding, child: child) : child,
+    );
+
+    if (!enableBlur) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: surface,
+      );
+    }
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(borderRadius),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+        child: surface,
       ),
     );
   }
@@ -258,9 +303,11 @@ abstract final class AppTheme {
         fillColor: isDark
             ? Colors.white.withValues(alpha: 0.07)
             : Colors.white.withValues(alpha: 0.78),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(radiusMd),
+        ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(radiusMd),
           borderSide: BorderSide(
             color: isDark
                 ? Colors.white.withValues(alpha: 0.14)
@@ -275,7 +322,7 @@ abstract final class AppTheme {
             ? const Color(0xFF1A2434).withValues(alpha: 0.86)
             : Colors.white.withValues(alpha: 0.82),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(radiusLg),
           side: BorderSide(
             color: isDark
                 ? Colors.white.withValues(alpha: 0.10)
@@ -288,7 +335,7 @@ abstract final class AppTheme {
             ? const Color(0xFF172030)
             : const Color(0xFFF8FAFE),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(radius + 2),
+          borderRadius: BorderRadius.circular(radiusXl),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
@@ -305,7 +352,9 @@ abstract final class AppTheme {
       ),
       focusColor: focusRing.withValues(alpha: 0.28),
       buttonTheme: ButtonThemeData(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radiusMd),
+        ),
       ),
     );
   }
@@ -320,7 +369,7 @@ abstract final class AppTheme {
   }) {
     return BoxDecoration(
       color: focused ? tvCardFocused : tvCard,
-      borderRadius: BorderRadius.circular(radius),
+      borderRadius: BorderRadius.circular(radiusLg),
       border: Border.all(
         color: focused ? focusRing : Colors.white.withValues(alpha: 0.10),
         width: focused ? 2.5 : 1,

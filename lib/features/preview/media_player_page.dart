@@ -1,17 +1,29 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
+import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/widgets/entry_artwork.dart';
+import 'package:orbis/features/preview/media_kit_backend.dart';
 import 'package:orbis/features/preview/player_backend.dart';
+import 'package:orbis/features/preview/sidecar_subtitle_matcher.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-/// Plays a remote video/audio file through the loopback proxy with automatic
-/// resume-position lookup, periodic playback-progress persistence, and M3
-/// touch/drag gesture HUD (horizontal seek drag & long-press 2x speed).
+/// Orbis Cinema Player:
+/// - Full-bleed dark cinema stage with 2B obsidian frosted floating top bar
+///   and bottom control dock (single-pass blur on chrome, zero blur on video).
+/// - Renders real [MediaKitVideoSurface] when backed by `libmpv`, or an
+///   ambient local-folder-cover stage for audio files.
+/// - Supports embedded + same-directory external subtitles (auto-load + manual
+///   picker + delay sync), audio track switching, real playback speed & long-press
+///   2.0x boost, aspect fit cycling, desktop keyboard shortcuts, and sibling
+///   episode prev/next + auto-next.
 class MediaPlayerPage extends ConsumerStatefulWidget {
   /// Creates the page.
   const MediaPlayerPage({
@@ -23,7 +35,7 @@ class MediaPlayerPage extends ConsumerStatefulWidget {
   /// Virtual path of the media file.
   final String remotePath;
 
-  /// Name shown in the app bar.
+  /// Name shown in the floating top bar.
   final String displayName;
 
   @override
@@ -31,29 +43,88 @@ class MediaPlayerPage extends ConsumerStatefulWidget {
 }
 
 class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
+  static const List<double> _speedPresets = <double>[
+    0.5,
+    0.75,
+    1.0,
+    1.25,
+    1.5,
+    2.0,
+  ];
+  static const Set<String> _audioExts = <String>{
+    'mp3',
+    'flac',
+    'wav',
+    'aac',
+    'ogg',
+    'opus',
+    'm4a',
+    'ape',
+    'alac',
+  };
+
   CoreRepository? _repository;
   PlayerBackend? _backend;
   StreamSubscription<PlaybackStatus>? _statusSub;
+  Timer? _hudTimer;
+  final FocusNode _keyboardFocus = FocusNode(debugLabel: 'orbis-player-keys');
+
+  late String _currentPath;
+  late String _currentName;
   String? _serverId;
   String? _proxyUrl;
   String? _error;
   bool _loading = true;
+  bool _controlsVisible = true;
+  bool _autoNextEnabled = true;
+  bool _advancingEpisode = false;
   int _lastSavedPositionMs = -1;
+
   String? _gestureHud;
   double _dragSeekDeltaSec = 0;
+  double _rateBeforeLongPress = 1.0;
+
+  List<SidecarSubtitleCandidate> _sidecarSubtitles =
+      const <SidecarSubtitleCandidate>[];
+  String? _activeSidecarPath;
+  List<FileEntry> _playlist = const <FileEntry>[];
+  int _playlistIndex = -1;
+
+  bool get _isAudio {
+    final dot = _currentName.lastIndexOf('.');
+    if (dot < 0 || dot == _currentName.length - 1) return false;
+    return _audioExts.contains(_currentName.substring(dot + 1).toLowerCase());
+  }
+
+  String get _parentDir {
+    final idx = _currentPath.lastIndexOf('/');
+    if (idx <= 0) return '/';
+    return _currentPath.substring(0, idx);
+  }
 
   @override
   void initState() {
     super.initState();
+    _currentPath = widget.remotePath;
+    _currentName = widget.displayName.isEmpty
+        ? _fileNameOf(widget.remotePath)
+        : widget.displayName;
     _prepare();
   }
 
   @override
   void dispose() {
+    _hudTimer?.cancel();
     _persistProgress(_backend?.status, force: true);
     _statusSub?.cancel();
     _backend?.dispose();
+    _keyboardFocus.dispose();
     super.dispose();
+  }
+
+  static String _fileNameOf(String path) {
+    final idx = path.lastIndexOf('/');
+    return idx >= 0 && idx < path.length - 1 ? path.substring(idx + 1) : path;
   }
 
   Future<void> _prepare() async {
@@ -68,24 +139,95 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     _serverId = serverId;
     final repository = ref.read(coreRepositoryProvider);
     _repository = repository;
+    final backend = ref.read(playerBackendFactoryProvider)();
+    _backend = backend;
+
+    _statusSub = backend.statusStream.listen((status) {
+      _persistProgress(status, force: false);
+      if (status.state == PlaybackState.completed &&
+          _autoNextEnabled &&
+          !_advancingEpisode &&
+          _hasNextEpisode) {
+        _advancingEpisode = true;
+        unawaited(_switchToEpisode(_playlistIndex + 1));
+      }
+    });
+
+    await _loadDirectoryContext(serverId, repository);
+    await _openCurrentMedia(serverId, repository, backend);
+  }
+
+  Future<void> _loadDirectoryContext(
+    String serverId,
+    CoreRepository repository,
+  ) async {
+    final browserState = ref.read(browserProvider);
+    List<FileEntry> entries = browserState.path == _parentDir
+        ? browserState.entries
+        : const <FileEntry>[];
+
+    if (entries.isEmpty) {
+      try {
+        final page = await repository.listDirectory(
+          serverId: serverId,
+          path: _parentDir,
+          page: 1,
+          perPage: 200,
+          refresh: false,
+        );
+        entries = page.entries;
+      } catch (_) {
+        // Non-fatal: player still plays the single requested file cleanly.
+      }
+    }
+    if (!mounted) return;
+    _updateDirectoryDerivedState(entries);
+  }
+
+  void _updateDirectoryDerivedState(List<FileEntry> entries) {
+    final sidecars = _isAudio
+        ? const <SidecarSubtitleCandidate>[]
+        : SidecarSubtitleMatcher.findCandidates(
+            videoFileName: _currentName,
+            directoryEntries: entries,
+          );
+    final playlist = SidecarSubtitleMatcher.siblingMediaPlaylist(
+      directoryEntries: entries,
+      isAudio: _isAudio,
+    );
+    final index = playlist.indexWhere((e) => e.path == _currentPath);
+    setState(() {
+      _sidecarSubtitles = sidecars;
+      _playlist = playlist;
+      _playlistIndex = index;
+    });
+  }
+
+  Future<void> _openCurrentMedia(
+    String serverId,
+    CoreRepository repository,
+    PlayerBackend backend,
+  ) async {
+    setState(() {
+      _loading = true;
+      _error = null;
+      _activeSidecarPath = null;
+      _lastSavedPositionMs = -1;
+    });
     try {
       final url = await repository.resolvePlaybackUrl(
         serverId: serverId,
-        path: widget.remotePath,
+        path: _currentPath,
       );
       if (!mounted) return;
-      final backend = ref.read(playerBackendFactoryProvider)();
       await backend.open(url);
-      if (!mounted) {
-        await backend.dispose();
-        return;
-      }
+      if (!mounted) return;
 
       // Restore saved resume position if > 5 seconds.
       try {
         final saved = await repository.getPlaybackProgress(
           serverId: serverId,
-          remotePath: widget.remotePath,
+          remotePath: _currentPath,
         );
         if (mounted && saved != null && saved.positionMs > 5000) {
           _lastSavedPositionMs = saved.positionMs;
@@ -95,27 +237,87 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
         // Non-fatal: playback still starts cleanly from 00:00.
       }
 
-      _statusSub = backend.statusStream.listen((status) {
-        _persistProgress(status, force: false);
-      });
-
-      if (!mounted) {
-        await _statusSub?.cancel();
-        await backend.dispose();
-        return;
+      // Auto-load best matching same-directory sidecar subtitle (video only).
+      if (!_isAudio && _sidecarSubtitles.isNotEmpty) {
+        final autoMatch = _sidecarSubtitles.where((c) => c.isDirectMatch);
+        if (autoMatch.isNotEmpty) {
+          unawaited(_attachSidecarSubtitle(autoMatch.first, silent: true));
+        }
       }
+
+      if (!mounted) return;
       setState(() {
-        _backend = backend;
         _proxyUrl = url;
         _loading = false;
+        _advancingEpisode = false;
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _error = error.toString();
         _loading = false;
+        _advancingEpisode = false;
       });
     }
+  }
+
+  Future<void> _attachSidecarSubtitle(
+    SidecarSubtitleCandidate candidate, {
+    bool silent = false,
+  }) async {
+    final serverId = _serverId;
+    final repository = _repository;
+    final backend = _backend;
+    if (serverId == null || repository == null || backend == null) return;
+    try {
+      final subUrl = await repository.resolvePlaybackUrl(
+        serverId: serverId,
+        path: candidate.entry.path,
+      );
+      if (!mounted) return;
+      await backend.loadExternalSubtitle(
+        subUrl,
+        title: candidate.entry.name,
+        language: candidate.languageHint,
+      );
+      if (!mounted) return;
+      setState(() {
+        _activeSidecarPath = candidate.entry.path;
+      });
+      if (!silent) {
+        _showHud('Subtitle: ${candidate.entry.name}');
+      }
+    } catch (_) {
+      if (!silent && mounted) {
+        _showHud('Failed to load subtitle');
+      }
+    }
+  }
+
+  bool get _hasPrevEpisode => _playlistIndex > 0;
+  bool get _hasNextEpisode =>
+      _playlistIndex >= 0 && _playlistIndex + 1 < _playlist.length;
+
+  Future<void> _switchToEpisode(int nextIndex) async {
+    if (nextIndex < 0 || nextIndex >= _playlist.length) return;
+    final serverId = _serverId;
+    final repository = _repository;
+    final backend = _backend;
+    if (serverId == null || repository == null || backend == null) return;
+
+    _persistProgress(backend.status, force: true);
+    final entry = _playlist[nextIndex];
+    setState(() {
+      _currentPath = entry.path;
+      _currentName = entry.name;
+      _playlistIndex = nextIndex;
+    });
+    // Refresh sidecar matches for the new episode from cached browser entries.
+    final browserState = ref.read(browserProvider);
+    if (browserState.path == _parentDir) {
+      _updateDirectoryDerivedState(browserState.entries);
+    }
+    await _openCurrentMedia(serverId, repository, backend);
   }
 
   void _persistProgress(PlaybackStatus? status, {required bool force}) {
@@ -136,7 +338,7 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
           .savePlaybackProgress(
             PlaybackProgress(
               serverId: serverId,
-              remotePath: widget.remotePath,
+              remotePath: _currentPath,
               positionMs: posMs,
               durationMs: durMs,
               updatedAt: DateTime.now().millisecondsSinceEpoch,
@@ -146,120 +348,959 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     );
   }
 
+  void _showHud(String message, {bool sticky = false}) {
+    _hudTimer?.cancel();
+    setState(() => _gestureHud = message);
+    if (!sticky) {
+      _hudTimer = Timer(const Duration(milliseconds: 1400), () {
+        if (mounted) setState(() => _gestureHud = null);
+      });
+    }
+  }
+
+  void _seekRelative(int deltaSeconds) {
+    final backend = _backend;
+    if (backend == null) return;
+    final status = backend.status;
+    final totalMs = status.duration.inMilliseconds;
+    final targetMs = (status.position.inMilliseconds + deltaSeconds * 1000)
+        .clamp(0, totalMs > 0 ? totalMs : 3600000);
+    unawaited(backend.seek(Duration(milliseconds: targetMs)));
+    _showHud(
+      deltaSeconds >= 0 ? 'Seek +${deltaSeconds}s' : 'Seek ${deltaSeconds}s',
+    );
+  }
+
+  void _adjustVolume(double delta) {
+    final backend = _backend;
+    if (backend == null) return;
+    final next = (backend.status.volume + delta).clamp(0.0, 100.0);
+    unawaited(backend.setVolume(next));
+    _showHud('Volume ${next.round()}%');
+  }
+
+  void _cycleFitMode() {
+    final backend = _backend;
+    if (backend == null) return;
+    final next = switch (backend.status.fitMode) {
+      VideoFitMode.contain => VideoFitMode.cover,
+      VideoFitMode.cover => VideoFitMode.fill,
+      VideoFitMode.fill => VideoFitMode.contain,
+    };
+    unawaited(backend.setFitMode(next));
+    final label = switch (next) {
+      VideoFitMode.contain => 'Fit: Contain',
+      VideoFitMode.cover => 'Fit: Cover',
+      VideoFitMode.fill => 'Fit: Stretch',
+    };
+    _showHud(label);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.displayName.isEmpty ? widget.remotePath : widget.displayName,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+    final backend = _backend;
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.space): () {
+          if (backend == null) return;
+          if (backend.status.state == PlaybackState.playing) {
+            unawaited(backend.pause());
+            _showHud('Paused');
+          } else {
+            unawaited(backend.play());
+            _showHud('Playing');
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+            _seekRelative(-10),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+            _seekRelative(10),
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+            _adjustVolume(5),
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+            _adjustVolume(-5),
+      },
+      child: Focus(
+        focusNode: _keyboardFocus,
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor: const Color(0xFF060911),
+          body: SafeArea(child: _buildBody(context)),
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Open in external player',
-            onPressed: _proxyUrl == null ? null : _openExternally,
-            icon: const Icon(Icons.open_in_new),
-          ),
-        ],
       ),
-      body: _buildBody(context),
     );
   }
 
   Widget _buildBody(BuildContext context) {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          const Center(
+            child: CircularProgressIndicator(color: AppTheme.focusRing),
+          ),
+          _buildTopBar(context, const PlaybackStatus()),
+        ],
+      );
     }
     if (_error != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(_error!, textAlign: TextAlign.center),
-        ),
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: AppTheme.cinemaGlass(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.error_outline,
+                      color: Colors.redAccent,
+                      size: 36,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      _error!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          _buildTopBar(context, const PlaybackStatus()),
+        ],
       );
     }
     final backend = _backend;
     if (backend == null) {
-      return const Center(child: Text('No player available'));
+      return const Center(
+        child: Text(
+          'No player available',
+          style: TextStyle(color: Colors.white70),
+        ),
+      );
     }
+
     return StreamBuilder<PlaybackStatus>(
       stream: backend.statusStream,
       initialData: backend.status,
       builder: (context, snapshot) {
         final status = snapshot.data ?? backend.status;
-        return Column(
+        return Stack(
+          fit: StackFit.expand,
           children: [
-            Expanded(
-              child: GestureDetector(
-                onHorizontalDragStart: (_) {
-                  _dragSeekDeltaSec = 0;
-                },
-                onHorizontalDragUpdate: (details) {
-                  _dragSeekDeltaSec += details.delta.dx * 0.25;
-                  final sec = _dragSeekDeltaSec.round();
-                  setState(() {
-                    _gestureHud = sec >= 0 ? 'Seek +${sec}s' : 'Seek ${sec}s';
-                  });
-                },
-                onHorizontalDragEnd: (_) {
-                  final deltaMs = (_dragSeekDeltaSec * 1000).round();
-                  final totalMs = status.duration.inMilliseconds;
-                  final targetMs = (status.position.inMilliseconds + deltaMs)
-                      .clamp(0, totalMs > 0 ? totalMs : 3600000);
-                  backend.seek(Duration(milliseconds: targetMs));
-                  setState(() => _gestureHud = null);
-                },
-                onLongPressStart: (_) {
-                  setState(() => _gestureHud = '2.0x Speed');
-                },
-                onLongPressEnd: (_) {
-                  setState(() => _gestureHud = null);
-                },
-                child: ColoredBox(
-                  color: Colors.black,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      status.state == PlaybackState.error
-                          ? Text(
-                              status.errorMessage ?? 'Playback error',
-                              style: const TextStyle(color: Colors.white),
-                              textAlign: TextAlign.center,
-                            )
-                          : const Icon(
-                              Icons.movie_filter_outlined,
-                              size: 96,
-                              color: Colors.white24,
-                            ),
-                      if (_gestureHud != null)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.72),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.18),
-                            ),
-                          ),
-                          child: Text(
-                            _gestureHud!,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                    ],
+            // 1. Full-bleed Video or Ambient Audio Stage + Gestures
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => _controlsVisible = !_controlsVisible),
+              onHorizontalDragStart: (_) {
+                _dragSeekDeltaSec = 0;
+              },
+              onHorizontalDragUpdate: (details) {
+                _dragSeekDeltaSec += details.delta.dx * 0.25;
+                final sec = _dragSeekDeltaSec.round();
+                _showHud(
+                  sec >= 0 ? 'Seek +${sec}s' : 'Seek ${sec}s',
+                  sticky: true,
+                );
+              },
+              onHorizontalDragEnd: (_) {
+                final deltaMs = (_dragSeekDeltaSec * 1000).round();
+                final totalMs = status.duration.inMilliseconds;
+                final targetMs = (status.position.inMilliseconds + deltaMs)
+                    .clamp(0, totalMs > 0 ? totalMs : 3600000);
+                unawaited(backend.seek(Duration(milliseconds: targetMs)));
+                setState(() => _gestureHud = null);
+              },
+              onLongPressStart: (_) {
+                _rateBeforeLongPress = status.rate;
+                unawaited(backend.setRate(2.0));
+                _showHud('2.0x Speed', sticky: true);
+              },
+              onLongPressEnd: (_) {
+                unawaited(backend.setRate(_rateBeforeLongPress));
+                setState(() => _gestureHud = null);
+              },
+              child: _buildStage(context, backend, status),
+            ),
+
+            // 2. Center Gesture / Action HUD Pill
+            if (_gestureHud != null)
+              IgnorePointer(
+                child: Center(
+                  child: AppTheme.cinemaGlass(
+                    borderRadius: AppTheme.radiusXl,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 10,
+                    ),
+                    child: Text(
+                      _gestureHud!,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
+                    ),
                   ),
                 ),
               ),
+
+            // 3. Floating 2B Frosted Top Bar
+            AnimatedOpacity(
+              opacity: _controlsVisible ? 1 : 0,
+              duration: const Duration(milliseconds: 180),
+              child: IgnorePointer(
+                ignoring: !_controlsVisible,
+                child: _buildTopBar(context, status),
+              ),
             ),
-            _Controls(backend: backend, status: status),
+
+            // 4. Floating 2B Frosted Bottom Control Dock
+            AnimatedOpacity(
+              opacity: _controlsVisible ? 1 : 0,
+              duration: const Duration(milliseconds: 180),
+              child: IgnorePointer(
+                ignoring: !_controlsVisible,
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: _buildBottomDock(context, backend, status),
+                ),
+              ),
+            ),
           ],
+        );
+      },
+    );
+  }
+
+  Widget _buildStage(
+    BuildContext context,
+    PlayerBackend backend,
+    PlaybackStatus status,
+  ) {
+    if (status.state == PlaybackState.error) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            status.errorMessage ?? 'Playback error',
+            style: const TextStyle(color: Colors.white),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+
+    if (_isAudio) {
+      return _buildAudioStage(context);
+    }
+
+    if (backend is MediaKitBackend) {
+      return MediaKitVideoSurface(backend: backend, fitMode: status.fitMode);
+    }
+
+    // Fallback stage for Media3 native surface / headless test backend.
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: RadialGradient(
+          center: Alignment.center,
+          radius: 0.9,
+          colors: <Color>[Color(0xFF10192D), Color(0xFF060911)],
+        ),
+      ),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.movie_filter_outlined,
+              size: 72,
+              color: Colors.white.withValues(alpha: 0.24),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              _currentName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.45),
+                fontSize: 13,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAudioStage(BuildContext context) {
+    final folderEntry = FileEntry(
+      name: _fileNameOf(_parentDir),
+      path: _parentDir,
+      isDir: true,
+      size: 0,
+      modifiedAt: 0,
+      fileType: FileType.directory,
+    );
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[
+            Color(0xFF0B1324),
+            Color(0xFF0E1B2A),
+            Color(0xFF14182B),
+          ],
+        ),
+      ),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 210,
+              height: 210,
+              child: EntryArtwork(
+                entry: folderEntry,
+                borderRadius: AppTheme.radiusXl,
+                darkFallback: true,
+              ),
+            ),
+            const SizedBox(height: 20),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 32),
+              child: Text(
+                _currentName,
+                maxLines: 2,
+                textAlign: TextAlign.center,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _parentDir,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.55),
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopBar(BuildContext context, PlaybackStatus status) {
+    final hasActiveSub = status.activeSubtitleTrackId != null;
+    return Align(
+      alignment: Alignment.topCenter,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+        child: AppTheme.cinemaGlass(
+          borderRadius: AppTheme.radiusLg,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Back',
+                color: Colors.white,
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: const Icon(Icons.arrow_back_rounded),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _currentName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        if (_playlist.length > 1 && _playlistIndex >= 0)
+                          _TopChip(
+                            label:
+                                '${_playlistIndex + 1} / ${_playlist.length}',
+                          ),
+                        if (hasActiveSub) ...[
+                          const SizedBox(width: 6),
+                          const _TopChip(label: 'SUB', accent: true),
+                        ],
+                        if (status.rate != 1.0) ...[
+                          const SizedBox(width: 6),
+                          _TopChip(
+                            label: '${_formatRate(status.rate)}x',
+                            accent: true,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              if (_playlist.length > 1)
+                IconButton(
+                  tooltip: 'Episodes',
+                  color: Colors.white,
+                  onPressed: () => _showPlaylistSheet(context),
+                  icon: const Icon(Icons.playlist_play_rounded),
+                ),
+              IconButton(
+                tooltip: 'Open in external player',
+                color: Colors.white,
+                onPressed: _proxyUrl == null ? null : _openExternally,
+                icon: const Icon(Icons.open_in_new_rounded, size: 20),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBottomDock(
+    BuildContext context,
+    PlayerBackend backend,
+    PlaybackStatus status,
+  ) {
+    final total = status.duration.inMilliseconds;
+    final position = status.position.inMilliseconds.clamp(
+      0,
+      total == 0 ? 1 : total,
+    );
+    final playing = status.state == PlaybackState.playing;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      child: AppTheme.cinemaGlass(
+        borderRadius: AppTheme.radiusLg,
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Text(
+                  _formatDuration(status.position),
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 12,
+                    fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+                  ),
+                ),
+                Expanded(
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 3.5,
+                      activeTrackColor: AppTheme.focusRing,
+                      inactiveTrackColor: Colors.white.withValues(alpha: 0.2),
+                      thumbColor: Colors.white,
+                      overlayColor: AppTheme.focusRing.withValues(alpha: 0.22),
+                      thumbShape: const RoundSliderThumbShape(
+                        enabledThumbRadius: 6,
+                      ),
+                    ),
+                    child: Slider(
+                      value: total == 0 ? 0 : position.toDouble(),
+                      max: total == 0 ? 1 : total.toDouble(),
+                      onChanged: (value) =>
+                          backend.seek(Duration(milliseconds: value.round())),
+                    ),
+                  ),
+                ),
+                Text(
+                  _formatDuration(status.duration),
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 12,
+                    fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  if (_playlist.length > 1)
+                    IconButton(
+                      tooltip: 'Previous episode',
+                      color: _hasPrevEpisode ? Colors.white : Colors.white30,
+                      onPressed: _hasPrevEpisode
+                          ? () => _switchToEpisode(_playlistIndex - 1)
+                          : null,
+                      icon: const Icon(Icons.skip_previous_rounded),
+                    ),
+                  Material(
+                    color: AppTheme.seed,
+                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                      onTap: playing ? backend.pause : backend.play,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        child: Icon(
+                          playing
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          color: Colors.white,
+                          size: 24,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (_playlist.length > 1)
+                    IconButton(
+                      tooltip: 'Next episode',
+                      color: _hasNextEpisode ? Colors.white : Colors.white30,
+                      onPressed: _hasNextEpisode
+                          ? () => _switchToEpisode(_playlistIndex + 1)
+                          : null,
+                      icon: const Icon(Icons.skip_next_rounded),
+                    ),
+                  const SizedBox(width: 8),
+                  _DockPill(
+                    icon: Icons.fast_forward_rounded,
+                    label: '+85s',
+                    tooltip: 'Skip intro (+85s)',
+                    onTap: () => _seekRelative(85),
+                  ),
+                  const SizedBox(width: 8),
+                  if (!_isAudio) ...[
+                    _DockPill(
+                      icon: Icons.subtitles_outlined,
+                      label: 'Subtitles',
+                      active: status.activeSubtitleTrackId != null,
+                      onTap: () => _showSubtitleSheet(context, backend, status),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  _DockPill(
+                    icon: Icons.audiotrack_outlined,
+                    label: 'Audio',
+                    active: status.audioTracks.length > 1,
+                    onTap: () => _showAudioSheet(context, backend, status),
+                  ),
+                  const SizedBox(width: 8),
+                  _DockPill(
+                    icon: Icons.speed_rounded,
+                    label: '${_formatRate(status.rate)}x',
+                    active: status.rate != 1.0,
+                    onTap: () => _showSpeedSheet(context, backend, status),
+                  ),
+                  if (!_isAudio) ...[
+                    const SizedBox(width: 8),
+                    _DockPill(
+                      icon: Icons.aspect_ratio_rounded,
+                      label: switch (status.fitMode) {
+                        VideoFitMode.contain => 'Fit',
+                        VideoFitMode.cover => 'Fill',
+                        VideoFitMode.fill => 'Stretch',
+                      },
+                      onTap: _cycleFitMode,
+                    ),
+                  ],
+                  const SizedBox(width: 8),
+                  _DockPill(
+                    icon: Icons.memory_rounded,
+                    label: status.hardwareDecode ? 'HW' : 'SW',
+                    active: status.hardwareDecode,
+                    tooltip: 'Toggle hardware decoding',
+                    onTap: () {
+                      final next = !status.hardwareDecode;
+                      unawaited(backend.setHardwareDecode(enabled: next));
+                      _showHud(next ? 'HW Decode ON' : 'SW Decode ON');
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showSubtitleSheet(
+    BuildContext context,
+    PlayerBackend backend,
+    PlaybackStatus status,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF101829),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(AppTheme.radiusXl),
+        ),
+      ),
+      builder: (sheetCtx) {
+        final embedded = status.subtitleTracks
+            .where((t) => !t.isExternal)
+            .toList(growable: false);
+        return SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+            children: [
+              Row(
+                children: [
+                  const Text(
+                    'Subtitles',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const Spacer(),
+                  _DelayStepper(
+                    delay: status.subtitleDelay,
+                    onChanged: (next) {
+                      unawaited(backend.setSubtitleDelay(next));
+                      Navigator.of(sheetCtx).pop();
+                      _showHud(
+                        'Sub delay ${(next.inMilliseconds / 1000).toStringAsFixed(1)}s',
+                      );
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              ListTile(
+                dense: true,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                ),
+                leading: const Icon(
+                  Icons.subtitles_off_outlined,
+                  color: Colors.white70,
+                ),
+                title: const Text('Off', style: TextStyle(color: Colors.white)),
+                trailing: status.activeSubtitleTrackId == null
+                    ? const Icon(Icons.check, color: AppTheme.focusRing)
+                    : null,
+                onTap: () {
+                  unawaited(backend.setSubtitleTrack(null));
+                  setState(() => _activeSidecarPath = null);
+                  Navigator.of(sheetCtx).pop();
+                },
+              ),
+              if (embedded.isNotEmpty) ...[
+                const _SheetSection('Embedded Tracks'),
+                for (final track in embedded)
+                  ListTile(
+                    dense: true,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                    ),
+                    leading: const Icon(
+                      Icons.closed_caption_outlined,
+                      color: Colors.white70,
+                    ),
+                    title: Text(
+                      track.displayLabel,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                    trailing: status.activeSubtitleTrackId == track.id
+                        ? const Icon(Icons.check, color: AppTheme.focusRing)
+                        : null,
+                    onTap: () {
+                      unawaited(backend.setSubtitleTrack(track.id));
+                      setState(() => _activeSidecarPath = null);
+                      Navigator.of(sheetCtx).pop();
+                    },
+                  ),
+              ],
+              if (_sidecarSubtitles.isNotEmpty) ...[
+                const _SheetSection('Same-Directory Subtitles'),
+                for (final candidate in _sidecarSubtitles)
+                  ListTile(
+                    dense: true,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                    ),
+                    leading: Icon(
+                      Icons.description_outlined,
+                      color: candidate.isDirectMatch
+                          ? AppTheme.accent
+                          : Colors.white60,
+                    ),
+                    title: Text(
+                      candidate.entry.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                    subtitle: Text(
+                      candidate.isDirectMatch
+                          ? 'Matched · ${candidate.languageHint ?? 'Local'}'
+                          : 'Same folder',
+                      style: const TextStyle(
+                        color: Colors.white54,
+                        fontSize: 11,
+                      ),
+                    ),
+                    trailing: _activeSidecarPath == candidate.entry.path
+                        ? const Icon(Icons.check, color: AppTheme.focusRing)
+                        : null,
+                    onTap: () {
+                      Navigator.of(sheetCtx).pop();
+                      unawaited(_attachSidecarSubtitle(candidate));
+                    },
+                  ),
+              ],
+              if (embedded.isEmpty && _sidecarSubtitles.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: Text(
+                    'No embedded or same-directory subtitle files found.',
+                    style: TextStyle(color: Colors.white54, fontSize: 13),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showAudioSheet(
+    BuildContext context,
+    PlayerBackend backend,
+    PlaybackStatus status,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF101829),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(AppTheme.radiusXl),
+        ),
+      ),
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+            children: [
+              const Text(
+                'Audio Tracks',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 10),
+              if (status.audioTracks.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: Text(
+                    'Default audio stream',
+                    style: TextStyle(color: Colors.white60),
+                  ),
+                )
+              else
+                for (final track in status.audioTracks)
+                  ListTile(
+                    dense: true,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                    ),
+                    leading: const Icon(
+                      Icons.graphic_eq_rounded,
+                      color: Colors.white70,
+                    ),
+                    title: Text(
+                      track.displayLabel,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                    trailing: status.activeAudioTrackId == track.id
+                        ? const Icon(Icons.check, color: AppTheme.focusRing)
+                        : null,
+                    onTap: () {
+                      unawaited(backend.setAudioTrack(track.id));
+                      Navigator.of(sheetCtx).pop();
+                      _showHud('Audio: ${track.displayLabel}');
+                    },
+                  ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showSpeedSheet(
+    BuildContext context,
+    PlayerBackend backend,
+    PlaybackStatus status,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF101829),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(AppTheme.radiusXl),
+        ),
+      ),
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Playback Speed',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final speed in _speedPresets)
+                      ChoiceChip(
+                        label: Text('${_formatRate(speed)}x'),
+                        selected: (status.rate - speed).abs() < 0.01,
+                        selectedColor: AppTheme.seed,
+                        backgroundColor: Colors.white.withValues(alpha: 0.08),
+                        labelStyle: const TextStyle(color: Colors.white),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                            AppTheme.radiusMd,
+                          ),
+                        ),
+                        onSelected: (_) {
+                          unawaited(backend.setRate(speed));
+                          Navigator.of(sheetCtx).pop();
+                          _showHud('${_formatRate(speed)}x Speed');
+                        },
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showPlaylistSheet(BuildContext context) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF101829),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(AppTheme.radiusXl),
+        ),
+      ),
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 12, 6),
+                child: Row(
+                  children: [
+                    Text(
+                      'Playlist (${_playlist.length})',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    const Text(
+                      'Auto-next',
+                      style: TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                    Switch(
+                      value: _autoNextEnabled,
+                      onChanged: (v) {
+                        setState(() => _autoNextEnabled = v);
+                        Navigator.of(sheetCtx).pop();
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: _playlist.length,
+                  itemBuilder: (_, idx) {
+                    final item = _playlist[idx];
+                    final active = idx == _playlistIndex;
+                    return ListTile(
+                      dense: true,
+                      leading: Text(
+                        '${idx + 1}',
+                        style: TextStyle(
+                          color: active ? AppTheme.focusRing : Colors.white54,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      title: Text(
+                        item.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: active ? AppTheme.focusRing : Colors.white,
+                          fontWeight: active
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                        ),
+                      ),
+                      trailing: active
+                          ? const Icon(
+                              Icons.play_arrow_rounded,
+                              color: AppTheme.focusRing,
+                            )
+                          : null,
+                      onTap: () {
+                        Navigator.of(sheetCtx).pop();
+                        unawaited(_switchToEpisode(idx));
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
         );
       },
     );
@@ -276,62 +1317,162 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
       );
     }
   }
-}
 
-class _Controls extends StatelessWidget {
-  const _Controls({required this.backend, required this.status});
-
-  final PlayerBackend backend;
-  final PlaybackStatus status;
-
-  @override
-  Widget build(BuildContext context) {
-    final total = status.duration.inMilliseconds;
-    final position = status.position.inMilliseconds.clamp(
-      0,
-      total == 0 ? 1 : total,
-    );
-    final playing = status.state == PlaybackState.playing;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Slider(
-            value: total == 0 ? 0 : position.toDouble(),
-            max: total == 0 ? 1 : total.toDouble(),
-            onChanged: (value) =>
-                backend.seek(Duration(milliseconds: value.round())),
-          ),
-          Row(
-            children: [
-              IconButton(
-                iconSize: 32,
-                onPressed: playing ? backend.pause : backend.play,
-                icon: Icon(playing ? Icons.pause_circle : Icons.play_circle),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                '${_format(status.position)} / ${_format(status.duration)}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const Spacer(),
-              Switch(
-                value: status.hardwareDecode,
-                onChanged: (value) => backend.setHardwareDecode(enabled: value),
-              ),
-              const Text('HW decode'),
-            ],
-          ),
-        ],
-      ),
-    );
+  static String _formatRate(double rate) {
+    if (rate == rate.roundToDouble()) return rate.toStringAsFixed(1);
+    return rate.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '');
   }
 
-  static String _format(Duration duration) {
+  static String _formatDuration(Duration duration) {
     final hours = duration.inHours;
     final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');
     final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
     return hours > 0 ? '$hours:$minutes:$seconds' : '$minutes:$seconds';
+  }
+}
+
+class _TopChip extends StatelessWidget {
+  const _TopChip({required this.label, this.accent = false});
+
+  final String label;
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(top: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(
+        color: accent
+            ? AppTheme.accent.withValues(alpha: 0.25)
+            : Colors.white.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: accent ? AppTheme.accent : Colors.white70,
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
+class _DockPill extends StatelessWidget {
+  const _DockPill({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.active = false,
+    this.tooltip,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool active;
+  final String? tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final pill = Material(
+      color: active
+          ? AppTheme.focusRing.withValues(alpha: 0.22)
+          : Colors.white.withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            border: Border.all(
+              color: active
+                  ? AppTheme.focusRing.withValues(alpha: 0.55)
+                  : Colors.white.withValues(alpha: 0.12),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 16,
+                color: active ? AppTheme.focusRing : Colors.white70,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  color: active ? Colors.white : Colors.white70,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    return tooltip != null ? Tooltip(message: tooltip!, child: pill) : pill;
+  }
+}
+
+class _SheetSection extends StatelessWidget {
+  const _SheetSection(this.title);
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      child: Text(
+        title,
+        style: const TextStyle(
+          color: AppTheme.focusRing,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+}
+
+class _DelayStepper extends StatelessWidget {
+  const _DelayStepper({required this.delay, required this.onChanged});
+
+  final Duration delay;
+  final ValueChanged<Duration> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final sec = (delay.inMilliseconds / 1000.0).toStringAsFixed(1);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: '-0.5s',
+          visualDensity: VisualDensity.compact,
+          color: Colors.white70,
+          icon: const Icon(Icons.remove_circle_outline, size: 18),
+          onPressed: () => onChanged(delay - const Duration(milliseconds: 500)),
+        ),
+        Text(
+          '${delay.inMilliseconds >= 0 ? '+' : ''}${sec}s',
+          style: const TextStyle(color: Colors.white70, fontSize: 12),
+        ),
+        IconButton(
+          tooltip: '+0.5s',
+          visualDensity: VisualDensity.compact,
+          color: Colors.white70,
+          icon: const Icon(Icons.add_circle_outline, size: 18),
+          onPressed: () => onChanged(delay + const Duration(milliseconds: 500)),
+        ),
+      ],
+    );
   }
 }

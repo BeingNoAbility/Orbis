@@ -28,6 +28,56 @@ class MediaKitBackend implements PlayerBackend {
       _player.stream.duration.listen((duration) {
         _emit(_status.copyWith(duration: duration));
       }),
+      _player.stream.rate.listen((rate) {
+        _emit(_status.copyWith(rate: rate));
+      }),
+      _player.stream.volume.listen((volume) {
+        _emit(_status.copyWith(volume: volume));
+      }),
+      _player.stream.tracks.listen((tracks) {
+        final audio = tracks.audio
+            .where((t) => t.id != 'auto' && t.id != 'no')
+            .map(
+              (t) => MediaTrackInfo(
+                id: t.id,
+                title: t.title,
+                language: t.language,
+                codec: t.codec,
+              ),
+            )
+            .toList(growable: false);
+        final subs = tracks.subtitle
+            .where((t) => t.id != 'auto' && t.id != 'no')
+            .map(
+              (t) => MediaTrackInfo(
+                id: t.id,
+                title: t.title,
+                language: t.language,
+                codec: t.codec,
+                isExternal: t.uri,
+                uri: t.uri ? t.id : null,
+              ),
+            )
+            .toList(growable: false);
+        _emit(_status.copyWith(audioTracks: audio, subtitleTracks: subs));
+      }),
+      _player.stream.track.listen((track) {
+        final activeAudio = (track.audio.id == 'no' || track.audio.id == 'auto')
+            ? null
+            : track.audio.id;
+        final activeSub =
+            (track.subtitle.id == 'no' || track.subtitle.id == 'auto')
+            ? null
+            : track.subtitle.id;
+        _emit(
+          _status.copyWith(
+            activeAudioTrackId: activeAudio,
+            clearAudioTrack: activeAudio == null,
+            activeSubtitleTrackId: activeSub,
+            clearSubtitleTrack: activeSub == null,
+          ),
+        );
+      }),
       _player.stream.completed.listen((completed) {
         if (completed) {
           _emit(_status.copyWith(state: PlaybackState.completed));
@@ -61,7 +111,16 @@ class MediaKitBackend implements PlayerBackend {
 
   @override
   Future<void> open(String url, {bool autoPlay = true}) async {
-    _emit(_status.copyWith(state: PlaybackState.opening, clearError: true));
+    _emit(
+      _status.copyWith(
+        state: PlaybackState.opening,
+        position: Duration.zero,
+        duration: Duration.zero,
+        subtitleDelay: Duration.zero,
+        clearError: true,
+        clearSubtitleTrack: true,
+      ),
+    );
     try {
       await _player.open(Media(url), play: autoPlay);
       _emit(
@@ -98,9 +157,6 @@ class MediaKitBackend implements PlayerBackend {
   @override
   Future<void> setHardwareDecode({required bool enabled}) async {
     _emit(_status.copyWith(hardwareDecode: enabled));
-    // `hwdec=auto` means "use hardware decoding whenever the codec allows it".
-    // `setProperty` only exists on the native (libmpv) platform implementation,
-    // so the call is guarded instead of assumed.
     final platform = _player.platform;
     if (platform is NativePlayer) {
       try {
@@ -109,6 +165,90 @@ class MediaKitBackend implements PlayerBackend {
         _emit(_status.copyWith(errorMessage: error.toString()));
       }
     }
+  }
+
+  @override
+  Future<void> setRate(double rate) async {
+    final clamped = rate.clamp(0.25, 4.0);
+    _emit(_status.copyWith(rate: clamped));
+    await _player.setRate(clamped);
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    final clamped = volume.clamp(0.0, 100.0);
+    _emit(_status.copyWith(volume: clamped));
+    await _player.setVolume(clamped);
+  }
+
+  @override
+  Future<void> setAudioTrack(String trackId) async {
+    final match = _player.state.tracks.audio.where((t) => t.id == trackId);
+    final track = match.isNotEmpty
+        ? match.first
+        : AudioTrack(trackId, null, null);
+    await _player.setAudioTrack(track);
+    _emit(_status.copyWith(activeAudioTrackId: trackId));
+  }
+
+  @override
+  Future<void> setSubtitleTrack(String? trackId) async {
+    if (trackId == null || trackId == 'no') {
+      await _player.setSubtitleTrack(SubtitleTrack.no());
+      _emit(_status.copyWith(clearSubtitleTrack: true));
+      return;
+    }
+    final match = _player.state.tracks.subtitle.where((t) => t.id == trackId);
+    final track = match.isNotEmpty
+        ? match.first
+        : SubtitleTrack(trackId, null, null);
+    await _player.setSubtitleTrack(track);
+    _emit(_status.copyWith(activeSubtitleTrackId: trackId));
+  }
+
+  @override
+  Future<void> loadExternalSubtitle(
+    String uri, {
+    String? title,
+    String? language,
+  }) async {
+    final track = SubtitleTrack.uri(uri, title: title, language: language);
+    await _player.setSubtitleTrack(track);
+    final existing = _status.subtitleTracks.any((t) => t.id == uri);
+    final updatedList = existing
+        ? _status.subtitleTracks
+        : <MediaTrackInfo>[
+            ..._status.subtitleTracks,
+            MediaTrackInfo(
+              id: uri,
+              title: title ?? 'External subtitle',
+              language: language,
+              isExternal: true,
+              uri: uri,
+            ),
+          ];
+    _emit(
+      _status.copyWith(subtitleTracks: updatedList, activeSubtitleTrackId: uri),
+    );
+  }
+
+  @override
+  Future<void> setSubtitleDelay(Duration delay) async {
+    _emit(_status.copyWith(subtitleDelay: delay));
+    final platform = _player.platform;
+    if (platform is NativePlayer) {
+      try {
+        final seconds = (delay.inMilliseconds / 1000.0).toStringAsFixed(2);
+        await platform.setProperty('sub-delay', seconds);
+      } catch (_) {
+        // Non-fatal on unsupported platforms.
+      }
+    }
+  }
+
+  @override
+  Future<void> setFitMode(VideoFitMode mode) async {
+    _emit(_status.copyWith(fitMode: mode));
   }
 
   @override
@@ -129,19 +269,32 @@ class MediaKitBackend implements PlayerBackend {
   }
 }
 
-/// Convenience wrapper that renders the video surface of a [MediaKitBackend].
+/// Convenience wrapper that renders the real `libmpv` video surface of a [MediaKitBackend].
 class MediaKitVideoSurface extends StatelessWidget {
   /// Creates the surface.
-  const MediaKitVideoSurface({required this.backend, super.key});
+  const MediaKitVideoSurface({
+    required this.backend,
+    this.fitMode = VideoFitMode.contain,
+    super.key,
+  });
 
   /// Backend whose texture is rendered.
   final MediaKitBackend backend;
 
+  /// Scaling mode applied to the rendered frame.
+  final VideoFitMode fitMode;
+
   @override
   Widget build(BuildContext context) {
+    final boxFit = switch (fitMode) {
+      VideoFitMode.contain => BoxFit.contain,
+      VideoFitMode.cover => BoxFit.cover,
+      VideoFitMode.fill => BoxFit.fill,
+    };
     return Video(
       controller: backend.videoController,
       controls: NoVideoControls,
+      fit: boxFit,
     );
   }
 }
