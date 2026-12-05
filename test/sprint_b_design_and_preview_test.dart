@@ -47,12 +47,16 @@ void main() {
       expect(container.read(themeModeProvider), ThemeMode.system);
       expect(container.read(appLanguageProvider), AppLanguage.en);
 
-      // Switch to Dark theme.
+      // Switch to Dark theme via mobile bottom sheet.
+      await tester.tap(find.text('Theme Mode'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Dark'));
       await tester.pumpAndSettle();
       expect(container.read(themeModeProvider), ThemeMode.dark);
 
-      // Switch language to Simplified Chinese.
+      // Switch language to Simplified Chinese via mobile bottom sheet.
+      await tester.tap(find.text('Language'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('简体中文'));
       await tester.pumpAndSettle();
       expect(container.read(appLanguageProvider), AppLanguage.zh);

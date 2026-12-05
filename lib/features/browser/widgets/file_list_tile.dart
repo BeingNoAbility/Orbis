@@ -1,5 +1,8 @@
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/providers/core_providers.dart';
 import 'package:intl/intl.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -84,7 +87,7 @@ class FileTypeBadge extends StatelessWidget {
 
 /// One row of the unified file list (supports both mobile ListTile layout and
 /// Windows Explorer-aligned desktop tabular columns).
-class FileListTile extends StatelessWidget {
+class FileListTile extends ConsumerWidget {
   /// Creates the tile.
   const FileListTile({
     required this.entry,
@@ -115,10 +118,11 @@ class FileListTile extends StatelessWidget {
   final bool tabular;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final menu = _buildTrailing();
+    final strings = ref.watch(appStringsProvider);
+    final menu = _buildTrailing(strings);
 
     if (tabular) {
       return Padding(
@@ -242,23 +246,23 @@ class FileListTile extends StatelessWidget {
     );
   }
 
-  Widget? _buildTrailing() {
+  Widget? _buildTrailing(AppStrings strings) {
     if (trailing != null) return trailing;
     if (onAction == null) return null;
     return PopupMenuButton<String>(
-      tooltip: 'Actions',
+      tooltip: strings.isZh ? '更多操作' : 'Actions',
       icon: const Icon(Icons.more_vert, size: 18),
       onSelected: onAction,
       itemBuilder: (context) => <PopupMenuEntry<String>>[
         if (!entry.isDir)
-          const PopupMenuItem<String>(value: 'preview', child: Text('Preview')),
+          PopupMenuItem<String>(value: 'preview', child: Text(strings.preview)),
         if (!entry.isDir)
-          const PopupMenuItem<String>(
+          PopupMenuItem<String>(
             value: 'download',
-            child: Text('Download'),
+            child: Text(strings.download),
           ),
-        const PopupMenuItem<String>(value: 'rename', child: Text('Rename')),
-        const PopupMenuItem<String>(value: 'delete', child: Text('Delete')),
+        PopupMenuItem<String>(value: 'rename', child: Text(strings.rename)),
+        PopupMenuItem<String>(value: 'delete', child: Text(strings.delete)),
       ],
     );
   }

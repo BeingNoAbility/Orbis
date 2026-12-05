@@ -100,10 +100,14 @@ void main() {
       expect(find.text('Transfers'), findsOneWidget);
       expect(find.text('Settings'), findsOneWidget);
 
-      // Toggle 2-column poster grid and star Movies folder.
-      await tester.tap(find.byTooltip('Poster grid'));
+      // Toggle 2-column poster grid, then pin Movies via action sheet.
+      await tester.tap(find.byTooltip('Switch to thumbnail grid'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.star_outline_rounded).first);
+      await tester.tap(find.byTooltip('Switch to details list'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.more_vert_rounded).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pin to Quick Access'));
       await tester.pumpAndSettle();
 
       // Switch to Library tab -> shows Recent History + Favorites.
@@ -139,6 +143,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(container.read(libraryProvider).historyEnabled, isTrue);
+    await tester.scrollUntilVisible(
+      find.text('Save Browsing & Playback History'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.text('Save Browsing & Playback History'));
     await tester.pumpAndSettle();
     expect(container.read(libraryProvider).historyEnabled, isFalse);

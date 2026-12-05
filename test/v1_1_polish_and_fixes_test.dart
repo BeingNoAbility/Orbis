@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:orbis/core/platform/form_factor.dart';
+import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/platform/shortcut_matcher.dart';
 import 'package:orbis/core/platform/window_control_bridge.dart';
 import 'package:orbis/features/settings/settings_page.dart';
@@ -307,19 +309,21 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
-        find.text('Hardware Decode Mode'),
+        find.text('Advanced Playback Tuning'),
         300,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('Hardware Decode Mode'), findsOneWidget);
-      expect(find.text('Video Quality & Deband'), findsOneWidget);
-
+      await tester.tap(find.text('Advanced Playback Tuning'));
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('Advanced Custom mpv Options'),
+        find.text('Video Quality & Deband'),
         300,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('Advanced Custom mpv Options'), findsOneWidget);
+      expect(find.text('Video Quality & Deband'), findsOneWidget);
+      // Mobile Settings MUST NOT leak Desktop-only tray or keyboard shortcuts!
+      expect(find.text('Close to System Tray'), findsNothing);
+      expect(find.text('Shortcuts & Mouse Controls'), findsNothing);
     },
   );
 
@@ -382,4 +386,51 @@ void main() {
     expect(fallback, isNotNull);
     expect(fallback!.id, '2');
   });
+
+  testWidgets(
+    'PlatformCapabilities isolates Windows Desktop from Media3 and Mobile from Tray/Shortcuts',
+    (tester) async {
+      final winDesktop = PlatformCapabilities.resolve(
+        formFactor: AppFormFactor.desktop,
+        platform: TargetPlatform.windows,
+      );
+      expect(winDesktop.supportsMedia3Engine, isFalse);
+      expect(winDesktop.supportsSystemTray, isTrue);
+      expect(winDesktop.supportsDesktopShortcuts, isTrue);
+
+      final androidMobile = PlatformCapabilities.resolve(
+        formFactor: AppFormFactor.mobile,
+        platform: TargetPlatform.android,
+      );
+      expect(androidMobile.supportsMedia3Engine, isTrue);
+      expect(androidMobile.supportsSystemTray, isFalse);
+      expect(androidMobile.supportsDesktopShortcuts, isFalse);
+
+      final iosMobile = PlatformCapabilities.resolve(
+        formFactor: AppFormFactor.mobile,
+        platform: TargetPlatform.iOS,
+      );
+      expect(iosMobile.supportsMedia3Engine, isFalse);
+
+      // Verify Desktop Settings hides Media3 completely
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+            formFactorOverrideProvider.overrideWithValue(AppFormFactor.desktop),
+            platformCapabilitiesOverrideProvider.overrideWithValue(winDesktop),
+          ],
+          child: const MaterialApp(home: SettingsPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Media3'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.text('Playback & Video Engine Tuning'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Playback & Video Engine Tuning'), findsOneWidget);
+    },
+  );
 }

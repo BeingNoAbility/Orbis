@@ -1,12 +1,36 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// All configured sites.
 class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
   @override
-  Future<List<ServerConfig>> build() {
-    return ref.read(coreRepositoryProvider).listServers();
+  Future<List<ServerConfig>> build() async {
+    final servers = await ref.read(coreRepositoryProvider).listServers();
+    _ensureActiveServer(servers);
+    return servers;
+  }
+
+  /// Ensures an active site is selected automatically on startup (restoring
+  /// `lastActiveServerId` when present, otherwise picking the first site).
+  void _ensureActiveServer(List<ServerConfig> servers) {
+    if (!ref.mounted || servers.isEmpty) return;
+    final currentActive = ref.read(activeServerIdProvider);
+    if (currentActive != null && servers.any((s) => s.id == currentActive)) {
+      return;
+    }
+    final preferred = ref.read(appSettingsProvider).lastActiveServerId;
+    final match = preferred != null && servers.any((s) => s.id == preferred)
+        ? preferred
+        : servers.first.id;
+    Future<void>.microtask(() {
+      if (!ref.mounted) return;
+      final latest = ref.read(activeServerIdProvider);
+      if (latest == null || !servers.any((s) => s.id == latest)) {
+        ref.read(activeServerIdProvider.notifier).select(match);
+      }
+    });
   }
 
   /// Re-reads the site list from the core.
@@ -16,9 +40,14 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
     final servers = await AsyncValue.guard(repository.listServers);
     if (!ref.mounted) return;
     state = servers;
+    final list = servers.value;
+    if (list != null) {
+      _ensureActiveServer(list);
+    }
   }
 
-  /// Inserts or updates a site, syncing its password into the OS keychain.
+  /// Inserts or updates a site, syncing its password into the OS keychain,
+  /// and automatically activates it when no site was selected yet (or when new).
   Future<ServerConfig> save(ServerConfig config) async {
     final repository = ref.read(coreRepositoryProvider);
     final secretStore = ref.read(secretStoreProvider);
@@ -28,12 +57,16 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
     }
     if (!ref.mounted) return stored;
     final current = state.value ?? const <ServerConfig>[];
+    final wasNew = !current.any((s) => s.id == stored.id);
     final next = <ServerConfig>[
       for (final server in current)
         if (server.id != stored.id) server,
       stored,
     ];
     state = AsyncValue<List<ServerConfig>>.data(next);
+    if (wasNew || ref.read(activeServerIdProvider) == null) {
+      ref.read(activeServerIdProvider.notifier).select(stored.id);
+    }
     return stored;
   }
 
@@ -45,9 +78,15 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
     await secretStore.deletePassword(serverId);
     if (!ref.mounted) return;
     final current = state.value ?? const <ServerConfig>[];
-    state = AsyncValue<List<ServerConfig>>.data(
-      current.where((server) => server.id != serverId).toList(growable: false),
-    );
+    final remaining = current
+        .where((server) => server.id != serverId)
+        .toList(growable: false);
+    state = AsyncValue<List<ServerConfig>>.data(remaining);
+    if (ref.read(activeServerIdProvider) == serverId) {
+      ref
+          .read(activeServerIdProvider.notifier)
+          .select(remaining.isNotEmpty ? remaining.first.id : null);
+    }
   }
 }
 
@@ -62,10 +101,11 @@ class ActiveServerIdNotifier extends Notifier<String?> {
   @override
   String? build() => null;
 
-  /// Selects a site.
+  /// Selects a site and persists it as `lastActiveServerId`.
   void select(String? serverId) {
     if (state == serverId) return;
     state = serverId;
+    ref.read(appSettingsProvider.notifier).setLastActiveServerId(serverId);
   }
 }
 

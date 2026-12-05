@@ -62,6 +62,7 @@ class AppSettingsState {
     this.playerEnginePreference = PlayerEnginePreference.auto,
     this.subtitleCodepageName = 'auto',
     this.subtitleFont = 'Noto Sans CJK SC',
+    this.lastActiveServerId,
   });
 
   /// Light / Dark / System theme mode.
@@ -124,6 +125,9 @@ class AppSettingsState {
   /// Persisted CJK subtitle fallback font family (`''` = system default).
   final String subtitleFont;
 
+  /// Last selected site ID so the app auto-opens it on startup.
+  final String? lastActiveServerId;
+
   /// Projects playback tunables into a [PlayerEngineConfig].
   PlayerEngineConfig get playerEngineConfig => PlayerEngineConfig(
     hwdecMode: hwdecMode,
@@ -175,6 +179,8 @@ class AppSettingsState {
     PlayerEnginePreference? playerEnginePreference,
     String? subtitleCodepageName,
     String? subtitleFont,
+    String? lastActiveServerId,
+    bool clearLastActiveServerId = false,
   }) => AppSettingsState(
     themeMode: themeMode ?? this.themeMode,
     languagePreference: languagePreference ?? this.languagePreference,
@@ -197,6 +203,9 @@ class AppSettingsState {
         playerEnginePreference ?? this.playerEnginePreference,
     subtitleCodepageName: subtitleCodepageName ?? this.subtitleCodepageName,
     subtitleFont: subtitleFont ?? this.subtitleFont,
+    lastActiveServerId: clearLastActiveServerId
+        ? null
+        : (lastActiveServerId ?? this.lastActiveServerId),
   );
 
   /// Serializes to JSON string.
@@ -221,6 +230,7 @@ class AppSettingsState {
     'playerEnginePreference': playerEnginePreference.name,
     'subtitleCodepageName': subtitleCodepageName,
     'subtitleFont': subtitleFont,
+    'lastActiveServerId': lastActiveServerId,
   });
 
   /// Deserializes from JSON string.
@@ -299,6 +309,7 @@ class AppSettingsState {
       ),
       subtitleCodepageName: map['subtitleCodepageName'] as String? ?? 'auto',
       subtitleFont: map['subtitleFont'] as String? ?? 'Noto Sans CJK SC',
+      lastActiveServerId: map['lastActiveServerId'] as String?,
     );
   }
 }
@@ -509,6 +520,15 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   /// Persists CJK subtitle fallback font family.
   void setSubtitleFont(String fontFamily) {
     state = state.copyWith(subtitleFont: fontFamily);
+    _persist();
+  }
+
+  /// Persists the most recently selected site ID for seamless auto-open on boot.
+  void setLastActiveServerId(String? serverId) {
+    state = state.copyWith(
+      lastActiveServerId: serverId,
+      clearLastActiveServerId: serverId == null,
+    );
     _persist();
   }
 }

@@ -114,7 +114,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // M1: Floating Mini Transfer Pill shows running download & percentage.
-      expect(find.text('demo.mkv'), findsOneWidget);
+      expect(find.textContaining('demo.mkv'), findsOneWidget);
       expect(find.text('50%'), findsOneWidget);
 
       // M2: Long press enters batch selection mode.
@@ -180,7 +180,7 @@ void main() {
     );
     await tester.tap(find.text('Auto (System)'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('中文拼音').last);
+    await tester.tap(find.text('Chinese (Pinyin)').last);
     await tester.pumpAndSettle();
 
     expect(container.read(sortLocaleProvider), 'zh-u-co-pinyin');

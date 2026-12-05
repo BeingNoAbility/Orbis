@@ -185,11 +185,11 @@ void main() {
     );
     expect(find.text('OS Keychain (Test Vault)'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('Media3'),
+      find.text('Player Engine'),
       -200,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.ensureVisible(find.text('Media3'));
+    await tester.tap(find.text('Player Engine'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Media3'));
     await tester.pumpAndSettle();

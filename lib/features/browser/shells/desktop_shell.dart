@@ -224,40 +224,46 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final action = await showMenu<String>(
       context: context,
       position: position,
-      items: <PopupMenuEntry<String>>[
-        PopupMenuItem<String>(
-          value: entry.isDir ? 'open' : 'preview',
-          child: Text(entry.isDir ? 'Open' : 'Preview'),
-        ),
-        if (entry.isDir)
+      items: () {
+        final strings = ref.read(appStringsProvider);
+        return <PopupMenuEntry<String>>[
           PopupMenuItem<String>(
-            value: 'pin',
-            child: Text(
-              ref
-                      .read(libraryProvider)
-                      .isFavorite(ref.read(activeServerIdProvider), entry.path)
-                  ? 'Unpin from sidebar'
-                  : 'Pin to Quick Access',
+            value: entry.isDir ? 'open' : 'preview',
+            child: Text(entry.isDir ? strings.open : strings.preview),
+          ),
+          if (entry.isDir)
+            PopupMenuItem<String>(
+              value: 'pin',
+              child: Text(
+                ref
+                        .read(libraryProvider)
+                        .isFavorite(
+                          ref.read(activeServerIdProvider),
+                          entry.path,
+                        )
+                    ? strings.unpinFromSidebar
+                    : strings.pinToQuickAccess,
+              ),
             ),
-          ),
-        if (!entry.isDir) ...[
-          const PopupMenuItem<String>(
-            value: 'open_external',
-            child: Text('Open in External App'),
-          ),
-          const PopupMenuItem<String>(
-            value: 'copy_link',
-            child: Text('Copy Stream Link'),
-          ),
-          const PopupMenuItem<String>(
-            value: 'download',
-            child: Text('Download'),
-          ),
-        ],
-        const PopupMenuItem<String>(value: 'inspect', child: Text('Inspect')),
-        const PopupMenuItem<String>(value: 'rename', child: Text('Rename')),
-        const PopupMenuItem<String>(value: 'delete', child: Text('Delete')),
-      ],
+          if (!entry.isDir) ...[
+            PopupMenuItem<String>(
+              value: 'open_external',
+              child: Text(strings.openExternalApp),
+            ),
+            PopupMenuItem<String>(
+              value: 'copy_link',
+              child: Text(strings.copyProxyLink),
+            ),
+            PopupMenuItem<String>(
+              value: 'download',
+              child: Text(strings.download),
+            ),
+          ],
+          PopupMenuItem<String>(value: 'inspect', child: Text(strings.inspect)),
+          PopupMenuItem<String>(value: 'rename', child: Text(strings.rename)),
+          PopupMenuItem<String>(value: 'delete', child: Text(strings.delete)),
+        ];
+      }(),
     );
     if (!context.mounted || action == null) return;
     if (action == 'open') {
