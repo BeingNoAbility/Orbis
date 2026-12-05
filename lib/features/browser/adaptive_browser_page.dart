@@ -43,16 +43,21 @@ class AdaptiveBrowserPage extends ConsumerWidget {
     return switch (entry.fileType) {
       FileType.video || FileType.audio => 'media',
       FileType.image => 'image',
-      FileType.archive => _isZipOrCbz(entry.name) ? 'archive' : 'info',
+      FileType.archive => _isSupportedArchive(entry.name) ? 'archive' : 'info',
       FileType.text => 'text',
-      FileType.pdf || FileType.epub || FileType.other => 'info',
+      FileType.pdf => 'pdf',
+      FileType.epub || FileType.other => 'info',
       FileType.directory => 'info',
     };
   }
 
-  static bool _isZipOrCbz(String name) {
+  static bool _isSupportedArchive(String name) {
     final lower = name.toLowerCase();
-    return lower.endsWith('.zip') || lower.endsWith('.cbz');
+    return lower.endsWith('.zip') ||
+        lower.endsWith('.cbz') ||
+        lower.endsWith('.tar') ||
+        lower.endsWith('.tar.gz') ||
+        lower.endsWith('.tgz');
   }
 
   @override
@@ -64,8 +69,9 @@ class AdaptiveBrowserPage extends ConsumerWidget {
         resolveFormFactor(
           width: width,
           isTv:
-              defaultTargetPlatform == TargetPlatform.android &&
-              _looksLikeTv(context),
+              const bool.fromEnvironment('ORBIS_FORCE_TV') ||
+              (defaultTargetPlatform == TargetPlatform.android &&
+                  _looksLikeTv(context)),
           platform: defaultTargetPlatform,
         );
 

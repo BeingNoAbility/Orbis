@@ -5,51 +5,88 @@
 <h1 align="center">Orbis</h1>
 
 <p align="center">
-  <strong>轻量、高性能、全平台现代磨砂风 OpenList / WebDAV / SMB 客户端</strong><br />
-  Flutter + Rust（<code>flutter_rust_bridge</code>） · 支持 Windows / Linux / macOS / Android / Android TV · GPL-3.0
+  <strong>把你的网盘、NAS 和局域网电脑共享，变成随手可用的全平台影音文件库</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/BeingNoAbility/Orbis/releases"><img src="https://img.shields.io/github/v/release/BeingNoAbility/Orbis?style=flat-square&color=335CFF&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC" alt="Release" /></a>
+  <img src="https://img.shields.io/badge/License-GPL--3.0-14B8A6?style=flat-square" alt="GPL-3.0" />
+  <img src="https://img.shields.io/badge/%E6%94%AF%E6%8C%81%E5%B9%B3%E5%8F%B0-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20TV-4F7DF3?style=flat-square" alt="Platforms" />
 </p>
 
 ---
 
-## 核心亮点
+**Orbis** 是一款免费开源、无广告的跨平台网盘与私有云客户端。无论你的电影、照片、文档存在 **OpenList / AList**、**WebDAV** 还是家里的 **Windows / NAS 局域网共享（SMB）**，用这一个软件就能在电脑、手机和电视上流畅浏览、在线看片和高速下载。
 
-- **Rust 底层引擎，直击网盘与局域网痛点**：原生支持 **OpenList**（单飞 JWT 自动续期）、**WebDAV** 与纯 Rust **SMB 3.1.1（实验性）**；内置本地回环滑窗预读代理（桌面 32 MiB / TV 16 MiB 内存封顶、保留 302 鉴权头、403 自动刷新直链），4K 原盘拖进度秒开不卡顿。
-- **并发分片传输引擎**：多连接 HTTP Range 并发下载，支持 AIMD 429 智能退避、ETag 断点续传、全局限速与零拷贝流式上传。
-- **真·资源管理器自然拼音排序**：内置工业级 `ICU4X` 排序引擎，中文自动按拼音/笔画 + 自然数字排序（`第2集 < 第10集`），告别乱序目录。
-- **2B 现代磨砂桌面/移动端 + 独立 60fps 影院 TV 端**：
-  - 桌面端支持多标签页（`Ctrl+T` / `Ctrl+W`）、鼠标侧键前进后退、缩略图网格实时图片预览（带开关与 LRU 缓存）、目录/站点/空白处右键菜单、关闭到任务栏托盘、自定义快捷键与 DPI 字体缩放。
-  - 移动端采用 4 栏精装磨砂布局（文件 / 收藏与历史 / 传输 / 设置），支持双列封面网格、长按多选与离线/本地收藏。
-  - Android TV 端保持独立零模糊暗夜影院海报墙与焦点记忆，支持局域网扫码配对站点。
-- **轻量本地目录封面（零刮削）**：自动识别目录下的 `folder.jpg` / `poster.jpg` / `cover.png` 等常见海报图作为封面，低内存限宽解码，不依赖外部刮削源。
-- **Orbis 影院播放器与多格式预览**：基于 `libmpv`（TV 端可选 Media3 硬解回退），自动隐藏磨砂控件、双击暂停/播放、全屏切换、**同目录外挂字幕自动挂载 + GB18030/UTF-8 防乱码编码识别 + TV 端自定义 CJK 字体加载**、多音轨/倍速/自动连播；内置同目录滑动图库与免整包下载的 HTTP Range ZIP/CBZ 漫画阅读器。
+### 为什么好用？
 
-## 界面预览
+- **即点即播，不卡顿不折腾**
+  - 内置高性能影院播放器，拖动进度条秒响应；自动记住看到哪里、自动连播下一集；
+  - 自动挂载同目录下的中文字幕，自带中文防乱码识别，再也不用手动调编码；
+  - 遇到设备不支持的音轨（如部分 4K 片源的 TrueHD）会自动切换兼容音轨继续播放，不黑屏不中断；
+  - 也支持一键交给 PotPlayer、Infuse、MX Player 等你习惯的外部播放器打开。
+- **不光能看片，常用文件直接预览**
+  - **图片**：网格模式直接看缩略图（弱网可一键关闭省流量），点开支持左右切图与无级缩放；
+  - **PDF 文档**：内置流畅阅读器，直接翻页缩放；
+  - **压缩包 & 漫画**：支持 `ZIP` / `CBZ` / `TAR` / `TAR.GZ`，不用把整个大压缩包下完就能看目录、提单文件，图包支持漫画阅读模式；
+  - **文本与代码**：直接打开阅读，自动防乱码。
+- **电脑、手机、电视，三端各自独立设计**
+  - **电脑端**：多标签页、路径栏一键跳转、右键快捷菜单、鼠标侧键前进后退、自定义快捷键、关闭窗口可收进托盘后台继续下载，Windows 标题栏自动融入深浅主题色；
+  - **手机端**：单手顺手布局，边缘滑动返回逐级退回目录不误退，底部直观四栏导航与清晰设置项；
+  - **电视端**：大屏海报墙、遥控器方向键流畅操控、支持手机扫码快速配置站点。
+- **隐私与安全**
+  - 纯本地运行，不收集任何数据；密码存入系统原生安全钥匙串；支持关闭或一键清空浏览与播放历史。
 
-| 桌面端（现代磨砂风） | 影院播放器 |
-| :---: | :---: |
-| ![Desktop](docs/screenshots/01_desktop_browser_light.png) | ![Player](docs/screenshots/09_media_player_page.png) |
+---
 
-| 移动端（4 栏磨砂风） | Android TV（10-Foot 影院海报墙） |
-| :---: | :---: |
-| ![Mobile](docs/screenshots/04_mobile_browser.png) | ![TV](docs/screenshots/06_tv_shell_grid.png) |
+### 界面预览
 
-## 本地开发与测试
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/01_desktop_browser_light.png" alt="桌面端主界面" />
+      <p align="center"><sub>桌面端 · 多标签文件浏览与极简磨砂界面</sub></p>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/09_media_player_page.png" alt="影院播放器" />
+      <p align="center"><sub>内置影院播放器 · 自动隐藏控件 / 字幕 / 音轨 / 选集 / 全屏</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/04_mobile_browser.png" alt="移动端主界面" />
+      <p align="center"><sub>手机端 · 顶部站点胶囊 / 单手顺手布局 / 迷你传输条</sub></p>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/06_tv_shell_grid.png" alt="电视端海报墙" />
+      <p align="center"><sub>Android TV · 客厅大屏海报墙与遥控器焦点导航</sub></p>
+    </td>
+  </tr>
+</table>
+
+---
+
+### 下载与安装
+
+前往 [**Releases 页面**](https://github.com/BeingNoAbility/Orbis/releases) 按设备选择对应安装包即可：
+
+| 设备 | 推荐安装包 |
+| :--- | :--- |
+| **Windows 10 / 11（64 位）** | `orbis-windows-x64.zip`（解压即用） |
+| **Android 手机 / 平板** | `orbis-android-arm64.apk`（主流新机）或 `orbis-android-universal.apk`（通用版） |
+| **Android TV / 电视盒子 / 投影仪** | `orbis-android-tv-arm64.apk`（直入客厅大屏模式） |
+| **macOS** | `orbis-macos-universal.zip` |
+| **Linux（x64）** | `orbis-linux-x64.AppImage` 或 `orbis-linux-x64.tar.gz` |
+
+---
+
+### 开源协议与开发
+
+Orbis 基于 **GPL-3.0** 协议开源，欢迎提交 Issue 与 Pull Request。
 
 ```bash
-# 1. Rust 核心检测与测试
-cd rust
-cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-
-# 2. Flutter 前端检测与测试
-cd ..
+# 本地开发构建（需安装 Flutter 与 Rust）
 flutter pub get
-dart format --output=none --set-exit-if-changed lib test
-flutter analyze && flutter test
-
-# 3. 运行目标平台
-flutter run -d windows   # 或 linux / macos / android
+flutter test
+cd rust && cargo test
 ```
-
-## 开源协议
-
-基于 [GNU General Public License v3.0](LICENSE) 开源。

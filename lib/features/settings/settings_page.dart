@@ -26,7 +26,7 @@ class SettingsPage extends ConsumerWidget {
         overrideFormFactor ??
         resolveFormFactor(
           width: MediaQuery.sizeOf(context).width,
-          isTv: false,
+          isTv: const bool.fromEnvironment('ORBIS_FORCE_TV'),
           platform: Theme.of(context).platform,
         );
     final capabilities =

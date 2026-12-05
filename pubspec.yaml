@@ -23,7 +23,7 @@ dependencies:
   path: ^1.9.1
   url_launcher: ^6.3.1
   intl: ^0.20.2
-
+  pdfx: ^2.11.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

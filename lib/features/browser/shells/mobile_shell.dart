@@ -872,6 +872,10 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         unawaited(
           context.push('/preview/image?path=$encodedPath&name=$encodedName'),
         );
+      case FileType.pdf:
+        unawaited(
+          context.push('/preview/pdf?path=$encodedPath&name=$encodedName'),
+        );
       case FileType.text:
         unawaited(
           context.push('/preview/text?path=$encodedPath&name=$encodedName'),

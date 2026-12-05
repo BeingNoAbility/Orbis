@@ -1,43 +1,70 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
   <defs>
-    <linearGradient id="sphereGrad" x1="120" y1="96" x2="396" y2="412" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#93C5FD" stop-opacity="0.92"/>
-      <stop offset="48%" stop-color="#3B82F6" stop-opacity="0.72"/>
-      <stop offset="100%" stop-color="#0EA5A4" stop-opacity="0.88"/>
-    </linearGradient>
-    <linearGradient id="prismGrad" x1="256" y1="142" x2="256" y2="350" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
-      <stop offset="55%" stop-color="#60A5FA" stop-opacity="0.75"/>
-      <stop offset="100%" stop-color="#14B8A6" stop-opacity="0.92"/>
-    </linearGradient>
-    <linearGradient id="ringGrad" x1="72" y1="358" x2="444" y2="148" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2563EB"/>
-      <stop offset="50%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#0EA5A4"/>
-    </linearGradient>
-    <linearGradient id="highlightGrad" x1="168" y1="124" x2="292" y2="268" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.78"/>
+    <!-- Luminous celestial orb core gradient -->
+    <radialGradient id="orbCore" cx="34%" cy="28%" r="72%" fx="30%" fy="24%">
+      <stop offset="0%" stop-color="#93C5FD"/>
+      <stop offset="28%" stop-color="#3B6BFF"/>
+      <stop offset="68%" stop-color="#1E3A8A"/>
+      <stop offset="100%" stop-color="#0F766E"/>
+    </radialGradient>
+
+    <!-- Subtle bottom-right aurora rim glow on the orb -->
+    <radialGradient id="orbRim" cx="76%" cy="80%" r="55%">
+      <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.72"/>
+      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Top-left glass specular sheen -->
+    <linearGradient id="orbSheen" x1="25%" y1="15%" x2="70%" y2="75%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.52"/>
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.08"/>
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
+
+    <!-- Seamless orbital ring gradient -->
+    <linearGradient id="ringGrad" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="48%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#2DD4BF"/>
+    </linearGradient>
+
+    <!-- Satellite node glow -->
+    <radialGradient id="nodeGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#99F6E4" stop-opacity="0.92"/>
+      <stop offset="45%" stop-color="#2DD4BF" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#2DD4BF" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Front half clip strictly over the lower half of the rotated ellipse -->
+    <clipPath id="clipFrontHalf">
+      <rect x="0" y="512" width="1024" height="512"/>
+    </clipPath>
   </defs>
 
-  <!-- Back arc of luminous orbital ring -->
-  <path d="M 96 346 C 52 292, 118 184, 240 128 C 350 78, 434 96, 444 152"
-        stroke="url(#ringGrad)" stroke-width="26" stroke-linecap="round" opacity="0.55"/>
+  <!-- 1. Complete continuous mathematical ellipse behind the orb (guarantees 100% seamless tips) -->
+  <g transform="rotate(-26 512 512)">
+    <ellipse cx="512" cy="512" rx="422" ry="156"
+             stroke="url(#ringGrad)" stroke-width="34"/>
+  </g>
 
-  <!-- Frosted glass sphere -->
-  <circle cx="256" cy="256" r="144" fill="url(#sphereGrad)"/>
-  <circle cx="256" cy="256" r="144" stroke="#E0F2FE" stroke-opacity="0.55" stroke-width="5"/>
+  <!-- 2. Central celestial orb (pure circle, glass depth, zero triangle) -->
+  <circle cx="512" cy="512" r="206" fill="url(#orbCore)"/>
+  <circle cx="512" cy="512" r="206" fill="url(#orbRim)"/>
+  <ellipse cx="448" cy="420" rx="116" ry="74" transform="rotate(-30 448 420)"
+           fill="url(#orbSheen)"/>
+  <circle cx="512" cy="512" r="205" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="3"/>
 
-  <!-- Inner frosted prism / play-inspired geometry -->
-  <path d="M 256 144 L 354 326 L 158 326 Z" fill="url(#prismGrad)" stroke="#FFFFFF" stroke-opacity="0.82" stroke-width="4" stroke-linejoin="round"/>
+  <!-- 3. Front sweeping half of the EXACT same ellipse crossing cleanly in front of the orb -->
+  <g transform="rotate(-26 512 512)">
+    <g clip-path="url(#clipFrontHalf)">
+      <ellipse cx="512" cy="512" rx="422" ry="156"
+               stroke="url(#ringGrad)" stroke-width="34"/>
+    </g>
 
-  <!-- Specular glass highlight -->
-  <ellipse cx="212" cy="186" rx="76" ry="44" transform="rotate(-24 212 186)" fill="url(#highlightGrad)"/>
-
-  <!-- Front arc of luminous orbital ring crossing over the sphere -->
-  <path d="M 444 152 C 464 218, 390 326, 268 382 C 166 428, 108 400, 96 346"
-        stroke="url(#ringGrad)" stroke-width="28" stroke-linecap="round"/>
-  <path d="M 444 152 C 464 218, 390 326, 268 382 C 166 428, 108 400, 96 346"
-        stroke="#E0F2FE" stroke-opacity="0.52" stroke-width="6" stroke-linecap="round"/>
+    <!-- 4. Orbiting satellite node mathematically anchored ON the ellipse at θ = 18° -->
+    <circle cx="913.3" cy="560.2" r="54" fill="url(#nodeGlow)"/>
+    <circle cx="913.3" cy="560.2" r="25" fill="#F0FDFA"/>
+    <circle cx="913.3" cy="560.2" r="23" stroke="#2DD4BF" stroke-width="4"/>
+  </g>
 </svg>

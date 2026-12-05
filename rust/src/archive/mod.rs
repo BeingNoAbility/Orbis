@@ -244,3 +244,123 @@ fn read_u32_le(buf: &[u8], off: usize) -> CoreResult<u32> {
         buf[off + 3],
     ]))
 }
+
+/// Maximum tarball size loaded for remote peek/extract (64 MiB safety cap).
+const MAX_TAR_PEEK_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Lists entries inside a `.tar`, `.tar.gz`, or `.tgz` archive streamed from [stream].
+pub async fn peek_tar_entries(
+    http: &reqwest::Client,
+    stream: &ResolvedStream,
+    gzipped: bool,
+) -> CoreResult<Vec<ArchiveEntry>> {
+    let raw = fetch_bounded_archive_bytes(http, stream, MAX_TAR_PEEK_BYTES).await?;
+    parse_tar_entries(&raw, gzipped)
+}
+
+/// Extracts one file from a `.tar`, `.tar.gz`, or `.tgz` archive.
+pub async fn extract_tar_entry(
+    http: &reqwest::Client,
+    stream: &ResolvedStream,
+    entry_name: &str,
+    gzipped: bool,
+) -> CoreResult<Vec<u8>> {
+    let raw = fetch_bounded_archive_bytes(http, stream, MAX_TAR_PEEK_BYTES).await?;
+    extract_tar_bytes(&raw, entry_name, gzipped)
+}
+
+async fn fetch_bounded_archive_bytes(
+    http: &reqwest::Client,
+    stream: &ResolvedStream,
+    max_bytes: u64,
+) -> CoreResult<Vec<u8>> {
+    if let Some(len) = stream.content_length {
+        if len as u64 > max_bytes {
+            return Err(CoreError::Unsupported(format!(
+                "tar archive exceeds {} MiB inline preview limit",
+                max_bytes / (1024 * 1024)
+            )));
+        }
+    }
+    let mut req = http.get(&stream.url);
+    for h in &stream.headers {
+        req = req.header(h.name.as_str(), h.value.as_str());
+    }
+    let resp = req.send().await?;
+    if !resp.status().is_success() {
+        return Err(CoreError::Network(format!(
+            "archive fetch failed with HTTP {}",
+            resp.status().as_u16()
+        )));
+    }
+    let bytes = resp.bytes().await?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(CoreError::Unsupported(format!(
+            "tar archive exceeds {} MiB inline preview limit",
+            max_bytes / (1024 * 1024)
+        )));
+    }
+    Ok(bytes.to_vec())
+}
+
+fn parse_tar_entries(raw: &[u8], gzipped: bool) -> CoreResult<Vec<ArchiveEntry>> {
+    use std::io::Cursor;
+    let reader: Box<dyn std::io::Read> = if gzipped {
+        Box::new(flate2::read::GzDecoder::new(Cursor::new(raw)))
+    } else {
+        Box::new(Cursor::new(raw))
+    };
+    let mut archive = tar::Archive::new(reader);
+    let mut out = Vec::new();
+    let entries = archive
+        .entries()
+        .map_err(|e| CoreError::Io(format!("invalid tar archive: {e}")))?;
+    for entry_res in entries {
+        let entry = entry_res.map_err(|e| CoreError::Io(format!("tar entry error: {e}")))?;
+        let path = entry
+            .path()
+            .map_err(|e| CoreError::Io(format!("tar path error: {e}")))?
+            .to_string_lossy()
+            .to_string();
+        let is_dir = entry.header().entry_type().is_dir();
+        let size = entry.header().size().unwrap_or(0);
+        out.push(ArchiveEntry {
+            name: path,
+            is_dir,
+            compressed_size: size as i64,
+            uncompressed_size: size as i64,
+            compression_method: if gzipped { 8 } else { 0 },
+            local_header_offset: 0,
+        });
+    }
+    Ok(out)
+}
+
+fn extract_tar_bytes(raw: &[u8], target_name: &str, gzipped: bool) -> CoreResult<Vec<u8>> {
+    use std::io::{Cursor, Read};
+    let reader: Box<dyn std::io::Read> = if gzipped {
+        Box::new(flate2::read::GzDecoder::new(Cursor::new(raw)))
+    } else {
+        Box::new(Cursor::new(raw))
+    };
+    let mut archive = tar::Archive::new(reader);
+    let entries = archive
+        .entries()
+        .map_err(|e| CoreError::Io(format!("invalid tar archive: {e}")))?;
+    for entry_res in entries {
+        let mut entry = entry_res.map_err(|e| CoreError::Io(format!("tar entry error: {e}")))?;
+        let path = entry
+            .path()
+            .map_err(|e| CoreError::Io(format!("tar path error: {e}")))?
+            .to_string_lossy()
+            .to_string();
+        if path == target_name {
+            let mut buf = Vec::new();
+            entry
+                .read_to_end(&mut buf)
+                .map_err(|e| CoreError::Io(format!("tar read error: {e}")))?;
+            return Ok(buf);
+        }
+    }
+    Err(CoreError::NotFound(format!("archive entry {target_name}")))
+}

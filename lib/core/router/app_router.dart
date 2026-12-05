@@ -5,6 +5,7 @@ import 'package:orbis/features/preview/archive_preview_page.dart';
 import 'package:orbis/features/preview/file_info_preview_page.dart';
 import 'package:orbis/features/preview/image_preview_page.dart';
 import 'package:orbis/features/preview/media_player_page.dart';
+import 'package:orbis/features/preview/pdf_preview_page.dart';
 import 'package:orbis/features/preview/text_preview_page.dart';
 import 'package:orbis/features/settings/settings_page.dart';
 import 'package:orbis/features/transfers/transfers_page.dart';
@@ -47,6 +48,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           displayName: state.uri.queryParameters['name'] ?? '',
           totalArchiveBytes:
               int.tryParse(state.uri.queryParameters['size'] ?? '') ?? 0,
+        ),
+      ),
+      GoRoute(
+        path: '/preview/pdf',
+        builder: (context, state) => PdfPreviewPage(
+          remotePath: state.uri.queryParameters['path'] ?? '/',
+          displayName: state.uri.queryParameters['name'] ?? '',
         ),
       ),
       GoRoute(
