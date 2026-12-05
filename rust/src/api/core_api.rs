@@ -648,3 +648,21 @@ pub async fn get_playback_progress(
             .get_playback_progress(&server_id, &normalize_virtual_path(&remote_path)),
     )
 }
+
+/// Sorts file entries using Windows Explorer-style natural + locale-aware
+/// collation (ICU4X: numeric ordering + Chinese Pinyin / native locale rules).
+#[flutter_rust_bridge::frb(sync)]
+pub fn sort_file_entries(
+    mut entries: Vec<FileEntry>,
+    sort_by: String,
+    ascending: bool,
+    locale: Option<String>,
+) -> Vec<FileEntry> {
+    crate::models::sorter::sort_entries_in_place(
+        &mut entries,
+        &sort_by,
+        ascending,
+        locale.as_deref(),
+    );
+    entries
+}

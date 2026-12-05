@@ -296,7 +296,7 @@ void main() {
       theme: AppTheme.dark(),
       child: TvShell(onOpenEntry: (_) {}),
       afterPump: (_) async {
-        await tester.tap(find.text('Scan to pair (Stage 2)'));
+        await tester.tap(find.text('Scan to pair'));
       },
     );
 

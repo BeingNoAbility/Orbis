@@ -1,0 +1,241 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/providers/browser_provider.dart';
+import 'package:orbis/core/providers/core_providers.dart';
+import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/shells/desktop_shell.dart';
+import 'package:orbis/features/browser/shells/mobile_shell.dart';
+import 'package:orbis/features/browser/shells/tv_shell.dart';
+import 'package:orbis/features/settings/settings_page.dart';
+import 'package:orbis/src/rust/models.dart';
+
+import 'fakes/fake_core_repository.dart';
+
+void main() {
+  testWidgets(
+    'DesktopShell supports grid toggle, inspector pane, editable breadcrumb, and speed cap',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final fake = FakeCoreRepository();
+      addTearDown(fake.dispose);
+      final container = ProviderContainer(
+        overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+      );
+      addTearDown(container.dispose);
+      await container.read(serverListProvider.future);
+      container.read(activeServerIdProvider.notifier).select('srv-openlist');
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: DesktopShell(onOpenEntry: (_) {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to thumbnail grid view (D1).
+      await tester.tap(find.byTooltip('Switch to thumbnail grid'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Switch to details list'), findsOneWidget);
+
+      // Open right Inspector pane (D2).
+      await tester.tap(find.byTooltip('Inspector pane'));
+      await tester.pumpAndSettle();
+      expect(find.text('Inspector'), findsOneWidget);
+
+      // Edit path via BreadcrumbBar (D4).
+      await tester.tap(find.byTooltip('Edit path'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, '/Movies');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(container.read(browserProvider).path, '/Movies');
+
+      // Status bar speed limit popover (D4).
+      expect(find.text('Speed: Unlimited'), findsOneWidget);
+      await tester.tap(find.text('Speed: Unlimited'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('10 MB/s'));
+      await tester.pumpAndSettle();
+      expect(fake.lastTransferSpeedLimit, 10 * 1024 * 1024);
+      expect(find.text('Cap: 10.0 MB/s'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'MobileShell renders Mini Transfer Pill and supports long-press multi-select',
+    (tester) async {
+      final fake = FakeCoreRepository();
+      fake.seedTransfers(const <TransferTask>[
+        TransferTask(
+          id: 't-active',
+          serverId: 'srv-openlist',
+          direction: TransferDirection.download,
+          remotePath: '/Movies/demo.mkv',
+          localPath: '/tmp/demo.mkv',
+          fileName: 'demo.mkv',
+          totalBytes: 1000,
+          transferredBytes: 500,
+          status: TransferStatus.running,
+          errorMessage: null,
+          etag: null,
+          createdAt: 1,
+          updatedAt: 1,
+        ),
+      ]);
+      addTearDown(fake.dispose);
+      final container = ProviderContainer(
+        overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+      );
+      addTearDown(container.dispose);
+      await container.read(serverListProvider.future);
+      container.read(activeServerIdProvider.notifier).select('srv-openlist');
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: MobileShell(onOpenEntry: (_) {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // M1: Floating Mini Transfer Pill shows running download & percentage.
+      expect(find.text('demo.mkv'), findsOneWidget);
+      expect(find.text('50%'), findsOneWidget);
+
+      // M2: Long press enters batch selection mode.
+      await tester.longPress(find.text('readme.txt'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+    },
+  );
+
+  testWidgets('TvShell renders 10-foot Cinema Hero Banner for focused item', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final fake = FakeCoreRepository();
+    addTearDown(fake.dispose);
+    final container = ProviderContainer(
+      overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+    );
+    addTearDown(container.dispose);
+    await container.read(serverListProvider.future);
+    container.read(activeServerIdProvider.notifier).select('srv-openlist');
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: TvShell(onOpenEntry: (_) {}),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // T1: Hero Banner displays focused folder badge.
+    expect(find.text('OPEN'), findsOneWidget);
+    expect(find.text('Folder  ·  Press OK to open'), findsOneWidget);
+  });
+
+  testWidgets('SettingsPage updates ICU4X Natural Sort Locale', (tester) async {
+    final fake = FakeCoreRepository();
+    addTearDown(fake.dispose);
+    final container = ProviderContainer(
+      overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(theme: AppTheme.light(), home: const SettingsPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Natural Sort Locale (ICU4X)'), findsOneWidget);
+    await tester.tap(find.text('Auto (Pinyin / System)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('中文拼音 (zh-pinyin)').last);
+    await tester.pumpAndSettle();
+
+    expect(container.read(sortLocaleProvider), 'zh-u-co-pinyin');
+  });
+
+  test(
+    'BrowserNotifier uses natural numeric ordering via CoreRepository',
+    () async {
+      final fake = FakeCoreRepository(
+        tree: const <String, List<FileEntry>>{
+          '/': <FileEntry>[
+            FileEntry(
+              name: 'EP10.mkv',
+              path: '/EP10.mkv',
+              isDir: false,
+              size: 100,
+              modifiedAt: 1,
+              fileType: FileType.video,
+              thumbUrl: null,
+              etag: null,
+              sign: null,
+            ),
+            FileEntry(
+              name: 'EP2.mkv',
+              path: '/EP2.mkv',
+              isDir: false,
+              size: 100,
+              modifiedAt: 1,
+              fileType: FileType.video,
+              thumbUrl: null,
+              etag: null,
+              sign: null,
+            ),
+            FileEntry(
+              name: 'EP1.mkv',
+              path: '/EP1.mkv',
+              isDir: false,
+              size: 100,
+              modifiedAt: 1,
+              fileType: FileType.video,
+              thumbUrl: null,
+              etag: null,
+              sign: null,
+            ),
+          ],
+        },
+      );
+      final container = ProviderContainer(
+        overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await fake.dispose();
+      });
+
+      await container.read(serverListProvider.future);
+      container.read(activeServerIdProvider.notifier).select('srv-openlist');
+      await container.read(browserProvider.notifier).load(path: '/');
+
+      expect(
+        container.read(browserProvider).entries.map((e) => e.name).toList(),
+        <String>['EP1.mkv', 'EP2.mkv', 'EP10.mkv'],
+      );
+    },
+  );
+}

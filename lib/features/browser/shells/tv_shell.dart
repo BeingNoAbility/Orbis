@@ -9,9 +9,13 @@ import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
 
-/// Android TV shell: read-only 10-foot card grid driven by D-pad focus
-/// with a per-directory focus memory stack, 16 MiB proxy RingBuffer cap,
-/// and live LAN QR pairing dialog.
+/// Android TV shell: performance-first 10-foot Dark Cinema poster wall driven
+/// by D-pad focus, with:
+/// - 16 MiB proxy RingBuffer memory cap on mount
+/// - Per-directory focus memory stack
+/// - Top dynamic Focus Hero Banner (T1)
+/// - RepaintBoundary-isolated cards with zero expensive blur shadows (60fps on ARM TV boxes)
+/// - Live LAN QR Pairing dialog (T2)
 class TvShell extends ConsumerStatefulWidget {
   /// Creates the shell.
   const TvShell({required this.onOpenEntry, super.key});
@@ -101,6 +105,12 @@ class _TvShellState extends ConsumerState<TvShell> {
     final theme = Theme.of(context);
     final state = ref.watch(browserProvider);
     _syncFocusOnDirectoryChange(state);
+    final focusedEntry =
+        state.entries.isNotEmpty &&
+            _focusedIndex >= 0 &&
+            _focusedIndex < state.entries.length
+        ? state.entries[_focusedIndex]
+        : null;
 
     return Focus(
       onKeyEvent: (node, event) {
@@ -116,15 +126,21 @@ class _TvShellState extends ConsumerState<TvShell> {
         return KeyEventResult.ignored;
       },
       child: Scaffold(
-        backgroundColor: const Color(0xFF0C0F13),
+        backgroundColor: AppTheme.tvCanvas,
         body: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.all(28),
+            padding: const EdgeInsets.fromLTRB(28, 22, 28, 18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
+                    const Icon(
+                      Icons.blur_on,
+                      color: AppTheme.focusRing,
+                      size: 28,
+                    ),
+                    const SizedBox(width: 10),
                     Text(
                       'Orbis',
                       style: theme.textTheme.headlineMedium?.copyWith(
@@ -139,7 +155,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodyMedium?.copyWith(
-                          color: Colors.white70,
+                          color: Colors.white60,
                         ),
                       ),
                     ),
@@ -148,7 +164,10 @@ class _TvShellState extends ConsumerState<TvShell> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 14),
+                if (focusedEntry != null)
+                  RepaintBoundary(child: _TvHeroBanner(entry: focusedEntry)),
+                if (focusedEntry != null) const SizedBox(height: 16),
                 Expanded(
                   child: state.isLoading
                       ? const Center(child: CircularProgressIndicator())
@@ -162,29 +181,31 @@ class _TvShellState extends ConsumerState<TvShell> {
                       : GridView.builder(
                           gridDelegate:
                               const SliverGridDelegateWithMaxCrossAxisExtent(
-                                maxCrossAxisExtent: 260,
-                                mainAxisSpacing: 18,
-                                crossAxisSpacing: 18,
-                                childAspectRatio: 0.92,
+                                maxCrossAxisExtent: 256,
+                                mainAxisSpacing: 16,
+                                crossAxisSpacing: 16,
+                                childAspectRatio: 0.96,
                               ),
                           itemCount: state.entries.length,
                           itemBuilder: (context, index) {
                             final entry = state.entries[index];
-                            return _TvCard(
-                              entry: entry,
-                              autofocus: index == _focusedIndex,
-                              focusNode: _nodeForIndex(index),
-                              onFocused: () {
-                                _focusMemory[state.path] = index;
-                                setState(() => _focusedIndex = index);
-                              },
-                              onSelect: () {
-                                if (entry.isDir) {
-                                  _enterDir(state, index, entry);
-                                } else {
-                                  widget.onOpenEntry(entry);
-                                }
-                              },
+                            return RepaintBoundary(
+                              child: _TvCard(
+                                entry: entry,
+                                autofocus: index == _focusedIndex,
+                                focusNode: _nodeForIndex(index),
+                                onFocused: () {
+                                  _focusMemory[state.path] = index;
+                                  setState(() => _focusedIndex = index);
+                                },
+                                onSelect: () {
+                                  if (entry.isDir) {
+                                    _enterDir(state, index, entry);
+                                  } else {
+                                    widget.onOpenEntry(entry);
+                                  }
+                                },
+                              ),
                             );
                           },
                         ),
@@ -200,6 +221,84 @@ class _TvShellState extends ConsumerState<TvShell> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Lightweight 10-foot cinema hero bar displaying the currently focused item
+/// with zero layout shifts or heavy blur passes.
+class _TvHeroBanner extends StatelessWidget {
+  const _TvHeroBanner({required this.entry});
+
+  final FileEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      height: 76,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppTheme.tvCard,
+        borderRadius: BorderRadius.circular(AppTheme.radius + 2),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            iconForFileType(entry.fileType),
+            size: 36,
+            color: AppTheme.focusRing,
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  entry.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  entry.isDir
+                      ? 'Folder  ·  Press OK to open'
+                      : '${entry.fileType.name.toUpperCase()}  ·  ${formatFileSize(entry.size)}  ·  ${formatModifiedAt(entry.modifiedAt)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: Colors.white60,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: AppTheme.focusRing.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: AppTheme.focusRing.withValues(alpha: 0.5),
+              ),
+            ),
+            child: Text(
+              entry.isDir ? 'OPEN' : 'PLAY / VIEW',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: AppTheme.focusRing,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.8,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -250,10 +349,10 @@ class _TvCardState extends State<_TvCard> {
       child: GestureDetector(
         onTap: widget.onSelect,
         child: AnimatedScale(
-          scale: _focused ? 1.045 : 1,
-          duration: const Duration(milliseconds: 140),
+          scale: _focused ? 1.035 : 1,
+          duration: const Duration(milliseconds: 120),
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
+            duration: const Duration(milliseconds: 120),
             decoration: AppTheme.focusableCard(context, focused: _focused),
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -262,7 +361,7 @@ class _TvCardState extends State<_TvCard> {
               children: [
                 Icon(
                   iconForFileType(widget.entry.fileType),
-                  size: 44,
+                  size: 42,
                   color: _focused
                       ? AppTheme.focusRing
                       : colorForFileType(

@@ -1,12 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
 
-/// Site management, playback engine selection, keychain status, and app info.
+/// Site management, natural collation locale, playback engine selection,
+/// keychain status, and app info.
 class SettingsPage extends ConsumerWidget {
   /// Creates the page.
   const SettingsPage({super.key});
@@ -16,6 +18,7 @@ class SettingsPage extends ConsumerWidget {
     final servers = ref.watch(serverListProvider);
     final engine = ref.watch(playerEnginePreferenceProvider);
     final secretStore = ref.watch(secretStoreProvider);
+    final sortLocale = ref.watch(sortLocaleProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
@@ -64,6 +67,53 @@ class SettingsPage extends ConsumerWidget {
                   onTap: () => ServerFormDialog.show(context),
                 ),
               ],
+            ),
+          ),
+          const Divider(),
+          const _SectionHeader('Directory & Sorting'),
+          ListTile(
+            leading: const Icon(Icons.sort_by_alpha),
+            title: const Text('Natural Sort Locale (ICU4X)'),
+            subtitle: const Text(
+              'Windows Explorer natural numbers + locale collation (Pinyin / Kana / Latin)',
+            ),
+            trailing: DropdownButton<String?>(
+              value: sortLocale,
+              underline: const SizedBox.shrink(),
+              items: const <DropdownMenuItem<String?>>[
+                DropdownMenuItem<String?>(
+                  value: null,
+                  child: Text('Auto (Pinyin / System)'),
+                ),
+                DropdownMenuItem<String?>(
+                  value: 'zh-u-co-pinyin',
+                  child: Text('中文拼音 (zh-pinyin)'),
+                ),
+                DropdownMenuItem<String?>(
+                  value: 'zh-u-co-stroke',
+                  child: Text('中文笔画 (zh-stroke)'),
+                ),
+                DropdownMenuItem<String?>(
+                  value: 'en-US',
+                  child: Text('English (en-US)'),
+                ),
+                DropdownMenuItem<String?>(
+                  value: 'ja-JP',
+                  child: Text('日本語 (ja-JP)'),
+                ),
+                DropdownMenuItem<String?>(
+                  value: 'ko-KR',
+                  child: Text('한국어 (ko-KR)'),
+                ),
+                DropdownMenuItem<String?>(
+                  value: 'de-DE',
+                  child: Text('Deutsch (de-DE)'),
+                ),
+              ],
+              onChanged: (value) {
+                ref.read(sortLocaleProvider.notifier).setLocale(value);
+                ref.read(browserProvider.notifier).load();
+              },
             ),
           ),
           const Divider(),

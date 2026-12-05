@@ -206,3 +206,17 @@ Future<PlaybackProgress?> getPlaybackProgress({
   serverId: serverId,
   remotePath: remotePath,
 );
+
+/// Sorts file entries using Windows Explorer-style natural + locale-aware
+/// collation (ICU4X: numeric ordering + Chinese Pinyin / native locale rules).
+List<FileEntry> sortFileEntries({
+  required List<FileEntry> entries,
+  required String sortBy,
+  required bool ascending,
+  String? locale,
+}) => RustLib.instance.api.crateApiCoreApiSortFileEntries(
+  entries: entries,
+  sortBy: sortBy,
+  ascending: ascending,
+  locale: locale,
+);

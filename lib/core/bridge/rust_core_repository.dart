@@ -28,6 +28,19 @@ class RustCoreRepository implements CoreRepository {
       rust.testServerConnection(config: config);
 
   @override
+  List<FileEntry> sortFileEntries({
+    required List<FileEntry> entries,
+    required String sortBy,
+    required bool ascending,
+    String? locale,
+  }) => rust.sortFileEntries(
+    entries: entries,
+    sortBy: sortBy,
+    ascending: ascending,
+    locale: locale,
+  );
+
+  @override
   Future<DirPage> listDirectory({
     required String serverId,
     required String path,

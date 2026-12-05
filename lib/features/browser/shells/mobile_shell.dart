@@ -4,13 +4,16 @@ import 'package:go_router/go_router.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
+import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/folder_password_dialog.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
+import 'package:orbis/features/settings/settings_page.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
 
-/// Touch shell: bottom navigation, compact app bar, bottom-sheet actions.
+/// Touch shell: Fluent layered app bar, long-press batch multi-select (M2),
+/// floating Mini Transfer Pill (M1), and bottom navigation.
 class MobileShell extends ConsumerStatefulWidget {
   /// Creates the shell.
   const MobileShell({required this.onOpenEntry, super.key});
@@ -24,13 +27,35 @@ class MobileShell extends ConsumerStatefulWidget {
 
 class _MobileShellState extends ConsumerState<MobileShell> {
   int _tab = 0;
+  final Set<String> _selectedPaths = <String>{};
+  String _lastPath = '/';
+
+  void _syncSelection(BrowserState state) {
+    if (state.path != _lastPath) {
+      _lastPath = state.path;
+      _selectedPaths.clear();
+      return;
+    }
+    final valid = state.entries.map((e) => e.path).toSet();
+    _selectedPaths.removeWhere((p) => !valid.contains(p));
+  }
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(browserProvider);
+    _syncSelection(state);
     final servers =
         ref.watch(serverListProvider).value ?? const <ServerConfig>[];
     final activeId = ref.watch(activeServerIdProvider);
+    final transfers = ref.watch(transferListProvider).value ?? const [];
+    final activeTransfers = transfers
+        .where(
+          (t) =>
+              t.status == TransferStatus.running ||
+              t.status == TransferStatus.pending,
+        )
+        .toList();
+    final selecting = _tab == 0 && _selectedPaths.isNotEmpty;
 
     ref.listen<String?>(browserProvider.select((value) => value.errorMessage), (
       previous,
@@ -55,59 +80,120 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     });
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          _tab == 0 ? (state.isAtRoot ? 'Files' : state.path) : 'Transfers',
-        ),
-        leading: _tab == 0 && !state.isAtRoot
-            ? IconButton(
-                icon: const Icon(Icons.arrow_back),
-                onPressed: ref.read(browserProvider.notifier).goUp,
-              )
-            : null,
-        actions: [
-          if (_tab == 0) ...[
-            IconButton(
-              icon: const Icon(Icons.search),
-              onPressed: () => _promptSearch(context),
-            ),
-            PopupMenuButton<String>(
-              tooltip: 'Sites',
-              icon: const Icon(Icons.swap_horiz),
-              onSelected: (value) {
-                if (value == '__add__') {
-                  ServerFormDialog.show(context);
-                  return;
-                }
-                ref.read(activeServerIdProvider.notifier).select(value);
-                ref.read(browserProvider.notifier).navigateTo('/');
-              },
-              itemBuilder: (context) => <PopupMenuEntry<String>>[
-                for (final server in servers)
-                  PopupMenuItem<String>(
-                    value: server.id,
-                    child: Row(
-                      children: [
-                        if (server.id == activeId)
-                          const Icon(Icons.check, size: 16)
-                        else
-                          const SizedBox(width: 16),
-                        const SizedBox(width: 8),
-                        Text(server.name),
-                      ],
-                    ),
+      appBar: _tab == 2
+          ? null
+          : AppBar(
+              title: Text(
+                selecting
+                    ? '${_selectedPaths.length} selected'
+                    : _tab == 0
+                    ? (state.isAtRoot ? 'Files' : state.path)
+                    : 'Transfers',
+              ),
+              leading: selecting
+                  ? IconButton(
+                      tooltip: 'Clear selection',
+                      icon: const Icon(Icons.close),
+                      onPressed: () => setState(_selectedPaths.clear),
+                    )
+                  : (_tab == 0 && !state.isAtRoot
+                        ? IconButton(
+                            icon: const Icon(Icons.arrow_back),
+                            onPressed: ref.read(browserProvider.notifier).goUp,
+                          )
+                        : null),
+              actions: [
+                if (selecting) ...[
+                  IconButton(
+                    tooltip: 'Delete selected',
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () async {
+                      final picked = state.entries
+                          .where((e) => _selectedPaths.contains(e.path))
+                          .toList();
+                      await ref.read(browserProvider.notifier).delete(picked);
+                      if (mounted) setState(_selectedPaths.clear);
+                    },
                   ),
-                const PopupMenuDivider(),
-                const PopupMenuItem<String>(
-                  value: '__add__',
-                  child: Text('Add site'),
-                ),
+                ] else if (_tab == 0) ...[
+                  IconButton(
+                    icon: const Icon(Icons.search),
+                    onPressed: () => _promptSearch(context),
+                  ),
+                  PopupMenuButton<SortField>(
+                    tooltip: 'Sort',
+                    icon: const Icon(Icons.sort),
+                    onSelected: ref.read(browserProvider.notifier).sortBy,
+                    itemBuilder: (_) => const <PopupMenuEntry<SortField>>[
+                      PopupMenuItem<SortField>(
+                        value: SortField.name,
+                        child: Text('Name (Natural)'),
+                      ),
+                      PopupMenuItem<SortField>(
+                        value: SortField.size,
+                        child: Text('Size'),
+                      ),
+                      PopupMenuItem<SortField>(
+                        value: SortField.modifiedAt,
+                        child: Text('Modified'),
+                      ),
+                    ],
+                  ),
+                  PopupMenuButton<String>(
+                    tooltip: 'Sites',
+                    icon: const Icon(Icons.swap_horiz),
+                    onSelected: (value) {
+                      if (value == '__add__') {
+                        ServerFormDialog.show(context);
+                        return;
+                      }
+                      ref.read(activeServerIdProvider.notifier).select(value);
+                      ref.read(browserProvider.notifier).navigateTo('/');
+                    },
+                    itemBuilder: (context) => <PopupMenuEntry<String>>[
+                      for (final server in servers)
+                        PopupMenuItem<String>(
+                          value: server.id,
+                          child: Row(
+                            children: [
+                              if (server.id == activeId)
+                                const Icon(Icons.check, size: 16)
+                              else
+                                const SizedBox(width: 16),
+                              const SizedBox(width: 8),
+                              Text(server.name),
+                            ],
+                          ),
+                        ),
+                      const PopupMenuDivider(),
+                      const PopupMenuItem<String>(
+                        value: '__add__',
+                        child: Text('Add site'),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
-          ],
+      body: Stack(
+        children: [
+          switch (_tab) {
+            0 => _fileList(context, state),
+            1 => const _MobileTransfers(),
+            _ => const SettingsPage(),
+          },
+          if (_tab == 0 && activeTransfers.isNotEmpty)
+            Positioned(
+              left: 14,
+              right: 14,
+              bottom: 12,
+              child: _MiniTransferPill(
+                tasks: activeTransfers,
+                onTap: () => setState(() => _tab = 1),
+              ),
+            ),
         ],
       ),
-      body: _tab == 0 ? _fileList(context, state) : _transfers(context),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: (index) => setState(() => _tab = index),
@@ -142,27 +228,63 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     return RefreshIndicator(
       onRefresh: () => ref.read(browserProvider.notifier).refresh(),
       child: ListView.builder(
-        itemCount: state.entries.length,
+        padding: const EdgeInsets.only(bottom: 72),
+        itemCount: state.entries.length + (state.hasMore ? 1 : 0),
         itemBuilder: (context, index) {
+          if (index >= state.entries.length) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Center(
+                child: state.isLoadingMore
+                    ? const CircularProgressIndicator(strokeWidth: 2)
+                    : TextButton(
+                        onPressed: () =>
+                            ref.read(browserProvider.notifier).loadMore(),
+                        child: const Text('Load more'),
+                      ),
+              ),
+            );
+          }
           final entry = state.entries[index];
-          return FileListTile(
-            entry: entry,
-            trailing: const Icon(Icons.chevron_right, size: 18),
-            onTap: () {
-              if (entry.isDir) {
-                ref.read(browserProvider.notifier).enterDirectory(entry);
-              } else {
-                _showActions(context, entry);
-              }
+          final selected = _selectedPaths.contains(entry.path);
+          return GestureDetector(
+            onLongPress: () {
+              setState(() {
+                if (!_selectedPaths.add(entry.path)) {
+                  _selectedPaths.remove(entry.path);
+                }
+              });
             },
+            child: FileListTile(
+              entry: entry,
+              selected: selected,
+              trailing: selected
+                  ? Icon(
+                      Icons.check_circle,
+                      size: 18,
+                      color: Theme.of(context).colorScheme.primary,
+                    )
+                  : const Icon(Icons.chevron_right, size: 18),
+              onTap: () {
+                if (_selectedPaths.isNotEmpty) {
+                  setState(() {
+                    if (!_selectedPaths.add(entry.path)) {
+                      _selectedPaths.remove(entry.path);
+                    }
+                  });
+                  return;
+                }
+                if (entry.isDir) {
+                  ref.read(browserProvider.notifier).enterDirectory(entry);
+                } else {
+                  _showActions(context, entry);
+                }
+              },
+            ),
           );
         },
       ),
     );
-  }
-
-  Widget _transfers(BuildContext context) {
-    return const _MobileTransfers();
   }
 
   void _showActions(BuildContext context, FileEntry entry) {
@@ -289,6 +411,72 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     );
     if (keyword == null || keyword.trim().isEmpty) return;
     await ref.read(browserProvider.notifier).search(keyword);
+  }
+}
+
+class _MiniTransferPill extends StatelessWidget {
+  const _MiniTransferPill({required this.tasks, required this.onTap});
+
+  final List<TransferTask> tasks;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final primary = tasks.first;
+    final pct = primary.totalBytes > 0
+        ? ((primary.transferredBytes / primary.totalBytes) * 100)
+              .clamp(0, 100)
+              .toStringAsFixed(0)
+        : '0';
+    return Material(
+      color: AppTheme.panelSurface(context),
+      elevation: 3,
+      borderRadius: BorderRadius.circular(24),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(24),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: AppTheme.accent.withValues(alpha: 0.45)),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                primary.direction == TransferDirection.download
+                    ? Icons.downloading
+                    : Icons.cloud_upload_outlined,
+                size: 18,
+                color: AppTheme.accent,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  tasks.length == 1
+                      ? primary.fileName
+                      : '${primary.fileName} (+${tasks.length - 1} more)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '$pct%',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: AppTheme.accent,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

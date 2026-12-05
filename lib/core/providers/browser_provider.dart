@@ -6,6 +6,21 @@ import 'package:orbis/src/rust/models.dart';
 /// How the file list is ordered.
 enum SortField { name, size, modifiedAt }
 
+/// Optional user override for locale-aware natural sorting (e.g. `zh-u-co-pinyin`,
+/// `zh-u-co-stroke`, `ja-JP`, `en-US`). `null` automatically follows system locale.
+class SortLocaleNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  /// Updates the active collation locale (`null` = follow system).
+  void setLocale(String? localeTag) => state = localeTag;
+}
+
+/// Active collation locale override.
+final sortLocaleProvider = NotifierProvider<SortLocaleNotifier, String?>(
+  SortLocaleNotifier.new,
+);
+
 /// SWR background directory refresh events streamed from Rust.
 final dirUpdatesStreamProvider = StreamProvider<DirUpdatedEvent>((ref) {
   return ref.watch(coreRepositoryProvider).subscribeDirUpdates();
@@ -426,18 +441,20 @@ class BrowserNotifier extends Notifier<BrowserState> {
   }) {
     final sortField = field ?? state.sortField;
     final asc = ascending ?? state.ascending;
-    final sorted = [...entries];
-    sorted.sort((a, b) {
-      // Directories always float to the top, in both directions.
-      if (a.isDir != b.isDir) return a.isDir ? -1 : 1;
-      final comparison = switch (sortField) {
-        SortField.name => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
-        SortField.size => a.size.compareTo(b.size),
-        SortField.modifiedAt => a.modifiedAt.compareTo(b.modifiedAt),
-      };
-      return asc ? comparison : -comparison;
-    });
-    return List<FileEntry>.unmodifiable(sorted);
+    final sortKey = switch (sortField) {
+      SortField.name => 'name',
+      SortField.size => 'size',
+      SortField.modifiedAt => 'modified_at',
+    };
+    final locale = ref.read(sortLocaleProvider);
+    return ref
+        .read(coreRepositoryProvider)
+        .sortFileEntries(
+          entries: entries,
+          sortBy: sortKey,
+          ascending: asc,
+          locale: locale,
+        );
   }
 
   static String _join(String parent, String child) {

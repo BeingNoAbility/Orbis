@@ -153,7 +153,7 @@ void main() {
       expect(find.text('Files'), findsWidgets);
       expect(find.text('Transfers'), findsWidgets);
       expect(find.text('Settings'), findsWidgets);
-      expect(find.text('Movies'), findsOneWidget);
+      expect(find.text('Movies'), findsWidgets);
       expect(find.text('readme.txt'), findsOneWidget);
 
       // Switching to the Transfers tab shows the queue.
@@ -190,7 +190,7 @@ void main() {
 
       expect(find.byType(GridView), findsOneWidget);
       expect(find.text('Scan to pair'), findsOneWidget);
-      expect(find.text('Movies'), findsOneWidget);
+      expect(find.text('Movies'), findsWidgets);
       expect(find.text('Music'), findsOneWidget);
       expect(find.text('readme.txt'), findsOneWidget);
     },

@@ -1,17 +1,27 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
+import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
 
-/// Wide-window shell: fixed site sidebar, sortable table, multi-select,
-/// keyboard shortcuts, right-click context menu, and transfer drawer.
+/// Desktop file browser layout mode.
+enum DesktopViewMode { details, grid }
+
+/// Wide-window Fluent shell:
+/// - Layered frosted site sidebar
+/// - Editable breadcrumb address bar & instant search
+/// - Details table & zoomable Thumbnail Grid view toggle (D1)
+/// - Collapsible right Inspector preview pane (D2)
+/// - Upload action, multi-select shortcuts, context menu & bottom Status Bar
+///   with live transfer summary + global speed-limit popover (D4)
 class DesktopShell extends ConsumerStatefulWidget {
   /// Creates the shell.
   const DesktopShell({required this.onOpenEntry, super.key});
@@ -30,6 +40,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   final Set<String> _selectedPaths = <String>{};
   int? _lastAnchorIndex;
   String _lastPath = '/';
+  DesktopViewMode _viewMode = DesktopViewMode.details;
+  double _gridTileExtent = 168;
+  bool _inspectorOpen = false;
+  int _speedLimitBps = 0;
 
   @override
   void dispose() {
@@ -136,6 +150,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           value: entry.isDir ? 'open' : 'preview',
           child: Text(entry.isDir ? 'Open' : 'Preview'),
         ),
+        const PopupMenuItem<String>(value: 'inspect', child: Text('Inspect')),
         if (!entry.isDir)
           const PopupMenuItem<String>(
             value: 'download',
@@ -148,6 +163,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     if (!context.mounted || action == null) return;
     if (action == 'open') {
       _open(entry);
+    } else if (action == 'inspect') {
+      setState(() {
+        _selectedPaths
+          ..clear()
+          ..add(entry.path);
+        _inspectorOpen = true;
+      });
     } else {
       await _handleAction(context, ref, entry, action);
     }
@@ -155,11 +177,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final drawerOpen = ref.watch(transferDrawerProvider);
     final state = ref.watch(browserProvider);
     final notifier = ref.read(browserProvider.notifier);
     _syncSelectionForState(state);
+    final selected = _selectedEntries(state);
+    final inspectedEntry = selected.length == 1 ? selected.first : null;
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
@@ -220,15 +243,44 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                       _selectionBar(context, state),
                     const Divider(height: 1),
                     Expanded(child: _content(context)),
+                    const Divider(height: 1),
+                    _statusBar(context, state, selected),
                   ],
                 ),
               ),
+              if (_inspectorOpen) ...[
+                const VerticalDivider(width: 1),
+                SizedBox(
+                  width: 280,
+                  child: _InspectorPane(
+                    entry: inspectedEntry,
+                    onClose: () => setState(() => _inspectorOpen = false),
+                    onOpen: inspectedEntry == null
+                        ? null
+                        : () => _open(inspectedEntry),
+                    onDownload: inspectedEntry == null || inspectedEntry.isDir
+                        ? null
+                        : () => _enqueueDownload(context, ref, inspectedEntry),
+                    onRename: inspectedEntry == null
+                        ? null
+                        : () => _promptRename(context, ref, inspectedEntry),
+                    onDelete: inspectedEntry == null
+                        ? null
+                        : () async {
+                            await ref.read(browserProvider.notifier).delete(
+                              <FileEntry>[inspectedEntry],
+                            );
+                            _clearSelection();
+                          },
+                  ),
+                ),
+              ],
               if (drawerOpen) ...[
                 const VerticalDivider(width: 1),
                 SizedBox(
                   width: 300,
                   child: ColoredBox(
-                    color: theme.colorScheme.surfaceContainerLowest,
+                    color: AppTheme.chromeSurface(context),
                     child: const TransfersPanel(compact: true),
                   ),
                 ),
@@ -284,11 +336,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   Widget _toolbar(BuildContext context) {
     final state = ref.watch(browserProvider);
     final notifier = ref.read(browserProvider.notifier);
-    final theme = Theme.of(context);
     return Container(
       height: 52,
       padding: const EdgeInsets.symmetric(horizontal: 10),
-      color: theme.colorScheme.surfaceContainerLowest,
+      color: AppTheme.chromeSurface(context),
       child: Row(
         children: [
           IconButton(
@@ -305,9 +356,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
               onRefresh: notifier.refresh,
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           SizedBox(
-            width: 220,
+            width: 210,
             height: 34,
             child: TextField(
               controller: _search,
@@ -330,7 +381,41 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
               onSubmitted: notifier.search,
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
+          IconButton(
+            tooltip: _viewMode == DesktopViewMode.details
+                ? 'Switch to thumbnail grid'
+                : 'Switch to details list',
+            visualDensity: VisualDensity.compact,
+            onPressed: () {
+              setState(() {
+                _viewMode = _viewMode == DesktopViewMode.details
+                    ? DesktopViewMode.grid
+                    : DesktopViewMode.details;
+              });
+            },
+            icon: Icon(
+              _viewMode == DesktopViewMode.details
+                  ? Icons.grid_view_outlined
+                  : Icons.view_list_outlined,
+              size: 18,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Inspector pane',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => setState(() => _inspectorOpen = !_inspectorOpen),
+            icon: Icon(
+              _inspectorOpen ? Icons.info : Icons.info_outline,
+              size: 18,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Upload file',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _promptUpload(context, ref, state.path),
+            icon: const Icon(Icons.upload_file_outlined, size: 18),
+          ),
           IconButton(
             tooltip: 'New folder',
             visualDensity: VisualDensity.compact,
@@ -371,29 +456,189 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         Expanded(
           child: state.entries.isEmpty
               ? const Center(child: Text('This folder is empty'))
-              : ListView.builder(
-                  itemCount: state.entries.length,
-                  itemBuilder: (context, index) {
-                    final entry = state.entries[index];
-                    final isSelected = _selectedPaths.contains(entry.path);
-                    return GestureDetector(
-                      onSecondaryTapDown: (details) => _showContextMenu(
-                        context,
-                        details.globalPosition,
-                        entry,
-                      ),
-                      child: FileListTile(
-                        entry: entry,
-                        selected: isSelected,
-                        onTap: () => _handleRowTap(state, index, entry),
-                        onAction: (action) =>
-                            _handleAction(context, ref, entry, action),
-                      ),
-                    );
-                  },
-                ),
+              : _viewMode == DesktopViewMode.details
+              ? _buildDetailsList(context, state)
+              : _buildThumbnailGrid(context, state),
         ),
       ],
+    );
+  }
+
+  Widget _buildDetailsList(BuildContext context, BrowserState state) {
+    return ListView.builder(
+      itemCount: state.entries.length + (state.hasMore ? 1 : 0),
+      itemBuilder: (context, index) {
+        if (index >= state.entries.length) {
+          return _LoadMoreRow(
+            isLoading: state.isLoadingMore,
+            onLoadMore: () => ref.read(browserProvider.notifier).loadMore(),
+          );
+        }
+        final entry = state.entries[index];
+        final isSelected = _selectedPaths.contains(entry.path);
+        return GestureDetector(
+          onSecondaryTapDown: (details) =>
+              _showContextMenu(context, details.globalPosition, entry),
+          child: FileListTile(
+            entry: entry,
+            selected: isSelected,
+            onTap: () => _handleRowTap(state, index, entry),
+            onAction: (action) => _handleAction(context, ref, entry, action),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildThumbnailGrid(BuildContext context, BrowserState state) {
+    return Listener(
+      onPointerSignal: (signal) {
+        if (signal is PointerScrollEvent) {
+          final keys = HardwareKeyboard.instance.logicalKeysPressed;
+          final ctrlOrMeta =
+              keys.contains(LogicalKeyboardKey.controlLeft) ||
+              keys.contains(LogicalKeyboardKey.controlRight) ||
+              keys.contains(LogicalKeyboardKey.metaLeft) ||
+              keys.contains(LogicalKeyboardKey.metaRight);
+          if (ctrlOrMeta) {
+            setState(() {
+              _gridTileExtent = (_gridTileExtent - signal.scrollDelta.dy * 0.25)
+                  .clamp(120, 260);
+            });
+          }
+        }
+      },
+      child: GridView.builder(
+        padding: const EdgeInsets.all(14),
+        gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+          maxCrossAxisExtent: _gridTileExtent,
+          mainAxisSpacing: 12,
+          crossAxisSpacing: 12,
+          childAspectRatio: 0.92,
+        ),
+        itemCount: state.entries.length,
+        itemBuilder: (context, index) {
+          final entry = state.entries[index];
+          final isSelected = _selectedPaths.contains(entry.path);
+          return RepaintBoundary(
+            child: _GridFileCard(
+              entry: entry,
+              selected: isSelected,
+              onTap: () => _handleRowTap(state, index, entry),
+              onSecondaryTapDown: (details) =>
+                  _showContextMenu(context, details.globalPosition, entry),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _statusBar(
+    BuildContext context,
+    BrowserState state,
+    List<FileEntry> selected,
+  ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final transfers = ref.watch(transferListProvider).value ?? const [];
+    final runningCount = transfers
+        .where((t) => t.status == TransferStatus.running)
+        .length;
+    final totalBytes = selected.fold<int>(
+      0,
+      (sum, e) => sum + (e.isDir ? 0 : e.size),
+    );
+    final speedLabel = _speedLimitBps <= 0
+        ? 'Speed: Unlimited'
+        : 'Cap: ${formatFileSize(_speedLimitBps)}/s';
+
+    return Container(
+      height: 30,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      color: AppTheme.chromeSurface(context),
+      child: Row(
+        children: [
+          Text(
+            '${state.entries.length} items${state.total > state.entries.length ? ' of ${state.total}' : ''}',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          if (selected.isNotEmpty) ...[
+            const SizedBox(width: 12),
+            Text(
+              '${selected.length} selected${totalBytes > 0 ? ' (${formatFileSize(totalBytes)})' : ''}',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: scheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+          if (state.fromCache) ...[
+            const SizedBox(width: 12),
+            Text(
+              'SWR cache',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          const Spacer(),
+          if (runningCount > 0) ...[
+            Icon(Icons.sync, size: 13, color: AppTheme.accent),
+            const SizedBox(width: 4),
+            Text(
+              '$runningCount active',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: AppTheme.accent,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(width: 12),
+          ],
+          PopupMenuButton<int>(
+            tooltip: 'Global transfer speed limit',
+            onSelected: (bps) async {
+              setState(() => _speedLimitBps = bps);
+              await ref.read(transferListProvider.notifier).setSpeedLimit(bps);
+            },
+            itemBuilder: (_) => const <PopupMenuEntry<int>>[
+              PopupMenuItem<int>(value: 0, child: Text('Unlimited')),
+              PopupMenuItem<int>(value: 1024 * 1024, child: Text('1 MB/s')),
+              PopupMenuItem<int>(value: 5 * 1024 * 1024, child: Text('5 MB/s')),
+              PopupMenuItem<int>(
+                value: 10 * 1024 * 1024,
+                child: Text('10 MB/s'),
+              ),
+              PopupMenuItem<int>(
+                value: 50 * 1024 * 1024,
+                child: Text('50 MB/s'),
+              ),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.speed_outlined,
+                    size: 14,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    speedLabel,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -442,6 +687,34 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text('Queued download: ${entry.name}')));
+  }
+
+  Future<void> _promptUpload(
+    BuildContext context,
+    WidgetRef ref,
+    String currentDir,
+  ) async {
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null) return;
+    final localPath = await _promptText(
+      context,
+      title: 'Upload local file',
+      label: 'Local file path',
+    );
+    if (localPath == null || localPath.trim().isEmpty) return;
+    final trimmed = localPath.trim();
+    final name = trimmed.split(RegExp(r'[/\\]')).last;
+    final remotePath = currentDir == '/' ? '/$name' : '$currentDir/$name';
+    await ref
+        .read(transferListProvider.notifier)
+        .enqueueUpload(
+          serverId: serverId,
+          localPath: trimmed,
+          remotePath: remotePath,
+        );
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('Queued upload: $name')));
   }
 
   Future<void> _promptNewFolder(BuildContext context, WidgetRef ref) async {
@@ -497,6 +770,287 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   }
 }
 
+class _GridFileCard extends StatelessWidget {
+  const _GridFileCard({
+    required this.entry,
+    required this.selected,
+    required this.onTap,
+    required this.onSecondaryTapDown,
+  });
+
+  final FileEntry entry;
+  final bool selected;
+  final VoidCallback onTap;
+  final GestureTapDownCallback onSecondaryTapDown;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return GestureDetector(
+      onSecondaryTapDown: onSecondaryTapDown,
+      child: Material(
+        color: selected
+            ? scheme.primaryContainer.withValues(alpha: 0.45)
+            : AppTheme.panelSurface(context),
+        borderRadius: BorderRadius.circular(AppTheme.radius),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(AppTheme.radius),
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppTheme.radius),
+              border: Border.all(
+                color: selected ? scheme.primary : AppTheme.hairline(context),
+                width: selected ? 1.5 : 1,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Center(
+                    child: Icon(
+                      iconForFileType(entry.fileType),
+                      size: 46,
+                      color: colorForFileType(entry.fileType, scheme),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  entry.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  entry.isDir ? 'Folder' : formatFileSize(entry.size),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InspectorPane extends StatelessWidget {
+  const _InspectorPane({
+    required this.entry,
+    required this.onClose,
+    this.onOpen,
+    this.onDownload,
+    this.onRename,
+    this.onDelete,
+  });
+
+  final FileEntry? entry;
+  final VoidCallback onClose;
+  final VoidCallback? onOpen;
+  final VoidCallback? onDownload;
+  final VoidCallback? onRename;
+  final VoidCallback? onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final item = entry;
+    return ColoredBox(
+      color: AppTheme.chromeSurface(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 6, 8),
+            child: Row(
+              children: [
+                Text(
+                  'Inspector',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const Spacer(),
+                IconButton(
+                  tooltip: 'Close inspector',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onClose,
+                  icon: const Icon(Icons.close, size: 16),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: item == null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Text(
+                        'Ctrl-click or right-click an item to inspect details.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  )
+                : ListView(
+                    padding: const EdgeInsets.all(14),
+                    children: [
+                      Container(
+                        height: 112,
+                        decoration: BoxDecoration(
+                          color: AppTheme.panelSurface(context),
+                          borderRadius: BorderRadius.circular(AppTheme.radius),
+                          border: Border.all(color: AppTheme.hairline(context)),
+                        ),
+                        child: Center(
+                          child: Icon(
+                            iconForFileType(item.fileType),
+                            size: 52,
+                            color: colorForFileType(item.fileType, scheme),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        item.name,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      _MetaRow(label: 'Type', value: item.fileType.name),
+                      _MetaRow(
+                        label: 'Size',
+                        value: item.isDir
+                            ? 'Folder'
+                            : formatFileSize(item.size),
+                      ),
+                      _MetaRow(
+                        label: 'Modified',
+                        value: formatModifiedAt(item.modifiedAt),
+                      ),
+                      _MetaRow(label: 'Path', value: item.path),
+                      if (item.etag != null)
+                        _MetaRow(label: 'ETag', value: item.etag!),
+                      const SizedBox(height: 14),
+                      FilledButton.icon(
+                        onPressed: onOpen,
+                        icon: Icon(
+                          item.isDir ? Icons.folder_open : Icons.open_in_new,
+                          size: 16,
+                        ),
+                        label: Text(item.isDir ? 'Open Folder' : 'Preview'),
+                      ),
+                      if (!item.isDir && onDownload != null) ...[
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: onDownload,
+                          icon: const Icon(Icons.download_outlined, size: 16),
+                          label: const Text('Download'),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: onRename,
+                              child: const Text('Rename'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: onDelete,
+                              child: const Text('Delete'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MetaRow extends StatelessWidget {
+  const _MetaRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 68,
+            child: Text(
+              label,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: theme.textTheme.labelSmall,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LoadMoreRow extends StatelessWidget {
+  const _LoadMoreRow({required this.isLoading, required this.onLoadMore});
+
+  final bool isLoading;
+  final VoidCallback onLoadMore;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Center(
+        child: isLoading
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : TextButton(onPressed: onLoadMore, child: const Text('Load more')),
+      ),
+    );
+  }
+}
+
 class _SiteSidebar extends ConsumerWidget {
   const _SiteSidebar({required this.onOpenEntry});
 
@@ -508,15 +1062,15 @@ class _SiteSidebar extends ConsumerWidget {
     final servers = ref.watch(serverListProvider);
     final activeId = ref.watch(activeServerIdProvider);
     return Material(
-      color: theme.colorScheme.surfaceContainerLow,
+      color: AppTheme.sidebarSurface(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 16, 8, 8),
+            padding: const EdgeInsets.fromLTRB(14, 16, 8, 12),
             child: Row(
               children: [
-                Icon(Icons.blur_on, color: theme.colorScheme.primary, size: 20),
+                Icon(Icons.blur_on, color: theme.colorScheme.primary, size: 22),
                 const SizedBox(width: 8),
                 Text(
                   'Orbis',
@@ -543,36 +1097,49 @@ class _SiteSidebar extends ConsumerWidget {
                   );
                 }
                 return ListView.builder(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
                   itemCount: list.length,
                   itemBuilder: (context, index) {
                     final server = list[index];
                     final selected = server.id == activeId;
-                    return ListTile(
-                      dense: true,
-                      selected: selected,
-                      leading: Icon(
-                        server.serverType == ServerType.openList
-                            ? Icons.cloud_outlined
-                            : Icons.dns_outlined,
-                        size: 18,
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: ListTile(
+                        dense: true,
+                        selected: selected,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        selectedTileColor: theme.colorScheme.primary.withValues(
+                          alpha: 0.12,
+                        ),
+                        leading: Icon(
+                          server.serverType == ServerType.openList
+                              ? Icons.cloud_outlined
+                              : Icons.dns_outlined,
+                          size: 18,
+                        ),
+                        title: Text(
+                          server.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          server.serverType == ServerType.openList
+                              ? 'OpenList'
+                              : 'WebDAV',
+                          style: theme.textTheme.labelSmall,
+                        ),
+                        onTap: () {
+                          ref
+                              .read(activeServerIdProvider.notifier)
+                              .select(server.id);
+                          ref.read(browserProvider.notifier).navigateTo('/');
+                        },
                       ),
-                      title: Text(
-                        server.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(
-                        server.serverType == ServerType.openList
-                            ? 'OpenList'
-                            : 'WebDAV',
-                        style: theme.textTheme.labelSmall,
-                      ),
-                      onTap: () {
-                        ref
-                            .read(activeServerIdProvider.notifier)
-                            .select(server.id);
-                        ref.read(browserProvider.notifier).navigateTo('/');
-                      },
                     );
                   },
                 );
@@ -581,7 +1148,7 @@ class _SiteSidebar extends ConsumerWidget {
           ),
           const Divider(height: 1),
           Padding(
-            padding: const EdgeInsets.all(8),
+            padding: const EdgeInsets.all(10),
             child: OutlinedButton.icon(
               onPressed: () => ServerFormDialog.show(context),
               icon: const Icon(Icons.add, size: 16),
@@ -641,7 +1208,7 @@ class _SortHeader extends StatelessWidget {
     }
 
     return Container(
-      color: theme.colorScheme.surfaceContainerLowest,
+      color: AppTheme.chromeSurface(context),
       child: Row(
         children: [
           cell('Name', SortField.name, flex: 3),

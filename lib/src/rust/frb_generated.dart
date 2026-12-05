@@ -68,7 +68,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -622720136;
+  int get rustContentHash => -1260291456;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -174,6 +174,13 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiCoreApiSetTransferSpeedLimit({
     required PlatformInt64 bytesPerSec,
+  });
+
+  List<FileEntry> crateApiCoreApiSortFileEntries({
+    required List<FileEntry> entries,
+    required String sortBy,
+    required bool ascending,
+    String? locale,
   });
 
   Future<PairingSessionInfo> crateApiCoreApiStartTvPairing();
@@ -911,6 +918,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  List<FileEntry> crateApiCoreApiSortFileEntries({
+    required List<FileEntry> entries,
+    required String sortBy,
+    required bool ascending,
+    String? locale,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_list_file_entry(entries, serializer);
+          sse_encode_String(sortBy, serializer);
+          sse_encode_bool(ascending, serializer);
+          sse_encode_opt_String(locale, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 22)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_file_entry,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiCoreApiSortFileEntriesConstMeta,
+        argValues: [entries, sortBy, ascending, locale],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiSortFileEntriesConstMeta =>
+      const TaskConstMeta(
+        debugName: "sort_file_entries",
+        argNames: ["entries", "sortBy", "ascending", "locale"],
+      );
+
+  @override
   Future<PairingSessionInfo> crateApiCoreApiStartTvPairing() {
     return handler.executeNormal(
       NormalTask(
@@ -919,7 +960,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 23,
             port: port_,
           );
         },
@@ -949,7 +990,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 23,
+              funcId: 24,
               port: port_,
             );
           },
@@ -984,7 +1025,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 24,
+              funcId: 25,
               port: port_,
             );
           },
@@ -1019,7 +1060,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 26,
             port: port_,
           );
         },
@@ -1052,7 +1093,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 27,
             port: port_,
           );
         },

@@ -213,6 +213,59 @@ class FakeCoreRepository implements CoreRepository {
   }
 
   @override
+  List<FileEntry> sortFileEntries({
+    required List<FileEntry> entries,
+    required String sortBy,
+    required bool ascending,
+    String? locale,
+  }) {
+    final sorted = [...entries];
+    final key = sortBy.toLowerCase();
+    sorted.sort((a, b) {
+      if (a.isDir != b.isDir) return a.isDir ? -1 : 1;
+      int cmp;
+      if (key == 'size') {
+        cmp = a.size.compareTo(b.size);
+        if (cmp == 0) cmp = _compareNatural(a.name, b.name);
+      } else if (key == 'modified' ||
+          key == 'modified_at' ||
+          key == 'modifiedat') {
+        cmp = a.modifiedAt.compareTo(b.modifiedAt);
+        if (cmp == 0) cmp = _compareNatural(a.name, b.name);
+      } else {
+        cmp = _compareNatural(a.name, b.name);
+      }
+      return ascending ? cmp : -cmp;
+    });
+    return List<FileEntry>.unmodifiable(sorted);
+  }
+
+  static final RegExp _numChunk = RegExp(r'(\d+|\D+)');
+
+  static int _compareNatural(String a, String b) {
+    final ma = _numChunk
+        .allMatches(a.toLowerCase())
+        .map((m) => m.group(0)!)
+        .toList();
+    final mb = _numChunk
+        .allMatches(b.toLowerCase())
+        .map((m) => m.group(0)!)
+        .toList();
+    final len = ma.length < mb.length ? ma.length : mb.length;
+    for (var i = 0; i < len; i += 1) {
+      final sa = ma[i];
+      final sb = mb[i];
+      final na = int.tryParse(sa);
+      final nb = int.tryParse(sb);
+      final cmp = (na != null && nb != null)
+          ? na.compareTo(nb)
+          : sa.compareTo(sb);
+      if (cmp != 0) return cmp;
+    }
+    return ma.length.compareTo(mb.length);
+  }
+
+  @override
   Future<DirPage> listDirectory({
     required String serverId,
     required String path,

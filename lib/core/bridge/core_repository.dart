@@ -23,6 +23,15 @@ abstract interface class CoreRepository {
   /// Verifies credentials/connectivity of a candidate configuration.
   Future<Capabilities> testServerConnection(ServerConfig config);
 
+  /// Sorts entries using Windows Explorer-style natural + locale-aware rules
+  /// (ICU4X numeric ordering + Chinese Pinyin / native locale collation).
+  List<FileEntry> sortFileEntries({
+    required List<FileEntry> entries,
+    required String sortBy,
+    required bool ascending,
+    String? locale,
+  });
+
   /// Lists one directory page.
   Future<DirPage> listDirectory({
     required String serverId,

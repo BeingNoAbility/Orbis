@@ -1,3 +1,5 @@
+pub mod sorter;
+
 use serde::{Deserialize, Serialize};
 
 /// Which storage protocol a configured server speaks.
