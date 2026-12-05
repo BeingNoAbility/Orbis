@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:orbis/src/rust/models.dart';
 
 /// Protocol-agnostic façade over the Rust core.
@@ -30,6 +32,9 @@ abstract interface class CoreRepository {
     required bool refresh,
     String? password,
   });
+
+  /// Streams SWR background directory refresh events from the Rust core.
+  Stream<DirUpdatedEvent> subscribeDirUpdates();
 
   /// Runs a server-side search.
   Future<DirPage> searchFiles({
@@ -64,12 +69,49 @@ abstract interface class CoreRepository {
     String? password,
   });
 
+  /// Configures the local proxy's per-session memory cap (e.g. 16 MiB on TV).
+  Future<void> setProxyMemoryCap(int maxCacheBytes);
+
+  /// Peeks a remote ZIP/CBZ archive's entries over HTTP Range.
+  Future<List<ArchiveEntryInfo>> peekArchive({
+    required String serverId,
+    required String remotePath,
+    String? password,
+  });
+
+  /// Extracts one entry from a remote ZIP/CBZ archive over HTTP Range.
+  Future<Uint8List> extractArchiveEntry({
+    required String serverId,
+    required String remotePath,
+    required String entryName,
+    String? password,
+  });
+
+  /// Starts an ephemeral LAN QR pairing server for Android TV.
+  Future<PairingSessionInfo> startTvPairing();
+
   /// Queues a download.
   Future<TransferTask> enqueueDownload({
     required String serverId,
     required String remotePath,
     required String localPath,
   });
+
+  /// Queues a zero-copy streaming upload.
+  Future<TransferTask> enqueueUpload({
+    required String serverId,
+    required String localPath,
+    required String remotePath,
+  });
+
+  /// Pauses an active transfer while preserving `.part` checkpoints.
+  Future<void> pauseTransfer(String taskId);
+
+  /// Resumes a paused or failed download from its verified checkpoints.
+  Future<TransferTask> resumeTransfer(String taskId);
+
+  /// Sets a global transfer speed limit in bytes/second (`0` = unlimited).
+  Future<void> setTransferSpeedLimit(int bytesPerSec);
 
   /// Lists the transfer queue.
   Future<List<TransferTask>> listTransfers();

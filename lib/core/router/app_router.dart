@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:orbis/features/browser/adaptive_browser_page.dart';
+import 'package:orbis/features/preview/archive_preview_page.dart';
 import 'package:orbis/features/preview/image_preview_page.dart';
 import 'package:orbis/features/preview/media_player_page.dart';
 import 'package:orbis/features/preview/text_preview_page.dart';
@@ -36,6 +37,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => ImagePreviewPage(
           remotePath: state.uri.queryParameters['path'] ?? '/',
           displayName: state.uri.queryParameters['name'] ?? '',
+        ),
+      ),
+      GoRoute(
+        path: '/preview/archive',
+        builder: (context, state) => LiveArchivePreviewPage(
+          remotePath: state.uri.queryParameters['path'] ?? '/',
+          displayName: state.uri.queryParameters['name'] ?? '',
+          totalArchiveBytes:
+              int.tryParse(state.uri.queryParameters['size'] ?? '') ?? 0,
         ),
       ),
       GoRoute(

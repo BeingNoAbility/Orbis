@@ -92,6 +92,8 @@ async fn swr_serves_stale_cache_immediately_and_refreshes_in_background() {
         )
         .unwrap();
 
+    let mut dir_rx = core.subscribe_dir_updates();
+
     // 1. First call returns stale data immediately (`from_cache: true`) and spawns background refresh.
     let first = core_api::list_directory(saved.id.clone(), "/Movies".into(), 1, 50, false, None)
         .await
@@ -123,4 +125,12 @@ async fn swr_serves_stale_cache_immediately_and_refreshes_in_background() {
         "SWR background revalidation did not update dir_cache"
     );
     assert_eq!(list_calls.load(Ordering::SeqCst), 1);
+
+    let event = tokio::time::timeout(Duration::from_secs(2), dir_rx.recv())
+        .await
+        .expect("timed out waiting for DirUpdatedEvent")
+        .expect("dir_updates channel closed");
+    assert_eq!(event.server_id, saved.id);
+    assert_eq!(event.path, "/Movies");
+    assert_eq!(event.total, 1);
 }

@@ -1,10 +1,6 @@
 //! High-throughput transfer engine with concurrent Range chunking, AIMD 429 backoff,
-//! ETag-verified resumable checkpoints, and per-chunk read-stall timeouts.
-//!
-//! When the upstream supports `Accept-Ranges: bytes` and the file exceeds
-//! [`TransferConfig::min_chunk_size`], downloads run across concurrent Range workers
-//! writing positionally into `<local_path>.part` with chunk checkpoints in SQLite.
-//! Otherwise, the engine falls back seamlessly to a reliable single-stream download.
+//! ETag-verified resumable checkpoints, non-blocking disk I/O (`spawn_blocking`),
+//! pause/resume, token-bucket speed limiting, and zero-copy streaming uploads.
 
 use std::collections::HashMap;
 use std::fs::OpenOptions;
@@ -12,8 +8,9 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use bytes::Bytes;
 use futures_util::StreamExt;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{broadcast, Mutex as AsyncMutex, Notify, RwLock};
 
 use crate::db::repository::TransferChunkRow;
@@ -28,6 +25,9 @@ use crate::transfer::planner::plan_chunks;
 
 /// Milliseconds between two progress flushes to SQLite / Dart.
 const PROGRESS_INTERVAL_MS: u128 = 250;
+
+/// Streaming upload read buffer size (64 KiB — keeps RAM flat even for 50 GiB uploads).
+const UPLOAD_CHUNK_BYTES: usize = 64 * 1024;
 
 /// Tunable parameters for the concurrent transfer engine.
 #[derive(Debug, Clone)]
@@ -53,6 +53,27 @@ impl Default for TransferConfig {
     }
 }
 
+/// Distinguishes user pause (keep `.part` + SQLite chunks) from cancel (delete `.part`).
+#[derive(Debug, Default)]
+struct TaskControl {
+    cancel: AtomicBool,
+    pause: AtomicBool,
+}
+
+impl TaskControl {
+    fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+
+    fn is_paused(&self) -> bool {
+        self.pause.load(Ordering::SeqCst)
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.is_cancelled() || self.is_paused()
+    }
+}
+
 /// Additive-Increase / Multiplicative-Decrease concurrency limiter for 429 protection.
 struct AimdController {
     max_concurrency: usize,
@@ -74,9 +95,9 @@ impl AimdController {
         }
     }
 
-    async fn acquire(self: &Arc<Self>, cancel: &AtomicBool) -> CoreResult<AimdPermit> {
+    async fn acquire(self: &Arc<Self>, control: &TaskControl) -> CoreResult<AimdPermit> {
         loop {
-            if cancel.load(Ordering::SeqCst) {
+            if control.is_cancelled() || control.is_paused() {
                 return Err(CoreError::Cancelled);
             }
             let limit = self.current_limit.load(Ordering::SeqCst).max(1);
@@ -194,12 +215,13 @@ impl SharedStreamState {
     }
 }
 
-/// Owns the transfer queue, the cancellation flags and the progress broadcast.
+/// Owns the transfer queue, pause/cancel controls, global speed limiter, and progress broadcast.
 pub struct TransferManager {
     db: Arc<Database>,
     http: reqwest::Client,
     config: TransferConfig,
-    cancel_flags: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    controls: Arc<Mutex<HashMap<String, Arc<TaskControl>>>>,
+    speed_limit_bps: Arc<AtomicI64>,
     tx: broadcast::Sender<TransferProgressEvent>,
 }
 
@@ -222,9 +244,21 @@ impl TransferManager {
             db,
             http,
             config,
-            cancel_flags: Arc::new(Mutex::new(HashMap::new())),
+            controls: Arc::new(Mutex::new(HashMap::new())),
+            speed_limit_bps: Arc::new(AtomicI64::new(0)),
             tx,
         }
+    }
+
+    /// Configures a global transfer speed cap in bytes/second (`<= 0` disables throttling).
+    pub fn set_speed_limit_bytes_per_sec(&self, bytes_per_sec: i64) {
+        self.speed_limit_bps
+            .store(bytes_per_sec.max(0), Ordering::SeqCst);
+    }
+
+    /// Reads the active global speed limit in bytes/second (`0` = unlimited).
+    pub fn speed_limit_bytes_per_sec(&self) -> i64 {
+        self.speed_limit_bps.load(Ordering::SeqCst)
     }
 
     /// Subscribes to progress events.
@@ -238,9 +272,6 @@ impl TransferManager {
     }
 
     /// Queues a new download and starts it on `runtime`.
-    ///
-    /// The task row is written *before* the future is spawned so Flutter can show
-    /// it immediately, even if the transfer fails on the first byte.
     pub fn enqueue_download(
         &self,
         runtime: &tokio::runtime::Handle,
@@ -255,9 +286,9 @@ impl TransferManager {
             id: uuid::Uuid::new_v4().to_string(),
             server_id: server.id.clone(),
             direction: TransferDirection::Download,
-            remote_path: remote_path.clone(),
-            local_path: local_path.clone(),
-            file_name: file_name.clone(),
+            remote_path,
+            local_path,
+            file_name,
             total_bytes: 0,
             transferred_bytes: 0,
             status: TransferStatus::Pending,
@@ -289,6 +320,89 @@ impl TransferManager {
         self.spawn_download(runtime, server, provider, task)
     }
 
+    /// Queues a zero-copy streaming upload from `local_path` to `remote_path`.
+    pub fn enqueue_upload(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        server: &ServerConfig,
+        provider: Arc<dyn StorageProvider>,
+        local_path: String,
+        remote_path: String,
+    ) -> CoreResult<TransferTask> {
+        let meta = std::fs::metadata(&local_path).map_err(|e| {
+            CoreError::Io(format!(
+                "failed to stat local upload file {local_path}: {e}"
+            ))
+        })?;
+        let total_bytes = meta.len() as i64;
+        let now = now_ms();
+        let file_name = file_name_of(&remote_path);
+        let task = TransferTask {
+            id: uuid::Uuid::new_v4().to_string(),
+            server_id: server.id.clone(),
+            direction: TransferDirection::Upload,
+            remote_path: remote_path.clone(),
+            local_path: local_path.clone(),
+            file_name,
+            total_bytes,
+            transferred_bytes: 0,
+            status: TransferStatus::Pending,
+            error_message: None,
+            etag: None,
+            created_at: now,
+            updated_at: now,
+        };
+        self.db.upsert_transfer_task(&task)?;
+
+        let control = Arc::new(TaskControl::default());
+        self.register_control(&task.id, Arc::clone(&control))?;
+
+        let db = Arc::clone(&self.db);
+        let controls = Arc::clone(&self.controls);
+        let speed_limit_bps = Arc::clone(&self.speed_limit_bps);
+        let tx = self.tx.clone();
+        let task_id = task.id.clone();
+
+        runtime.spawn(async move {
+            let outcome = run_streaming_upload(
+                &db,
+                provider,
+                &task_id,
+                &local_path,
+                &remote_path,
+                total_bytes,
+                &control,
+                &speed_limit_bps,
+                &tx,
+            )
+            .await;
+
+            if let Ok(mut map) = controls.lock() {
+                map.remove(&task_id);
+            }
+
+            let (status, message) = match outcome {
+                Ok(()) => (TransferStatus::Completed, None),
+                Err(CoreError::Cancelled) if control.is_paused() => (TransferStatus::Paused, None),
+                Err(CoreError::Cancelled) => (TransferStatus::Cancelled, None),
+                Err(err) => (TransferStatus::Failed, Some(err.to_ffi_string())),
+            };
+            let snapshot = db.get_transfer_task(&task_id).ok().flatten();
+            let transferred = snapshot.as_ref().map(|t| t.transferred_bytes).unwrap_or(0);
+            let _ = db.update_transfer_status(&task_id, status, message.as_deref(), now_ms());
+            let _ = tx.send(TransferProgressEvent {
+                task_id: task_id.clone(),
+                transferred_bytes: transferred,
+                total_bytes,
+                speed_bytes_per_sec: 0,
+                status,
+                error_message: message,
+            });
+        });
+
+        Ok(task)
+    }
+
     fn spawn_download(
         &self,
         runtime: &tokio::runtime::Handle,
@@ -296,14 +410,15 @@ impl TransferManager {
         provider: Arc<dyn StorageProvider>,
         task: TransferTask,
     ) -> CoreResult<TransferTask> {
-        let cancel_flag = Arc::new(AtomicBool::new(false));
-        self.register_cancel_flag(&task.id, cancel_flag.clone())?;
+        let control = Arc::new(TaskControl::default());
+        self.register_control(&task.id, Arc::clone(&control))?;
 
         let db = Arc::clone(&self.db);
         let http = self.http.clone();
         let config = self.config.clone();
         let tx = self.tx.clone();
-        let cancel_flags = Arc::clone(&self.cancel_flags);
+        let controls = Arc::clone(&self.controls);
+        let speed_limit_bps = Arc::clone(&self.speed_limit_bps);
         let task_id = task.id.clone();
         let remote_path = task.remote_path.clone();
         let local_path = task.local_path.clone();
@@ -320,17 +435,19 @@ impl TransferManager {
                 &remote_path,
                 &local_path,
                 max_concurrency,
-                &cancel_flag,
+                &control,
+                &speed_limit_bps,
                 &tx,
             )
             .await;
 
-            if let Ok(mut flags) = cancel_flags.lock() {
-                flags.remove(&task_id);
+            if let Ok(mut map) = controls.lock() {
+                map.remove(&task_id);
             }
 
             let (status, message) = match outcome {
                 Ok(()) => (TransferStatus::Completed, None),
+                Err(CoreError::Cancelled) if control.is_paused() => (TransferStatus::Paused, None),
                 Err(CoreError::Cancelled) => (TransferStatus::Cancelled, None),
                 Err(err) => (TransferStatus::Failed, Some(err.to_ffi_string())),
             };
@@ -351,18 +468,48 @@ impl TransferManager {
         Ok(task)
     }
 
-    /// Requests cancellation of a task.
-    pub fn cancel_task(&self, task_id: &str) -> CoreResult<()> {
-        let flag = {
-            let flags = self
-                .cancel_flags
+    /// Pauses a running task while preserving `.part` and SQLite chunk checkpoints for later resume.
+    pub fn pause_task(&self, task_id: &str) -> CoreResult<()> {
+        let control = {
+            let map = self
+                .controls
                 .lock()
-                .map_err(|_| CoreError::Database("cancel flag mutex poisoned".to_string()))?;
-            flags.get(task_id).cloned()
+                .map_err(|_| CoreError::Database("control mutex poisoned".to_string()))?;
+            map.get(task_id).cloned()
         };
-        match flag {
-            Some(flag) => {
-                flag.store(true, Ordering::SeqCst);
+        match control {
+            Some(ctrl) => {
+                ctrl.pause.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+            None => {
+                if let Some(task) = self.db.get_transfer_task(task_id)? {
+                    if !task.status.is_terminal() {
+                        self.db.update_transfer_status(
+                            task_id,
+                            TransferStatus::Paused,
+                            None,
+                            now_ms(),
+                        )?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Requests cancellation of a task (deletes staging `.part` file).
+    pub fn cancel_task(&self, task_id: &str) -> CoreResult<()> {
+        let control = {
+            let map = self
+                .controls
+                .lock()
+                .map_err(|_| CoreError::Database("control mutex poisoned".to_string()))?;
+            map.get(task_id).cloned()
+        };
+        match control {
+            Some(ctrl) => {
+                ctrl.cancel.store(true, Ordering::SeqCst);
                 Ok(())
             }
             None => {
@@ -381,19 +528,141 @@ impl TransferManager {
         }
     }
 
-    fn register_cancel_flag(&self, task_id: &str, flag: Arc<AtomicBool>) -> CoreResult<()> {
-        let mut flags = self
-            .cancel_flags
+    fn register_control(&self, task_id: &str, control: Arc<TaskControl>) -> CoreResult<()> {
+        let mut map = self
+            .controls
             .lock()
-            .map_err(|_| CoreError::Database("cancel flag mutex poisoned".to_string()))?;
-        flags.insert(task_id.to_string(), flag);
+            .map_err(|_| CoreError::Database("control mutex poisoned".to_string()))?;
+        map.insert(task_id.to_string(), control);
         Ok(())
     }
 
-    /// Drops the cancellation flag of a finished task (keeps the map bounded).
+    /// Drops the control entry of a finished task (keeps the map bounded).
     pub fn forget_task(&self, task_id: &str) {
-        if let Ok(mut flags) = self.cancel_flags.lock() {
-            flags.remove(task_id);
+        if let Ok(mut map) = self.controls.lock() {
+            map.remove(task_id);
+        }
+    }
+}
+
+/// Zero-copy streaming upload: reads 64 KiB chunks from disk directly into the HTTP request body.
+#[allow(clippy::too_many_arguments)]
+async fn run_streaming_upload(
+    db: &Arc<Database>,
+    provider: Arc<dyn StorageProvider>,
+    task_id: &str,
+    local_path: &str,
+    remote_path: &str,
+    total_bytes: i64,
+    control: &Arc<TaskControl>,
+    speed_limit_bps: &Arc<AtomicI64>,
+    tx: &broadcast::Sender<TransferProgressEvent>,
+) -> CoreResult<()> {
+    db.update_transfer_status(task_id, TransferStatus::Running, None, now_ms())?;
+    let _ = tx.send(TransferProgressEvent {
+        task_id: task_id.to_string(),
+        transferred_bytes: 0,
+        total_bytes,
+        speed_bytes_per_sec: 0,
+        status: TransferStatus::Running,
+        error_message: None,
+    });
+
+    let file = tokio::fs::File::open(local_path)
+        .await
+        .map_err(|e| CoreError::Io(format!("failed to open {local_path}: {e}")))?;
+
+    let db_stream = Arc::clone(db);
+    let control_stream = Arc::clone(control);
+    let speed_stream = Arc::clone(speed_limit_bps);
+    let tx_stream = tx.clone();
+    let tid = task_id.to_string();
+
+    let stream = futures_util::stream::try_unfold(
+        (file, 0i64, Instant::now(), 0i64),
+        move |(mut f, mut sent, mut last_flush, mut last_bytes)| {
+            let db_c = Arc::clone(&db_stream);
+            let ctrl_c = Arc::clone(&control_stream);
+            let spd_c = Arc::clone(&speed_stream);
+            let tx_c = tx_stream.clone();
+            let tid_c = tid.clone();
+            async move {
+                if ctrl_c.is_stopped() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::Interrupted,
+                        "upload stopped",
+                    ));
+                }
+                let mut buf = vec![0u8; UPLOAD_CHUNK_BYTES];
+                let n = f.read(&mut buf).await?;
+                if n == 0 {
+                    return Ok(None);
+                }
+                buf.truncate(n);
+                throttle_bytes(&spd_c, n).await;
+                sent += n as i64;
+                if last_flush.elapsed().as_millis() >= PROGRESS_INTERVAL_MS {
+                    let secs = last_flush.elapsed().as_secs_f64().max(0.001);
+                    let speed = ((sent - last_bytes) as f64 / secs) as i64;
+                    last_flush = Instant::now();
+                    last_bytes = sent;
+                    let _ = db_c.update_transfer_progress(
+                        &tid_c,
+                        sent,
+                        total_bytes,
+                        TransferStatus::Running,
+                        None,
+                        now_ms(),
+                    );
+                    let _ = tx_c.send(TransferProgressEvent {
+                        task_id: tid_c,
+                        transferred_bytes: sent,
+                        total_bytes,
+                        speed_bytes_per_sec: speed,
+                        status: TransferStatus::Running,
+                        error_message: None,
+                    });
+                }
+                Ok(Some((Bytes::from(buf), (f, sent, last_flush, last_bytes))))
+            }
+        },
+    );
+
+    let body = reqwest::Body::wrap_stream(stream);
+    match provider
+        .upload_stream(remote_path, body, total_bytes.max(0) as u64)
+        .await
+    {
+        Ok(()) => {
+            db.update_transfer_progress(
+                task_id,
+                total_bytes,
+                total_bytes,
+                TransferStatus::Completed,
+                None,
+                now_ms(),
+            )?;
+            let _ = tx.send(TransferProgressEvent {
+                task_id: task_id.to_string(),
+                transferred_bytes: total_bytes,
+                total_bytes,
+                speed_bytes_per_sec: 0,
+                status: TransferStatus::Completed,
+                error_message: None,
+            });
+            Ok(())
+        }
+        Err(_) if control.is_stopped() => Err(CoreError::Cancelled),
+        Err(err) => Err(err),
+    }
+}
+
+async fn throttle_bytes(speed_limit_bps: &AtomicI64, chunk_len: usize) {
+    let limit = speed_limit_bps.load(Ordering::Relaxed);
+    if limit > 0 && chunk_len > 0 {
+        let secs = (chunk_len as f64) / (limit as f64);
+        if secs > 0.001 {
+            tokio::time::sleep(Duration::from_secs_f64(secs.min(2.0))).await;
         }
     }
 }
@@ -443,8 +712,6 @@ async fn probe_upstream(http: &reqwest::Client, resolved: &ResolvedStream) -> Up
     }
 }
 
-/// Orchestrates probing, ETag-verified chunked resume, concurrent Range workers,
-/// or single-stream fallback.
 #[allow(clippy::too_many_arguments)]
 async fn run_download(
     db: &Arc<Database>,
@@ -455,7 +722,8 @@ async fn run_download(
     remote_path: &str,
     local_path: &str,
     max_concurrency: i32,
-    cancel_flag: &Arc<AtomicBool>,
+    control: &Arc<TaskControl>,
+    speed_limit_bps: &Arc<AtomicI64>,
     tx: &broadcast::Sender<TransferProgressEvent>,
 ) -> CoreResult<()> {
     db.update_transfer_status(task_id, TransferStatus::Running, None, now_ms())?;
@@ -496,7 +764,8 @@ async fn run_download(
             remote_path,
             local_path,
             max_concurrency,
-            cancel_flag,
+            control,
+            speed_limit_bps,
             tx,
         )
         .await
@@ -509,14 +778,14 @@ async fn run_download(
             task_id,
             remote_path,
             local_path,
-            cancel_flag,
+            control,
+            speed_limit_bps,
             tx,
         )
         .await
     }
 }
 
-/// Concurrent multi-Range chunked download with AIMD 429 backoff and SQLite checkpoint resume.
 #[allow(clippy::too_many_arguments)]
 async fn download_chunked(
     db: &Arc<Database>,
@@ -530,14 +799,14 @@ async fn download_chunked(
     remote_path: &str,
     local_path: &str,
     max_concurrency: i32,
-    cancel_flag: &Arc<AtomicBool>,
+    control: &Arc<TaskControl>,
+    speed_limit_bps: &Arc<AtomicI64>,
     tx: &broadcast::Sender<TransferProgressEvent>,
 ) -> CoreResult<()> {
     let part_path = part_path_for(local_path);
     let existing_task = db.get_transfer_task(task_id)?;
     let existing_chunks = db.list_transfer_chunks_with_progress(task_id)?;
 
-    // Verify whether existing `.part` and SQLite checkpoints match the remote ETag & size.
     let part_exists_with_size = tokio::fs::metadata(&part_path)
         .await
         .map(|m| m.len() == total_bytes as u64)
@@ -559,16 +828,21 @@ async fn download_chunked(
         if part_exists_with_size && etag_matches && size_matches && !existing_chunks.is_empty() {
             existing_chunks
         } else {
-            // Fresh start or invalidated resume (remote ETag / size changed).
-            let file = OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(&part_path)
-                .map_err(|e| CoreError::Io(format!("failed to create {part_path}: {e}")))?;
-            file.set_len(total_bytes as u64)
-                .map_err(|e| CoreError::Io(format!("failed to preallocate {part_path}: {e}")))?;
-            drop(file);
+            let part_clone = part_path.clone();
+            tokio::task::spawn_blocking(move || -> CoreResult<()> {
+                let file = OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(true)
+                    .open(&part_clone)
+                    .map_err(|e| CoreError::Io(format!("failed to create {part_clone}: {e}")))?;
+                file.set_len(total_bytes as u64).map_err(|e| {
+                    CoreError::Io(format!("failed to preallocate {part_clone}: {e}"))
+                })?;
+                Ok(())
+            })
+            .await
+            .map_err(|e| CoreError::Io(format!("preallocate task panicked: {e}")))??;
 
             let planned = plan_chunks(total_bytes, config.min_chunk_size, max_concurrency);
             let tuples: Vec<(i32, i64, i64)> =
@@ -636,7 +910,8 @@ async fn download_chunked(
         let aimd = Arc::clone(&aimd);
         let transferred_total = Arc::clone(&transferred_total);
         let progress_gate = Arc::clone(&progress_gate);
-        let cancel_flag = Arc::clone(cancel_flag);
+        let control = Arc::clone(control);
+        let speed_limit_bps = Arc::clone(speed_limit_bps);
         let tx = tx.clone();
         let task_id = task_id.to_string();
 
@@ -650,7 +925,8 @@ async fn download_chunked(
                 &aimd,
                 &transferred_total,
                 &progress_gate,
-                &cancel_flag,
+                &control,
+                &speed_limit_bps,
                 &tx,
                 &task_id,
                 total_bytes,
@@ -679,21 +955,36 @@ async fn download_chunked(
 
     if let Some(err) = first_err {
         drop(file);
-        if matches!(err, CoreError::Cancelled) || cancel_flag.load(Ordering::SeqCst) {
+        if control.is_cancelled() {
             let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(CoreError::Cancelled);
+        }
+        if control.is_paused() {
+            // Keep `.part` and SQLite chunk checkpoints intact for seamless resume!
             return Err(CoreError::Cancelled);
         }
         return Err(err);
     }
 
-    if cancel_flag.load(Ordering::SeqCst) {
+    if control.is_cancelled() {
         drop(file);
         let _ = tokio::fs::remove_file(&part_path).await;
         return Err(CoreError::Cancelled);
     }
+    if control.is_paused() {
+        drop(file);
+        return Err(CoreError::Cancelled);
+    }
 
-    file.sync_data()
-        .map_err(|e| CoreError::Io(format!("failed to sync {part_path}: {e}")))?;
+    let file_to_sync = Arc::clone(&file);
+    let part_label = part_path.clone();
+    tokio::task::spawn_blocking(move || {
+        file_to_sync
+            .sync_data()
+            .map_err(|e| CoreError::Io(format!("failed to sync {part_label}: {e}")))
+    })
+    .await
+    .map_err(|e| CoreError::Io(format!("sync task panicked: {e}")))??;
     drop(file);
 
     tokio::fs::rename(&part_path, local_path)
@@ -730,7 +1021,8 @@ async fn download_single_chunk(
     aimd: &Arc<AimdController>,
     transferred_total: &Arc<AtomicI64>,
     progress_gate: &Arc<Mutex<(Instant, i64)>>,
-    cancel_flag: &Arc<AtomicBool>,
+    control: &Arc<TaskControl>,
+    speed_limit_bps: &Arc<AtomicI64>,
     tx: &broadcast::Sender<TransferProgressEvent>,
     task_id: &str,
     total_bytes: i64,
@@ -741,11 +1033,11 @@ async fn download_single_chunk(
     let mut attempt = 0usize;
 
     while chunk_downloaded < expected_len {
-        if cancel_flag.load(Ordering::SeqCst) {
+        if control.is_stopped() {
             return Err(CoreError::Cancelled);
         }
 
-        let _permit = aimd.acquire(cancel_flag).await?;
+        let _permit = aimd.acquire(control).await?;
         let (resolved, epoch) = shared_stream.current().await;
         let range_start = chunk.start_byte + chunk_downloaded;
         let range_end = chunk.end_byte;
@@ -830,7 +1122,13 @@ async fn download_single_chunk(
         let mut body_stream = resp.bytes_stream();
         let mut stalled = false;
         while chunk_downloaded < expected_len {
-            if cancel_flag.load(Ordering::SeqCst) {
+            if control.is_stopped() {
+                let _ = db.update_transfer_chunk_progress(
+                    task_id,
+                    chunk.chunk_index,
+                    chunk_downloaded,
+                    false,
+                );
                 return Err(CoreError::Cancelled);
             }
             let next_item = tokio::time::timeout(config.stall_timeout, body_stream.next()).await;
@@ -848,7 +1146,14 @@ async fn download_single_chunk(
                 break;
             }
             let offset = (chunk.start_byte + chunk_downloaded) as u64;
-            write_at_offset(file, offset, &bytes[..to_write])?;
+            let slice = bytes.slice(0..to_write);
+            let file_clone = Arc::clone(file);
+            // Offload positional disk write onto Tokio's blocking thread pool so async workers stay responsive.
+            tokio::task::spawn_blocking(move || write_at_offset(&file_clone, offset, &slice))
+                .await
+                .map_err(|e| CoreError::Io(format!("disk write task panicked: {e}")))??;
+
+            throttle_bytes(speed_limit_bps, to_write).await;
             chunk_downloaded += to_write as i64;
             let current_total =
                 transferred_total.fetch_add(to_write as i64, Ordering::SeqCst) + to_write as i64;
@@ -871,7 +1176,6 @@ async fn download_single_chunk(
             return Ok(());
         }
 
-        // Persist partial progress before retrying.
         let _ =
             db.update_transfer_chunk_progress(task_id, chunk.chunk_index, chunk_downloaded, false);
         attempt += 1;
@@ -959,7 +1263,6 @@ fn backoff_delay(base: Duration, attempt: usize) -> Duration {
     base.saturating_mul(1u32 << shift)
 }
 
-/// Reliable single-stream fallback (for small files or servers without `Accept-Ranges`).
 #[allow(clippy::too_many_arguments)]
 async fn download_single_stream(
     db: &Arc<Database>,
@@ -969,7 +1272,8 @@ async fn download_single_stream(
     task_id: &str,
     remote_path: &str,
     local_path: &str,
-    cancel_flag: &Arc<AtomicBool>,
+    control: &Arc<TaskControl>,
+    speed_limit_bps: &Arc<AtomicI64>,
     tx: &broadcast::Sender<TransferProgressEvent>,
 ) -> CoreResult<()> {
     let part_path = part_path_for(local_path);
@@ -1032,9 +1336,13 @@ async fn download_single_stream(
     let mut last_bytes = 0i64;
 
     loop {
-        if cancel_flag.load(Ordering::SeqCst) {
+        if control.is_cancelled() {
             drop(file);
             let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(CoreError::Cancelled);
+        }
+        if control.is_paused() {
+            drop(file);
             return Err(CoreError::Cancelled);
         }
         let next = tokio::time::timeout(config.stall_timeout, stream.next())
@@ -1047,6 +1355,7 @@ async fn download_single_stream(
         file.write_all(&bytes)
             .await
             .map_err(|e| CoreError::Io(format!("failed to write {part_path:?}: {e}")))?;
+        throttle_bytes(speed_limit_bps, bytes.len()).await;
         transferred += bytes.len() as i64;
 
         if last_flush.elapsed().as_millis() >= PROGRESS_INTERVAL_MS {
@@ -1078,8 +1387,11 @@ async fn download_single_stream(
         .map_err(|e| CoreError::Io(format!("failed to flush {part_path:?}: {e}")))?;
     drop(file);
 
-    if cancel_flag.load(Ordering::SeqCst) {
+    if control.is_cancelled() {
         let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(CoreError::Cancelled);
+    }
+    if control.is_paused() {
         return Err(CoreError::Cancelled);
     }
 

@@ -1,13 +1,17 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
+import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// Android TV shell: read-only 10-foot card grid driven by D-pad focus
-/// with a per-directory focus memory stack and LAN QR pairing dialog.
+/// with a per-directory focus memory stack, 16 MiB proxy RingBuffer cap,
+/// and live LAN QR pairing dialog.
 class TvShell extends ConsumerStatefulWidget {
   /// Creates the shell.
   const TvShell({required this.onOpenEntry, super.key});
@@ -20,10 +24,24 @@ class TvShell extends ConsumerStatefulWidget {
 }
 
 class _TvShellState extends ConsumerState<TvShell> {
+  static const int _tvProxyMemoryCapBytes = 16 * 1024 * 1024;
+
   final Map<String, int> _focusMemory = <String, int>{};
   final Map<int, FocusNode> _cardFocusNodes = <int, FocusNode>{};
   int _focusedIndex = 0;
   String _lastPath = '';
+
+  @override
+  void initState() {
+    super.initState();
+    // Cap Rust LocalProxyServer RingBuffer to 16 MiB on memory-constrained TV boxes.
+    unawaited(
+      ref
+          .read(coreRepositoryProvider)
+          .setProxyMemoryCap(_tvProxyMemoryCapBytes)
+          .catchError((_) {}),
+    );
+  }
 
   @override
   void dispose() {
@@ -61,14 +79,21 @@ class _TvShellState extends ConsumerState<TvShell> {
     ref.read(browserProvider.notifier).enterDirectory(entry);
   }
 
-  void _openPairingDialog(BuildContext context) {
-    showDialog<void>(
-      context: context,
-      builder: (_) => const TvQrPairingDialog(
-        pairingUrl: 'http://192.168.1.42:54321/pair/9f8e7d6c5b4a',
-        pin: '482916',
-      ),
-    );
+  Future<void> _openPairingDialog(BuildContext context) async {
+    try {
+      final session = await ref.read(coreRepositoryProvider).startTvPairing();
+      if (!context.mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (_) =>
+            TvQrPairingDialog(pairingUrl: session.url, pin: session.pin),
+      );
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not start pairing server: $error')),
+      );
+    }
   }
 
   @override
@@ -299,7 +324,7 @@ class _QrPairingButton extends StatelessWidget {
             Icon(Icons.qr_code_2, size: 18, color: Colors.white70),
             SizedBox(width: 8),
             Text(
-              'Scan to pair (Stage 2)',
+              'Scan to pair',
               style: TextStyle(fontSize: 12, color: Colors.white70),
             ),
           ],
@@ -327,6 +352,9 @@ class TvQrPairingDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final formattedPin = pin.length == 6
+        ? '${pin.substring(0, 3)} ${pin.substring(3)}'
+        : pin;
     return AlertDialog(
       backgroundColor: const Color(0xFF161B22),
       title: const Row(
@@ -379,7 +407,7 @@ class TvQrPairingDialog extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '${pin.substring(0, 3)} ${pin.substring(3)}',
+                    formattedPin,
                     style: theme.textTheme.headlineMedium?.copyWith(
                       color: const Color(0xFF60A5FA),
                       fontWeight: FontWeight.w700,

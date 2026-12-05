@@ -58,4 +58,16 @@ pub trait StorageProvider: Send + Sync {
             "server-side search not supported".to_string(),
         ))
     }
+
+    /// Zero-copy streaming upload to `remote_path`.
+    async fn upload_stream(
+        &self,
+        _remote_path: &str,
+        _body: reqwest::Body,
+        _content_length: u64,
+    ) -> CoreResult<()> {
+        Err(CoreError::Unsupported(
+            "streaming upload not supported by this provider".to_string(),
+        ))
+    }
 }

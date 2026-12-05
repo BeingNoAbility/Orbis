@@ -18,7 +18,11 @@ class AdaptiveBrowserPage extends ConsumerWidget {
   void openEntry(BuildContext context, FileEntry entry) {
     final uri = Uri(
       path: '/preview/${_previewRouteFor(entry.fileType)}',
-      queryParameters: <String, String>{'path': entry.path, 'name': entry.name},
+      queryParameters: <String, String>{
+        'path': entry.path,
+        'name': entry.name,
+        if (entry.fileType == FileType.archive) 'size': entry.size.toString(),
+      },
     );
     context.push(uri.toString());
   }
@@ -27,6 +31,7 @@ class AdaptiveBrowserPage extends ConsumerWidget {
     return switch (type) {
       FileType.video || FileType.audio => 'media',
       FileType.image => 'image',
+      FileType.archive => 'archive',
       _ => 'text',
     };
   }

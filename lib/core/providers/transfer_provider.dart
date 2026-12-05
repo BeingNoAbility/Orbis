@@ -45,12 +45,51 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
       localPath: localPath,
     );
     if (!ref.mounted) return task;
+    _prependTask(task);
+    return task;
+  }
+
+  /// Queues a zero-copy streaming upload and prepends it to the list.
+  Future<TransferTask> enqueueUpload({
+    required String serverId,
+    required String localPath,
+    required String remotePath,
+  }) async {
+    final repository = ref.read(coreRepositoryProvider);
+    final task = await repository.enqueueUpload(
+      serverId: serverId,
+      localPath: localPath,
+      remotePath: remotePath,
+    );
+    if (!ref.mounted) return task;
+    _prependTask(task);
+    return task;
+  }
+
+  /// Pauses a running or pending transfer while preserving `.part` checkpoints.
+  Future<void> pause(String taskId) async {
+    final repository = ref.read(coreRepositoryProvider);
+    await repository.pauseTransfer(taskId);
+    if (!ref.mounted) return;
+    _replaceStatus(taskId, TransferStatus.paused);
+  }
+
+  /// Resumes a paused or failed download from its verified checkpoints.
+  Future<TransferTask> resume(String taskId) async {
+    final repository = ref.read(coreRepositoryProvider);
+    final updated = await repository.resumeTransfer(taskId);
+    if (!ref.mounted) return updated;
     final current = state.value ?? const <TransferTask>[];
     state = AsyncValue<List<TransferTask>>.data(<TransferTask>[
-      task,
-      ...current.where((existing) => existing.id != task.id),
+      for (final task in current)
+        if (task.id == taskId) updated else task,
     ]);
-    return task;
+    return updated;
+  }
+
+  /// Configures the global transfer speed limit in bytes/sec (`0` = unlimited).
+  Future<void> setSpeedLimit(int bytesPerSec) {
+    return ref.read(coreRepositoryProvider).setTransferSpeedLimit(bytesPerSec);
   }
 
   /// Cancels a task.
@@ -58,8 +97,20 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
     final repository = ref.read(coreRepositoryProvider);
     await repository.cancelTransfer(taskId);
     if (!ref.mounted) return;
+    _replaceStatus(taskId, TransferStatus.cancelled);
+  }
+
+  void _prependTask(TransferTask task) {
     final current = state.value ?? const <TransferTask>[];
-    state = AsyncValue<List<TransferTask>>.data([
+    state = AsyncValue<List<TransferTask>>.data(<TransferTask>[
+      task,
+      ...current.where((existing) => existing.id != task.id),
+    ]);
+  }
+
+  void _replaceStatus(String taskId, TransferStatus status) {
+    final current = state.value ?? const <TransferTask>[];
+    state = AsyncValue<List<TransferTask>>.data(<TransferTask>[
       for (final task in current)
         if (task.id == taskId)
           TransferTask(
@@ -71,7 +122,7 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
             fileName: task.fileName,
             totalBytes: task.totalBytes,
             transferredBytes: task.transferredBytes,
-            status: TransferStatus.cancelled,
+            status: status,
             errorMessage: task.errorMessage,
             etag: task.etag,
             createdAt: task.createdAt,

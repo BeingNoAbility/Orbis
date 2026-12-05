@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/src/rust/api/core_api.dart' as rust;
 import 'package:orbis/src/rust/models.dart';
@@ -41,6 +43,9 @@ class RustCoreRepository implements CoreRepository {
     refresh: refresh,
     password: password,
   );
+
+  @override
+  Stream<DirUpdatedEvent> subscribeDirUpdates() => rust.subscribeDirUpdates();
 
   @override
   Future<DirPage> searchFiles({
@@ -87,6 +92,37 @@ class RustCoreRepository implements CoreRepository {
   );
 
   @override
+  Future<void> setProxyMemoryCap(int maxCacheBytes) =>
+      rust.setProxyMemoryCap(maxCacheBytes: maxCacheBytes);
+
+  @override
+  Future<List<ArchiveEntryInfo>> peekArchive({
+    required String serverId,
+    required String remotePath,
+    String? password,
+  }) => rust.peekArchive(
+    serverId: serverId,
+    remotePath: remotePath,
+    password: password,
+  );
+
+  @override
+  Future<Uint8List> extractArchiveEntry({
+    required String serverId,
+    required String remotePath,
+    required String entryName,
+    String? password,
+  }) => rust.extractArchiveEntry(
+    serverId: serverId,
+    remotePath: remotePath,
+    entryName: entryName,
+    password: password,
+  );
+
+  @override
+  Future<PairingSessionInfo> startTvPairing() => rust.startTvPairing();
+
+  @override
   Future<TransferTask> enqueueDownload({
     required String serverId,
     required String remotePath,
@@ -96,6 +132,29 @@ class RustCoreRepository implements CoreRepository {
     remotePath: remotePath,
     localPath: localPath,
   );
+
+  @override
+  Future<TransferTask> enqueueUpload({
+    required String serverId,
+    required String localPath,
+    required String remotePath,
+  }) => rust.enqueueUpload(
+    serverId: serverId,
+    localPath: localPath,
+    remotePath: remotePath,
+  );
+
+  @override
+  Future<void> pauseTransfer(String taskId) =>
+      rust.pauseTransfer(taskId: taskId);
+
+  @override
+  Future<TransferTask> resumeTransfer(String taskId) =>
+      rust.resumeTransfer(taskId: taskId);
+
+  @override
+  Future<void> setTransferSpeedLimit(int bytesPerSec) =>
+      rust.setTransferSpeedLimit(bytesPerSec: bytesPerSec);
 
   @override
   Future<List<TransferTask>> listTransfers() => rust.listTransfers();

@@ -1,4 +1,10 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/providers/core_providers.dart';
+import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 
 /// Lightweight UI model for one entry inside a remote ZIP/CBZ archive.
@@ -34,6 +40,172 @@ class ArchiveItemView {
     8 => 'DEFLATE',
     _ => 'M$compressionMethod',
   };
+}
+
+/// Live Riverpod-backed archive preview page that fetches remote ZIP/CBZ
+/// entries over HTTP Range via [CoreRepository.peekArchive] and extracts
+/// individual entries on demand via [CoreRepository.extractArchiveEntry].
+class LiveArchivePreviewPage extends ConsumerStatefulWidget {
+  /// Creates a live archive preview screen.
+  const LiveArchivePreviewPage({
+    required this.remotePath,
+    required this.displayName,
+    this.totalArchiveBytes = 0,
+    super.key,
+  });
+
+  /// Virtual path of the remote archive.
+  final String remotePath;
+
+  /// Display name shown in the AppBar.
+  final String displayName;
+
+  /// Total size of the archive in bytes (optional metadata from file list).
+  final int totalArchiveBytes;
+
+  @override
+  ConsumerState<LiveArchivePreviewPage> createState() =>
+      _LiveArchivePreviewPageState();
+}
+
+class _LiveArchivePreviewPageState
+    extends ConsumerState<LiveArchivePreviewPage> {
+  List<ArchiveItemView>? _entries;
+  String? _error;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadEntries();
+  }
+
+  Future<void> _loadEntries() async {
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null) {
+      setState(() {
+        _error = 'No server selected';
+        _loading = false;
+      });
+      return;
+    }
+    try {
+      final raw = await ref
+          .read(coreRepositoryProvider)
+          .peekArchive(serverId: serverId, remotePath: widget.remotePath);
+      if (!mounted) return;
+      setState(() {
+        _entries = <ArchiveItemView>[
+          for (final item in raw)
+            ArchiveItemView(
+              name: item.name,
+              isDir: item.isDir,
+              compressedSize: item.compressedSize,
+              uncompressedSize: item.uncompressedSize,
+              compressionMethod: item.compressionMethod,
+            ),
+        ];
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _extractAndPreview(ArchiveItemView item) async {
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null) return;
+    try {
+      final bytes = await ref
+          .read(coreRepositoryProvider)
+          .extractArchiveEntry(
+            serverId: serverId,
+            remotePath: widget.remotePath,
+            entryName: item.name,
+          );
+      if (!mounted) return;
+      await _showExtractedDialog(item, bytes);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Extract failed: $error')));
+    }
+  }
+
+  Future<void> _showExtractedDialog(ArchiveItemView item, Uint8List bytes) {
+    final lower = item.name.toLowerCase();
+    final isImage =
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.png') ||
+        lower.endsWith('.webp');
+    return showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        content: SizedBox(
+          width: 480,
+          child: isImage
+              ? Image.memory(
+                  bytes,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) => Text(
+                    'Extracted ${formatFileSize(bytes.length)} (image preview unavailable)',
+                  ),
+                )
+              : SingleChildScrollView(
+                  child: SelectableText(
+                    utf8.decode(bytes, allowMalformed: true),
+                  ),
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final title = widget.displayName.isEmpty
+        ? widget.remotePath
+        : widget.displayName;
+    if (_loading) {
+      return Scaffold(
+        appBar: AppBar(title: Text(title)),
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_error != null) {
+      return Scaffold(
+        appBar: AppBar(title: Text(title)),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(_error!, textAlign: TextAlign.center),
+          ),
+        ),
+      );
+    }
+    final entries = _entries ?? const <ArchiveItemView>[];
+    final computedTotal = widget.totalArchiveBytes > 0
+        ? widget.totalArchiveBytes
+        : entries.fold<int>(0, (acc, e) => acc + e.compressedSize);
+    return ArchivePreviewPage(
+      archiveName: title,
+      totalArchiveBytes: computedTotal,
+      entries: entries,
+      onExtractEntry: _extractAndPreview,
+    );
+  }
 }
 
 /// Online HTTP Range ZIP / CBZ Archive Peeker screen.

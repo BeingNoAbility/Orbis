@@ -223,6 +223,34 @@ pub struct PlaybackProgress {
     pub updated_at: i64,
 }
 
+/// Broadcast event emitted after a Stale-While-Revalidate background directory refresh.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DirUpdatedEvent {
+    pub server_id: String,
+    pub path: String,
+    pub total: i64,
+    pub updated_at: i64,
+}
+
+/// FFI-friendly metadata of a single entry inside a remote ZIP/CBZ archive.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ArchiveEntryInfo {
+    pub name: String,
+    pub is_dir: bool,
+    pub compressed_size: i64,
+    pub uncompressed_size: i64,
+    pub compression_method: i32,
+    pub local_header_offset: i64,
+}
+
+/// Active Android TV LAN QR pairing session details.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PairingSessionInfo {
+    pub url: String,
+    pub pin: String,
+    pub port: i32,
+}
+
 /// Collapses `\\`, repeated `/` and trailing slashes into an absolute virtual path.
 pub fn normalize_virtual_path(raw: &str) -> String {
     let trimmed = raw.trim().replace('\\', "/");

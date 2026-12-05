@@ -26,11 +26,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException dco_decode_AnyhowException(dynamic raw);
 
   @protected
+  RustStreamSink<DirUpdatedEvent> dco_decode_StreamSink_dir_updated_event_Sse(
+    dynamic raw,
+  );
+
+  @protected
   RustStreamSink<TransferProgressEvent>
   dco_decode_StreamSink_transfer_progress_event_Sse(dynamic raw);
 
   @protected
   String dco_decode_String(dynamic raw);
+
+  @protected
+  ArchiveEntryInfo dco_decode_archive_entry_info(dynamic raw);
 
   @protected
   bool dco_decode_bool(dynamic raw);
@@ -48,6 +56,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DirPage dco_decode_dir_page(dynamic raw);
 
   @protected
+  DirUpdatedEvent dco_decode_dir_updated_event(dynamic raw);
+
+  @protected
   FileEntry dco_decode_file_entry(dynamic raw);
 
   @protected
@@ -61,6 +72,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<ArchiveEntryInfo> dco_decode_list_archive_entry_info(dynamic raw);
 
   @protected
   List<FileEntry> dco_decode_list_file_entry(dynamic raw);
@@ -79,6 +93,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlaybackProgress? dco_decode_opt_box_autoadd_playback_progress(dynamic raw);
+
+  @protected
+  PairingSessionInfo dco_decode_pairing_session_info(dynamic raw);
 
   @protected
   PlaybackProgress dco_decode_playback_progress(dynamic raw);
@@ -111,6 +128,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
+  RustStreamSink<DirUpdatedEvent> sse_decode_StreamSink_dir_updated_event_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<TransferProgressEvent>
   sse_decode_StreamSink_transfer_progress_event_Sse(
     SseDeserializer deserializer,
@@ -118,6 +140,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
+
+  @protected
+  ArchiveEntryInfo sse_decode_archive_entry_info(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
@@ -139,6 +164,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DirPage sse_decode_dir_page(SseDeserializer deserializer);
 
   @protected
+  DirUpdatedEvent sse_decode_dir_updated_event(SseDeserializer deserializer);
+
+  @protected
   FileEntry sse_decode_file_entry(SseDeserializer deserializer);
 
   @protected
@@ -152,6 +180,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<ArchiveEntryInfo> sse_decode_list_archive_entry_info(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<FileEntry> sse_decode_list_file_entry(SseDeserializer deserializer);
@@ -174,6 +207,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlaybackProgress? sse_decode_opt_box_autoadd_playback_progress(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PairingSessionInfo sse_decode_pairing_session_info(
     SseDeserializer deserializer,
   );
 
@@ -213,6 +251,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_dir_updated_event_Sse(
+    RustStreamSink<DirUpdatedEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_transfer_progress_event_Sse(
     RustStreamSink<TransferProgressEvent> self,
     SseSerializer serializer,
@@ -220,6 +264,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_archive_entry_info(
+    ArchiveEntryInfo self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
@@ -243,6 +293,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_dir_page(DirPage self, SseSerializer serializer);
 
   @protected
+  void sse_encode_dir_updated_event(
+    DirUpdatedEvent self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_file_entry(FileEntry self, SseSerializer serializer);
 
   @protected
@@ -256,6 +312,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_archive_entry_info(
+    List<ArchiveEntryInfo> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_file_entry(
@@ -287,6 +349,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_playback_progress(
     PlaybackProgress? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_pairing_session_info(
+    PairingSessionInfo self,
     SseSerializer serializer,
   );
 

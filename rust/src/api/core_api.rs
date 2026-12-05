@@ -8,9 +8,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
+use crate::archive::{extract_zip_entry, peek_zip_entries, ArchiveEntry};
 use crate::error::{CoreError, CoreResult};
 use crate::frb_generated::StreamSink;
 use crate::models::*;
+use crate::proxy::pairing::PairingServer;
 use crate::proxy::StreamResolver;
 use crate::state::AppCore;
 use crate::storage::provider::StorageProvider;
@@ -41,7 +43,6 @@ fn ffi<T>(result: CoreResult<T>) -> Result<T, String> {
     result.map_err(|e| e.to_ffi_string())
 }
 
-/// Awaits a `CoreResult` future and maps the error to its FFI string.
 async fn ffi_async<T>(
     future: impl std::future::Future<Output = CoreResult<T>>,
 ) -> Result<T, String> {
@@ -52,12 +53,10 @@ fn core() -> CoreResult<Arc<AppCore>> {
     AppCore::global()
 }
 
-/// Same as [`core`] but already mapped to the FFI error string.
 fn core_or_ffi() -> Result<Arc<AppCore>, String> {
     core().map_err(|e| e.to_ffi_string())
 }
 
-/// Maps a `CoreResult` into the FFI string error, for use inside sync blocks.
 fn to_ffi<T>(result: CoreResult<T>) -> Result<T, String> {
     result.map_err(|e| e.to_ffi_string())
 }
@@ -69,6 +68,17 @@ fn require_id(value: &str, label: &str) -> CoreResult<()> {
         )));
     }
     Ok(())
+}
+
+fn detect_lan_ip() -> String {
+    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = sock.local_addr() {
+                return addr.ip().to_string();
+            }
+        }
+    }
+    "127.0.0.1".to_string()
 }
 
 // ---------------------------------------------------------------- bootstrap
@@ -98,7 +108,6 @@ pub async fn upsert_server(config: ServerConfig) -> Result<ServerConfig, String>
             config.id = uuid::Uuid::new_v4().to_string();
         }
         let stored = core.db.upsert_server(&config)?;
-        // Credentials or base URL may have changed; evict cached provider and listings.
         core.invalidate_provider(&stored.id).await;
         core.db.invalidate_dir_cache(&stored.id, None)?;
         Ok(stored)
@@ -160,7 +169,6 @@ pub async fn list_directory(
             {
                 return Ok(row.to_dir_page(page, per_page));
             }
-            // Stale-While-Revalidate: return stale cache immediately and refresh in background.
             if let Some(stale) =
                 core.db
                     .get_dir_cache(&server_id, &normalized, now, Some(DIR_CACHE_STALE_TTL_MS))?
@@ -176,13 +184,25 @@ pub async fn list_directory(
                                 .list_dir(&dir, 1, per_page, true, pwd.as_deref())
                                 .await
                             {
-                                let _ = core_bg.db.put_dir_cache(
-                                    &sid,
-                                    &dir,
-                                    &fresh.entries,
-                                    fresh.total,
-                                    now_ms(),
-                                );
+                                let updated_at = now_ms();
+                                if core_bg
+                                    .db
+                                    .put_dir_cache(
+                                        &sid,
+                                        &dir,
+                                        &fresh.entries,
+                                        fresh.total,
+                                        updated_at,
+                                    )
+                                    .is_ok()
+                                {
+                                    core_bg.notify_dir_updated(DirUpdatedEvent {
+                                        server_id: sid.clone(),
+                                        path: dir.clone(),
+                                        total: fresh.total,
+                                        updated_at,
+                                    });
+                                }
                             }
                         }
                         core_bg.finish_swr(&sid, &dir).await;
@@ -222,7 +242,6 @@ pub async fn list_directory(
                 Ok(dir_page)
             }
             Err(CoreError::PasswordRequired(path)) => {
-                // Never cache a password-protected listing that we could not read.
                 let _ = core.db.invalidate_dir_cache(&server_id, Some(&path));
                 Err(CoreError::PasswordRequired(path))
             }
@@ -230,6 +249,26 @@ pub async fn list_directory(
         }
     })
     .await
+}
+
+/// Streams SWR background directory refresh events to Flutter.
+pub fn subscribe_dir_updates(sink: StreamSink<DirUpdatedEvent>) -> Result<(), String> {
+    let core = core_or_ffi()?;
+    let mut receiver = core.subscribe_dir_updates();
+    core.runtime.spawn(async move {
+        loop {
+            match receiver.recv().await {
+                Ok(event) => {
+                    if sink.add(event).is_err() {
+                        break;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+    Ok(())
 }
 
 /// Server-side search inside a parent directory.
@@ -317,7 +356,7 @@ pub async fn delete_items(
     .await
 }
 
-// ---------------------------------------------------------------- playback
+// ---------------------------------------------------------------- playback & proxy
 
 /// Resolves a playable loopback URL for a media file with transparent 401/403/410
 /// link re-resolution and sliding-window read-ahead caching.
@@ -349,6 +388,111 @@ pub async fn resolve_playback_url(
             .proxy
             .register_resolvable_stream(resolved, resolver)
             .await)
+    })
+    .await
+}
+
+/// Configures the local proxy's per-session RingBuffer memory cap (e.g. 16 MiB on TV).
+pub async fn set_proxy_memory_cap(max_cache_bytes: i64) -> Result<(), String> {
+    let core = core_or_ffi()?;
+    core.proxy
+        .set_max_cache_bytes(max_cache_bytes.max(1024 * 1024) as usize);
+    Ok(())
+}
+
+// ---------------------------------------------------------------- archive peeking
+
+/// Peeks a remote ZIP/CBZ archive's Central Directory over HTTP Range without downloading the file.
+pub async fn peek_archive(
+    server_id: String,
+    remote_path: String,
+    password: Option<String>,
+) -> Result<Vec<ArchiveEntryInfo>, String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        let core = core()?;
+        let normalized = normalize_virtual_path(&remote_path);
+        let effective_password = match password.filter(|p| !p.is_empty()) {
+            Some(pwd) => Some(pwd),
+            None => core
+                .db
+                .get_folder_password_for_path(&server_id, &normalized)?,
+        };
+        let provider = core.provider_for(&server_id).await?;
+        let stream = provider
+            .resolve_stream(&normalized, effective_password.as_deref())
+            .await?;
+        let entries = peek_zip_entries(&core.http, &stream).await?;
+        Ok(entries
+            .into_iter()
+            .map(|e| ArchiveEntryInfo {
+                name: e.name,
+                is_dir: e.is_dir,
+                compressed_size: e.compressed_size,
+                uncompressed_size: e.uncompressed_size,
+                compression_method: e.compression_method,
+                local_header_offset: e.local_header_offset,
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Extracts one file from a remote ZIP/CBZ archive via a targeted HTTP Range request.
+pub async fn extract_archive_entry(
+    server_id: String,
+    remote_path: String,
+    entry_name: String,
+    password: Option<String>,
+) -> Result<Vec<u8>, String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        let core = core()?;
+        let normalized = normalize_virtual_path(&remote_path);
+        let effective_password = match password.filter(|p| !p.is_empty()) {
+            Some(pwd) => Some(pwd),
+            None => core
+                .db
+                .get_folder_password_for_path(&server_id, &normalized)?,
+        };
+        let provider = core.provider_for(&server_id).await?;
+        let stream = provider
+            .resolve_stream(&normalized, effective_password.as_deref())
+            .await?;
+        let entries = peek_zip_entries(&core.http, &stream).await?;
+        let target: ArchiveEntry = entries
+            .into_iter()
+            .find(|e| e.name == entry_name)
+            .ok_or_else(|| CoreError::NotFound(format!("archive entry {entry_name}")))?;
+        extract_zip_entry(&core.http, &stream, &target).await
+    })
+    .await
+}
+
+// ---------------------------------------------------------------- tv qr pairing
+
+/// Starts an ephemeral LAN QR pairing server for Android TV and persists any paired site.
+pub async fn start_tv_pairing() -> Result<PairingSessionInfo, String> {
+    ffi_async(async move {
+        let core = core()?;
+        let server = Arc::new(PairingServer::start(&core.runtime, "0.0.0.0:0").await?);
+        let lan_ip = detect_lan_ip();
+        let info = PairingSessionInfo {
+            url: server.pairing_url(&lan_ip),
+            pin: server.pin().to_string(),
+            port: i32::from(server.port()),
+        };
+        core.set_pairing_server(Arc::clone(&server)).await;
+
+        let core_bg = Arc::clone(&core);
+        core.runtime.spawn(async move {
+            if let Some(paired) = server.wait_for_config().await {
+                let _ = core_bg.db.upsert_server(&paired);
+                core_bg.invalidate_provider(&paired.id).await;
+            }
+        });
+
+        Ok(info)
     })
     .await
 }
@@ -385,6 +529,70 @@ pub async fn enqueue_download(
     .await
 }
 
+/// Queues a zero-copy streaming upload and returns the pending task.
+pub async fn enqueue_upload(
+    server_id: String,
+    local_path: String,
+    remote_path: String,
+) -> Result<TransferTask, String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        if local_path.trim().is_empty() {
+            return Err(CoreError::InvalidArgument(
+                "local_path must not be empty".into(),
+            ));
+        }
+        let core = core()?;
+        let config = core
+            .db
+            .get_server(&server_id)?
+            .ok_or_else(|| CoreError::NotFound(format!("server {server_id}")))?;
+        let provider = core.provider_for(&server_id).await?;
+        core.transfers.enqueue_upload(
+            &core.runtime,
+            &config,
+            provider,
+            local_path,
+            normalize_virtual_path(&remote_path),
+        )
+    })
+    .await
+}
+
+/// Pauses an active transfer while preserving `.part` and SQLite chunk checkpoints.
+pub async fn pause_transfer(task_id: String) -> Result<(), String> {
+    to_ffi(require_id(&task_id, "task_id"))?;
+    to_ffi(core_or_ffi()?.transfers.pause_task(&task_id))
+}
+
+/// Resumes a paused or failed download from its verified ETag + SQLite chunk checkpoints.
+pub async fn resume_transfer(task_id: String) -> Result<TransferTask, String> {
+    ffi_async(async move {
+        require_id(&task_id, "task_id")?;
+        let core = core()?;
+        let task = core
+            .db
+            .get_transfer_task(&task_id)?
+            .ok_or_else(|| CoreError::NotFound(format!("transfer task {task_id}")))?;
+        let config = core
+            .db
+            .get_server(&task.server_id)?
+            .ok_or_else(|| CoreError::NotFound(format!("server {}", task.server_id)))?;
+        let provider = core.provider_for(&task.server_id).await?;
+        core.transfers
+            .resume_download(&core.runtime, &config, provider, &task_id)
+    })
+    .await
+}
+
+/// Sets a global transfer speed limit in bytes/second (`0` = unlimited).
+pub async fn set_transfer_speed_limit(bytes_per_sec: i64) -> Result<(), String> {
+    core_or_ffi()?
+        .transfers
+        .set_speed_limit_bytes_per_sec(bytes_per_sec);
+    Ok(())
+}
+
 /// Lists the transfer queue.
 pub async fn list_transfers() -> Result<Vec<TransferTask>, String> {
     ffi(core_or_ffi()?.transfers.list_tasks())
@@ -397,9 +605,6 @@ pub async fn cancel_transfer(task_id: String) -> Result<(), String> {
 }
 
 /// Streams progress events to Dart.
-///
-/// This function is intentionally **synchronous**: it only needs to `spawn` the
-/// forwarding task onto the runtime captured during `init_core`.
 pub fn subscribe_transfer_progress(sink: StreamSink<TransferProgressEvent>) -> Result<(), String> {
     let core = core_or_ffi()?;
     let mut receiver = core.transfers.subscribe();

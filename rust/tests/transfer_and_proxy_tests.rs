@@ -1147,3 +1147,206 @@ async fn proxy_manual_redirect_preserves_custom_headers_and_supports_head() {
     assert_eq!(get.status().as_u16(), 200);
     assert_eq!(get.bytes().await.unwrap().as_ref(), payload.as_slice());
 }
+
+// ---------------------------------------------------------------- P0 hardening tests
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transfer_manager_streaming_upload_openlist_and_webdav() {
+    use rust_lib_orbis::models::{ServerType, TransferDirection};
+    use rust_lib_orbis::storage::openlist::OpenListProvider;
+    use rust_lib_orbis::storage::webdav::WebDavProvider;
+    use wiremock::matchers::body_bytes;
+
+    let server = MockServer::start().await;
+    let payload: Vec<u8> = (0..(96 * 1024))
+        .map(|i| ((i * 29 + 5) % 251) as u8)
+        .collect();
+
+    // OpenList PUT /api/fs/put with File-Path header.
+    Mock::given(method("PUT"))
+        .and(path("/api/fs/put"))
+        .and(header("File-Path", "/Uploads/hello%20world.bin"))
+        .and(body_bytes(payload.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200,
+            "message": "success",
+            "data": {}
+        })))
+        .mount(&server)
+        .await;
+
+    // WebDAV PUT /dav/hello%20world.bin.
+    Mock::given(method("PUT"))
+        .and(path("/dav/hello%20world.bin"))
+        .and(body_bytes(payload.clone()))
+        .respond_with(ResponseTemplate::new(201))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let local_file = dir.path().join("upload.bin");
+    std::fs::write(&local_file, &payload).unwrap();
+
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let ol_cfg = stage2_server("s-up-ol", &server.uri());
+    let mut wd_cfg = stage2_server("s-up-wd", &format!("{}/dav", server.uri()));
+    wd_cfg.server_type = ServerType::WebDav;
+    db.upsert_server(&ol_cfg).unwrap();
+    db.upsert_server(&wd_cfg).unwrap();
+
+    let manager = TransferManager::new(Arc::clone(&db), reqwest::Client::new());
+    let mut rx = manager.subscribe();
+
+    let ol_provider: Arc<dyn StorageProvider> =
+        Arc::new(OpenListProvider::new(ol_cfg.clone()).unwrap());
+    let ol_task = manager
+        .enqueue_upload(
+            &tokio::runtime::Handle::current(),
+            &ol_cfg,
+            ol_provider,
+            local_file.to_string_lossy().to_string(),
+            "/Uploads/hello world.bin".to_string(),
+        )
+        .unwrap();
+    assert_eq!(ol_task.direction, TransferDirection::Upload);
+
+    let mut ol_done = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
+            if ev.task_id == ol_task.id && ev.status == TransferStatus::Completed {
+                ol_done = true;
+                break;
+            }
+        }
+    }
+    assert!(ol_done, "OpenList streaming upload did not complete");
+
+    let wd_provider: Arc<dyn StorageProvider> =
+        Arc::new(WebDavProvider::new(wd_cfg.clone()).unwrap());
+    let wd_task = manager
+        .enqueue_upload(
+            &tokio::runtime::Handle::current(),
+            &wd_cfg,
+            wd_provider,
+            local_file.to_string_lossy().to_string(),
+            "/hello world.bin".to_string(),
+        )
+        .unwrap();
+
+    let mut wd_done = false;
+    let deadline2 = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline2 {
+        if let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
+            if ev.task_id == wd_task.id && ev.status == TransferStatus::Completed {
+                wd_done = true;
+                break;
+            }
+        }
+    }
+    assert!(wd_done, "WebDAV streaming upload did not complete");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transfer_manager_pause_preserves_part_and_speed_limit_throttles() {
+    use rust_lib_orbis::transfer::manager::TransferConfig;
+    use std::sync::atomic::AtomicUsize;
+
+    let server = MockServer::start().await;
+    let payload: Vec<u8> = (0..(128 * 1024))
+        .map(|i| ((i * 11 + 3) % 251) as u8)
+        .collect();
+    let range_calls = Arc::new(AtomicUsize::new(0));
+
+    Mock::given(path("/throttled.bin"))
+        .respond_with(RangeResponder {
+            payload: payload.clone(),
+            etag: "\"throttle-v1\"".to_string(),
+            range_calls: Arc::clone(&range_calls),
+            fail_429_first_n: 0,
+        })
+        .mount(&server)
+        .await;
+
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let mut cfg = stage2_server("s-pause", &server.uri());
+    cfg.max_concurrency = 2;
+    db.upsert_server(&cfg).unwrap();
+
+    let manager = TransferManager::with_config(
+        Arc::clone(&db),
+        reqwest::Client::new(),
+        TransferConfig {
+            min_chunk_size: 32 * 1024,
+            stall_timeout: Duration::from_secs(5),
+            max_chunk_retries: 3,
+            base_backoff: Duration::from_millis(10),
+        },
+    );
+    // Throttle to 64 KiB/s so we have a clean window to pause mid-transfer.
+    manager.set_speed_limit_bytes_per_sec(64 * 1024);
+    assert_eq!(manager.speed_limit_bytes_per_sec(), 64 * 1024);
+
+    let mut rx = manager.subscribe();
+    let provider: Arc<dyn StorageProvider> = Arc::new(StubProvider {
+        resolved: ResolvedStream {
+            url: format!("{}/throttled.bin", server.uri()),
+            headers: vec![],
+            content_length: Some(payload.len() as i64),
+            accept_ranges: true,
+            expires_at: None,
+        },
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("throttled.bin");
+    let started = tokio::time::Instant::now();
+    let task = manager
+        .enqueue_download(
+            &tokio::runtime::Handle::current(),
+            &cfg,
+            Arc::clone(&provider),
+            "/throttled.bin".to_string(),
+            target.to_string_lossy().to_string(),
+        )
+        .unwrap();
+
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    manager.pause_task(&task.id).unwrap();
+
+    let mut saw_paused = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(250), rx.recv()).await {
+            if ev.task_id == task.id && ev.status == TransferStatus::Paused {
+                saw_paused = true;
+                break;
+            }
+        }
+    }
+    assert!(saw_paused, "expected task to transition to Paused");
+    assert!(
+        std::path::Path::new(&part_path_for(&target.to_string_lossy())).exists(),
+        "pause_task must preserve .part file for resume"
+    );
+
+    // Lift speed limit and resume to completion.
+    manager.set_speed_limit_bytes_per_sec(0);
+    manager
+        .resume_download(&tokio::runtime::Handle::current(), &cfg, provider, &task.id)
+        .unwrap();
+
+    let mut completed = false;
+    let deadline2 = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline2 {
+        if let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(250), rx.recv()).await {
+            if ev.task_id == task.id && ev.status == TransferStatus::Completed {
+                completed = true;
+                break;
+            }
+        }
+    }
+    assert!(completed, "resumed task did not complete");
+    assert!(started.elapsed() >= Duration::from_millis(120));
+    assert_eq!(std::fs::read(&target).unwrap(), payload);
+}

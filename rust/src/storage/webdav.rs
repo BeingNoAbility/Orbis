@@ -411,6 +411,40 @@ impl StorageProvider for WebDavProvider {
         }
         Ok(())
     }
+
+    async fn upload_stream(
+        &self,
+        remote_path: &str,
+        body: reqwest::Body,
+        content_length: u64,
+    ) -> CoreResult<()> {
+        let url = self.url_for(remote_path);
+        let req = self
+            .authorize(self.http.put(&url))
+            .header(reqwest::header::CONTENT_LENGTH, content_length)
+            .body(body);
+        let resp = req.send().await?;
+        let status = resp.status().as_u16();
+        if status == 429 {
+            return Err(CoreError::RateLimited {
+                retry_after_secs: resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.trim().parse::<i64>().ok()),
+            });
+        }
+        if status == 401 || status == 403 {
+            return Err(CoreError::Auth(format!("WebDAV PUT rejected ({status})")));
+        }
+        if !(200..300).contains(&status) {
+            return Err(CoreError::Upstream {
+                status,
+                message: format!("WebDAV PUT failed with HTTP {status}"),
+            });
+        }
+        Ok(())
+    }
 }
 
 /// One parsed `<response>` element of a WebDAV multistatus document.
@@ -616,6 +650,3 @@ fn custom_method(verb: &str) -> CoreResult<reqwest::Method> {
     reqwest::Method::from_bytes(verb.as_bytes())
         .map_err(|e| CoreError::InvalidArgument(format!("invalid WebDAV method {verb}: {e}")))
 }
-
-/// Convenience alias so callers can hold the driver behind an `Arc`.
-pub type SharedWebDavProvider = std::sync::Arc<WebDavProvider>;

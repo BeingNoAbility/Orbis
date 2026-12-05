@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/src/rust/models.dart';
@@ -119,8 +121,22 @@ class FakeCoreRepository implements CoreRepository {
     _transfers.addAll(items);
   }
 
+  /// Replaces entries for a directory (useful for SWR refresh tests).
+  void setDirectoryEntries(String path, List<FileEntry> entries) {
+    _tree[path] = entries;
+  }
+
   final StreamController<TransferProgressEvent> _progressEvents =
       StreamController<TransferProgressEvent>.broadcast();
+
+  final StreamController<DirUpdatedEvent> _dirUpdates =
+      StreamController<DirUpdatedEvent>.broadcast();
+
+  /// Last configured proxy memory cap (bytes), for TV memory-cap assertions.
+  int? lastProxyMemoryCap;
+
+  /// Last configured global transfer speed limit (bytes/sec).
+  int lastTransferSpeedLimit = 0;
 
   /// Directories whose listing answers `[PASSWORD_REQUIRED]`.
   final Set<String> lockedDirectories = <String>{'/Private'};
@@ -131,11 +147,21 @@ class FakeCoreRepository implements CoreRepository {
   /// When true every call throws.
   bool failEverything = false;
 
+  /// Seeded archive entries keyed by remotePath.
+  final Map<String, List<ArchiveEntryInfo>> archiveEntries =
+      <String, List<ArchiveEntryInfo>>{};
+
   /// Injects a progress event as if the Rust engine emitted it.
   void emitProgress(TransferProgressEvent event) => _progressEvents.add(event);
 
-  /// Disposes the internal stream controller.
-  Future<void> dispose() => _progressEvents.close();
+  /// Injects a SWR directory update event as if the Rust engine emitted it.
+  void emitDirUpdate(DirUpdatedEvent event) => _dirUpdates.add(event);
+
+  /// Disposes the internal stream controllers.
+  Future<void> dispose() async {
+    await _progressEvents.close();
+    await _dirUpdates.close();
+  }
 
   @override
   Future<void> initCore(String dataDir) async {}
@@ -201,17 +227,31 @@ class FakeCoreRepository implements CoreRepository {
         (password == null || password.isEmpty)) {
       throw Exception('[PASSWORD_REQUIRED] $path');
     }
-    final entries = _tree[path] ?? const <FileEntry>[];
+    final all = _tree[path] ?? const <FileEntry>[];
+    final safePage = page < 1 ? 1 : page;
+    final start = perPage > 0 ? (safePage - 1) * perPage : 0;
+    final slice = start >= all.length
+        ? const <FileEntry>[]
+        : (perPage > 0
+              ? all.sublist(
+                  start,
+                  (start + perPage) > all.length ? all.length : start + perPage,
+                )
+              : all);
+    final hasMore = perPage > 0 && (start + slice.length) < all.length;
     return DirPage(
       path: path,
-      entries: entries,
-      total: entries.length,
-      page: page,
+      entries: slice,
+      total: all.length,
+      page: safePage,
       perPage: perPage,
-      hasMore: false,
+      hasMore: hasMore,
       fromCache: !refresh,
     );
   }
+
+  @override
+  Stream<DirUpdatedEvent> subscribeDirUpdates() => _dirUpdates.stream;
 
   @override
   Future<DirPage> searchFiles({
@@ -318,6 +358,61 @@ class FakeCoreRepository implements CoreRepository {
   }
 
   @override
+  Future<void> setProxyMemoryCap(int maxCacheBytes) async {
+    _guard();
+    lastProxyMemoryCap = maxCacheBytes;
+  }
+
+  @override
+  Future<List<ArchiveEntryInfo>> peekArchive({
+    required String serverId,
+    required String remotePath,
+    String? password,
+  }) async {
+    _guard();
+    return archiveEntries[remotePath] ??
+        const <ArchiveEntryInfo>[
+          ArchiveEntryInfo(
+            name: '001.jpg',
+            compressedSize: 102400,
+            uncompressedSize: 102400,
+            compressionMethod: 0,
+            localHeaderOffset: 0,
+            isDir: false,
+          ),
+          ArchiveEntryInfo(
+            name: 'readme.txt',
+            compressedSize: 64,
+            uncompressedSize: 96,
+            compressionMethod: 8,
+            localHeaderOffset: 102500,
+            isDir: false,
+          ),
+        ];
+  }
+
+  @override
+  Future<Uint8List> extractArchiveEntry({
+    required String serverId,
+    required String remotePath,
+    required String entryName,
+    String? password,
+  }) async {
+    _guard();
+    return Uint8List.fromList(utf8.encode('Extracted content of $entryName'));
+  }
+
+  @override
+  Future<PairingSessionInfo> startTvPairing() async {
+    _guard();
+    return const PairingSessionInfo(
+      url: 'http://192.168.1.42:53210/pair?token=fake-token',
+      pin: '482910',
+      port: 53210,
+    );
+  }
+
+  @override
   Future<TransferTask> enqueueDownload({
     required String serverId,
     required String remotePath,
@@ -344,6 +439,51 @@ class FakeCoreRepository implements CoreRepository {
   }
 
   @override
+  Future<TransferTask> enqueueUpload({
+    required String serverId,
+    required String localPath,
+    required String remotePath,
+  }) async {
+    _guard();
+    final task = TransferTask(
+      id: 'task-${_transfers.length + 1}',
+      serverId: serverId,
+      direction: TransferDirection.upload,
+      remotePath: remotePath,
+      localPath: localPath,
+      fileName: remotePath.split('/').last,
+      totalBytes: 8192,
+      transferredBytes: 0,
+      status: TransferStatus.pending,
+      errorMessage: null,
+      etag: null,
+      createdAt: 1714650000000,
+      updatedAt: 1714650000000,
+    );
+    _transfers.insert(0, task);
+    return task;
+  }
+
+  @override
+  Future<void> pauseTransfer(String taskId) async {
+    _guard();
+    _updateTransferStatus(taskId, TransferStatus.paused);
+  }
+
+  @override
+  Future<TransferTask> resumeTransfer(String taskId) async {
+    _guard();
+    _updateTransferStatus(taskId, TransferStatus.running);
+    return _transfers.firstWhere((t) => t.id == taskId);
+  }
+
+  @override
+  Future<void> setTransferSpeedLimit(int bytesPerSec) async {
+    _guard();
+    lastTransferSpeedLimit = bytesPerSec;
+  }
+
+  @override
   Future<List<TransferTask>> listTransfers() async {
     _guard();
     return List<TransferTask>.unmodifiable(_transfers);
@@ -352,6 +492,10 @@ class FakeCoreRepository implements CoreRepository {
   @override
   Future<void> cancelTransfer(String taskId) async {
     _guard();
+    _updateTransferStatus(taskId, TransferStatus.cancelled);
+  }
+
+  void _updateTransferStatus(String taskId, TransferStatus status) {
     for (var index = 0; index < _transfers.length; index += 1) {
       final task = _transfers[index];
       if (task.id != taskId) continue;
@@ -364,7 +508,7 @@ class FakeCoreRepository implements CoreRepository {
         fileName: task.fileName,
         totalBytes: task.totalBytes,
         transferredBytes: task.transferredBytes,
-        status: TransferStatus.cancelled,
+        status: status,
         errorMessage: task.errorMessage,
         etag: task.etag,
         createdAt: task.createdAt,

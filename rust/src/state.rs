@@ -2,18 +2,19 @@
 //!
 //! [`AppCore::init`] is an `async fn` on purpose: it captures the Tokio runtime
 //! handle that flutter_rust_bridge is already driving, so even the *synchronous*
-//! FFI entry point `subscribe_transfer_progress` can `spawn` onto a live reactor.
-//! That is what prevents the classic `"no reactor running"` panic.
+//! FFI entry points (`subscribe_transfer_progress`, `subscribe_dir_updates`) can
+//! `spawn` onto a live reactor without `"no reactor running"` panics.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{broadcast, Mutex, RwLock};
 
 use crate::db::Database;
 use crate::error::{CoreError, CoreResult};
-use crate::models::{ServerConfig, ServerType};
+use crate::models::{DirUpdatedEvent, ServerConfig, ServerType};
+use crate::proxy::pairing::PairingServer;
 use crate::proxy::LocalProxyServer;
 use crate::storage::openlist::OpenListProvider;
 use crate::storage::provider::StorageProvider;
@@ -26,12 +27,17 @@ static APP_CORE: OnceLock<Arc<AppCore>> = OnceLock::new();
 pub struct AppCore {
     pub runtime: tokio::runtime::Handle,
     pub db: Arc<Database>,
+    pub http: reqwest::Client,
     pub transfers: Arc<TransferManager>,
     pub proxy: Arc<LocalProxyServer>,
     /// Cached providers keyed by `server_id` so JWT tokens and singleflight locks persist.
     providers: RwLock<HashMap<String, Arc<dyn StorageProvider>>>,
     /// Tracks active Stale-While-Revalidate background refreshes `(server_id, dir_path)`.
     swr_in_flight: Mutex<HashSet<(String, String)>>,
+    /// Broadcast channel notifying Flutter when SWR background refreshes update SQLite.
+    dir_updates: broadcast::Sender<DirUpdatedEvent>,
+    /// Active Android TV LAN QR pairing server, if any.
+    pairing_server: Mutex<Option<Arc<PairingServer>>>,
 }
 
 impl std::fmt::Debug for AppCore {
@@ -52,17 +58,20 @@ impl AppCore {
         let db = Arc::new(Database::open(&dir.join("orbis.sqlite3"))?);
         let runtime = tokio::runtime::Handle::current();
         let http = crate::storage::build_http_client(false)?;
-        let transfers = Arc::new(TransferManager::new(Arc::clone(&db), http));
+        let transfers = Arc::new(TransferManager::new(Arc::clone(&db), http.clone()));
         let proxy = Arc::new(LocalProxyServer::start(&runtime).await?);
+        let (dir_updates, _) = broadcast::channel(128);
         let core = Arc::new(Self {
             runtime,
             db,
+            http,
             transfers,
             proxy,
             providers: RwLock::new(HashMap::new()),
             swr_in_flight: Mutex::new(HashSet::new()),
+            dir_updates,
+            pairing_server: Mutex::new(None),
         });
-        // `set` fails only if another thread won the race; both are equivalent.
         let _ = APP_CORE.set(core);
         Ok(())
     }
@@ -98,7 +107,6 @@ impl AppCore {
     }
 
     /// Marks `(server_id, dir_path)` as having a background SWR refresh in flight.
-    /// Returns `true` if the caller acquired the slot, `false` if one is already running.
     pub async fn try_start_swr(&self, server_id: &str, dir_path: &str) -> bool {
         self.swr_in_flight
             .lock()
@@ -112,6 +120,21 @@ impl AppCore {
             .lock()
             .await
             .remove(&(server_id.to_string(), dir_path.to_string()));
+    }
+
+    /// Subscribes to SWR directory update notifications.
+    pub fn subscribe_dir_updates(&self) -> broadcast::Receiver<DirUpdatedEvent> {
+        self.dir_updates.subscribe()
+    }
+
+    /// Broadcasts a directory update notification after SWR writes fresh rows to SQLite.
+    pub fn notify_dir_updated(&self, event: DirUpdatedEvent) {
+        let _ = self.dir_updates.send(event);
+    }
+
+    /// Replaces the active TV LAN pairing server (dropping any previous one).
+    pub async fn set_pairing_server(&self, server: Arc<PairingServer>) {
+        *self.pairing_server.lock().await = Some(server);
     }
 
     /// Builds a driver for an ad-hoc configuration (used by "test connection").

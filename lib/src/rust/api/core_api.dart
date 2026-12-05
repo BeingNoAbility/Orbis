@@ -8,7 +8,9 @@ import '../models.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `core_or_ffi`, `core`, `ffi_async`, `ffi`, `require_id`, `to_ffi`
+// These functions are ignored because they are not marked as `pub`: `core_or_ffi`, `core`, `detect_lan_ip`, `ffi_async`, `ffi`, `require_id`, `to_ffi`
+// These functions are ignored because they have generic arguments: `resolve`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ProviderStreamResolver`
 
 /// Initializes the global core (idempotent).
 Future<void> initCore({required String dataDir}) =>
@@ -30,7 +32,8 @@ Future<void> deleteServer({required String serverId}) =>
 Future<Capabilities> testServerConnection({required ServerConfig config}) =>
     RustLib.instance.api.crateApiCoreApiTestServerConnection(config: config);
 
-/// Lists a directory page, serving from cache when fresh and `refresh` is false.
+/// Lists a directory page using Stale-While-Revalidate caching and automatic
+/// longest-prefix folder password lookup.
 Future<DirPage> listDirectory({
   required String serverId,
   required String path,
@@ -46,6 +49,10 @@ Future<DirPage> listDirectory({
   refresh: refresh,
   password: password,
 );
+
+/// Streams SWR background directory refresh events to Flutter.
+Stream<DirUpdatedEvent> subscribeDirUpdates() =>
+    RustLib.instance.api.crateApiCoreApiSubscribeDirUpdates();
 
 /// Server-side search inside a parent directory.
 Future<DirPage> searchFiles({
@@ -91,7 +98,8 @@ Future<void> deleteItems({
   names: names,
 );
 
-/// Resolves a playable loopback URL for a media file.
+/// Resolves a playable loopback URL for a media file with transparent 401/403/410
+/// link re-resolution and sliding-window read-ahead caching.
 Future<String> resolvePlaybackUrl({
   required String serverId,
   required String path,
@@ -101,6 +109,40 @@ Future<String> resolvePlaybackUrl({
   path: path,
   password: password,
 );
+
+/// Configures the local proxy's per-session RingBuffer memory cap (e.g. 16 MiB on TV).
+Future<void> setProxyMemoryCap({required PlatformInt64 maxCacheBytes}) =>
+    RustLib.instance.api.crateApiCoreApiSetProxyMemoryCap(
+      maxCacheBytes: maxCacheBytes,
+    );
+
+/// Peeks a remote ZIP/CBZ archive's Central Directory over HTTP Range without downloading the file.
+Future<List<ArchiveEntryInfo>> peekArchive({
+  required String serverId,
+  required String remotePath,
+  String? password,
+}) => RustLib.instance.api.crateApiCoreApiPeekArchive(
+  serverId: serverId,
+  remotePath: remotePath,
+  password: password,
+);
+
+/// Extracts one file from a remote ZIP/CBZ archive via a targeted HTTP Range request.
+Future<Uint8List> extractArchiveEntry({
+  required String serverId,
+  required String remotePath,
+  required String entryName,
+  String? password,
+}) => RustLib.instance.api.crateApiCoreApiExtractArchiveEntry(
+  serverId: serverId,
+  remotePath: remotePath,
+  entryName: entryName,
+  password: password,
+);
+
+/// Starts an ephemeral LAN QR pairing server for Android TV and persists any paired site.
+Future<PairingSessionInfo> startTvPairing() =>
+    RustLib.instance.api.crateApiCoreApiStartTvPairing();
 
 /// Queues a download and returns the pending task.
 Future<TransferTask> enqueueDownload({
@@ -113,6 +155,31 @@ Future<TransferTask> enqueueDownload({
   localPath: localPath,
 );
 
+/// Queues a zero-copy streaming upload and returns the pending task.
+Future<TransferTask> enqueueUpload({
+  required String serverId,
+  required String localPath,
+  required String remotePath,
+}) => RustLib.instance.api.crateApiCoreApiEnqueueUpload(
+  serverId: serverId,
+  localPath: localPath,
+  remotePath: remotePath,
+);
+
+/// Pauses an active transfer while preserving `.part` and SQLite chunk checkpoints.
+Future<void> pauseTransfer({required String taskId}) =>
+    RustLib.instance.api.crateApiCoreApiPauseTransfer(taskId: taskId);
+
+/// Resumes a paused or failed download from its verified ETag + SQLite chunk checkpoints.
+Future<TransferTask> resumeTransfer({required String taskId}) =>
+    RustLib.instance.api.crateApiCoreApiResumeTransfer(taskId: taskId);
+
+/// Sets a global transfer speed limit in bytes/second (`0` = unlimited).
+Future<void> setTransferSpeedLimit({required PlatformInt64 bytesPerSec}) =>
+    RustLib.instance.api.crateApiCoreApiSetTransferSpeedLimit(
+      bytesPerSec: bytesPerSec,
+    );
+
 /// Lists the transfer queue.
 Future<List<TransferTask>> listTransfers() =>
     RustLib.instance.api.crateApiCoreApiListTransfers();
@@ -122,9 +189,6 @@ Future<void> cancelTransfer({required String taskId}) =>
     RustLib.instance.api.crateApiCoreApiCancelTransfer(taskId: taskId);
 
 /// Streams progress events to Dart.
-///
-/// This function is intentionally **synchronous**: it only needs to `spawn` the
-/// forwarding task onto the runtime captured during `init_core`.
 Stream<TransferProgressEvent> subscribeTransferProgress() =>
     RustLib.instance.api.crateApiCoreApiSubscribeTransferProgress();
 

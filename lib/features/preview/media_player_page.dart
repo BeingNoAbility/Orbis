@@ -1,11 +1,16 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/features/preview/player_backend.dart';
+import 'package:orbis/src/rust/models.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-/// Plays a remote video/audio file through the loopback proxy.
+/// Plays a remote video/audio file through the loopback proxy with automatic
+/// resume-position lookup and periodic playback-progress persistence.
 class MediaPlayerPage extends ConsumerStatefulWidget {
   /// Creates the page.
   const MediaPlayerPage({
@@ -25,10 +30,14 @@ class MediaPlayerPage extends ConsumerStatefulWidget {
 }
 
 class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
+  CoreRepository? _repository;
   PlayerBackend? _backend;
+  StreamSubscription<PlaybackStatus>? _statusSub;
+  String? _serverId;
   String? _proxyUrl;
   String? _error;
   bool _loading = true;
+  int _lastSavedPositionMs = -1;
 
   @override
   void initState() {
@@ -38,6 +47,8 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
 
   @override
   void dispose() {
+    _persistProgress(_backend?.status, force: true);
+    _statusSub?.cancel();
     _backend?.dispose();
     super.dispose();
   }
@@ -51,14 +62,42 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
       });
       return;
     }
+    _serverId = serverId;
+    final repository = ref.read(coreRepositoryProvider);
+    _repository = repository;
     try {
-      final url = await ref
-          .read(coreRepositoryProvider)
-          .resolvePlaybackUrl(serverId: serverId, path: widget.remotePath);
+      final url = await repository.resolvePlaybackUrl(
+        serverId: serverId,
+        path: widget.remotePath,
+      );
       if (!mounted) return;
       final backend = ref.read(playerBackendFactoryProvider)();
       await backend.open(url);
       if (!mounted) {
+        await backend.dispose();
+        return;
+      }
+
+      // Restore saved resume position if > 5 seconds.
+      try {
+        final saved = await repository.getPlaybackProgress(
+          serverId: serverId,
+          remotePath: widget.remotePath,
+        );
+        if (mounted && saved != null && saved.positionMs > 5000) {
+          _lastSavedPositionMs = saved.positionMs;
+          await backend.seek(Duration(milliseconds: saved.positionMs));
+        }
+      } catch (_) {
+        // Non-fatal: playback still starts cleanly from 00:00.
+      }
+
+      _statusSub = backend.statusStream.listen((status) {
+        _persistProgress(status, force: false);
+      });
+
+      if (!mounted) {
+        await _statusSub?.cancel();
         await backend.dispose();
         return;
       }
@@ -74,6 +113,35 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
         _loading = false;
       });
     }
+  }
+
+  void _persistProgress(PlaybackStatus? status, {required bool force}) {
+    final serverId = _serverId;
+    final repository = _repository;
+    if (serverId == null || repository == null || status == null) return;
+    final posMs = status.position.inMilliseconds;
+    final durMs = status.duration.inMilliseconds;
+    if (posMs <= 0) return;
+    if (!force &&
+        (_lastSavedPositionMs >= 0 &&
+            (posMs - _lastSavedPositionMs).abs() < 5000)) {
+      return;
+    }
+    _lastSavedPositionMs = posMs;
+    _repository = repository;
+    unawaited(
+      repository
+          .savePlaybackProgress(
+            PlaybackProgress(
+              serverId: serverId,
+              remotePath: widget.remotePath,
+              positionMs: posMs,
+              durationMs: durMs,
+              updatedAt: DateTime.now().millisecondsSinceEpoch,
+            ),
+          )
+          .catchError((_) {}),
+    );
   }
 
   @override

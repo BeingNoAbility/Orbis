@@ -189,7 +189,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(GridView), findsOneWidget);
-      expect(find.text('Scan to pair (Stage 2)'), findsOneWidget);
+      expect(find.text('Scan to pair'), findsOneWidget);
       expect(find.text('Movies'), findsOneWidget);
       expect(find.text('Music'), findsOneWidget);
       expect(find.text('readme.txt'), findsOneWidget);

@@ -11,7 +11,7 @@
 pub mod pairing;
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -177,6 +177,7 @@ pub struct LocalProxyServer {
     access_token: String,
     sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>>,
     config: ProxyConfig,
+    max_cache_bytes: Arc<AtomicUsize>,
 }
 
 impl std::fmt::Debug for LocalProxyServer {
@@ -238,11 +239,13 @@ impl LocalProxyServer {
             let _ = axum::serve(listener, app).await;
         }));
 
+        let max_cache_bytes = Arc::new(AtomicUsize::new(config.max_cache_bytes));
         Ok(Self {
             port,
             access_token,
             sessions,
             config,
+            max_cache_bytes,
         })
     }
 
@@ -276,7 +279,8 @@ impl LocalProxyServer {
         resolver: Option<Arc<dyn StreamResolver>>,
     ) -> String {
         let session_id = Uuid::new_v4().simple().to_string();
-        let max_blocks = (self.config.max_cache_bytes / self.config.block_size.max(1)).max(2);
+        let max_bytes = self.max_cache_bytes.load(Ordering::SeqCst);
+        let max_blocks = (max_bytes / self.config.block_size.max(1)).max(2);
         let session = Arc::new(ProxySession::new(resolved, resolver, max_blocks));
         self.sessions
             .write()
@@ -286,6 +290,17 @@ impl LocalProxyServer {
             "http://127.0.0.1:{}/stream/{}/{session_id}",
             self.port, self.access_token
         )
+    }
+
+    /// Updates the per-session memory cap (e.g., 16 MiB on Android TV, 32 MiB on Desktop).
+    pub fn set_max_cache_bytes(&self, bytes: usize) {
+        self.max_cache_bytes
+            .store(bytes.max(self.config.block_size * 2), Ordering::SeqCst);
+    }
+
+    /// Returns the currently configured per-session cache memory cap in bytes.
+    pub fn max_cache_bytes(&self) -> usize {
+        self.max_cache_bytes.load(Ordering::SeqCst)
     }
 
     /// Number of currently registered sessions (used by tests / diagnostics).

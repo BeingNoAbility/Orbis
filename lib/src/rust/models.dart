@@ -7,6 +7,46 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+/// FFI-friendly metadata of a single entry inside a remote ZIP/CBZ archive.
+class ArchiveEntryInfo {
+  final String name;
+  final bool isDir;
+  final PlatformInt64 compressedSize;
+  final PlatformInt64 uncompressedSize;
+  final int compressionMethod;
+  final PlatformInt64 localHeaderOffset;
+
+  const ArchiveEntryInfo({
+    required this.name,
+    required this.isDir,
+    required this.compressedSize,
+    required this.uncompressedSize,
+    required this.compressionMethod,
+    required this.localHeaderOffset,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      isDir.hashCode ^
+      compressedSize.hashCode ^
+      uncompressedSize.hashCode ^
+      compressionMethod.hashCode ^
+      localHeaderOffset.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ArchiveEntryInfo &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          isDir == other.isDir &&
+          compressedSize == other.compressedSize &&
+          uncompressedSize == other.uncompressedSize &&
+          compressionMethod == other.compressionMethod &&
+          localHeaderOffset == other.localHeaderOffset;
+}
+
 /// Feature matrix advertised by a storage driver.
 class Capabilities {
   final bool supportsPagination;
@@ -87,6 +127,35 @@ class DirPage {
           fromCache == other.fromCache;
 }
 
+/// Broadcast event emitted after a Stale-While-Revalidate background directory refresh.
+class DirUpdatedEvent {
+  final String serverId;
+  final String path;
+  final PlatformInt64 total;
+  final PlatformInt64 updatedAt;
+
+  const DirUpdatedEvent({
+    required this.serverId,
+    required this.path,
+    required this.total,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      serverId.hashCode ^ path.hashCode ^ total.hashCode ^ updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DirUpdatedEvent &&
+          runtimeType == other.runtimeType &&
+          serverId == other.serverId &&
+          path == other.path &&
+          total == other.total &&
+          updatedAt == other.updatedAt;
+}
+
 /// A single directory entry as exposed to Flutter.
 class FileEntry {
   final String name;
@@ -150,6 +219,31 @@ enum FileType {
   archive,
   text,
   other,
+}
+
+/// Active Android TV LAN QR pairing session details.
+class PairingSessionInfo {
+  final String url;
+  final String pin;
+  final int port;
+
+  const PairingSessionInfo({
+    required this.url,
+    required this.pin,
+    required this.port,
+  });
+
+  @override
+  int get hashCode => url.hashCode ^ pin.hashCode ^ port.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PairingSessionInfo &&
+          runtimeType == other.runtimeType &&
+          url == other.url &&
+          pin == other.pin &&
+          port == other.port;
 }
 
 /// Resume position of a played media file.

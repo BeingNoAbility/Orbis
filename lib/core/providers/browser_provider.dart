@@ -6,6 +6,11 @@ import 'package:orbis/src/rust/models.dart';
 /// How the file list is ordered.
 enum SortField { name, size, modifiedAt }
 
+/// SWR background directory refresh events streamed from Rust.
+final dirUpdatesStreamProvider = StreamProvider<DirUpdatedEvent>((ref) {
+  return ref.watch(coreRepositoryProvider).subscribeDirUpdates();
+});
+
 /// Everything the browser shell renders.
 class BrowserState {
   /// Creates an immutable browser snapshot.
@@ -15,6 +20,10 @@ class BrowserState {
     this.sortField = SortField.name,
     this.ascending = true,
     this.isLoading = false,
+    this.isLoadingMore = false,
+    this.page = 1,
+    this.total = 0,
+    this.hasMore = false,
     this.errorMessage,
     this.isSearching = false,
     this.searchKeyword = '',
@@ -34,8 +43,20 @@ class BrowserState {
   /// Sort direction.
   final bool ascending;
 
-  /// A load is in flight.
+  /// A full directory load is in flight.
   final bool isLoading;
+
+  /// An incremental next-page load is in flight.
+  final bool isLoadingMore;
+
+  /// Last fetched 1-based page number.
+  final int page;
+
+  /// Total items reported by the server.
+  final int total;
+
+  /// Whether more pages can be fetched via [BrowserNotifier.loadMore].
+  final bool hasMore;
 
   /// Last error, carrying the `[PREFIX]` marker emitted by the core.
   final String? errorMessage;
@@ -62,6 +83,10 @@ class BrowserState {
     SortField? sortField,
     bool? ascending,
     bool? isLoading,
+    bool? isLoadingMore,
+    int? page,
+    int? total,
+    bool? hasMore,
     String? errorMessage,
     bool clearError = false,
     bool? isSearching,
@@ -75,6 +100,10 @@ class BrowserState {
       sortField: sortField ?? this.sortField,
       ascending: ascending ?? this.ascending,
       isLoading: isLoading ?? this.isLoading,
+      isLoadingMore: isLoadingMore ?? this.isLoadingMore,
+      page: page ?? this.page,
+      total: total ?? this.total,
+      hasMore: hasMore ?? this.hasMore,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       isSearching: isSearching ?? this.isSearching,
       searchKeyword: searchKeyword ?? this.searchKeyword,
@@ -84,16 +113,56 @@ class BrowserState {
   }
 }
 
-/// Drives the browser: navigation, sorting, search and mutations.
+/// Drives the browser: navigation, pagination, SWR live refresh, sorting, search and mutations.
 class BrowserNotifier extends Notifier<BrowserState> {
+  static const int _pageSize = 200;
+
   @override
   BrowserState build() {
+    ref.listen<AsyncValue<DirUpdatedEvent>>(dirUpdatesStreamProvider, (
+      previous,
+      next,
+    ) {
+      final event = next.value;
+      if (event == null) return;
+      if (!state.isSearching &&
+          event.serverId == _serverId &&
+          event.path == state.path) {
+        _silentReloadFromCache();
+      }
+    });
     // Kick off the initial load without blocking the synchronous build.
     Future<void>.microtask(load);
     return const BrowserState();
   }
 
   String? get _serverId => ref.read(activeServerIdProvider);
+
+  Future<void> _silentReloadFromCache() async {
+    final serverId = _serverId;
+    if (serverId == null) return;
+    final targetPath = state.path;
+    final repository = ref.read(coreRepositoryProvider);
+    try {
+      final page = await repository.listDirectory(
+        serverId: serverId,
+        path: targetPath,
+        page: 1,
+        perPage: _pageSize,
+        refresh: false,
+      );
+      if (!ref.mounted || state.path != targetPath || state.isSearching) return;
+      state = state.copyWith(
+        entries: _sorted(page.entries),
+        page: page.page,
+        total: page.total,
+        hasMore: page.hasMore,
+        fromCache: page.fromCache,
+      );
+    } catch (_) {
+      // Background SWR reload errors are non-fatal; keep existing listing.
+    }
+  }
 
   /// Loads [path] (defaults to the current one).
   Future<void> load({
@@ -107,6 +176,10 @@ class BrowserNotifier extends Notifier<BrowserState> {
       state = state.copyWith(
         entries: const <FileEntry>[],
         isLoading: false,
+        isLoadingMore: false,
+        page: 1,
+        total: 0,
+        hasMore: false,
         errorMessage: 'No server selected',
       );
       return;
@@ -114,6 +187,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
     state = state.copyWith(
       path: target,
       isLoading: true,
+      isLoadingMore: false,
       clearError: true,
       isSearching: false,
       searchKeyword: '',
@@ -125,7 +199,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
         serverId: serverId,
         path: target,
         page: 1,
-        perPage: 500,
+        perPage: _pageSize,
         refresh: refresh,
         password: password,
       );
@@ -133,7 +207,11 @@ class BrowserNotifier extends Notifier<BrowserState> {
       state = state.copyWith(
         path: page.path,
         entries: _sorted(page.entries),
+        page: page.page,
+        total: page.total,
+        hasMore: page.hasMore,
         isLoading: false,
+        isLoadingMore: false,
         fromCache: page.fromCache,
         requiresPassword: false,
         clearError: true,
@@ -143,8 +221,57 @@ class BrowserNotifier extends Notifier<BrowserState> {
       final message = error.toString();
       state = state.copyWith(
         isLoading: false,
+        isLoadingMore: false,
         errorMessage: message,
         requiresPassword: message.contains('[PASSWORD_REQUIRED]'),
+      );
+    }
+  }
+
+  /// Fetches and appends the next page when [BrowserState.hasMore] is true.
+  Future<void> loadMore() async {
+    if (state.isLoading || state.isLoadingMore || !state.hasMore) return;
+    final serverId = _serverId;
+    if (serverId == null) return;
+    final nextPage = state.page + 1;
+    final targetPath = state.path;
+    state = state.copyWith(isLoadingMore: true);
+    final repository = ref.read(coreRepositoryProvider);
+    try {
+      final page = state.isSearching
+          ? await repository.searchFiles(
+              serverId: serverId,
+              parent: targetPath,
+              keyword: state.searchKeyword,
+              page: nextPage,
+              perPage: _pageSize,
+            )
+          : await repository.listDirectory(
+              serverId: serverId,
+              path: targetPath,
+              page: nextPage,
+              perPage: _pageSize,
+              refresh: false,
+            );
+      if (!ref.mounted || state.path != targetPath) return;
+      final existingPaths = <String>{for (final e in state.entries) e.path};
+      final merged = <FileEntry>[
+        ...state.entries,
+        for (final e in page.entries)
+          if (existingPaths.add(e.path)) e,
+      ];
+      state = state.copyWith(
+        entries: _sorted(merged),
+        page: page.page,
+        total: page.total,
+        hasMore: page.hasMore,
+        isLoadingMore: false,
+      );
+    } catch (error) {
+      if (!ref.mounted) return;
+      state = state.copyWith(
+        isLoadingMore: false,
+        errorMessage: error.toString(),
       );
     }
   }
@@ -198,11 +325,14 @@ class BrowserNotifier extends Notifier<BrowserState> {
         parent: state.path,
         keyword: trimmed,
         page: 1,
-        perPage: 200,
+        perPage: _pageSize,
       );
       if (!ref.mounted) return;
       state = state.copyWith(
         entries: _sorted(page.entries),
+        page: page.page,
+        total: page.total,
+        hasMore: page.hasMore,
         isLoading: false,
         isSearching: true,
         searchKeyword: trimmed,

@@ -68,7 +68,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1140351063;
+  int get rustContentHash => -622720136;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -101,6 +101,19 @@ abstract class RustLibApi extends BaseApi {
     required String localPath,
   });
 
+  Future<TransferTask> crateApiCoreApiEnqueueUpload({
+    required String serverId,
+    required String localPath,
+    required String remotePath,
+  });
+
+  Future<Uint8List> crateApiCoreApiExtractArchiveEntry({
+    required String serverId,
+    required String remotePath,
+    required String entryName,
+    String? password,
+  });
+
   Future<PlaybackProgress?> crateApiCoreApiGetPlaybackProgress({
     required String serverId,
     required String remotePath,
@@ -121,6 +134,14 @@ abstract class RustLibApi extends BaseApi {
 
   Future<List<TransferTask>> crateApiCoreApiListTransfers();
 
+  Future<void> crateApiCoreApiPauseTransfer({required String taskId});
+
+  Future<List<ArchiveEntryInfo>> crateApiCoreApiPeekArchive({
+    required String serverId,
+    required String remotePath,
+    String? password,
+  });
+
   Future<void> crateApiCoreApiRenameItem({
     required String serverId,
     required String path,
@@ -133,6 +154,8 @@ abstract class RustLibApi extends BaseApi {
     String? password,
   });
 
+  Future<TransferTask> crateApiCoreApiResumeTransfer({required String taskId});
+
   Future<void> crateApiCoreApiSavePlaybackProgress({
     required PlaybackProgress progress,
   });
@@ -144,6 +167,18 @@ abstract class RustLibApi extends BaseApi {
     required int page,
     required int perPage,
   });
+
+  Future<void> crateApiCoreApiSetProxyMemoryCap({
+    required PlatformInt64 maxCacheBytes,
+  });
+
+  Future<void> crateApiCoreApiSetTransferSpeedLimit({
+    required PlatformInt64 bytesPerSec,
+  });
+
+  Future<PairingSessionInfo> crateApiCoreApiStartTvPairing();
+
+  Stream<DirUpdatedEvent> crateApiCoreApiSubscribeDirUpdates();
 
   Stream<TransferProgressEvent> crateApiCoreApiSubscribeTransferProgress();
 
@@ -329,6 +364,82 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<TransferTask> crateApiCoreApiEnqueueUpload({
+    required String serverId,
+    required String localPath,
+    required String remotePath,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(serverId, serializer);
+          sse_encode_String(localPath, serializer);
+          sse_encode_String(remotePath, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 6,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_transfer_task,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiEnqueueUploadConstMeta,
+        argValues: [serverId, localPath, remotePath],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiEnqueueUploadConstMeta =>
+      const TaskConstMeta(
+        debugName: "enqueue_upload",
+        argNames: ["serverId", "localPath", "remotePath"],
+      );
+
+  @override
+  Future<Uint8List> crateApiCoreApiExtractArchiveEntry({
+    required String serverId,
+    required String remotePath,
+    required String entryName,
+    String? password,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(serverId, serializer);
+          sse_encode_String(remotePath, serializer);
+          sse_encode_String(entryName, serializer);
+          sse_encode_opt_String(password, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_prim_u_8_strict,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiExtractArchiveEntryConstMeta,
+        argValues: [serverId, remotePath, entryName, password],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiExtractArchiveEntryConstMeta =>
+      const TaskConstMeta(
+        debugName: "extract_archive_entry",
+        argNames: ["serverId", "remotePath", "entryName", "password"],
+      );
+
+  @override
   Future<PlaybackProgress?> crateApiCoreApiGetPlaybackProgress({
     required String serverId,
     required String remotePath,
@@ -342,7 +453,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 8,
             port: port_,
           );
         },
@@ -373,7 +484,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 9,
             port: port_,
           );
         },
@@ -413,7 +524,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 10,
             port: port_,
           );
         },
@@ -450,7 +561,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 11,
             port: port_,
           );
         },
@@ -477,7 +588,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 12,
             port: port_,
           );
         },
@@ -496,6 +607,70 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "list_transfers", argNames: []);
 
   @override
+  Future<void> crateApiCoreApiPauseTransfer({required String taskId}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(taskId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 13,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiPauseTransferConstMeta,
+        argValues: [taskId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiPauseTransferConstMeta =>
+      const TaskConstMeta(debugName: "pause_transfer", argNames: ["taskId"]);
+
+  @override
+  Future<List<ArchiveEntryInfo>> crateApiCoreApiPeekArchive({
+    required String serverId,
+    required String remotePath,
+    String? password,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(serverId, serializer);
+          sse_encode_String(remotePath, serializer);
+          sse_encode_opt_String(password, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 14,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_archive_entry_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiPeekArchiveConstMeta,
+        argValues: [serverId, remotePath, password],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiPeekArchiveConstMeta => const TaskConstMeta(
+    debugName: "peek_archive",
+    argNames: ["serverId", "remotePath", "password"],
+  );
+
+  @override
   Future<void> crateApiCoreApiRenameItem({
     required String serverId,
     required String path,
@@ -511,7 +686,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 15,
             port: port_,
           );
         },
@@ -547,7 +722,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 16,
             port: port_,
           );
         },
@@ -569,6 +744,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<TransferTask> crateApiCoreApiResumeTransfer({required String taskId}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(taskId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 17,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_transfer_task,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiResumeTransferConstMeta,
+        argValues: [taskId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiResumeTransferConstMeta =>
+      const TaskConstMeta(debugName: "resume_transfer", argNames: ["taskId"]);
+
+  @override
   Future<void> crateApiCoreApiSavePlaybackProgress({
     required PlaybackProgress progress,
   }) {
@@ -580,7 +783,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 18,
             port: port_,
           );
         },
@@ -621,7 +824,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 19,
             port: port_,
           );
         },
@@ -642,6 +845,134 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiCoreApiSetProxyMemoryCap({
+    required PlatformInt64 maxCacheBytes,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_64(maxCacheBytes, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiSetProxyMemoryCapConstMeta,
+        argValues: [maxCacheBytes],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiSetProxyMemoryCapConstMeta =>
+      const TaskConstMeta(
+        debugName: "set_proxy_memory_cap",
+        argNames: ["maxCacheBytes"],
+      );
+
+  @override
+  Future<void> crateApiCoreApiSetTransferSpeedLimit({
+    required PlatformInt64 bytesPerSec,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_64(bytesPerSec, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 21,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiSetTransferSpeedLimitConstMeta,
+        argValues: [bytesPerSec],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiSetTransferSpeedLimitConstMeta =>
+      const TaskConstMeta(
+        debugName: "set_transfer_speed_limit",
+        argNames: ["bytesPerSec"],
+      );
+
+  @override
+  Future<PairingSessionInfo> crateApiCoreApiStartTvPairing() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 22,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_pairing_session_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiCoreApiStartTvPairingConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCoreApiStartTvPairingConstMeta =>
+      const TaskConstMeta(debugName: "start_tv_pairing", argNames: []);
+
+  @override
+  Stream<DirUpdatedEvent> crateApiCoreApiSubscribeDirUpdates() {
+    final sink = RustStreamSink<DirUpdatedEvent>();
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_StreamSink_dir_updated_event_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 23,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: sse_decode_String,
+          ),
+          constMeta: kCrateApiCoreApiSubscribeDirUpdatesConstMeta,
+          argValues: [sink],
+          apiImpl: this,
+        ),
+      ),
+    );
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiCoreApiSubscribeDirUpdatesConstMeta =>
+      const TaskConstMeta(
+        debugName: "subscribe_dir_updates",
+        argNames: ["sink"],
+      );
+
+  @override
   Stream<TransferProgressEvent> crateApiCoreApiSubscribeTransferProgress() {
     final sink = RustStreamSink<TransferProgressEvent>();
     unawaited(
@@ -653,7 +984,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 15,
+              funcId: 24,
               port: port_,
             );
           },
@@ -688,7 +1019,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 25,
             port: port_,
           );
         },
@@ -721,7 +1052,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 26,
             port: port_,
           );
         },
@@ -746,6 +1077,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RustStreamSink<DirUpdatedEvent> dco_decode_StreamSink_dir_updated_event_Sse(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
   RustStreamSink<TransferProgressEvent>
   dco_decode_StreamSink_transfer_progress_event_Sse(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -756,6 +1095,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   String dco_decode_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as String;
+  }
+
+  @protected
+  ArchiveEntryInfo dco_decode_archive_entry_info(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return ArchiveEntryInfo(
+      name: dco_decode_String(arr[0]),
+      isDir: dco_decode_bool(arr[1]),
+      compressedSize: dco_decode_i_64(arr[2]),
+      uncompressedSize: dco_decode_i_64(arr[3]),
+      compressionMethod: dco_decode_i_32(arr[4]),
+      localHeaderOffset: dco_decode_i_64(arr[5]),
+    );
   }
 
   @protected
@@ -809,6 +1164,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  DirUpdatedEvent dco_decode_dir_updated_event(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return DirUpdatedEvent(
+      serverId: dco_decode_String(arr[0]),
+      path: dco_decode_String(arr[1]),
+      total: dco_decode_i_64(arr[2]),
+      updatedAt: dco_decode_i_64(arr[3]),
+    );
+  }
+
+  @protected
   FileEntry dco_decode_file_entry(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -852,6 +1221,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ArchiveEntryInfo> dco_decode_list_archive_entry_info(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_archive_entry_info).toList();
+  }
+
+  @protected
   List<FileEntry> dco_decode_list_file_entry(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_file_entry).toList();
@@ -885,6 +1260,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PlaybackProgress? dco_decode_opt_box_autoadd_playback_progress(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_playback_progress(raw);
+  }
+
+  @protected
+  PairingSessionInfo dco_decode_pairing_session_info(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return PairingSessionInfo(
+      url: dco_decode_String(arr[0]),
+      pin: dco_decode_String(arr[1]),
+      port: dco_decode_i_32(arr[2]),
+    );
   }
 
   @protected
@@ -1000,6 +1388,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RustStreamSink<DirUpdatedEvent> sse_decode_StreamSink_dir_updated_event_Sse(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
   RustStreamSink<TransferProgressEvent>
   sse_decode_StreamSink_transfer_progress_event_Sse(
     SseDeserializer deserializer,
@@ -1013,6 +1409,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_list_prim_u_8_strict(deserializer);
     return utf8.decoder.convert(inner);
+  }
+
+  @protected
+  ArchiveEntryInfo sse_decode_archive_entry_info(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_isDir = sse_decode_bool(deserializer);
+    var var_compressedSize = sse_decode_i_64(deserializer);
+    var var_uncompressedSize = sse_decode_i_64(deserializer);
+    var var_compressionMethod = sse_decode_i_32(deserializer);
+    var var_localHeaderOffset = sse_decode_i_64(deserializer);
+    return ArchiveEntryInfo(
+      name: var_name,
+      isDir: var_isDir,
+      compressedSize: var_compressedSize,
+      uncompressedSize: var_uncompressedSize,
+      compressionMethod: var_compressionMethod,
+      localHeaderOffset: var_localHeaderOffset,
+    );
   }
 
   @protected
@@ -1076,6 +1491,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  DirUpdatedEvent sse_decode_dir_updated_event(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_serverId = sse_decode_String(deserializer);
+    var var_path = sse_decode_String(deserializer);
+    var var_total = sse_decode_i_64(deserializer);
+    var var_updatedAt = sse_decode_i_64(deserializer);
+    return DirUpdatedEvent(
+      serverId: var_serverId,
+      path: var_path,
+      total: var_total,
+      updatedAt: var_updatedAt,
+    );
+  }
+
+  @protected
   FileEntry sse_decode_file_entry(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_name = sse_decode_String(deserializer);
@@ -1127,6 +1557,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <String>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<ArchiveEntryInfo> sse_decode_list_archive_entry_info(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ArchiveEntryInfo>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_archive_entry_info(deserializer));
     }
     return ans_;
   }
@@ -1200,6 +1644,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     } else {
       return null;
     }
+  }
+
+  @protected
+  PairingSessionInfo sse_decode_pairing_session_info(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_url = sse_decode_String(deserializer);
+    var var_pin = sse_decode_String(deserializer);
+    var var_port = sse_decode_i_32(deserializer);
+    return PairingSessionInfo(url: var_url, pin: var_pin, port: var_port);
   }
 
   @protected
@@ -1346,6 +1801,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_StreamSink_dir_updated_event_Sse(
+    RustStreamSink<DirUpdatedEvent> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_dir_updated_event,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
   void sse_encode_StreamSink_transfer_progress_event_Sse(
     RustStreamSink<TransferProgressEvent> self,
     SseSerializer serializer,
@@ -1366,6 +1838,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_String(String self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_prim_u_8_strict(utf8.encoder.convert(self), serializer);
+  }
+
+  @protected
+  void sse_encode_archive_entry_info(
+    ArchiveEntryInfo self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_bool(self.isDir, serializer);
+    sse_encode_i_64(self.compressedSize, serializer);
+    sse_encode_i_64(self.uncompressedSize, serializer);
+    sse_encode_i_32(self.compressionMethod, serializer);
+    sse_encode_i_64(self.localHeaderOffset, serializer);
   }
 
   @protected
@@ -1415,6 +1901,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_dir_updated_event(
+    DirUpdatedEvent self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.serverId, serializer);
+    sse_encode_String(self.path, serializer);
+    sse_encode_i_64(self.total, serializer);
+    sse_encode_i_64(self.updatedAt, serializer);
+  }
+
+  @protected
   void sse_encode_file_entry(FileEntry self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.name, serializer);
@@ -1452,6 +1950,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_String(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_archive_entry_info(
+    List<ArchiveEntryInfo> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_archive_entry_info(item, serializer);
     }
   }
 
@@ -1522,6 +2032,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     if (self != null) {
       sse_encode_box_autoadd_playback_progress(self, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_pairing_session_info(
+    PairingSessionInfo self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.url, serializer);
+    sse_encode_String(self.pin, serializer);
+    sse_encode_i_32(self.port, serializer);
   }
 
   @protected

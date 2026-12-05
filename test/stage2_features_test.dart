@@ -101,7 +101,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Scan to pair (Stage 2)'));
+    await tester.tap(find.text('Scan to pair'));
     await tester.pumpAndSettle();
 
     expect(find.byType(TvQrPairingDialog), findsOneWidget);

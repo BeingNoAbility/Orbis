@@ -679,6 +679,72 @@ impl StorageProvider for OpenListProvider {
             from_cache: false,
         })
     }
+
+    async fn upload_stream(
+        &self,
+        remote_path: &str,
+        body: reqwest::Body,
+        content_length: u64,
+    ) -> CoreResult<()> {
+        let (token, _) = self.ensure_token().await?;
+        let remote = self.remote_path(remote_path);
+        const FILE_PATH_ENCODE_SET: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
+            .add(b' ')
+            .add(b'"')
+            .add(b'#')
+            .add(b'%')
+            .add(b'<')
+            .add(b'>')
+            .add(b'?')
+            .add(b'`')
+            .add(b'{')
+            .add(b'}')
+            .add(b'+');
+        let encoded_path =
+            percent_encoding::utf8_percent_encode(&remote, FILE_PATH_ENCODE_SET).to_string();
+        let mut req = self
+            .http
+            .put(self.endpoint("/api/fs/put"))
+            .header("File-Path", encoded_path)
+            .header("As-Task", "false")
+            .header(reqwest::header::CONTENT_LENGTH, content_length)
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .body(body);
+        if let Some(token) = token {
+            req = req.header(reqwest::header::AUTHORIZATION, token);
+        }
+        let resp = req.send().await?;
+        let status = resp.status().as_u16();
+        if status == 429 {
+            return Err(CoreError::RateLimited {
+                retry_after_secs: retry_after_secs(&resp),
+            });
+        }
+        if status == 413 {
+            return Err(CoreError::Upstream {
+                status: 413,
+                message: "upload rejected (413 Payload Too Large — check Nginx client_max_body_size or Cloudflare 100MB limit)".to_string(),
+            });
+        }
+        if status == 524 {
+            return Err(CoreError::Upstream {
+                status: 524,
+                message: "upload timed out at reverse proxy (524 Cloudflare proxy timeout)"
+                    .to_string(),
+            });
+        }
+        if !(200..300).contains(&status) {
+            return Err(CoreError::Upstream {
+                status,
+                message: format!("OpenList upload failed with HTTP {status}"),
+            });
+        }
+        let parsed: ApiResp<serde_json::Value> = resp.json().await?;
+        if parsed.code == 200 {
+            return Ok(());
+        }
+        Err(map_code(parsed.code, &parsed.message, remote_path))
+    }
 }
 
 /// Convenience alias so callers can hold the driver behind an `Arc`.

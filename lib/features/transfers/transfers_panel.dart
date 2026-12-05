@@ -28,7 +28,7 @@ Color transferStatusColor(TransferStatus status, ColorScheme scheme) {
   };
 }
 
-/// The transfer queue: filename, status badge, progress bar, speed, cancel.
+/// The transfer queue: filename, status badge, progress bar, pause/resume, cancel.
 class TransfersPanel extends ConsumerWidget {
   /// Creates the panel.
   const TransfersPanel({this.compact = false, super.key});
@@ -106,6 +106,13 @@ class _TransferTile extends ConsumerWidget {
     final progress = total > 0
         ? (task.transferredBytes / total).clamp(0.0, 1.0)
         : (task.status == TransferStatus.completed ? 1.0 : 0.0);
+    final canPause =
+        task.status == TransferStatus.running ||
+        task.status == TransferStatus.pending;
+    final canResume =
+        task.direction == TransferDirection.download &&
+        (task.status == TransferStatus.paused ||
+            task.status == TransferStatus.failed);
     final cancellable = !task.status.isTerminal;
 
     return Padding(
@@ -148,6 +155,24 @@ class _TransferTile extends ConsumerWidget {
                   ),
                 ),
               ),
+              if (canPause)
+                IconButton(
+                  tooltip: 'Pause',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 16,
+                  onPressed: () =>
+                      ref.read(transferListProvider.notifier).pause(task.id),
+                  icon: const Icon(Icons.pause),
+                ),
+              if (canResume)
+                IconButton(
+                  tooltip: 'Resume',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 16,
+                  onPressed: () =>
+                      ref.read(transferListProvider.notifier).resume(task.id),
+                  icon: const Icon(Icons.play_arrow),
+                ),
               if (cancellable)
                 IconButton(
                   tooltip: 'Cancel',
