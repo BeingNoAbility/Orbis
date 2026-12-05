@@ -12,6 +12,7 @@ class BreadcrumbBar extends StatefulWidget {
     required this.path,
     required this.onNavigate,
     this.onRefresh,
+    this.rootLabel = 'Home',
     super.key,
   });
 
@@ -23,6 +24,9 @@ class BreadcrumbBar extends StatefulWidget {
 
   /// Optional refresh callback rendered as a trailing icon button.
   final VoidCallback? onRefresh;
+
+  /// Localized label for the root directory.
+  final String rootLabel;
 
   @override
   State<BreadcrumbBar> createState() => _BreadcrumbBarState();
@@ -124,7 +128,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
         .toList();
     final children = <Widget>[
       _Crumb(
-        label: 'Home',
+        label: widget.rootLabel,
         icon: Icons.storage_outlined,
         onTap: () => widget.onNavigate('/'),
         isLast: segments.isEmpty,

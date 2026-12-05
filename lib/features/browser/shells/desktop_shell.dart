@@ -818,6 +818,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           Expanded(
             child: BreadcrumbBar(
               path: state.path,
+              rootLabel: strings.isZh ? '根目录' : 'Home',
               onNavigate: notifier.navigateTo,
               onRefresh: notifier.refresh,
             ),
@@ -1095,7 +1096,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             const Icon(Icons.sync, size: 13, color: AppTheme.accent),
             const SizedBox(width: 4),
             Text(
-              '$runningCount active',
+              strings.isZh ? '$runningCount 个传输中' : '$runningCount active',
               style: theme.textTheme.labelSmall?.copyWith(
                 color: AppTheme.accent,
                 fontWeight: FontWeight.w600,
@@ -1657,17 +1658,7 @@ class _SiteSidebar extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(14, 16, 12, 12),
           child: Row(
             children: [
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: <Color>[AppTheme.seed, AppTheme.accent],
-                  ),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                ),
-                child: const Icon(Icons.blur_on, color: Colors.white, size: 18),
-              ),
+              AppTheme.brandLogo(size: 32),
               const SizedBox(width: 10),
               Text(
                 'Orbis',

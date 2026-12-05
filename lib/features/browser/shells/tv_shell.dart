@@ -264,30 +264,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                 children: [
                   Row(
                     children: [
-                      Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: const LinearGradient(
-                            colors: <Color>[
-                              Color(0xFF38BDF8),
-                              Color(0xFF6366F1),
-                            ],
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppTheme.focusRing.withValues(alpha: 0.35),
-                              blurRadius: 12,
-                            ),
-                          ],
-                        ),
-                        child: const Icon(
-                          Icons.blur_on_rounded,
-                          color: Colors.white,
-                          size: 20,
-                        ),
-                      ),
+                      AppTheme.brandLogo(size: 38),
                       const SizedBox(width: 12),
                       Text(
                         'Orbis',

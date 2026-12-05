@@ -13,13 +13,26 @@ import 'package:material_ui/material_ui.dart';
 ///   (zero `BackdropFilter`, zero heavy blur shadows) for locked 60fps on ARM TV boxes.
 abstract final class AppTheme {
   /// Primary Fluent azure-blue seed colour.
-  static const Color seed = Color(0xFF2563EB);
+  static const Color seed = Color(0xFF137CF5);
 
   /// Secondary teal accent for active transfers and progress indicators.
-  static const Color accent = Color(0xFF0EA5A4);
+  static const Color accent = Color(0xFF0EA5E9);
 
   /// High-visibility focus ring colour for 10-foot TV UI.
-  static const Color focusRing = Color(0xFF60A5FA);
+  static const Color focusRing = Color(0xFF38BDF8);
+
+  /// Unified Orbis Frosted Eclipse brand emblem shared across Desktop, Mobile, and TV.
+  static Widget brandLogo({double size = 32}) {
+    return Image.asset(
+      'assets/branding/orbis_logo.png',
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.high,
+      errorBuilder: (_, _, _) =>
+          Icon(Icons.blur_on_rounded, size: size * 0.8, color: seed),
+    );
+  }
 
   /// Desktop row height (Windows Explorer-inspired compact density).
   static const double desktopRowHeight = 44;

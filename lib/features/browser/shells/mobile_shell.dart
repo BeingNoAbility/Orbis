@@ -117,10 +117,15 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                   bottom: runningTransfers.isNotEmpty ? 52 : 0,
                 ),
                 child: FloatingActionButton(
-                  elevation: 2,
+                  elevation: 3,
+                  backgroundColor: AppTheme.seed,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                  ),
                   tooltip: strings.isZh ? '新建或上传' : 'Create or Upload',
                   onPressed: () => _showQuickCreateSheet(context, strings),
-                  child: const Icon(Icons.add_rounded),
+                  child: const Icon(Icons.add_rounded, size: 26),
                 ),
               )
             : null,
@@ -424,21 +429,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  width: 60,
-                  height: 60,
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: <Color>[AppTheme.seed, AppTheme.accent],
-                    ),
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: const Icon(
-                    Icons.cloud_done_outlined,
-                    color: Colors.white,
-                    size: 30,
-                  ),
-                ),
+                AppTheme.brandLogo(size: 76),
                 const SizedBox(height: 16),
                 Text(
                   strings.isZh ? '欢迎使用 Orbis' : 'Welcome to Orbis',

@@ -940,8 +940,13 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
                       icon: const Icon(Icons.skip_previous_rounded),
                     ),
                   Material(
-                    color: AppTheme.seed,
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                    color: AppTheme.seed.withValues(alpha: 0.86),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                      side: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.24),
+                      ),
+                    ),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                       onTap: _togglePlayPause,
