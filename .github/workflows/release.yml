@@ -118,6 +118,47 @@ jobs:
       - name: flutter pub get
         run: flutter pub get
 
+      - name: Cache Gradle wrapper and dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/settings.gradle.kts', 'android/app/build.gradle.kts') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Configure Google Maven Central mirror (prevents repo.maven.apache.org 429)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat << 'GRADLE' > ~/.gradle/init.d/maven-central-mirror.gradle
+          beforeSettings { settings ->
+            settings.pluginManagement {
+              repositories {
+                maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2") }
+              }
+            }
+          }
+          allprojects {
+            buildscript {
+              repositories {
+                all { ArtifactRepository repo ->
+                  if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
+                    repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2")
+                  }
+                }
+              }
+            }
+            repositories {
+              all { ArtifactRepository repo ->
+                if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
+                  repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2")
+                }
+              }
+            }
+          }
+          GRADLE
+
       # Keep both ABIs: arm64-v8a (modern phones/TVs) + armeabi-v7a (older TV boxes)
       # with 16KB ELF page-size alignment for Android 15+.
       - name: flutter build apk --release --split-per-abi (Phone / Tablet)

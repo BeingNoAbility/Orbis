@@ -644,12 +644,7 @@ impl StorageProvider for OpenListProvider {
         self.post_mutation("/api/fs/remove", body, dir_path).await
     }
 
-    async fn copy_items(
-        &self,
-        src_dir: &str,
-        dst_dir: &str,
-        names: &[String],
-    ) -> CoreResult<()> {
+    async fn copy_items(&self, src_dir: &str, dst_dir: &str, names: &[String]) -> CoreResult<()> {
         if names.is_empty() {
             return Ok(());
         }
@@ -663,12 +658,7 @@ impl StorageProvider for OpenListProvider {
         self.post_mutation("/api/fs/copy", body, dst_dir).await
     }
 
-    async fn move_items(
-        &self,
-        src_dir: &str,
-        dst_dir: &str,
-        names: &[String],
-    ) -> CoreResult<()> {
+    async fn move_items(&self, src_dir: &str, dst_dir: &str, names: &[String]) -> CoreResult<()> {
         if names.is_empty() {
             return Ok(());
         }
