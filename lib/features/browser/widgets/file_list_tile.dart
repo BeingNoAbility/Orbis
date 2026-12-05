@@ -215,36 +215,49 @@ class FileListTile extends ConsumerWidget {
     }
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
       child: Material(
         color: selected
             ? scheme.primary.withValues(alpha: 0.14)
-            : Colors.transparent,
+            : AppTheme.panelSurface(context).withValues(alpha: 0.55),
         borderRadius: BorderRadius.circular(AppTheme.radiusMd),
         child: ListTile(
           onTap: onTap,
           selected: selected,
-          dense: true,
+          dense: false,
+          minVerticalPadding: 10,
+          contentPadding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            side: BorderSide(
+              color: selected
+                  ? scheme.primary.withValues(alpha: 0.38)
+                  : scheme.outlineVariant.withValues(alpha: 0.25),
+            ),
           ),
-          leading: FileTypeBadge(fileType: entry.fileType, size: 32),
+          leading: FileTypeBadge(fileType: entry.fileType, size: 40),
           title: Text(
             entry.name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontWeight: entry.isDir ? FontWeight.w600 : FontWeight.w400,
+            style: theme.textTheme.bodyLarge?.copyWith(
+              fontSize: 15,
+              fontWeight: entry.isDir ? FontWeight.w600 : FontWeight.w500,
             ),
           ),
-          subtitle: entry.isDir
-              ? null
-              : Text(
-                  '${formatFileSize(entry.size)}  ·  ${formatModifiedAt(entry.modifiedAt)}',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              entry.isDir
+                  ? '${strings.folder}  ·  ${formatModifiedAt(entry.modifiedAt)}'
+                  : '${formatFileSize(entry.size)}  ·  ${formatModifiedAt(entry.modifiedAt)}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
           trailing: menu,
         ),
       ),

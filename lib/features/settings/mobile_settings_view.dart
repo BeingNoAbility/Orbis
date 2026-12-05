@@ -107,6 +107,8 @@ class MobileSettingsView extends ConsumerWidget {
               value: settings.gridInlinePreview,
               onChanged: settingsNotifier.setGridInlinePreview,
             ),
+            const Divider(height: 1),
+            const TempCacheDirSettingsTile(),
           ],
         ),
         const SizedBox(height: 12),

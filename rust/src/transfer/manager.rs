@@ -271,6 +271,17 @@ impl TransferManager {
         self.db.list_transfer_tasks()
     }
 
+    /// Removes a single transfer task record (cancelling it first if still active).
+    pub fn remove_task(&self, task_id: &str) -> CoreResult<()> {
+        let _ = self.cancel_task(task_id);
+        self.db.delete_transfer_task(task_id)
+    }
+
+    /// Clears all completed, failed, and cancelled transfer records.
+    pub fn clear_terminal_tasks(&self) -> CoreResult<()> {
+        self.db.clear_terminal_transfer_tasks()
+    }
+
     /// Queues a new download and starts it on `runtime`.
     pub fn enqueue_download(
         &self,

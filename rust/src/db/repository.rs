@@ -427,6 +427,35 @@ impl Database {
         })
     }
 
+    /// Deletes one transfer task row (and cascades its chunk rows).
+    pub fn delete_transfer_task(&self, task_id: &str) -> CoreResult<()> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM transfer_chunks WHERE task_id = ?1",
+                params![task_id],
+            )?;
+            conn.execute("DELETE FROM transfer_tasks WHERE id = ?1", params![task_id])?;
+            Ok(())
+        })
+    }
+
+    /// Deletes all finished/failed/cancelled transfer task rows while keeping active ones.
+    pub fn clear_terminal_transfer_tasks(&self) -> CoreResult<()> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM transfer_chunks WHERE task_id IN (
+                    SELECT id FROM transfer_tasks WHERE status IN ('completed', 'failed', 'cancelled')
+                )",
+                [],
+            )?;
+            conn.execute(
+                "DELETE FROM transfer_tasks WHERE status IN ('completed', 'failed', 'cancelled')",
+                [],
+            )?;
+            Ok(())
+        })
+    }
+
     // ----------------------------------------------------------- chunk tracking
 
     /// Records the deterministic chunk layout of a task (Stage-2 resume support).

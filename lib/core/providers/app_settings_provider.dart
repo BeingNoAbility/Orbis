@@ -63,6 +63,7 @@ class AppSettingsState {
     this.subtitleCodepageName = 'auto',
     this.subtitleFont = 'Noto Sans CJK SC',
     this.lastActiveServerId,
+    this.tempCacheDir = '',
   });
 
   /// Light / Dark / System theme mode.
@@ -128,6 +129,9 @@ class AppSettingsState {
   /// Last selected site ID so the app auto-opens it on startup.
   final String? lastActiveServerId;
 
+  /// Optional custom local temp cache directory for external-open & OS copy (`''` = system temp).
+  final String tempCacheDir;
+
   /// Projects playback tunables into a [PlayerEngineConfig].
   PlayerEngineConfig get playerEngineConfig => PlayerEngineConfig(
     hwdecMode: hwdecMode,
@@ -181,6 +185,7 @@ class AppSettingsState {
     String? subtitleFont,
     String? lastActiveServerId,
     bool clearLastActiveServerId = false,
+    String? tempCacheDir,
   }) => AppSettingsState(
     themeMode: themeMode ?? this.themeMode,
     languagePreference: languagePreference ?? this.languagePreference,
@@ -206,6 +211,7 @@ class AppSettingsState {
     lastActiveServerId: clearLastActiveServerId
         ? null
         : (lastActiveServerId ?? this.lastActiveServerId),
+    tempCacheDir: tempCacheDir ?? this.tempCacheDir,
   );
 
   /// Serializes to JSON string.
@@ -231,6 +237,7 @@ class AppSettingsState {
     'subtitleCodepageName': subtitleCodepageName,
     'subtitleFont': subtitleFont,
     'lastActiveServerId': lastActiveServerId,
+    'tempCacheDir': tempCacheDir,
   });
 
   /// Deserializes from JSON string.
@@ -518,6 +525,12 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   }
 
   /// Persists CJK subtitle fallback font family.
+  /// Updates the custom local temp cache directory (`''` = system temp).
+  void setTempCacheDir(String path) {
+    state = state.copyWith(tempCacheDir: path.trim());
+    _persist();
+  }
+
   void setSubtitleFont(String fontFamily) {
     state = state.copyWith(subtitleFont: fontFamily);
     _persist();

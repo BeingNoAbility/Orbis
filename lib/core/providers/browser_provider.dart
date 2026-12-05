@@ -26,6 +26,61 @@ final dirUpdatesStreamProvider = StreamProvider<DirUpdatedEvent>((ref) {
   return ref.watch(coreRepositoryProvider).subscribeDirUpdates();
 });
 
+/// In-app remote clipboard for server-side Copy / Cut / Paste (files & folders)
+/// powered by OpenList `/api/fs/copy`, `/api/fs/move` and WebDAV `COPY`/`MOVE`.
+class RemoteClipboardState {
+  /// Creates a remote clipboard snapshot.
+  const RemoteClipboardState({
+    required this.serverId,
+    required this.srcDir,
+    required this.names,
+    required this.isCut,
+  });
+
+  /// Owning server ID.
+  final String serverId;
+
+  /// Source directory virtual path.
+  final String srcDir;
+
+  /// Entry names (files or folders) to copy or move.
+  final List<String> names;
+
+  /// True for Cut (server-side move), false for Copy (server-side copy).
+  final bool isCut;
+}
+
+/// Manages the shared remote clipboard across Desktop and Mobile shells.
+class RemoteClipboardNotifier extends Notifier<RemoteClipboardState?> {
+  @override
+  RemoteClipboardState? build() => null;
+
+  /// Places [names] from [srcDir] onto the remote clipboard.
+  void setItems({
+    required String serverId,
+    required String srcDir,
+    required List<String> names,
+    required bool isCut,
+  }) {
+    if (names.isEmpty) return;
+    state = RemoteClipboardState(
+      serverId: serverId,
+      srcDir: srcDir,
+      names: List<String>.unmodifiable(names),
+      isCut: isCut,
+    );
+  }
+
+  /// Clears the remote clipboard.
+  void clear() => state = null;
+}
+
+/// Shared remote clipboard provider (Desktop + Mobile).
+final remoteClipboardProvider =
+    NotifierProvider<RemoteClipboardNotifier, RemoteClipboardState?>(
+      RemoteClipboardNotifier.new,
+    );
+
 /// Everything the browser shell renders.
 class BrowserState {
   /// Creates an immutable browser snapshot.
@@ -401,6 +456,79 @@ class BrowserNotifier extends Notifier<BrowserState> {
       state = state.copyWith(errorMessage: error.toString());
       return false;
     }
+  }
+
+  /// Copies [names] from [srcDir] into [dstDir] via server-side API and reloads.
+  Future<void> copyItems({
+    required String srcDir,
+    required String dstDir,
+    required List<String> names,
+  }) async {
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null || names.isEmpty) return;
+    try {
+      await ref
+          .read(coreRepositoryProvider)
+          .copyItems(
+            serverId: serverId,
+            srcDir: srcDir,
+            dstDir: dstDir,
+            names: names,
+          );
+      if (!ref.mounted) return;
+      await refresh();
+    } catch (error) {
+      if (!ref.mounted) return;
+      state = state.copyWith(errorMessage: error.toString());
+    }
+  }
+
+  /// Moves [names] from [srcDir] into [dstDir] via server-side API and reloads.
+  Future<void> moveItems({
+    required String srcDir,
+    required String dstDir,
+    required List<String> names,
+  }) async {
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null || names.isEmpty) return;
+    try {
+      await ref
+          .read(coreRepositoryProvider)
+          .moveItems(
+            serverId: serverId,
+            srcDir: srcDir,
+            dstDir: dstDir,
+            names: names,
+          );
+      if (!ref.mounted) return;
+      await refresh();
+    } catch (error) {
+      if (!ref.mounted) return;
+      state = state.copyWith(errorMessage: error.toString());
+    }
+  }
+
+  /// Pastes items from [remoteClipboardProvider] into the current directory.
+  Future<bool> pasteFromClipboard() async {
+    final clip = ref.read(remoteClipboardProvider);
+    final serverId = ref.read(activeServerIdProvider);
+    if (clip == null || serverId == null || clip.serverId != serverId) {
+      return false;
+    }
+    final dstDir = state.path;
+    if (clip.isCut) {
+      if (clip.srcDir == dstDir) {
+        ref.read(remoteClipboardProvider.notifier).clear();
+        return true;
+      }
+      await moveItems(srcDir: clip.srcDir, dstDir: dstDir, names: clip.names);
+      if (ref.mounted) {
+        ref.read(remoteClipboardProvider.notifier).clear();
+      }
+    } else {
+      await copyItems(srcDir: clip.srcDir, dstDir: dstDir, names: clip.names);
+    }
+    return true;
   }
 
   /// Deletes entries from the current directory.

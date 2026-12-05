@@ -364,6 +364,53 @@ pub async fn delete_items(
     .await
 }
 
+/// Copies one or more items (files or folders) server-side into `dst_dir`.
+pub async fn copy_items(
+    server_id: String,
+    src_dir: String,
+    dst_dir: String,
+    names: Vec<String>,
+) -> Result<(), String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        if names.is_empty() {
+            return Ok(());
+        }
+        let core = core()?;
+        let provider = core.provider_for(&server_id).await?;
+        let src = normalize_virtual_path(&src_dir);
+        let dst = normalize_virtual_path(&dst_dir);
+        provider.copy_items(&src, &dst, &names).await?;
+        core.db.invalidate_dir_cache(&server_id, Some(&dst))?;
+        Ok(())
+    })
+    .await
+}
+
+/// Moves one or more items (files or folders) server-side from `src_dir` into `dst_dir`.
+pub async fn move_items(
+    server_id: String,
+    src_dir: String,
+    dst_dir: String,
+    names: Vec<String>,
+) -> Result<(), String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        if names.is_empty() {
+            return Ok(());
+        }
+        let core = core()?;
+        let provider = core.provider_for(&server_id).await?;
+        let src = normalize_virtual_path(&src_dir);
+        let dst = normalize_virtual_path(&dst_dir);
+        provider.move_items(&src, &dst, &names).await?;
+        core.db.invalidate_dir_cache(&server_id, Some(&src))?;
+        core.db.invalidate_dir_cache(&server_id, Some(&dst))?;
+        Ok(())
+    })
+    .await
+}
+
 // ---------------------------------------------------------------- playback & proxy
 
 /// Resolves a playable loopback URL for a media file with transparent 401/403/410
@@ -659,6 +706,17 @@ pub async fn list_transfers() -> Result<Vec<TransferTask>, String> {
 pub async fn cancel_transfer(task_id: String) -> Result<(), String> {
     to_ffi(require_id(&task_id, "task_id"))?;
     to_ffi(core_or_ffi()?.transfers.cancel_task(&task_id))
+}
+
+/// Deletes one transfer record from the queue/history (cancelling if active).
+pub async fn remove_transfer(task_id: String) -> Result<(), String> {
+    to_ffi(require_id(&task_id, "task_id"))?;
+    to_ffi(core_or_ffi()?.transfers.remove_task(&task_id))
+}
+
+/// Clears all completed, failed, and cancelled transfer records.
+pub async fn clear_transfers() -> Result<(), String> {
+    to_ffi(core_or_ffi()?.transfers.clear_terminal_tasks())
 }
 
 /// Streams progress events to Dart.

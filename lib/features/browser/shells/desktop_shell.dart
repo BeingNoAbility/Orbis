@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -246,45 +247,72 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       ),
       items: () {
         final strings = ref.read(appStringsProvider);
+        final activeServerId = ref.read(activeServerIdProvider);
+        final clip = ref.read(remoteClipboardProvider);
+        final canPasteHere =
+            clip != null &&
+            activeServerId != null &&
+            clip.serverId == activeServerId;
         return <PopupMenuEntry<String>>[
           PopupMenuItem<String>(
             value: entry.isDir ? 'open' : 'preview',
             child: Text(entry.isDir ? strings.open : strings.preview),
           ),
-          if (entry.isDir)
-            PopupMenuItem<String>(
-              value: 'pin',
-              child: Text(
-                ref
-                        .read(libraryProvider)
-                        .isFavorite(
-                          ref.read(activeServerIdProvider),
-                          entry.path,
-                        )
-                    ? strings.unpinFromSidebar
-                    : strings.pinToQuickAccess,
-              ),
-            ),
-          if (!entry.isDir) ...[
+          if (!entry.isDir)
             PopupMenuItem<String>(
               value: 'open_external',
               child: Text(strings.openExternalApp),
             ),
+          const PopupMenuDivider(),
+          PopupMenuItem<String>(
+            value: 'remote_copy',
+            child: Text(strings.isZh ? '复制（站内）' : 'Copy (Remote)'),
+          ),
+          PopupMenuItem<String>(
+            value: 'remote_cut',
+            child: Text(strings.isZh ? '剪切（站内）' : 'Cut (Remote)'),
+          ),
+          if (canPasteHere)
+            PopupMenuItem<String>(
+              value: 'remote_paste',
+              child: Text(
+                strings.isZh
+                    ? '粘贴到此处（${clip.isCut ? '移动' : '复制'} ${clip.names.length} 项）'
+                    : 'Paste Here (${clip.isCut ? 'Move' : 'Copy'} ${clip.names.length})',
+              ),
+            ),
+          PopupMenuItem<String>(
+            value: 'remote_move',
+            child: Text(strings.isZh ? '移动到…' : 'Move to…'),
+          ),
+          const PopupMenuDivider(),
+          if (!entry.isDir) ...[
+            PopupMenuItem<String>(
+              value: 'download',
+              child: Text(strings.isZh ? '下载到…' : 'Download to…'),
+            ),
             PopupMenuItem<String>(
               value: 'copy_file',
               child: Text(
-                strings.isZh ? '复制文件到电脑 (Ctrl+C)' : 'Copy File (Ctrl+C)',
+                strings.isZh
+                    ? '复制到电脑剪贴板 (Ctrl+C)'
+                    : 'Copy to Computer Clipboard (Ctrl+C)',
               ),
             ),
             PopupMenuItem<String>(
               value: 'copy_link',
               child: Text(strings.copyProxyLink),
             ),
-            PopupMenuItem<String>(
-              value: 'download',
-              child: Text(strings.download),
-            ),
           ],
+          if (entry.isDir)
+            PopupMenuItem<String>(
+              value: 'pin',
+              child: Text(
+                ref.read(libraryProvider).isFavorite(activeServerId, entry.path)
+                    ? strings.unpinFromSidebar
+                    : strings.pinToQuickAccess,
+              ),
+            ),
           PopupMenuItem<String>(value: 'inspect', child: Text(strings.inspect)),
           PopupMenuItem<String>(value: 'rename', child: Text(strings.rename)),
           PopupMenuItem<String>(value: 'delete', child: Text(strings.delete)),
@@ -438,6 +466,23 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             ],
           ),
         ),
+        if (ref.read(remoteClipboardProvider) != null &&
+            ref.read(remoteClipboardProvider)!.serverId ==
+                ref.read(activeServerIdProvider))
+          PopupMenuItem<String>(
+            value: 'remote_paste',
+            child: Row(
+              children: [
+                const Icon(Icons.content_paste_rounded, size: 17),
+                const SizedBox(width: 10),
+                Text(
+                  strings.isZh
+                      ? '粘贴到此处（${ref.read(remoteClipboardProvider)!.isCut ? '移动' : '复制'} ${ref.read(remoteClipboardProvider)!.names.length} 项）'
+                      : 'Paste Here (${ref.read(remoteClipboardProvider)!.isCut ? 'Move' : 'Copy'} ${ref.read(remoteClipboardProvider)!.names.length})',
+                ),
+              ],
+            ),
+          ),
         PopupMenuItem<String>(
           value: 'new_folder',
           child: Row(
@@ -520,6 +565,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     switch (action) {
       case 'refresh':
         await ref.read(browserProvider.notifier).refresh();
+      case 'remote_paste':
+        await _pasteRemoteClipboard(context);
       case 'new_folder':
         await _promptNewFolder(context, ref);
       case 'upload':
@@ -644,6 +691,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             unawaited(_copySelectedFilesToOsClipboard(state));
             return KeyEventResult.handled;
           }
+          if (isCtrl && key == LogicalKeyboardKey.keyV) {
+            unawaited(_pasteRemoteClipboard(context));
+            return KeyEventResult.handled;
+          }
           if (key == LogicalKeyboardKey.backspace) {
             _clearFilterState();
             if (!state.isAtRoot) {
@@ -713,10 +764,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                             _tabStrip(context),
                             const Divider(height: 1),
                             _toolbar(context),
-                            if (_selectedPaths.isNotEmpty)
-                              _selectionBar(context, state),
                             const Divider(height: 1),
                             Expanded(child: _content(context)),
+                            if (_selectedPaths.isNotEmpty) ...[
+                              const Divider(height: 1),
+                              _selectionBar(context, state),
+                            ],
                             const Divider(height: 1),
                             _statusBar(context, state, selected),
                           ],
@@ -1243,20 +1296,35 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           PopupMenuButton<int>(
             tooltip: 'Global transfer speed limit',
             onSelected: (bps) async {
+              if (bps < 0) {
+                await _promptCustomSpeedLimit(context);
+                return;
+              }
               setState(() => _speedLimitBps = bps);
               await ref.read(transferListProvider.notifier).setSpeedLimit(bps);
             },
-            itemBuilder: (_) => const <PopupMenuEntry<int>>[
-              PopupMenuItem<int>(value: 0, child: Text('Unlimited')),
-              PopupMenuItem<int>(value: 1024 * 1024, child: Text('1 MB/s')),
-              PopupMenuItem<int>(value: 5 * 1024 * 1024, child: Text('5 MB/s')),
-              PopupMenuItem<int>(
+            itemBuilder: (_) => <PopupMenuEntry<int>>[
+              const PopupMenuItem<int>(value: 0, child: Text('Unlimited')),
+              const PopupMenuItem<int>(
+                value: 1024 * 1024,
+                child: Text('1 MB/s'),
+              ),
+              const PopupMenuItem<int>(
+                value: 5 * 1024 * 1024,
+                child: Text('5 MB/s'),
+              ),
+              const PopupMenuItem<int>(
                 value: 10 * 1024 * 1024,
                 child: Text('10 MB/s'),
               ),
-              PopupMenuItem<int>(
+              const PopupMenuItem<int>(
                 value: 50 * 1024 * 1024,
                 child: Text('50 MB/s'),
+              ),
+              const PopupMenuDivider(),
+              PopupMenuItem<int>(
+                value: -1,
+                child: Text(strings.isZh ? '自定义限速…' : 'Custom speed…'),
               ),
             ],
             child: Padding(
@@ -1304,6 +1372,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     switch (action) {
       case 'preview':
         widget.onOpenEntry(entry);
+      case 'remote_copy':
+        _stageRemoteClipboard(entry, isCut: false);
+      case 'remote_cut':
+        _stageRemoteClipboard(entry, isCut: true);
+      case 'remote_paste':
+        await _pasteRemoteClipboard(context);
+      case 'remote_move':
+        await _promptMoveEntry(context, entry);
       case 'open_external':
         await _openExternally(context, ref, entry);
       case 'copy_file':
@@ -1350,7 +1426,22 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   ) async {
     final serverId = ref.read(activeServerIdProvider);
     if (serverId == null) return;
-    final target = '/tmp/orbis/${entry.name}';
+    final strings = ref.read(appStringsProvider);
+    final defaultPath =
+        '${Directory.systemTemp.path}${Platform.pathSeparator}${entry.name}';
+    var target = await NativeFileBridge.pickSaveFilePath(
+      suggestedName: entry.name,
+      title: strings.isZh ? '选择保存位置' : 'Save File As',
+    );
+    if (target == null && context.mounted) {
+      target = await _promptText(
+        context,
+        title: strings.isZh ? '保存到本地路径' : 'Save File To',
+        label: strings.isZh ? '完整保存路径' : 'Destination path',
+        initial: defaultPath,
+      );
+    }
+    if (target == null || target.trim().isEmpty) return;
     await ref
         .read(transferListProvider.notifier)
         .enqueueDownload(
@@ -1358,10 +1449,114 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           remotePath: entry.path,
           localPath: target,
         );
+    ref.read(transferDrawerProvider.notifier).setOpen(true);
     if (!context.mounted) return;
-    ScaffoldMessenger.of(
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          strings.isZh
+              ? '已加入下载队列：${entry.name} -> $target'
+              : 'Queued download: ${entry.name}',
+        ),
+      ),
+    );
+  }
+
+  void _stageRemoteClipboard(FileEntry entry, {required bool isCut}) {
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null) return;
+    final state = ref.read(browserProvider);
+    final selected = _selectedEntries(state);
+    final targets = selected.any((e) => e.path == entry.path)
+        ? selected
+        : <FileEntry>[entry];
+    final names = targets.map((e) => e.name).toList(growable: false);
+    ref
+        .read(remoteClipboardProvider.notifier)
+        .setItems(
+          serverId: serverId,
+          srcDir: state.path,
+          names: names,
+          isCut: isCut,
+        );
+    final strings = ref.read(appStringsProvider);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            strings.isZh
+                ? '已${isCut ? '剪切' : '复制'} ${names.length} 项（进入目标文件夹后右键粘贴即可${isCut ? '移动' : '复制'}）'
+                : '${isCut ? 'Cut' : 'Copied'} ${names.length} item(s) — paste in destination folder',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _pasteRemoteClipboard(BuildContext context) async {
+    final clip = ref.read(remoteClipboardProvider);
+    if (clip == null) return;
+    final ok = await ref.read(browserProvider.notifier).pasteFromClipboard();
+    if (!ok || !context.mounted) return;
+    final strings = ref.read(appStringsProvider);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          strings.isZh
+              ? '已${clip.isCut ? '移动' : '复制'} ${clip.names.length} 项到当前目录'
+              : '${clip.isCut ? 'Moved' : 'Copied'} ${clip.names.length} item(s) here',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _promptMoveEntry(BuildContext context, FileEntry entry) async {
+    final strings = ref.read(appStringsProvider);
+    final state = ref.read(browserProvider);
+    final selected = _selectedEntries(state);
+    final targets = selected.any((e) => e.path == entry.path)
+        ? selected
+        : <FileEntry>[entry];
+    final dstDir = await _promptText(
       context,
-    ).showSnackBar(SnackBar(content: Text('Queued download: ${entry.name}')));
+      title: strings.isZh ? '移动到目标目录' : 'Move to Directory',
+      label: strings.isZh ? '目标目录路径（例如 /Movies）' : 'Target path (e.g. /Movies)',
+      initial: state.path,
+    );
+    if (dstDir == null ||
+        dstDir.trim().isEmpty ||
+        dstDir.trim() == state.path) {
+      return;
+    }
+    await ref
+        .read(browserProvider.notifier)
+        .moveItems(
+          srcDir: state.path,
+          dstDir: dstDir.trim(),
+          names: targets.map((e) => e.name).toList(growable: false),
+        );
+    _clearSelection();
+  }
+
+  Future<void> _promptCustomSpeedLimit(BuildContext context) async {
+    final strings = ref.read(appStringsProvider);
+    final currentMb = _speedLimitBps > 0
+        ? (_speedLimitBps / (1024 * 1024)).toStringAsFixed(1)
+        : '';
+    final raw = await _promptText(
+      context,
+      title: strings.isZh ? '自定义传输限速' : 'Custom Transfer Speed Limit',
+      label: strings.isZh
+          ? '速率上限（MB/s，0 表示不限速）'
+          : 'Limit in MB/s (0 = unlimited)',
+      initial: currentMb,
+    );
+    if (raw == null) return;
+    final parsed = double.tryParse(raw.trim());
+    if (parsed == null || parsed < 0) return;
+    final bps = parsed <= 0 ? 0 : (parsed * 1024 * 1024).round();
+    setState(() => _speedLimitBps = bps);
+    await ref.read(transferListProvider.notifier).setSpeedLimit(bps);
   }
 
   Future<void> _copyStreamLink(

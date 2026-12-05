@@ -10,6 +10,7 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
+import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
@@ -67,6 +68,14 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     }
     if (_tabIndex == 0 && !state.isAtRoot) {
       unawaited(notifier.goUp());
+      return;
+    }
+    final servers = ref.read(serverListProvider).value ?? const [];
+    if (_tabIndex == 0 &&
+        state.isAtRoot &&
+        !_showServersOverview &&
+        servers.isNotEmpty) {
+      setState(() => _showServersOverview = true);
       return;
     }
     if (_tabIndex != 0) {
@@ -163,6 +172,17 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               ),
               if (_selectedPaths.isNotEmpty && _tabIndex == 0)
                 _buildSelectionBar(context, strings, state),
+              if (_selectedPaths.isEmpty &&
+                  _tabIndex == 0 &&
+                  !_showServersOverview &&
+                  ref.watch(remoteClipboardProvider) != null &&
+                  ref.watch(remoteClipboardProvider)!.serverId ==
+                      activeServer?.id)
+                _buildRemotePasteBar(
+                  context,
+                  strings,
+                  ref.watch(remoteClipboardProvider)!,
+                ),
               if (_tabIndex == 0 &&
                   runningTransfers.isNotEmpty &&
                   _selectedPaths.isEmpty)
@@ -832,6 +852,43 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         color: AppTheme.chromeSurface(context),
         child: Row(
           children: [
+            IconButton(
+              tooltip: strings.isZh ? '复制' : 'Copy',
+              onPressed: () {
+                final sid = ref.read(activeServerIdProvider);
+                if (sid != null && selected.isNotEmpty) {
+                  ref
+                      .read(remoteClipboardProvider.notifier)
+                      .setItems(
+                        serverId: sid,
+                        srcDir: state.path,
+                        names: selected.map((e) => e.name).toList(),
+                        isCut: false,
+                      );
+                  setState(_selectedPaths.clear);
+                }
+              },
+              icon: const Icon(Icons.copy_rounded, size: 20),
+            ),
+            IconButton(
+              tooltip: strings.isZh ? '剪切' : 'Cut',
+              onPressed: () {
+                final sid = ref.read(activeServerIdProvider);
+                if (sid != null && selected.isNotEmpty) {
+                  ref
+                      .read(remoteClipboardProvider.notifier)
+                      .setItems(
+                        serverId: sid,
+                        srcDir: state.path,
+                        names: selected.map((e) => e.name).toList(),
+                        isCut: true,
+                      );
+                  setState(_selectedPaths.clear);
+                }
+              },
+              icon: const Icon(Icons.content_cut_rounded, size: 20),
+            ),
+            const SizedBox(width: 6),
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: () async {
@@ -844,7 +901,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 label: Text(strings.download),
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 8),
             Expanded(
               child: FilledButton.icon(
                 style: FilledButton.styleFrom(
@@ -1303,7 +1360,53 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 _openEntry(context, entry);
               },
             ),
-            if (serverId != null)
+            if (serverId != null) ...[
+              ListTile(
+                leading: const Icon(Icons.copy_rounded),
+                title: Text(strings.isZh ? '复制' : 'Copy'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  ref
+                      .read(remoteClipboardProvider.notifier)
+                      .setItems(
+                        serverId: serverId,
+                        srcDir: ref.read(browserProvider).path,
+                        names: <String>[entry.name],
+                        isCut: false,
+                      );
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.content_cut_rounded),
+                title: Text(strings.isZh ? '剪切' : 'Cut'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  ref
+                      .read(remoteClipboardProvider.notifier)
+                      .setItems(
+                        serverId: serverId,
+                        srcDir: ref.read(browserProvider).path,
+                        names: <String>[entry.name],
+                        isCut: true,
+                      );
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.drive_file_move_outlined),
+                title: Text(strings.isZh ? '移动到…' : 'Move to…'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  unawaited(_promptMoveMobile(context, strings, entry));
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.drive_file_rename_outline),
+                title: Text(strings.rename),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  unawaited(_promptRenameMobile(context, strings, entry));
+                },
+              ),
               ListTile(
                 leading: Icon(
                   isFav ? Icons.star_rounded : Icons.star_outline_rounded,
@@ -1318,7 +1421,16 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                       .toggleFavorite(serverId: serverId, entry: entry);
                 },
               ),
-            if (!entry.isDir)
+            ],
+            if (!entry.isDir) ...[
+              ListTile(
+                leading: const Icon(Icons.open_in_new_rounded),
+                title: Text(strings.openExternalApp),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  unawaited(_openExternallyMobile(context, strings, entry));
+                },
+              ),
               ListTile(
                 leading: const Icon(Icons.download_outlined),
                 title: Text(strings.download),
@@ -1327,6 +1439,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                   unawaited(_enqueueDownload(entry));
                 },
               ),
+            ],
             ListTile(
               leading: Icon(
                 Icons.delete_outline,
@@ -1347,6 +1460,168 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         ),
       ),
     );
+  }
+
+  Widget _buildRemotePasteBar(
+    BuildContext context,
+    AppStrings strings,
+    RemoteClipboardState clip,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      color: scheme.primaryContainer.withValues(alpha: 0.92),
+      child: Row(
+        children: [
+          Icon(
+            clip.isCut ? Icons.content_cut_rounded : Icons.copy_rounded,
+            size: 18,
+            color: scheme.onPrimaryContainer,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              strings.isZh
+                  ? '已${clip.isCut ? '剪切' : '复制'} ${clip.names.length} 项'
+                  : '${clip.isCut ? 'Cut' : 'Copied'} ${clip.names.length} item(s)',
+              style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                color: scheme.onPrimaryContainer,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () => ref.read(remoteClipboardProvider.notifier).clear(),
+            child: Text(strings.cancel),
+          ),
+          const SizedBox(width: 4),
+          FilledButton.icon(
+            onPressed: () async {
+              final ok = await ref
+                  .read(browserProvider.notifier)
+                  .pasteFromClipboard();
+              if (ok && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      strings.isZh
+                          ? '已${clip.isCut ? '移动' : '复制'} ${clip.names.length} 项到此目录'
+                          : '${clip.isCut ? 'Moved' : 'Copied'} ${clip.names.length} item(s) here',
+                    ),
+                  ),
+                );
+              }
+            },
+            icon: const Icon(Icons.content_paste_rounded, size: 16),
+            label: Text(strings.isZh ? '粘贴' : 'Paste'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _promptRenameMobile(
+    BuildContext context,
+    AppStrings strings,
+    FileEntry entry,
+  ) async {
+    final controller = TextEditingController(text: entry.name);
+    final nextName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(strings.rename),
+        content: TextField(controller: controller, autofocus: true),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(strings.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: Text(strings.ok),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (nextName != null && nextName.isNotEmpty && nextName != entry.name) {
+      await ref.read(browserProvider.notifier).rename(entry, nextName);
+    }
+  }
+
+  Future<void> _promptMoveMobile(
+    BuildContext context,
+    AppStrings strings,
+    FileEntry entry,
+  ) async {
+    final currentPath = ref.read(browserProvider).path;
+    final controller = TextEditingController(text: currentPath);
+    final dstDir = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(strings.isZh ? '移动到目标目录' : 'Move to Directory'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: strings.isZh ? '目标路径（如 /Movies）' : 'Target path',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(strings.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: Text(strings.ok),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (dstDir != null && dstDir.isNotEmpty && dstDir != currentPath) {
+      await ref
+          .read(browserProvider.notifier)
+          .moveItems(
+            srcDir: currentPath,
+            dstDir: dstDir,
+            names: <String>[entry.name],
+          );
+    }
+  }
+
+  Future<void> _openExternallyMobile(
+    BuildContext context,
+    AppStrings strings,
+    FileEntry entry,
+  ) async {
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null) return;
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            strings.isZh
+                ? '正在缓存 ${entry.name}（详见传输列表），完成后自动打开…'
+                : 'Caching ${entry.name} (see Transfers)…',
+          ),
+        ),
+      );
+    }
+    try {
+      final localPath = await NativeFileBridge.cacheViaTransferQueue(
+        ref: ref,
+        serverId: serverId,
+        entry: entry,
+      );
+      await NativeFileBridge.openWithNativeApp(localPath);
+    } catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    }
   }
 }
 

@@ -1,8 +1,9 @@
-import 'package:orbis/core/theme/app_theme.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
+import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -30,7 +31,8 @@ Color transferStatusColor(TransferStatus status, ColorScheme scheme) {
   };
 }
 
-/// The transfer queue: filename, status badge, progress bar, pause/resume, cancel.
+/// The transfer queue: filename, status badge, progress bar, pause/resume, cancel,
+/// open file, reveal in folder, remove record, and clear transfer list (Desktop + Mobile).
 class TransfersPanel extends ConsumerWidget {
   /// Creates the panel.
   const TransfersPanel({this.compact = false, super.key});
@@ -43,6 +45,9 @@ class TransfersPanel extends ConsumerWidget {
     final theme = Theme.of(context);
     final strings = ref.watch(appStringsProvider);
     final transfers = ref.watch(transferListProvider);
+    final hasClearable = (transfers.value ?? const <TransferTask>[]).any(
+      (t) => t.status.isTerminal,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -57,6 +62,16 @@ class TransfersPanel extends ConsumerWidget {
                 ),
               ),
               const Spacer(),
+              IconButton(
+                tooltip: strings.isZh ? '清空传输列表' : 'Clear finished transfers',
+                visualDensity: VisualDensity.compact,
+                onPressed: hasClearable
+                    ? () => ref
+                          .read(transferListProvider.notifier)
+                          .clearCompleted()
+                    : null,
+                icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+              ),
               IconButton(
                 tooltip: strings.refresh,
                 visualDensity: VisualDensity.compact,
@@ -103,10 +118,49 @@ class _TransferTile extends ConsumerWidget {
 
   final TransferTask task;
 
+  Future<void> _handleMenuAction(
+    BuildContext context,
+    WidgetRef ref,
+    String action,
+  ) async {
+    final strings = ref.read(appStringsProvider);
+    switch (action) {
+      case 'open_file':
+        final ok = await NativeFileBridge.openWithNativeApp(task.localPath);
+        if (!ok && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                strings.isZh
+                    ? '无法调用系统应用打开：${task.localPath}'
+                    : 'Could not open: ${task.localPath}',
+              ),
+            ),
+          );
+        }
+      case 'reveal_folder':
+        final ok = await NativeFileBridge.revealInFileManager(task.localPath);
+        if (!ok && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                strings.isZh
+                    ? '文件位置：${task.localPath}'
+                    : 'Location: ${task.localPath}',
+              ),
+            ),
+          );
+        }
+      case 'remove':
+        await ref.read(transferListProvider.notifier).remove(task.id);
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final strings = ref.watch(appStringsProvider);
     final total = task.totalBytes;
     final progress = total > 0
         ? (task.transferredBytes / total).clamp(0.0, 1.0)
@@ -119,9 +173,10 @@ class _TransferTile extends ConsumerWidget {
         (task.status == TransferStatus.paused ||
             task.status == TransferStatus.failed);
     final cancellable = !task.status.isTerminal;
+    final hasLocalFile = task.localPath.trim().isNotEmpty;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -187,6 +242,55 @@ class _TransferTile extends ConsumerWidget {
                       ref.read(transferListProvider.notifier).cancel(task.id),
                   icon: const Icon(Icons.close),
                 ),
+              PopupMenuButton<String>(
+                tooltip: strings.isZh ? '更多操作' : 'More actions',
+                padding: EdgeInsets.zero,
+                iconSize: 18,
+                onSelected: (action) => _handleMenuAction(context, ref, action),
+                itemBuilder: (_) => <PopupMenuEntry<String>>[
+                  if (hasLocalFile)
+                    PopupMenuItem<String>(
+                      value: 'open_file',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.open_in_new_rounded, size: 16),
+                          const SizedBox(width: 8),
+                          Text(
+                            strings.isZh ? '系统直接打开' : 'Open with System App',
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (hasLocalFile)
+                    PopupMenuItem<String>(
+                      value: 'reveal_folder',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.folder_open_rounded, size: 16),
+                          const SizedBox(width: 8),
+                          Text(strings.isZh ? '打开所在位置' : 'Show in Folder'),
+                        ],
+                      ),
+                    ),
+                  PopupMenuItem<String>(
+                    value: 'remove',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.delete_outline_rounded,
+                          size: 16,
+                          color: scheme.error,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          strings.isZh ? '删除记录' : 'Remove Record',
+                          style: TextStyle(color: scheme.error),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
           const SizedBox(height: 6),

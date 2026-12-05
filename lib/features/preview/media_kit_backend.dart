@@ -81,6 +81,7 @@ class MediaKitBackend implements PlayerBackend {
             )
             .toList(growable: false);
         _emit(_status.copyWith(audioTracks: audio, subtitleTracks: subs));
+        _tryProactiveAudioFallback();
       }),
       _player.stream.track.listen((track) {
         final activeAudio = (track.audio.id == 'no' || track.audio.id == 'auto')
@@ -98,6 +99,7 @@ class MediaKitBackend implements PlayerBackend {
             clearSubtitleTrack: activeSub == null,
           ),
         );
+        _tryProactiveAudioFallback();
       }),
       _player.stream.completed.listen((completed) {
         if (completed) {
@@ -108,18 +110,8 @@ class MediaKitBackend implements PlayerBackend {
         if (PlayerErrorClassifier.isNonFatalWarning(message)) {
           final failedCodec = PlayerErrorClassifier.extractFailedCodec(message);
           if (failedCodec != null) {
-            final fallback = PlayerErrorClassifier.pickFallbackAudioTrack(
-              _status.audioTracks,
-              failedCodec,
-            );
-            if (fallback != null && fallback.id != _status.activeAudioTrackId) {
-              unawaited(setAudioTrack(fallback.id));
-              _emit(
-                _status.copyWith(
-                  warningMessage:
-                      'Audio codec "$failedCodec" unsupported — switched to ${fallback.displayLabel}',
-                ),
-              );
+            _pendingFailedAudioCodec = failedCodec;
+            if (_tryProactiveAudioFallback()) {
               return;
             }
           }
@@ -142,6 +134,9 @@ class MediaKitBackend implements PlayerBackend {
       StreamController<PlaybackStatus>.broadcast();
 
   PlaybackStatus _status = const PlaybackStatus();
+  String? _pendingFailedAudioCodec;
+  String? _liveAudioCodecName;
+  String? _lastAutoSwitchedFromId;
 
   /// The controller the `Video` widget renders.
   VideoController get videoController => _controller;
@@ -152,8 +147,47 @@ class MediaKitBackend implements PlayerBackend {
   @override
   Stream<PlaybackStatus> get statusStream => _controllerStream.stream;
 
+  bool _tryProactiveAudioFallback() {
+    if (_engineConfig.audioPassthrough) return false;
+    final tracks = _status.audioTracks;
+    if (tracks.isEmpty) return false;
+    final active =
+        tracks.where((t) => t.id == _status.activeAudioTrackId).firstOrNull ??
+        tracks.first;
+    final failedCodec = _pendingFailedAudioCodec;
+    final isTrueHd = PlayerErrorClassifier.isTrueHdTrack(
+      active,
+      activeCodecName: _liveAudioCodecName,
+    );
+    if (failedCodec == null && !isTrueHd) return false;
+    if (_lastAutoSwitchedFromId == active.id) return false;
+
+    final blocked = failedCodec ?? 'truehd';
+    final fallback = PlayerErrorClassifier.pickFallbackAudioTrack(
+      tracks,
+      blocked,
+      preferredLanguage: active.language,
+      excludeTrackId: active.id,
+    );
+    if (fallback == null || fallback.id == active.id) return false;
+
+    _lastAutoSwitchedFromId = active.id;
+    _pendingFailedAudioCodec = null;
+    unawaited(setAudioTrack(fallback.id));
+    _emit(
+      _status.copyWith(
+        warningMessage:
+            'Audio codec "$blocked" unsupported — switched to ${fallback.displayLabel}',
+      ),
+    );
+    return true;
+  }
+
   @override
   Future<void> open(String url, {bool autoPlay = true}) async {
+    _pendingFailedAudioCodec = null;
+    _liveAudioCodecName = null;
+    _lastAutoSwitchedFromId = null;
     _emit(
       _status.copyWith(
         state: PlaybackState.opening,
@@ -329,8 +363,29 @@ class MediaKitBackend implements PlayerBackend {
       }
     }
 
+    // Observe live libmpv audio-codec-name so TrueHD/MLP streams are caught even
+    // when MKV track titles omit "TrueHD" (e.g. 1917 BluRay REMUX).
+    try {
+      await platform.observeProperty('audio-codec-name', (value) async {
+        final normalized = value.trim().toLowerCase();
+        if (normalized.isEmpty || normalized == _liveAudioCodecName) return;
+        _liveAudioCodecName = normalized;
+        _tryProactiveAudioFallback();
+      });
+    } catch (_) {}
+
     // 1. Hardware decode mode (`auto-safe` / `auto-copy` / `no`).
-    await safeSet('hwdec', config.hwdecMode.mpvValue);
+    // On Android, `auto-safe` maps to mediacodec surface which can stutter on 4K 10-bit
+    // HEVC REMUXes; `mediacodec-copy` + `framedrop=vo` is significantly smoother.
+    final effectiveHwdec =
+        (Platform.isAndroid && config.hwdecMode == HwdecMode.autoSafe)
+        ? 'mediacodec-copy'
+        : config.hwdecMode.mpvValue;
+    await safeSet('hwdec', effectiveHwdec);
+    if (Platform.isAndroid) {
+      await safeSet('framedrop', 'vo');
+      await safeSet('vd-lavc-dr', 'yes');
+    }
 
     // 2. Scaling & debanding preset (100% compatible with `vo=libmpv`).
     switch (config.videoQualityProfile) {

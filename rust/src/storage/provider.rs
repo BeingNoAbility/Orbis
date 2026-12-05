@@ -46,6 +46,30 @@ pub trait StorageProvider: Send + Sync {
     /// Deletes several items inside one directory.
     async fn delete(&self, dir_path: &str, names: &[String]) -> CoreResult<()>;
 
+    /// Copies one or more items (files or folders) from `src_dir` to `dst_dir`.
+    async fn copy_items(
+        &self,
+        _src_dir: &str,
+        _dst_dir: &str,
+        _names: &[String],
+    ) -> CoreResult<()> {
+        Err(CoreError::Unsupported(
+            "server-side copy not supported by this provider".to_string(),
+        ))
+    }
+
+    /// Moves one or more items (files or folders) from `src_dir` to `dst_dir`.
+    async fn move_items(
+        &self,
+        _src_dir: &str,
+        _dst_dir: &str,
+        _names: &[String],
+    ) -> CoreResult<()> {
+        Err(CoreError::Unsupported(
+            "server-side move not supported by this provider".to_string(),
+        ))
+    }
+
     /// Server-side search; drivers without support keep this default.
     async fn search(
         &self,

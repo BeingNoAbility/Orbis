@@ -1,3 +1,5 @@
+import 'package:orbis/core/platform/native_file_bridge.dart';
+import 'package:orbis/core/providers/core_providers.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -38,11 +40,21 @@ class SettingsGroupCard extends StatelessWidget {
             ),
           ),
         ),
-        AppTheme.frostedPanel(
-          context,
-          borderRadius: AppTheme.radiusLg,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+        RepaintBoundary(
+          child: Material(
+            color: theme.brightness == Brightness.dark
+                ? const Color(0xFF151E2C).withValues(alpha: 0.88)
+                : Colors.white.withValues(alpha: 0.88),
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+              side: BorderSide(
+                color: theme.brightness == Brightness.dark
+                    ? Colors.white.withValues(alpha: 0.10)
+                    : const Color(0xFFCBD5E1).withValues(alpha: 0.65),
+              ),
+            ),
+            clipBehavior: Clip.antiAlias,
             child: Column(mainAxisSize: MainAxisSize.min, children: children),
           ),
         ),
@@ -82,33 +94,46 @@ class CollapsibleSettingsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return AppTheme.frostedPanel(
-      context,
-      borderRadius: AppTheme.radiusLg,
-      child: Theme(
-        data: theme.copyWith(dividerColor: Colors.transparent),
-        child: ClipRRect(
+    return RepaintBoundary(
+      child: Material(
+        color: theme.brightness == Brightness.dark
+            ? const Color(0xFF151E2C).withValues(alpha: 0.88)
+            : Colors.white.withValues(alpha: 0.88),
+        elevation: 0,
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-          child: ExpansionTile(
-            initiallyExpanded: initiallyExpanded,
-            leading: Icon(icon, color: theme.colorScheme.primary),
-            title: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w600,
+          side: BorderSide(
+            color: theme.brightness == Brightness.dark
+                ? Colors.white.withValues(alpha: 0.10)
+                : const Color(0xFFCBD5E1).withValues(alpha: 0.65),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Theme(
+          data: theme.copyWith(dividerColor: Colors.transparent),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+            child: ExpansionTile(
+              initiallyExpanded: initiallyExpanded,
+              leading: Icon(icon, color: theme.colorScheme.primary),
+              title: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-            ),
-            subtitle: Text(
-              subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+              subtitle: Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
+              children: children,
             ),
-            children: children,
           ),
         ),
       ),
@@ -478,38 +503,44 @@ class _InlineAccordionSelectorState<T>
           ),
           onTap: () => setState(() => _expanded = !_expanded),
         ),
-        AnimatedCrossFade(
-          firstChild: const SizedBox.shrink(),
-          secondChild: Container(
-            margin: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.35),
-              ),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (var i = 0; i < widget.options.length; i++) ...[
-                  if (i > 0)
-                    Divider(
-                      height: 1,
-                      indent: 14,
-                      endIndent: 14,
-                      color: scheme.outlineVariant.withValues(alpha: 0.25),
+        ClipRect(
+          child: AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: _expanded
+                ? Container(
+                    margin: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHighest.withValues(
+                        alpha: 0.45,
+                      ),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                      border: Border.all(
+                        color: scheme.outlineVariant.withValues(alpha: 0.35),
+                      ),
                     ),
-                  _buildOptionRow(context, widget.options[i]),
-                ],
-              ],
-            ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < widget.options.length; i++) ...[
+                          if (i > 0)
+                            Divider(
+                              height: 1,
+                              indent: 14,
+                              endIndent: 14,
+                              color: scheme.outlineVariant.withValues(
+                                alpha: 0.25,
+                              ),
+                            ),
+                          _buildOptionRow(context, widget.options[i]),
+                        ],
+                      ],
+                    ),
+                  )
+                : const SizedBox.shrink(),
           ),
-          crossFadeState: _expanded
-              ? CrossFadeState.showSecond
-              : CrossFadeState.showFirst,
-          duration: const Duration(milliseconds: 160),
         ),
       ],
     );
@@ -562,6 +593,124 @@ class _InlineAccordionSelectorState<T>
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Shared temp cache directory selector & cleaner (Desktop + Mobile).
+class TempCacheDirSettingsTile extends ConsumerWidget {
+  /// Creates the tile.
+  const TempCacheDirSettingsTile({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(appSettingsProvider);
+    final strings = ref.watch(appStringsProvider);
+    final currentPath = NativeFileBridge.effectiveCacheDir(
+      settings.tempCacheDir,
+    ).path;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          leading: const Icon(Icons.folder_special_outlined),
+          title: Text(
+            strings.isZh ? '临时缓存目录' : 'Temp Cache Directory',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Text(
+            strings.isZh
+                ? '外部打开与复制到电脑剪贴板时暂存文件的目录：$currentPath'
+                : 'Used for external open & OS clipboard copy: $currentPath',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextButton(
+                onPressed: () async {
+                  var picked = await NativeFileBridge.pickDirectoryPath(
+                    title: strings.isZh
+                        ? '选择临时缓存目录'
+                        : 'Choose Temp Cache Directory',
+                  );
+                  if (picked == null && context.mounted) {
+                    final ctrl = TextEditingController(text: currentPath);
+                    picked = await showDialog<String>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: Text(
+                          strings.isZh
+                              ? '设置临时缓存目录'
+                              : 'Set Temp Cache Directory',
+                        ),
+                        content: TextField(
+                          controller: ctrl,
+                          autofocus: true,
+                          decoration: InputDecoration(
+                            labelText: strings.isZh
+                                ? '本地目录路径'
+                                : 'Local folder path',
+                          ),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.of(ctx).pop(),
+                            child: Text(strings.cancel),
+                          ),
+                          FilledButton(
+                            onPressed: () =>
+                                Navigator.of(ctx).pop(ctrl.text.trim()),
+                            child: Text(strings.ok),
+                          ),
+                        ],
+                      ),
+                    );
+                    ctrl.dispose();
+                  }
+                  if (picked != null && picked.trim().isNotEmpty) {
+                    ref
+                        .read(appSettingsProvider.notifier)
+                        .setTempCacheDir(picked);
+                  }
+                },
+                child: Text(strings.isZh ? '更改' : 'Change'),
+              ),
+              if (settings.tempCacheDir.isNotEmpty)
+                IconButton(
+                  tooltip: strings.isZh ? '恢复默认' : 'Reset to default',
+                  icon: const Icon(Icons.restore_rounded, size: 18),
+                  onPressed: () => ref
+                      .read(appSettingsProvider.notifier)
+                      .setTempCacheDir(''),
+                ),
+              IconButton(
+                tooltip: strings.isZh ? '清理临时缓存' : 'Clear temp cache',
+                icon: const Icon(Icons.cleaning_services_outlined, size: 18),
+                onPressed: () async {
+                  final count = await NativeFileBridge.clearTempCache(
+                    settings.tempCacheDir,
+                  );
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          strings.isZh
+                              ? '已清理 $count 个临时缓存文件'
+                              : 'Cleared $count cached files',
+                        ),
+                      ),
+                    );
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

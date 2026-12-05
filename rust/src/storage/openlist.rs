@@ -528,7 +528,24 @@ impl StorageProvider for OpenListProvider {
             "per_page": per_page.max(0),
             "refresh": refresh,
         });
-        let data: FsListData = self.post("/api/fs/list", body, path).await?;
+        let data: FsListData = match self.post("/api/fs/list", body, path).await {
+            Ok(data) => data,
+            Err(CoreError::Auth(ref msg))
+                if refresh
+                    && (msg.to_ascii_lowercase().contains("refresh")
+                        || msg.to_ascii_lowercase().contains("permission")) =>
+            {
+                let fallback_body = serde_json::json!({
+                    "path": remote,
+                    "password": password.unwrap_or(""),
+                    "page": page.max(1),
+                    "per_page": per_page.max(0),
+                    "refresh": false,
+                });
+                self.post("/api/fs/list", fallback_body, path).await?
+            }
+            Err(err) => return Err(err),
+        };
         let items = data.content.unwrap_or_default();
         let entries: Vec<FileEntry> = items.iter().map(|item| self.to_entry(item, path)).collect();
         let total = if data.total > 0 {
@@ -625,6 +642,44 @@ impl StorageProvider for OpenListProvider {
         let remote = self.remote_path(dir_path);
         let body = serde_json::json!({ "dir": remote, "names": names });
         self.post_mutation("/api/fs/remove", body, dir_path).await
+    }
+
+    async fn copy_items(
+        &self,
+        src_dir: &str,
+        dst_dir: &str,
+        names: &[String],
+    ) -> CoreResult<()> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let remote_src = self.remote_path(src_dir);
+        let remote_dst = self.remote_path(dst_dir);
+        let body = serde_json::json!({
+            "src_dir": remote_src,
+            "dst_dir": remote_dst,
+            "names": names,
+        });
+        self.post_mutation("/api/fs/copy", body, dst_dir).await
+    }
+
+    async fn move_items(
+        &self,
+        src_dir: &str,
+        dst_dir: &str,
+        names: &[String],
+    ) -> CoreResult<()> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let remote_src = self.remote_path(src_dir);
+        let remote_dst = self.remote_path(dst_dir);
+        let body = serde_json::json!({
+            "src_dir": remote_src,
+            "dst_dir": remote_dst,
+            "names": names,
+        });
+        self.post_mutation("/api/fs/move", body, dst_dir).await
     }
 
     async fn search(

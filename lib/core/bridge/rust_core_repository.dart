@@ -94,6 +94,32 @@ class RustCoreRepository implements CoreRepository {
   }) => rust.deleteItems(serverId: serverId, dirPath: dirPath, names: names);
 
   @override
+  Future<void> copyItems({
+    required String serverId,
+    required String srcDir,
+    required String dstDir,
+    required List<String> names,
+  }) => rust.copyItems(
+    serverId: serverId,
+    srcDir: srcDir,
+    dstDir: dstDir,
+    names: names,
+  );
+
+  @override
+  Future<void> moveItems({
+    required String serverId,
+    required String srcDir,
+    required String dstDir,
+    required List<String> names,
+  }) => rust.moveItems(
+    serverId: serverId,
+    srcDir: srcDir,
+    dstDir: dstDir,
+    names: names,
+  );
+
+  @override
   Future<String> resolvePlaybackUrl({
     required String serverId,
     required String path,
@@ -181,6 +207,13 @@ class RustCoreRepository implements CoreRepository {
   @override
   Future<void> cancelTransfer(String taskId) =>
       rust.cancelTransfer(taskId: taskId);
+
+  @override
+  Future<void> removeTransfer(String taskId) =>
+      rust.removeTransfer(taskId: taskId);
+
+  @override
+  Future<void> clearTransfers() => rust.clearTransfers();
 
   @override
   Stream<TransferProgressEvent> subscribeTransferProgress() =>

@@ -431,19 +431,41 @@ abstract final class PlayerErrorClassifier {
 
   /// Picks the best compatible fallback audio track when [failedCodec] fails
   /// to initialize (e.g. preferring EAC3 / AC3 / AAC / Opus / FLAC over TrueHD).
+  /// Returns true when a track's codec or title indicates TrueHD / MLP lossless audio.
+  static bool isTrueHdTrack(MediaTrackInfo track, {String? activeCodecName}) {
+    final live = (activeCodecName ?? '').toLowerCase();
+    if (live.contains('truehd') || live.contains('mlp')) return true;
+    final codec = (track.codec ?? '').toLowerCase();
+    if (codec.contains('truehd') || codec.contains('mlp')) return true;
+    final title = (track.title ?? '').toLowerCase();
+    if (title.contains('truehd')) return true;
+    // Many BluRay REMUXes (e.g. 1917) label TrueHD tracks only as "Atmos" with no codec metadata.
+    if (title.contains('atmos') &&
+        !codec.contains('eac3') &&
+        !codec.contains('ac3') &&
+        !title.contains('ddp') &&
+        !title.contains('dd+') &&
+        !title.contains('eac3')) {
+      return true;
+    }
+    return false;
+  }
+
   static MediaTrackInfo? pickFallbackAudioTrack(
     List<MediaTrackInfo> tracks,
     String failedCodec, {
     String? preferredLanguage,
+    String? excludeTrackId,
   }) {
     final blocked = failedCodec.toLowerCase();
     final prefLang = (preferredLanguage ?? '').trim().toLowerCase();
     final candidates = tracks
         .where((t) {
+          if (excludeTrackId != null && t.id == excludeTrackId) return false;
           final codec = (t.codec ?? '').toLowerCase();
           final title = (t.title ?? '').toLowerCase();
           if (codec.contains(blocked) || title.contains(blocked)) return false;
-          if (blocked == 'truehd' && codec.contains('mlp')) return false;
+          if (blocked == 'truehd' && isTrueHdTrack(t)) return false;
           return true;
         })
         .toList(growable: false);

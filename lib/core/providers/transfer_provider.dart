@@ -100,6 +100,28 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
     _replaceStatus(taskId, TransferStatus.cancelled);
   }
 
+  /// Removes a single transfer record (cancelling it first if active).
+  Future<void> remove(String taskId) async {
+    final repository = ref.read(coreRepositoryProvider);
+    await repository.removeTransfer(taskId);
+    if (!ref.mounted) return;
+    final current = state.value ?? const <TransferTask>[];
+    state = AsyncValue<List<TransferTask>>.data(
+      current.where((t) => t.id != taskId).toList(growable: false),
+    );
+  }
+
+  /// Clears all completed, failed, and cancelled transfer records.
+  Future<void> clearCompleted() async {
+    final repository = ref.read(coreRepositoryProvider);
+    await repository.clearTransfers();
+    if (!ref.mounted) return;
+    final current = state.value ?? const <TransferTask>[];
+    state = AsyncValue<List<TransferTask>>.data(
+      current.where((t) => !t.status.isTerminal).toList(growable: false),
+    );
+  }
+
   void _prependTask(TransferTask task) {
     final current = state.value ?? const <TransferTask>[];
     state = AsyncValue<List<TransferTask>>.data(<TransferTask>[

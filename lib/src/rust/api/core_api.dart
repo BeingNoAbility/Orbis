@@ -9,7 +9,7 @@ import '../models.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `core_or_ffi`, `core`, `detect_lan_ip`, `ffi_async`, `ffi`, `require_id`, `to_ffi`
-// These functions are ignored because they have generic arguments: `resolve`
+// These functions are ignored because they have generic arguments: `read_range`, `resolve`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ProviderStreamResolver`
 
 /// Initializes the global core (idempotent).
@@ -95,6 +95,32 @@ Future<void> deleteItems({
 }) => RustLib.instance.api.crateApiCoreApiDeleteItems(
   serverId: serverId,
   dirPath: dirPath,
+  names: names,
+);
+
+/// Copies one or more items (files or folders) server-side into `dst_dir`.
+Future<void> copyItems({
+  required String serverId,
+  required String srcDir,
+  required String dstDir,
+  required List<String> names,
+}) => RustLib.instance.api.crateApiCoreApiCopyItems(
+  serverId: serverId,
+  srcDir: srcDir,
+  dstDir: dstDir,
+  names: names,
+);
+
+/// Moves one or more items (files or folders) server-side from `src_dir` into `dst_dir`.
+Future<void> moveItems({
+  required String serverId,
+  required String srcDir,
+  required String dstDir,
+  required List<String> names,
+}) => RustLib.instance.api.crateApiCoreApiMoveItems(
+  serverId: serverId,
+  srcDir: srcDir,
+  dstDir: dstDir,
   names: names,
 );
 
@@ -187,6 +213,14 @@ Future<List<TransferTask>> listTransfers() =>
 /// Cancels a queued or running transfer.
 Future<void> cancelTransfer({required String taskId}) =>
     RustLib.instance.api.crateApiCoreApiCancelTransfer(taskId: taskId);
+
+/// Deletes one transfer record from the queue/history (cancelling if active).
+Future<void> removeTransfer({required String taskId}) =>
+    RustLib.instance.api.crateApiCoreApiRemoveTransfer(taskId: taskId);
+
+/// Clears all completed, failed, and cancelled transfer records.
+Future<void> clearTransfers() =>
+    RustLib.instance.api.crateApiCoreApiClearTransfers();
 
 /// Streams progress events to Dart.
 Stream<TransferProgressEvent> subscribeTransferProgress() =>

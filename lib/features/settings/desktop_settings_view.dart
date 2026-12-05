@@ -128,6 +128,8 @@ class DesktopSettingsView extends ConsumerWidget {
                   value: settings.gridInlinePreview,
                   onChanged: settingsNotifier.setGridInlinePreview,
                 ),
+                const Divider(height: 1),
+                const TempCacheDirSettingsTile(),
                 if (capabilities.supportsSystemTray) ...[
                   const Divider(height: 1),
                   SwitchListTile(

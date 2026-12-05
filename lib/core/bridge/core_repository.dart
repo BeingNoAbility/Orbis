@@ -71,6 +71,22 @@ abstract interface class CoreRepository {
     required List<String> names,
   });
 
+  /// Copies one or more items (files or folders) server-side into [dstDir].
+  Future<void> copyItems({
+    required String serverId,
+    required String srcDir,
+    required String dstDir,
+    required List<String> names,
+  });
+
+  /// Moves one or more items (files or folders) server-side into [dstDir].
+  Future<void> moveItems({
+    required String serverId,
+    required String srcDir,
+    required String dstDir,
+    required List<String> names,
+  });
+
   /// Resolves a loopback URL that the player can consume.
   Future<String> resolvePlaybackUrl({
     required String serverId,
@@ -134,6 +150,12 @@ abstract interface class CoreRepository {
 
   /// Cancels a transfer.
   Future<void> cancelTransfer(String taskId);
+
+  /// Deletes a single transfer task record from the queue/history.
+  Future<void> removeTransfer(String taskId);
+
+  /// Clears all completed, failed, and cancelled transfer records.
+  Future<void> clearTransfers();
 
   /// Progress events of running transfers.
   Stream<TransferProgressEvent> subscribeTransferProgress();

@@ -388,6 +388,55 @@ class FakeCoreRepository implements CoreRepository {
   }
 
   @override
+  Future<void> copyItems({
+    required String serverId,
+    required String srcDir,
+    required String dstDir,
+    required List<String> names,
+  }) async {
+    final srcList = _tree[srcDir] ?? <FileEntry>[];
+    final dstList = _tree.putIfAbsent(dstDir, () => <FileEntry>[]);
+    for (final name in names) {
+      final found = srcList.where((e) => e.name == name).firstOrNull;
+      if (found != null) {
+        final newPath = dstDir == '/' ? '/$name' : '$dstDir/$name';
+        dstList.removeWhere((e) => e.name == name);
+        dstList.add(
+          FileEntry(
+            name: found.name,
+            path: newPath,
+            isDir: found.isDir,
+            size: found.size,
+            modifiedAt: found.modifiedAt,
+            fileType: found.fileType,
+            thumbUrl: found.thumbUrl,
+            etag: found.etag,
+            sign: found.sign,
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  Future<void> moveItems({
+    required String serverId,
+    required String srcDir,
+    required String dstDir,
+    required List<String> names,
+  }) async {
+    await copyItems(
+      serverId: serverId,
+      srcDir: srcDir,
+      dstDir: dstDir,
+      names: names,
+    );
+    if (srcDir != dstDir) {
+      await deleteItems(serverId: serverId, dirPath: srcDir, names: names);
+    }
+  }
+
+  @override
   Future<void> deleteItems({
     required String serverId,
     required String dirPath,
@@ -578,6 +627,21 @@ class FakeCoreRepository implements CoreRepository {
   Future<List<TransferTask>> listTransfers() async {
     _guard();
     return List<TransferTask>.unmodifiable(_transfers);
+  }
+
+  @override
+  Future<void> removeTransfer(String taskId) async {
+    _transfers.removeWhere((t) => t.id == taskId);
+  }
+
+  @override
+  Future<void> clearTransfers() async {
+    _transfers.removeWhere(
+      (t) =>
+          t.status == TransferStatus.completed ||
+          t.status == TransferStatus.failed ||
+          t.status == TransferStatus.cancelled,
+    );
   }
 
   @override

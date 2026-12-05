@@ -196,7 +196,29 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     _serverId = serverId;
     final repository = ref.read(coreRepositoryProvider);
     _repository = repository;
-    final backend = ref.read(playerBackendFactoryProvider)();
+    var backend = ref.read(playerBackendFactoryProvider)();
+    if (backend.runtimeType.toString() == 'Media3Backend') {
+      final settings = ref.read(appSettingsProvider);
+      final codepage = ref.read(subtitleCodepageProvider);
+      final font = ref.read(subtitleFontProvider);
+      backend = MediaKitBackend(
+        subtitleCodepage: codepage.mpvValue,
+        subtitleFont: font,
+        engineConfig: PlayerEngineConfig(
+          hwdecMode: HwdecMode.autoCopy,
+          videoQualityProfile: settings.videoQualityProfile,
+          hdrToneMapping: settings.hdrToneMapping,
+          audioDownmixStereo: settings.audioDownmixStereo,
+          audioNightMode: settings.audioNightMode,
+          audioPassthrough: settings.audioPassthrough,
+          bufferMb: settings.playerBufferMb,
+          subtitleScale: settings.subtitleScale,
+          subtitlePos: settings.subtitlePos,
+          subtitleAssOverride: settings.subtitleAssOverride,
+          customMpvOptions: settings.customMpvOptions,
+        ),
+      );
+    }
     _backend = backend;
 
     _statusSub = backend.statusStream.listen((status) {
@@ -214,15 +236,12 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
           _lastCheckedAudioSig = sig;
           final passthrough = ref.read(appSettingsProvider).audioPassthrough;
           if (!passthrough) {
-            final codec = (active.codec ?? '').toLowerCase();
-            final title = (active.title ?? '').toLowerCase();
-            if (codec.contains('truehd') ||
-                codec.contains('mlp') ||
-                title.contains('truehd')) {
+            if (PlayerErrorClassifier.isTrueHdTrack(active)) {
               final fallback = PlayerErrorClassifier.pickFallbackAudioTrack(
                 status.audioTracks,
                 'truehd',
                 preferredLanguage: active.language,
+                excludeTrackId: active.id,
               );
               if (fallback != null && fallback.id != active.id) {
                 unawaited(backend.setAudioTrack(fallback.id));
