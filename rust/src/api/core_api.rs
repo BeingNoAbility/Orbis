@@ -6,14 +6,36 @@
 
 use std::sync::Arc;
 
+use async_trait::async_trait;
+
 use crate::error::{CoreError, CoreResult};
 use crate::frb_generated::StreamSink;
 use crate::models::*;
+use crate::proxy::StreamResolver;
 use crate::state::AppCore;
+use crate::storage::provider::StorageProvider;
 use crate::transfer::manager::now_ms;
 
-/// Cache freshness window for the first page of a directory listing.
+/// Freshness window for the first page of a directory listing (60 seconds).
 const DIR_CACHE_TTL_MS: i64 = 60_000;
+
+/// Maximum age for serving stale directory cache while revalidating in background (24 hours).
+const DIR_CACHE_STALE_TTL_MS: i64 = 24 * 60 * 60 * 1_000;
+
+struct ProviderStreamResolver {
+    provider: Arc<dyn StorageProvider>,
+    path: String,
+    password: Option<String>,
+}
+
+#[async_trait]
+impl StreamResolver for ProviderStreamResolver {
+    async fn resolve(&self) -> CoreResult<ResolvedStream> {
+        self.provider
+            .resolve_stream(&self.path, self.password.as_deref())
+            .await
+    }
+}
 
 fn ffi<T>(result: CoreResult<T>) -> Result<T, String> {
     result.map_err(|e| e.to_ffi_string())
@@ -65,7 +87,7 @@ pub async fn list_servers() -> Result<Vec<ServerConfig>, String> {
 
 /// Inserts or updates a site and returns the normalized configuration.
 pub async fn upsert_server(config: ServerConfig) -> Result<ServerConfig, String> {
-    ffi((|| -> CoreResult<ServerConfig> {
+    ffi_async(async move {
         let core = core()?;
         let mut config = config;
         if config.created_at <= 0 {
@@ -76,16 +98,23 @@ pub async fn upsert_server(config: ServerConfig) -> Result<ServerConfig, String>
             config.id = uuid::Uuid::new_v4().to_string();
         }
         let stored = core.db.upsert_server(&config)?;
-        // Credentials or base URL may have changed; cached listings are stale.
+        // Credentials or base URL may have changed; evict cached provider and listings.
+        core.invalidate_provider(&stored.id).await;
         core.db.invalidate_dir_cache(&stored.id, None)?;
         Ok(stored)
-    })())
+    })
+    .await
 }
 
 /// Deletes a site and everything cascading from it.
 pub async fn delete_server(server_id: String) -> Result<(), String> {
-    to_ffi(require_id(&server_id, "server_id"))?;
-    to_ffi(core_or_ffi()?.db.delete_server(&server_id))
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        let core = core()?;
+        core.invalidate_provider(&server_id).await;
+        core.db.delete_server(&server_id)
+    })
+    .await
 }
 
 /// Verifies connectivity/credentials of a candidate configuration.
@@ -100,7 +129,8 @@ pub async fn test_server_connection(config: ServerConfig) -> Result<Capabilities
 
 // ----------------------------------------------------------------- browsing
 
-/// Lists a directory page, serving from cache when fresh and `refresh` is false.
+/// Lists a directory page using Stale-While-Revalidate caching and automatic
+/// longest-prefix folder password lookup.
 pub async fn list_directory(
     server_id: String,
     path: String,
@@ -114,25 +144,73 @@ pub async fn list_directory(
         let core = core()?;
         let normalized = normalize_virtual_path(&path);
         let page = page.max(1);
+        let explicit_password = password.filter(|p| !p.is_empty());
+        let effective_password = match &explicit_password {
+            Some(pwd) => Some(pwd.clone()),
+            None => core
+                .db
+                .get_folder_password_for_path(&server_id, &normalized)?,
+        };
 
-        if !refresh && page == 1 {
+        if !refresh && page == 1 && explicit_password.is_none() {
+            let now = now_ms();
             if let Some(row) =
                 core.db
-                    .get_dir_cache(&server_id, &normalized, now_ms(), Some(DIR_CACHE_TTL_MS))?
+                    .get_dir_cache(&server_id, &normalized, now, Some(DIR_CACHE_TTL_MS))?
             {
                 return Ok(row.to_dir_page(page, per_page));
+            }
+            // Stale-While-Revalidate: return stale cache immediately and refresh in background.
+            if let Some(stale) =
+                core.db
+                    .get_dir_cache(&server_id, &normalized, now, Some(DIR_CACHE_STALE_TTL_MS))?
+            {
+                if core.try_start_swr(&server_id, &normalized).await {
+                    let core_bg = Arc::clone(&core);
+                    let sid = server_id.clone();
+                    let dir = normalized.clone();
+                    let pwd = effective_password.clone();
+                    core.runtime.spawn(async move {
+                        if let Ok(provider) = core_bg.provider_for(&sid).await {
+                            if let Ok(fresh) = provider
+                                .list_dir(&dir, 1, per_page, true, pwd.as_deref())
+                                .await
+                            {
+                                let _ = core_bg.db.put_dir_cache(
+                                    &sid,
+                                    &dir,
+                                    &fresh.entries,
+                                    fresh.total,
+                                    now_ms(),
+                                );
+                            }
+                        }
+                        core_bg.finish_swr(&sid, &dir).await;
+                    });
+                }
+                return Ok(stale.to_dir_page(page, per_page));
             }
         }
 
         let provider = core.provider_for(&server_id).await?;
         let result = provider
-            .list_dir(&normalized, page, per_page, refresh, password.as_deref())
+            .list_dir(
+                &normalized,
+                page,
+                per_page,
+                refresh,
+                effective_password.as_deref(),
+            )
             .await;
 
         match result {
             Ok(dir_page) => {
+                if let Some(pwd) = explicit_password {
+                    let _ = core
+                        .db
+                        .save_folder_password(&server_id, &normalized, &pwd, now_ms());
+                }
                 if page == 1 {
-                    // TODO(STAGE2-ARCHITECT): Implement Stale-While-Revalidate background diff refresh
                     core.db.put_dir_cache(
                         &server_id,
                         &normalized,
@@ -241,7 +319,8 @@ pub async fn delete_items(
 
 // ---------------------------------------------------------------- playback
 
-/// Resolves a playable loopback URL for a media file.
+/// Resolves a playable loopback URL for a media file with transparent 401/403/410
+/// link re-resolution and sliding-window read-ahead caching.
 pub async fn resolve_playback_url(
     server_id: String,
     path: String,
@@ -250,11 +329,26 @@ pub async fn resolve_playback_url(
     ffi_async(async move {
         require_id(&server_id, "server_id")?;
         let core = core()?;
+        let normalized = normalize_virtual_path(&path);
+        let effective_password = match password.filter(|p| !p.is_empty()) {
+            Some(pwd) => Some(pwd),
+            None => core
+                .db
+                .get_folder_password_for_path(&server_id, &normalized)?,
+        };
         let provider = core.provider_for(&server_id).await?;
         let resolved = provider
-            .resolve_stream(&normalize_virtual_path(&path), password.as_deref())
+            .resolve_stream(&normalized, effective_password.as_deref())
             .await?;
-        Ok(core.proxy.register_stream(resolved).await)
+        let resolver = Arc::new(ProviderStreamResolver {
+            provider,
+            path: normalized,
+            password: effective_password,
+        });
+        Ok(core
+            .proxy
+            .register_resolvable_stream(resolved, resolver)
+            .await)
     })
     .await
 }

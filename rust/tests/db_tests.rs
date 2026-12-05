@@ -343,3 +343,34 @@ fn path_helpers_stay_normalized() {
     assert_eq!(join_virtual_path("/a", "b"), "/a/b");
     assert_eq!(infer_file_type("x.mkv", false), FileType::Video);
 }
+
+#[test]
+fn folder_password_longest_prefix_match() {
+    let db = Database::open_in_memory().unwrap();
+    db.upsert_server(&sample_server("s1")).unwrap();
+    db.save_folder_password("s1", "/Private", "root-secret", 100)
+        .unwrap();
+    db.save_folder_password("s1", "/Private/Vault", "vault-secret", 200)
+        .unwrap();
+
+    assert_eq!(
+        db.get_folder_password_for_path("s1", "/Private").unwrap(),
+        Some("root-secret".to_string())
+    );
+    assert_eq!(
+        db.get_folder_password_for_path("s1", "/Private/Docs/a.pdf")
+            .unwrap(),
+        Some("root-secret".to_string())
+    );
+    assert_eq!(
+        db.get_folder_password_for_path("s1", "/Private/Vault/2026/video.mkv")
+            .unwrap(),
+        Some("vault-secret".to_string())
+    );
+    // Must not falsely match sibling prefix `/Private2`
+    assert_eq!(
+        db.get_folder_password_for_path("s1", "/Private2/file.txt")
+            .unwrap(),
+        None
+    );
+}

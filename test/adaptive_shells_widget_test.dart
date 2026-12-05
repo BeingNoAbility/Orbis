@@ -1,3 +1,5 @@
+import 'package:orbis/core/providers/browser_provider.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -253,4 +255,92 @@ void main() {
     container.read(transferDrawerProvider.notifier).setOpen(false);
     expect(container.read(transferDrawerProvider), isFalse);
   });
+
+  testWidgets(
+    'DesktopShell supports Ctrl+A multi-select, Escape clear, and Backspace goUp',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final container = ProviderContainer(
+        overrides: [coreRepositoryProvider.overrideWithValue(repository)],
+      );
+      addTearDown(container.dispose);
+      container.read(activeServerIdProvider.notifier).select('srv-openlist');
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: DesktopShell(onOpenEntry: (_) {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Ctrl+A selects all entries and reveals the selection action bar.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+
+      final totalEntries = container.read(browserProvider).entries.length;
+      expect(find.text('$totalEntries selected'), findsOneWidget);
+
+      // Escape clears the selection.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('$totalEntries selected'), findsNothing);
+
+      // Enter Movies folder, then press Backspace to return to root.
+      await tester.tap(find.text('Movies'));
+      await tester.pumpAndSettle();
+      expect(container.read(browserProvider).path, '/Movies');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pumpAndSettle();
+      expect(container.read(browserProvider).path, '/');
+    },
+  );
+
+  testWidgets(
+    'TvShell remembers focused index across directory enter and BACK navigation',
+    (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final container = ProviderContainer(
+        overrides: [coreRepositoryProvider.overrideWithValue(repository)],
+      );
+      addTearDown(container.dispose);
+      container.read(activeServerIdProvider.notifier).select('srv-openlist');
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: TvShell(onOpenEntry: (_) {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Enter Music (index 1 in sorted root listing) and verify focus memory restores index 1 on BACK.
+      await tester.tap(find.text('Music'));
+      await tester.pumpAndSettle();
+      expect(container.read(browserProvider).path, '/Music');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(container.read(browserProvider).path, '/');
+      final totalEntries = container.read(browserProvider).entries.length;
+      expect(find.textContaining('1 / $totalEntries'), findsOneWidget);
+    },
+  );
 }

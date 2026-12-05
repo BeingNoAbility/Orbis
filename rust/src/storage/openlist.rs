@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde::Deserialize;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 use super::build_http_client;
 use super::provider::StorageProvider;
@@ -104,12 +104,20 @@ struct SearchItem {
     size: i64,
 }
 
+#[derive(Debug, Default)]
+struct TokenState {
+    token: Option<String>,
+    epoch: u64,
+}
+
 /// OpenList native driver.
 pub struct OpenListProvider {
     config: ServerConfig,
     base_url: String,
     http: reqwest::Client,
-    token: RwLock<Option<String>>,
+    token: RwLock<TokenState>,
+    /// Singleflight mutex coalescing concurrent login / 401 refresh calls.
+    auth_refresh_lock: Mutex<()>,
 }
 
 impl std::fmt::Debug for OpenListProvider {
@@ -135,7 +143,8 @@ impl OpenListProvider {
             config,
             base_url,
             http,
-            token: RwLock::new(None),
+            token: RwLock::new(TokenState::default()),
+            auth_refresh_lock: Mutex::new(()),
         })
     }
 
@@ -152,7 +161,8 @@ impl OpenListProvider {
             config,
             base_url,
             http,
-            token: RwLock::new(None),
+            token: RwLock::new(TokenState::default()),
+            auth_refresh_lock: Mutex::new(()),
         })
     }
 
@@ -175,19 +185,49 @@ impl OpenListProvider {
         }
     }
 
-    /// Returns the cached token, logging in once if required.
-    async fn ensure_token(&self) -> CoreResult<Option<String>> {
+    /// Returns the cached token and its epoch, performing a singleflight login if empty.
+    async fn ensure_token(&self) -> CoreResult<(Option<String>, u64)> {
         if self.anonymous() {
-            return Ok(None);
+            return Ok((None, 0));
         }
-        if let Some(token) = self.token.read().await.clone() {
-            return Ok(Some(token));
+        {
+            let guard = self.token.read().await;
+            if let Some(token) = guard.token.clone() {
+                return Ok((Some(token), guard.epoch));
+            }
         }
-        self.login().await.map(Some)
+        self.refresh_token_singleflight(None).await
     }
 
-    /// Performs `POST /api/auth/login` and caches the token.
-    async fn login(&self) -> CoreResult<String> {
+    /// Coalesces concurrent login / 401 refresh requests so at most one `/api/auth/login`
+    /// executes at a time. Callers that observed an expired `failed_epoch` will reuse the
+    /// fresh token immediately if another task already advanced the epoch while they waited.
+    async fn refresh_token_singleflight(
+        &self,
+        failed_epoch: Option<u64>,
+    ) -> CoreResult<(Option<String>, u64)> {
+        if self.anonymous() {
+            return Ok((None, 0));
+        }
+        let _refresh_guard = self.auth_refresh_lock.lock().await;
+        {
+            let guard = self.token.read().await;
+            if let Some(token) = guard.token.clone() {
+                let already_refreshed = match failed_epoch {
+                    Some(bad) => guard.epoch != bad,
+                    None => true,
+                };
+                if already_refreshed {
+                    return Ok((Some(token), guard.epoch));
+                }
+            }
+        }
+        let (token, epoch) = self.login_locked().await?;
+        Ok((Some(token), epoch))
+    }
+
+    /// Performs `POST /api/auth/login` under `auth_refresh_lock` and advances the token epoch.
+    async fn login_locked(&self) -> CoreResult<(String, u64)> {
         let body = serde_json::json!({
             "username": self.config.username,
             "password": self.config.password,
@@ -211,13 +251,17 @@ impl OpenListProvider {
                 return Err(map_code(code, &parsed.message, "/api/auth/login"));
             }
         };
-        *self.token.write().await = Some(token.clone());
-        Ok(token)
+        let mut guard = self.token.write().await;
+        guard.epoch = guard.epoch.wrapping_add(1);
+        guard.token = Some(token.clone());
+        Ok((token, guard.epoch))
     }
 
-    /// Drops the cached token (called when upstream answers `code == 401`).
-    async fn clear_token(&self) {
-        *self.token.write().await = None;
+    /// Performs a fresh login (used by `test_connection`).
+    async fn login(&self) -> CoreResult<String> {
+        let _refresh_guard = self.auth_refresh_lock.lock().await;
+        let (token, _) = self.login_locked().await?;
+        Ok(token)
     }
 
     /// Sends one authenticated JSON POST and decodes the `data` envelope.
@@ -227,11 +271,15 @@ impl OpenListProvider {
         body: serde_json::Value,
         password_path: &str,
     ) -> CoreResult<T> {
-        match self.post_once::<T>(path, &body, password_path).await {
-            // TODO(STAGE2-ARCHITECT): Replace simple retry with Singleflight auth refresh lock
-            Err(CoreError::Auth(_)) => {
-                self.clear_token().await;
-                self.post_once::<T>(path, &body, password_path).await
+        let (token, epoch) = self.ensure_token().await?;
+        match self
+            .post_once::<T>(path, &body, password_path, token.as_deref())
+            .await
+        {
+            Err(CoreError::Auth(_)) if !self.anonymous() => {
+                let (fresh, _) = self.refresh_token_singleflight(Some(epoch)).await?;
+                self.post_once::<T>(path, &body, password_path, fresh.as_deref())
+                    .await
             }
             other => other,
         }
@@ -242,8 +290,8 @@ impl OpenListProvider {
         path: &str,
         body: &serde_json::Value,
         password_path: &str,
+        token: Option<&str>,
     ) -> CoreResult<T> {
-        let token = self.ensure_token().await?;
         let mut req = self.http.post(self.endpoint(path)).json(body);
         if let Some(token) = token {
             req = req.header(reqwest::header::AUTHORIZATION, token);
@@ -273,11 +321,15 @@ impl OpenListProvider {
         body: serde_json::Value,
         password_path: &str,
     ) -> CoreResult<()> {
-        match self.post_mutation_once(path, &body, password_path).await {
-            // TODO(STAGE2-ARCHITECT): Replace simple retry with Singleflight auth refresh lock
-            Err(CoreError::Auth(_)) => {
-                self.clear_token().await;
-                self.post_mutation_once(path, &body, password_path).await
+        let (token, epoch) = self.ensure_token().await?;
+        match self
+            .post_mutation_once(path, &body, password_path, token.as_deref())
+            .await
+        {
+            Err(CoreError::Auth(_)) if !self.anonymous() => {
+                let (fresh, _) = self.refresh_token_singleflight(Some(epoch)).await?;
+                self.post_mutation_once(path, &body, password_path, fresh.as_deref())
+                    .await
             }
             other => other,
         }
@@ -288,8 +340,8 @@ impl OpenListProvider {
         path: &str,
         body: &serde_json::Value,
         password_path: &str,
+        token: Option<&str>,
     ) -> CoreResult<()> {
-        let token = self.ensure_token().await?;
         let mut req = self.http.post(self.endpoint(path)).json(body);
         if let Some(token) = token {
             req = req.header(reqwest::header::AUTHORIZATION, token);

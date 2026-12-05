@@ -749,3 +749,86 @@ async fn transfer_task_defaults_are_frb_friendly() {
     // i64 (not u64) keeps the Dart binding a plain `int` instead of `BigInt`.
     assert_eq!(task.total_bytes, 9_223_372_036_854_775_807);
 }
+
+#[tokio::test]
+async fn openlist_singleflight_coalesces_concurrent_401_refreshes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use wiremock::Respond;
+
+    let server = MockServer::start().await;
+    let login_calls = Arc::new(AtomicUsize::new(0));
+    let login_calls_clone = Arc::clone(&login_calls);
+
+    struct CountingLoginResponder {
+        calls: Arc<AtomicUsize>,
+    }
+    impl Respond for CountingLoginResponder {
+        fn respond(&self, _req: &wiremock::Request) -> ResponseTemplate {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+            let token = format!("jwt-epoch-{n}");
+            // Small delay so concurrent callers actually contend on the singleflight lock.
+            ResponseTemplate::new(200)
+                .set_delay(std::time::Duration::from_millis(25))
+                .set_body_json(serde_json::json!({
+                    "code": 200,
+                    "message": "success",
+                    "data": { "token": token }
+                }))
+        }
+    }
+
+    Mock::given(method("POST"))
+        .and(path("/api/auth/login"))
+        .respond_with(CountingLoginResponder {
+            calls: login_calls_clone,
+        })
+        .mount(&server)
+        .await;
+
+    // First token `jwt-epoch-1` is rejected with 401; refreshed `jwt-epoch-2` succeeds.
+    Mock::given(method("POST"))
+        .and(path("/api/fs/list"))
+        .and(header("authorization", "jwt-epoch-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 401,
+            "message": "token expired",
+            "data": null
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/fs/list"))
+        .and(header("authorization", "jwt-epoch-2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200,
+            "message": "success",
+            "data": { "content": [], "total": 0 }
+        })))
+        .mount(&server)
+        .await;
+
+    let provider = Arc::new(OpenListProvider::new(openlist_config(&server.uri())).unwrap());
+
+    // Fire 20 concurrent list_dir calls cold:
+    // 1) Initial login is coalesced into 1 call -> jwt-epoch-1
+    // 2) All 20 hit 401 -> singleflight coalesces refresh into 1 call -> jwt-epoch-2
+    // Total login calls MUST be exactly 2 (never 20 or 40!).
+    let mut handles = Vec::new();
+    for _ in 0..20 {
+        let p = Arc::clone(&provider);
+        handles.push(tokio::spawn(async move {
+            p.list_dir("/", 1, 50, false, None).await
+        }));
+    }
+    for handle in handles {
+        let page = handle.await.unwrap().unwrap();
+        assert_eq!(page.total, 0);
+    }
+    assert_eq!(
+        login_calls.load(Ordering::SeqCst),
+        2,
+        "20 concurrent cold+401 requests must coalesce into exactly 1 initial login + 1 refresh login"
+    );
+}

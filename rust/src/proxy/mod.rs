@@ -1,24 +1,28 @@
-//! Minimal, safe local streaming proxy.
+//! High-throughput local HTTP streaming proxy with sliding-window RingBuffer
+//! read-ahead cache, manual 302 header-preserving redirects, transparent
+//! `401`/`403`/`410` link re-resolution, and seek cancellation.
 //!
-//! Flutter never talks to the remote host directly: it asks the core to resolve
-//! a stream, and the core hands back a `127.0.0.1:<random>` URL guarded by a
-//! per-process random token. That keeps signed/direct links out of the UI layer
-//! and lets the proxy forward the custom headers OpenList requires.
+//! Flutter (and external players like PotPlayer / MPV / MX Player) never talk to
+//! the remote host directly: they stream from `127.0.0.1:<ephemeral>` guarded by
+//! a per-process random token.
 //!
-//! **axum 0.8 syntax**: path parameters use braces (`/stream/{token}/{id}`), never
-//! the old `:param` colon form.
+//! **axum 0.8 syntax**: path parameters use braces (`/stream/{token}/{session_id}`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
+use async_trait::async_trait;
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
+use bytes::Bytes;
 use tokio::net::TcpListener;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex as AsyncMutex, Notify, RwLock};
 use uuid::Uuid;
 
 use crate::error::{CoreError, CoreResult};
@@ -33,18 +37,144 @@ const FORWARDED_HEADERS: [&str; 5] = [
     "etag",
 ];
 
+/// Tunable configuration for the local proxy's sliding-window cache.
+#[derive(Debug, Clone)]
+pub struct ProxyConfig {
+    /// Fixed cache block size in bytes (default: 512 KiB).
+    pub block_size: usize,
+    /// Hard memory ceiling per session cache (default: 32 MiB; cap to 16 MiB on TV).
+    pub max_cache_bytes: usize,
+    /// Number of sequential blocks to prefetch ahead of the active read cursor.
+    pub read_ahead_blocks: usize,
+    /// Maximum manual redirect hops (preserving custom headers across cross-origin 302s).
+    pub max_redirects: usize,
+}
+
+impl Default for ProxyConfig {
+    fn default() -> Self {
+        Self {
+            block_size: 512 * 1024,
+            max_cache_bytes: 32 * 1024 * 1024,
+            read_ahead_blocks: 3,
+            max_redirects: 5,
+        }
+    }
+}
+
+/// Callback used by the proxy to transparently refresh an expired 302 direct link
+/// when upstream responds with `401`, `403`, or `410`.
+#[async_trait]
+pub trait StreamResolver: Send + Sync {
+    async fn resolve(&self) -> CoreResult<ResolvedStream>;
+}
+
+/// Bounded FIFO/RingBuffer block cache with in-flight deduplication.
+struct BlockCache {
+    max_blocks: usize,
+    blocks: HashMap<u64, Bytes>,
+    order: VecDeque<u64>,
+    in_flight: HashMap<u64, Arc<Notify>>,
+    content_type: Option<String>,
+    etag: Option<String>,
+}
+
+impl BlockCache {
+    fn new(max_blocks: usize) -> Self {
+        Self {
+            max_blocks: max_blocks.max(2),
+            blocks: HashMap::new(),
+            order: VecDeque::new(),
+            in_flight: HashMap::new(),
+            content_type: None,
+            etag: None,
+        }
+    }
+
+    fn get(&self, block_idx: u64) -> Option<Bytes> {
+        self.blocks.get(&block_idx).cloned()
+    }
+
+    fn insert(&mut self, block_idx: u64, data: Bytes) {
+        if !self.blocks.contains_key(&block_idx) {
+            while self.blocks.len() >= self.max_blocks {
+                if let Some(evicted) = self.order.pop_front() {
+                    self.blocks.remove(&evicted);
+                } else {
+                    break;
+                }
+            }
+            self.order.push_back(block_idx);
+        }
+        self.blocks.insert(block_idx, data);
+    }
+}
+
+struct ProxySession {
+    resolved: RwLock<(ResolvedStream, u64)>,
+    resolver: Option<Arc<dyn StreamResolver>>,
+    re_resolve_lock: AsyncMutex<()>,
+    cache: AsyncMutex<BlockCache>,
+    last_block: AtomicU64,
+    seek_generation: AtomicU64,
+}
+
+impl ProxySession {
+    fn new(
+        resolved: ResolvedStream,
+        resolver: Option<Arc<dyn StreamResolver>>,
+        max_blocks: usize,
+    ) -> Self {
+        Self {
+            resolved: RwLock::new((resolved, 1)),
+            resolver,
+            re_resolve_lock: AsyncMutex::new(()),
+            cache: AsyncMutex::new(BlockCache::new(max_blocks)),
+            last_block: AtomicU64::new(u64::MAX),
+            seek_generation: AtomicU64::new(0),
+        }
+    }
+
+    async fn current_stream(&self) -> (ResolvedStream, u64) {
+        self.resolved.read().await.clone()
+    }
+
+    /// Singleflight re-resolution of an expired direct link.
+    async fn refresh_stream(&self, failed_epoch: u64) -> CoreResult<(ResolvedStream, u64)> {
+        let Some(resolver) = &self.resolver else {
+            return Err(CoreError::Auth(
+                "no stream resolver registered for session".to_string(),
+            ));
+        };
+        let _guard = self.re_resolve_lock.lock().await;
+        {
+            let cur = self.resolved.read().await;
+            if cur.1 != failed_epoch {
+                return Ok(cur.clone());
+            }
+        }
+        let fresh = resolver.resolve().await?;
+        let mut guard = self.resolved.write().await;
+        let next_epoch = guard.1.wrapping_add(1);
+        *guard = (fresh.clone(), next_epoch);
+        Ok((fresh, next_epoch))
+    }
+}
+
 #[derive(Clone)]
 struct ProxyState {
     access_token: String,
-    sessions: Arc<RwLock<HashMap<String, ResolvedStream>>>,
+    sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>>,
     client: reqwest::Client,
+    config: ProxyConfig,
+    runtime: tokio::runtime::Handle,
 }
 
 /// A running loopback proxy.
 pub struct LocalProxyServer {
     port: u16,
     access_token: String,
-    sessions: Arc<RwLock<HashMap<String, ResolvedStream>>>,
+    sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>>,
+    config: ProxyConfig,
 }
 
 impl std::fmt::Debug for LocalProxyServer {
@@ -58,13 +188,23 @@ impl std::fmt::Debug for LocalProxyServer {
 impl LocalProxyServer {
     /// Binds `127.0.0.1:0`, generates a random token and serves in the background.
     pub async fn start(runtime: &tokio::runtime::Handle) -> CoreResult<Self> {
-        Self::start_with_client(runtime, build_proxy_client()).await
+        Self::start_with_client_and_config(runtime, build_proxy_client(), ProxyConfig::default())
+            .await
     }
 
     /// Same as [`Self::start`] but with an injected client (used by tests).
     pub async fn start_with_client(
         runtime: &tokio::runtime::Handle,
         client: reqwest::Client,
+    ) -> CoreResult<Self> {
+        Self::start_with_client_and_config(runtime, client, ProxyConfig::default()).await
+    }
+
+    /// Starts the proxy with a custom HTTP client and sliding-window cache configuration.
+    pub async fn start_with_client_and_config(
+        runtime: &tokio::runtime::Handle,
+        client: reqwest::Client,
+        config: ProxyConfig,
     ) -> CoreResult<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -74,21 +214,24 @@ impl LocalProxyServer {
             .map_err(|e| CoreError::Io(format!("failed to read proxy port: {e}")))?
             .port();
         let access_token = Uuid::new_v4().simple().to_string();
-        let sessions: Arc<RwLock<HashMap<String, ResolvedStream>>> =
+        let sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>> =
             Arc::new(RwLock::new(HashMap::new()));
 
         let state = ProxyState {
             access_token: access_token.clone(),
             sessions: Arc::clone(&sessions),
             client,
+            config: config.clone(),
+            runtime: runtime.clone(),
         };
         let app = Router::new()
-            .route("/stream/{token}/{session_id}", get(handle_stream))
+            .route(
+                "/stream/{token}/{session_id}",
+                get(handle_stream).head(handle_head),
+            )
             .with_state(state);
 
         let handle = runtime.clone();
-        // Fire-and-forget: the join handle is intentionally dropped so the proxy
-        // lives as long as the process (or until the runtime shuts down).
         drop(handle.spawn(async move {
             let _ = axum::serve(listener, app).await;
         }));
@@ -97,6 +240,7 @@ impl LocalProxyServer {
             port,
             access_token,
             sessions,
+            config,
         })
     }
 
@@ -110,13 +254,32 @@ impl LocalProxyServer {
         &self.access_token
     }
 
-    /// Registers a resolved stream and returns the loopback URL to play it.
+    /// Registers a static resolved stream and returns the loopback URL to play it.
     pub async fn register_stream(&self, resolved: ResolvedStream) -> String {
+        self.register_session(resolved, None).await
+    }
+
+    /// Registers a stream with a [`StreamResolver`] for transparent 401/403/410 link refresh.
+    pub async fn register_resolvable_stream(
+        &self,
+        resolved: ResolvedStream,
+        resolver: Arc<dyn StreamResolver>,
+    ) -> String {
+        self.register_session(resolved, Some(resolver)).await
+    }
+
+    async fn register_session(
+        &self,
+        resolved: ResolvedStream,
+        resolver: Option<Arc<dyn StreamResolver>>,
+    ) -> String {
         let session_id = Uuid::new_v4().simple().to_string();
+        let max_blocks = (self.config.max_cache_bytes / self.config.block_size.max(1)).max(2);
+        let session = Arc::new(ProxySession::new(resolved, resolver, max_blocks));
         self.sessions
             .write()
             .await
-            .insert(session_id.clone(), resolved);
+            .insert(session_id.clone(), session);
         format!(
             "http://127.0.0.1:{}/stream/{}/{session_id}",
             self.port, self.access_token
@@ -131,13 +294,274 @@ impl LocalProxyServer {
 
 fn build_proxy_client() -> reqwest::Client {
     reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(15))
         .user_agent(concat!("Orbis-Proxy/", env!("CARGO_PKG_VERSION")))
         .build()
         .unwrap_or_default()
 }
 
-/// `GET /stream/{token}/{session_id}` — streams the upstream body through.
+/// Sends an upstream request while manually following 301/302/303/307/308 redirects so
+/// custom headers (`User-Agent`, `Referer`, `Authorization`) are never stripped cross-origin.
+async fn send_preserving_headers(
+    client: &reqwest::Client,
+    method: reqwest::Method,
+    resolved: &ResolvedStream,
+    range_header: Option<&str>,
+    max_redirects: usize,
+) -> Result<reqwest::Response, reqwest::Error> {
+    let mut current_url = resolved.url.clone();
+    for _ in 0..=max_redirects {
+        let mut req = client.request(method.clone(), &current_url);
+        for h in &resolved.headers {
+            req = req.header(h.name.as_str(), h.value.as_str());
+        }
+        if let Some(range) = range_header {
+            req = req.header(reqwest::header::RANGE, range);
+        }
+        let resp = req.send().await?;
+        if matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            if let Some(loc) = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+            {
+                if let Ok(base) = url::Url::parse(&current_url) {
+                    if let Ok(next) = base.join(loc) {
+                        current_url = next.to_string();
+                        continue;
+                    }
+                }
+            }
+        }
+        return Ok(resp);
+    }
+    let mut req = client.request(method, &current_url);
+    for h in &resolved.headers {
+        req = req.header(h.name.as_str(), h.value.as_str());
+    }
+    if let Some(range) = range_header {
+        req = req.header(reqwest::header::RANGE, range);
+    }
+    req.send().await
+}
+
+/// Sends an upstream request and performs a single transparent re-resolution retry
+/// if upstream returns `401`, `403`, or `410` and a [`StreamResolver`] is present.
+async fn send_with_refresh(
+    state: &ProxyState,
+    session: &ProxySession,
+    method: reqwest::Method,
+    range_header: Option<&str>,
+) -> Result<reqwest::Response, String> {
+    let (resolved, epoch) = session.current_stream().await;
+    let resp = send_preserving_headers(
+        &state.client,
+        method.clone(),
+        &resolved,
+        range_header,
+        state.config.max_redirects,
+    )
+    .await
+    .map_err(|e| format!("upstream request failed: {e}"))?;
+
+    if matches!(resp.status().as_u16(), 401 | 403 | 410) && session.resolver.is_some() {
+        if let Ok((fresh, _)) = session.refresh_stream(epoch).await {
+            return send_preserving_headers(
+                &state.client,
+                method,
+                &fresh,
+                range_header,
+                state.config.max_redirects,
+            )
+            .await
+            .map_err(|e| format!("upstream retry failed: {e}"));
+        }
+    }
+    Ok(resp)
+}
+
+/// Fetches a single aligned block `[block_idx * block_size .. block_end]` from cache or upstream,
+/// coalescing concurrent callers for the same block.
+async fn fetch_block(
+    state: &ProxyState,
+    session: &Arc<ProxySession>,
+    block_idx: u64,
+    total_len: u64,
+) -> Result<Bytes, String> {
+    let block_size = state.config.block_size.max(1) as u64;
+    let start = block_idx * block_size;
+    if start >= total_len {
+        return Ok(Bytes::new());
+    }
+    let end = (start + block_size - 1).min(total_len - 1);
+
+    loop {
+        let waiter = {
+            let mut cache = session.cache.lock().await;
+            if let Some(hit) = cache.get(block_idx) {
+                return Ok(hit);
+            }
+            if let Some(existing) = cache.in_flight.get(&block_idx) {
+                Some(Arc::clone(existing))
+            } else {
+                cache.in_flight.insert(block_idx, Arc::new(Notify::new()));
+                None
+            }
+        };
+
+        if let Some(notify) = waiter {
+            notify.notified().await;
+            continue;
+        }
+
+        // We own the fetch slot for `block_idx`.
+        let range = format!("bytes={start}-{end}");
+        let result = async {
+            let resp =
+                send_with_refresh(state, session, reqwest::Method::GET, Some(&range)).await?;
+            let status = resp.status().as_u16();
+            if status != 206 && status != 200 {
+                return Err(format!("upstream returned {status} for block {block_idx}"));
+            }
+            let ct = resp
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(|v| v.to_string());
+            let etag = resp
+                .headers()
+                .get(reqwest::header::ETAG)
+                .and_then(|v| v.to_str().ok())
+                .map(|v| v.to_string());
+            let bytes = resp
+                .bytes()
+                .await
+                .map_err(|e| format!("failed reading block {block_idx}: {e}"))?;
+            Ok((bytes, ct, etag))
+        }
+        .await;
+
+        let mut cache = session.cache.lock().await;
+        let notify = cache.in_flight.remove(&block_idx);
+        match result {
+            Ok((bytes, ct, etag)) => {
+                if cache.content_type.is_none() {
+                    cache.content_type = ct;
+                }
+                if cache.etag.is_none() {
+                    cache.etag = etag;
+                }
+                cache.insert(block_idx, bytes.clone());
+                if let Some(n) = notify {
+                    n.notify_waiters();
+                }
+                return Ok(bytes);
+            }
+            Err(err) => {
+                if let Some(n) = notify {
+                    n.notify_waiters();
+                }
+                return Err(err);
+            }
+        }
+    }
+}
+
+/// Spawns read-ahead prefetch tasks for `start_block..` tied to `generation`.
+/// If the player seeks elsewhere, `seek_generation` advances and stale prefetches abort.
+fn spawn_read_ahead(
+    state: ProxyState,
+    session: Arc<ProxySession>,
+    first_ahead_block: u64,
+    total_len: u64,
+    generation: u64,
+) {
+    let block_size = state.config.block_size.max(1) as u64;
+    let last_file_block = (total_len.saturating_sub(1)) / block_size;
+    let ahead = state.config.read_ahead_blocks as u64;
+    for offset in 0..ahead {
+        let target_block = first_ahead_block + offset;
+        if target_block > last_file_block {
+            break;
+        }
+        let st = state.clone();
+        let sess = Arc::clone(&session);
+        state.runtime.spawn(async move {
+            if sess.seek_generation.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            let already_cached = sess.cache.lock().await.get(target_block).is_some();
+            if already_cached {
+                return;
+            }
+            if sess.seek_generation.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            let _ = fetch_block(&st, &sess, target_block, total_len).await;
+        });
+    }
+}
+
+/// Parses an HTTP `Range: bytes=start-[end]` header into inclusive `(start, end)`.
+fn parse_byte_range(raw: &str, total_len: u64) -> Option<(u64, u64)> {
+    if total_len == 0 {
+        return None;
+    }
+    let spec = raw.trim().strip_prefix("bytes=")?;
+    let first = spec.split(',').next()?.trim();
+    let (s, e) = first.split_once('-')?;
+    if s.is_empty() {
+        // Suffix range `bytes=-N`
+        let suffix: u64 = e.trim().parse().ok()?;
+        let start = total_len.saturating_sub(suffix);
+        return Some((start, total_len - 1));
+    }
+    let start: u64 = s.trim().parse().ok()?;
+    if start >= total_len {
+        return None;
+    }
+    let end = if e.trim().is_empty() {
+        total_len - 1
+    } else {
+        e.trim().parse::<u64>().ok()?.min(total_len - 1)
+    };
+    if end < start {
+        return None;
+    }
+    Some((start, end))
+}
+
+/// `HEAD /stream/{token}/{session_id}` — returns metadata headers without body.
+async fn handle_head(
+    State(state): State<ProxyState>,
+    Path((token, session_id)): Path<(String, String)>,
+) -> Response {
+    if token != state.access_token {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let session = {
+        let sessions = state.sessions.read().await;
+        match sessions.get(&session_id) {
+            Some(s) => Arc::clone(s),
+            None => return StatusCode::NOT_FOUND.into_response(),
+        }
+    };
+
+    let upstream = match send_with_refresh(&state, &session, reqwest::Method::HEAD, None).await {
+        Ok(r) => r,
+        Err(msg) => return (StatusCode::BAD_GATEWAY, Body::from(msg)).into_response(),
+    };
+    let status =
+        StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let mut response = Response::new(Body::empty());
+    *response.status_mut() = status;
+    copy_forwarded_headers(upstream.headers(), response.headers_mut());
+    response
+}
+
+/// `GET /stream/{token}/{session_id}` — serves via sliding-window read-ahead cache
+/// for multi-block Range streams, or streams directly with 302/403 protection.
 async fn handle_stream(
     State(state): State<ProxyState>,
     Path((token, session_id)): Path<(String, String)>,
@@ -147,32 +571,40 @@ async fn handle_stream(
         return StatusCode::FORBIDDEN.into_response();
     }
 
-    let resolved = {
+    let session = {
         let sessions = state.sessions.read().await;
         match sessions.get(&session_id) {
-            Some(resolved) => resolved.clone(),
+            Some(s) => Arc::clone(s),
             None => return StatusCode::NOT_FOUND.into_response(),
         }
     };
 
-    // TODO(STAGE2-ARCHITECT): Add sliding-window multi-chunk RingBuffer read-ahead cache
-    // and transparent 403/410 302 link re-resolution with seek cancellation.
+    let (resolved, _) = session.current_stream().await;
+    let range_str = headers
+        .get(axum::http::header::RANGE)
+        .and_then(|v| v.to_str().ok());
 
-    let mut request = state.client.get(&resolved.url);
-    for header in &resolved.headers {
-        request = request.header(header.name.as_str(), header.value.as_str());
-    }
-    if let Some(range) = headers.get(axum::http::header::RANGE) {
-        if let Ok(value) = range.to_str() {
-            request = request.header(reqwest::header::RANGE, value);
+    // Activate sliding-window RingBuffer cache when file spans multiple blocks and Range is requested.
+    if let (Some(raw_range), Some(total_i64)) = (range_str, resolved.content_length) {
+        let total_len = total_i64.max(0) as u64;
+        let block_size = state.config.block_size.max(1) as u64;
+        if resolved.accept_ranges && total_len > block_size {
+            if let Some((req_start, req_end)) = parse_byte_range(raw_range, total_len) {
+                return serve_from_window_cache(
+                    state, session, req_start, req_end, total_len, block_size,
+                )
+                .await;
+            }
+            return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
         }
     }
 
-    let upstream = match request.send().await {
+    // Pass-through path (full-body GET or sub-block Range) with manual redirect & 401/403/410 refresh.
+    let upstream = match send_with_refresh(&state, &session, reqwest::Method::GET, range_str).await
+    {
         Ok(response) => response,
-        Err(err) => {
-            let body = Body::from(format!("upstream request failed: {err}"));
-            return (StatusCode::BAD_GATEWAY, body).into_response();
+        Err(msg) => {
+            return (StatusCode::BAD_GATEWAY, Body::from(msg)).into_response();
         }
     };
 
@@ -182,17 +614,117 @@ async fn handle_stream(
 
     let mut response = Response::new(Body::from_stream(upstream.bytes_stream()));
     *response.status_mut() = status;
+    copy_forwarded_headers(&upstream_headers, response.headers_mut());
+    response
+}
+
+async fn serve_from_window_cache(
+    state: ProxyState,
+    session: Arc<ProxySession>,
+    req_start: u64,
+    req_end: u64,
+    total_len: u64,
+    block_size: u64,
+) -> Response {
+    let start_block = req_start / block_size;
+    let end_block = req_end / block_size;
+
+    // Detect seeks outside the current sliding window and cancel obsolete read-ahead tasks.
+    let prev_block = session.last_block.swap(start_block, Ordering::SeqCst);
+    let window = state.config.read_ahead_blocks as u64 + 2;
+    let is_seek = prev_block != u64::MAX
+        && (start_block < prev_block || start_block > prev_block.saturating_add(window));
+    let generation = if is_seek {
+        session.seek_generation.fetch_add(1, Ordering::SeqCst) + 1
+    } else {
+        session.seek_generation.load(Ordering::SeqCst)
+    };
+
+    // Prefetch upcoming blocks asynchronously.
+    spawn_read_ahead(
+        state.clone(),
+        Arc::clone(&session),
+        end_block + 1,
+        total_len,
+        generation,
+    );
+
+    // Fetch the first block synchronously so we can fail cleanly with 502 if upstream is down
+    // and populate Content-Type / ETag headers accurately.
+    let first_block = match fetch_block(&state, &session, start_block, total_len).await {
+        Ok(b) => b,
+        Err(err) => return (StatusCode::BAD_GATEWAY, Body::from(err)).into_response(),
+    };
+
+    let (content_type, etag) = {
+        let cache = session.cache.lock().await;
+        (cache.content_type.clone(), cache.etag.clone())
+    };
+
+    let response_len = req_end - req_start + 1;
+    let stream = futures_util::stream::unfold(
+        (start_block, Some(first_block), state, session),
+        move |(cur_block, preloaded, st, sess)| async move {
+            if cur_block > end_block {
+                return None;
+            }
+            let block_data = match preloaded {
+                Some(b) => b,
+                None => match fetch_block(&st, &sess, cur_block, total_len).await {
+                    Ok(b) => b,
+                    Err(err) => {
+                        return Some((
+                            Err(std::io::Error::other(err)),
+                            (end_block + 1, None, st, sess),
+                        ));
+                    }
+                },
+            };
+            let block_start = cur_block * block_size;
+            let slice_start = req_start.saturating_sub(block_start) as usize;
+            let slice_end = ((req_end - block_start + 1) as usize).min(block_data.len());
+            let chunk = if slice_start < slice_end {
+                block_data.slice(slice_start..slice_end)
+            } else {
+                Bytes::new()
+            };
+            Some((Ok(chunk), (cur_block + 1, None, st, sess)))
+        },
+    );
+
+    let mut response = Response::new(Body::from_stream(stream));
+    *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+    let headers = response.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(&format!("bytes {req_start}-{req_end}/{total_len}")) {
+        headers.insert(axum::http::header::CONTENT_RANGE, v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&response_len.to_string()) {
+        headers.insert(axum::http::header::CONTENT_LENGTH, v);
+    }
+    headers.insert(
+        axum::http::header::ACCEPT_RANGES,
+        HeaderValue::from_static("bytes"),
+    );
+    if let Some(ct) = content_type.and_then(|s| HeaderValue::from_str(&s).ok()) {
+        headers.insert(axum::http::header::CONTENT_TYPE, ct);
+    }
+    if let Some(et) = etag.and_then(|s| HeaderValue::from_str(&s).ok()) {
+        headers.insert(axum::http::header::ETAG, et);
+    }
+    response
+}
+
+fn copy_forwarded_headers(src: &reqwest::header::HeaderMap, dst: &mut HeaderMap) {
     for name in FORWARDED_HEADERS {
-        if let Some(value) = upstream_headers.get(name) {
+        if let Some(value) = src.get(name) {
             if let (Ok(header_name), Ok(header_value)) = (
                 HeaderName::from_bytes(name.as_bytes()),
                 HeaderValue::from_bytes(value.as_bytes()),
             ) {
-                response.headers_mut().insert(header_name, header_value);
+                dst.insert(header_name, header_value);
             }
         }
     }
-    response
 }
 
 #[cfg(test)]
@@ -211,5 +743,14 @@ mod tests {
                 "etag"
             ]
         );
+    }
+
+    #[test]
+    fn parses_standard_and_suffix_byte_ranges() {
+        assert_eq!(parse_byte_range("bytes=0-9", 100), Some((0, 9)));
+        assert_eq!(parse_byte_range("bytes=50-", 100), Some((50, 99)));
+        assert_eq!(parse_byte_range("bytes=50-500", 100), Some((50, 99)));
+        assert_eq!(parse_byte_range("bytes=-10", 100), Some((90, 99)));
+        assert_eq!(parse_byte_range("bytes=100-110", 100), None);
     }
 }

@@ -2,6 +2,7 @@
 //! loopback streaming proxy.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use rust_lib_orbis::db::Database;
@@ -469,4 +470,680 @@ async fn proxy_streams_full_body_without_range() {
         response.bytes().await.expect("body").as_ref(),
         payload.as_slice()
     );
+}
+
+// ---------------------------------------------------------------- Stage 2 transfer tests
+
+fn stage2_server(id: &str, base_url: &str) -> ServerConfig {
+    ServerConfig {
+        id: id.to_string(),
+        name: id.to_string(),
+        server_type: ServerType::OpenList,
+        base_url: base_url.to_string(),
+        username: String::new(),
+        password: String::new(),
+        root_path: "/".to_string(),
+        allow_insecure_tls: false,
+        max_concurrency: 4,
+        created_at: 1,
+        updated_at: 1,
+    }
+}
+
+struct RangeResponder {
+    payload: Vec<u8>,
+    etag: String,
+    range_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    fail_429_first_n: usize,
+}
+
+impl wiremock::Respond for RangeResponder {
+    fn respond(&self, req: &wiremock::Request) -> ResponseTemplate {
+        if req.method.as_str() == "HEAD" {
+            return ResponseTemplate::new(200)
+                .insert_header("content-length", self.payload.len().to_string().as_str())
+                .insert_header("accept-ranges", "bytes")
+                .insert_header("etag", self.etag.as_str());
+        }
+        let call_no = self
+            .range_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if call_no < self.fail_429_first_n {
+            return ResponseTemplate::new(429);
+        }
+        if let Some(range_val) = req.headers.get("range").and_then(|v| v.to_str().ok()) {
+            if let Some(spec) = range_val.strip_prefix("bytes=") {
+                if let Some((s, e)) = spec.split_once('-') {
+                    if let (Ok(start), Ok(end)) = (s.parse::<usize>(), e.parse::<usize>()) {
+                        let end = end.min(self.payload.len().saturating_sub(1));
+                        let slice = self.payload[start..=end].to_vec();
+                        let cr = format!("bytes {start}-{end}/{}", self.payload.len());
+                        return ResponseTemplate::new(206)
+                            .insert_header("content-range", cr.as_str())
+                            .insert_header("content-length", slice.len().to_string().as_str())
+                            .insert_header("accept-ranges", "bytes")
+                            .insert_header("etag", self.etag.as_str())
+                            .set_body_bytes(slice);
+                    }
+                }
+            }
+        }
+        ResponseTemplate::new(200)
+            .insert_header("content-length", self.payload.len().to_string().as_str())
+            .insert_header("etag", self.etag.as_str())
+            .set_body_bytes(self.payload.clone())
+    }
+}
+
+#[tokio::test]
+async fn transfer_manager_concurrent_range_chunks_match_byte_for_byte() {
+    use rust_lib_orbis::transfer::manager::TransferConfig;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let server = MockServer::start().await;
+    let payload: Vec<u8> = (0..(128 * 1024))
+        .map(|i| ((i * 31 + 7) % 251) as u8)
+        .collect();
+    let range_calls = Arc::new(AtomicUsize::new(0));
+
+    Mock::given(path("/big.bin"))
+        .respond_with(RangeResponder {
+            payload: payload.clone(),
+            etag: "\"v1-etag\"".to_string(),
+            range_calls: Arc::clone(&range_calls),
+            fail_429_first_n: 0,
+        })
+        .mount(&server)
+        .await;
+
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let mut cfg = stage2_server("s-chunk", &server.uri());
+    cfg.max_concurrency = 4;
+    db.upsert_server(&cfg).unwrap();
+
+    let manager = TransferManager::with_config(
+        Arc::clone(&db),
+        reqwest::Client::new(),
+        TransferConfig {
+            min_chunk_size: 32 * 1024,
+            stall_timeout: Duration::from_secs(5),
+            max_chunk_retries: 3,
+            base_backoff: Duration::from_millis(10),
+        },
+    );
+    let mut rx = manager.subscribe();
+    let provider: Arc<dyn StorageProvider> = Arc::new(StubProvider {
+        resolved: ResolvedStream {
+            url: format!("{}/big.bin", server.uri()),
+            headers: vec![],
+            content_length: Some(payload.len() as i64),
+            accept_ranges: true,
+            expires_at: None,
+        },
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("big.bin");
+    let task = manager
+        .enqueue_download(
+            &tokio::runtime::Handle::current(),
+            &cfg,
+            provider,
+            "/big.bin".to_string(),
+            target.to_string_lossy().to_string(),
+        )
+        .unwrap();
+
+    let mut completed = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(Ok(event)) = tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
+            if event.task_id == task.id && event.status == TransferStatus::Completed {
+                completed = true;
+                break;
+            }
+        }
+    }
+    assert!(completed, "concurrent chunked download did not complete");
+    assert_eq!(range_calls.load(Ordering::SeqCst), 4);
+    assert_eq!(std::fs::read(&target).unwrap(), payload);
+    assert!(!std::path::Path::new(&part_path_for(&target.to_string_lossy())).exists());
+
+    let chunks = db.list_transfer_chunks(&task.id).unwrap();
+    assert_eq!(chunks.len(), 4);
+    assert!(chunks.iter().all(|(_, _, _, done)| *done));
+}
+
+#[tokio::test]
+async fn transfer_manager_aimd_429_backoff_recovers_and_completes() {
+    use rust_lib_orbis::transfer::manager::TransferConfig;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let server = MockServer::start().await;
+    let payload: Vec<u8> = (0..(64 * 1024)).map(|i| (i % 199) as u8).collect();
+    let range_calls = Arc::new(AtomicUsize::new(0));
+
+    // First 2 Range requests hit HTTP 429; AIMD backs off and retries.
+    Mock::given(path("/rate-limited.bin"))
+        .respond_with(RangeResponder {
+            payload: payload.clone(),
+            etag: "\"rl-1\"".to_string(),
+            range_calls: Arc::clone(&range_calls),
+            fail_429_first_n: 2,
+        })
+        .mount(&server)
+        .await;
+
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let mut cfg = stage2_server("s-rl", &server.uri());
+    cfg.max_concurrency = 4;
+    db.upsert_server(&cfg).unwrap();
+
+    let manager = TransferManager::with_config(
+        Arc::clone(&db),
+        reqwest::Client::new(),
+        TransferConfig {
+            min_chunk_size: 16 * 1024,
+            stall_timeout: Duration::from_secs(5),
+            max_chunk_retries: 5,
+            base_backoff: Duration::from_millis(10),
+        },
+    );
+    let mut rx = manager.subscribe();
+    let provider: Arc<dyn StorageProvider> = Arc::new(StubProvider {
+        resolved: ResolvedStream {
+            url: format!("{}/rate-limited.bin", server.uri()),
+            headers: vec![],
+            content_length: Some(payload.len() as i64),
+            accept_ranges: true,
+            expires_at: None,
+        },
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("rate-limited.bin");
+    let task = manager
+        .enqueue_download(
+            &tokio::runtime::Handle::current(),
+            &cfg,
+            provider,
+            "/rate-limited.bin".to_string(),
+            target.to_string_lossy().to_string(),
+        )
+        .unwrap();
+
+    let mut completed = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(Ok(event)) = tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
+            if event.task_id == task.id && event.status == TransferStatus::Completed {
+                completed = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        completed,
+        "429-throttled download should recover and complete"
+    );
+    assert_eq!(range_calls.load(Ordering::SeqCst), 6); // 2 x 429 + 4 successful chunks
+    assert_eq!(std::fs::read(&target).unwrap(), payload);
+}
+
+#[tokio::test]
+async fn transfer_manager_resumes_matching_etag_and_restarts_on_mismatch() {
+    use rust_lib_orbis::models::{TransferDirection, TransferTask};
+    use rust_lib_orbis::transfer::manager::TransferConfig;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let server = MockServer::start().await;
+    let payload: Vec<u8> = (0..(64 * 1024)).map(|i| ((i * 13) % 256) as u8).collect();
+    let range_calls = Arc::new(AtomicUsize::new(0));
+
+    Mock::given(path("/resume.bin"))
+        .respond_with(RangeResponder {
+            payload: payload.clone(),
+            etag: "\"etag-match\"".to_string(),
+            range_calls: Arc::clone(&range_calls),
+            fail_429_first_n: 0,
+        })
+        .mount(&server)
+        .await;
+
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let mut cfg = stage2_server("s-res", &server.uri());
+    cfg.max_concurrency = 4;
+    db.upsert_server(&cfg).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("resume.bin");
+    let part = part_path_for(&target.to_string_lossy());
+
+    // Pre-seed `.part` with the first 2 chunks (32 KiB) already written & verified.
+    let mut seeded = vec![0u8; payload.len()];
+    seeded[..32 * 1024].copy_from_slice(&payload[..32 * 1024]);
+    std::fs::write(&part, &seeded).unwrap();
+
+    let task = TransferTask {
+        id: "task-resume-1".to_string(),
+        server_id: cfg.id.clone(),
+        direction: TransferDirection::Download,
+        remote_path: "/resume.bin".to_string(),
+        local_path: target.to_string_lossy().to_string(),
+        file_name: "resume.bin".to_string(),
+        total_bytes: payload.len() as i64,
+        transferred_bytes: 32 * 1024,
+        status: TransferStatus::Paused,
+        error_message: None,
+        etag: Some("\"etag-match\"".to_string()),
+        created_at: 1,
+        updated_at: 1,
+    };
+    db.upsert_transfer_task(&task).unwrap();
+    db.save_transfer_chunks(
+        &task.id,
+        &[
+            (0, 0, 16 * 1024 - 1),
+            (1, 16 * 1024, 32 * 1024 - 1),
+            (2, 32 * 1024, 48 * 1024 - 1),
+            (3, 48 * 1024, 64 * 1024 - 1),
+        ],
+    )
+    .unwrap();
+    db.update_transfer_chunk_progress(&task.id, 0, 16 * 1024, true)
+        .unwrap();
+    db.update_transfer_chunk_progress(&task.id, 1, 16 * 1024, true)
+        .unwrap();
+
+    let manager = TransferManager::with_config(
+        Arc::clone(&db),
+        reqwest::Client::new(),
+        TransferConfig {
+            min_chunk_size: 16 * 1024,
+            stall_timeout: Duration::from_secs(5),
+            max_chunk_retries: 3,
+            base_backoff: Duration::from_millis(10),
+        },
+    );
+    let mut rx = manager.subscribe();
+    let provider: Arc<dyn StorageProvider> = Arc::new(StubProvider {
+        resolved: ResolvedStream {
+            url: format!("{}/resume.bin", server.uri()),
+            headers: vec![],
+            content_length: Some(payload.len() as i64),
+            accept_ranges: true,
+            expires_at: None,
+        },
+    });
+
+    manager
+        .resume_download(&tokio::runtime::Handle::current(), &cfg, provider, &task.id)
+        .unwrap();
+
+    let mut completed = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(Ok(event)) = tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
+            if event.task_id == task.id && event.status == TransferStatus::Completed {
+                completed = true;
+                break;
+            }
+        }
+    }
+    assert!(completed);
+    // Only chunks 2 and 3 should have been requested!
+    assert_eq!(range_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(std::fs::read(&target).unwrap(), payload);
+
+    // Now test ETag mismatch: stale `.part` with garbage bytes + old ETag must be discarded.
+    let range_calls_v2 = Arc::new(AtomicUsize::new(0));
+    Mock::given(path("/resume-v2.bin"))
+        .respond_with(RangeResponder {
+            payload: payload.clone(),
+            etag: "\"etag-new\"".to_string(),
+            range_calls: Arc::clone(&range_calls_v2),
+            fail_429_first_n: 0,
+        })
+        .mount(&server)
+        .await;
+
+    let target2 = dir.path().join("resume-v2.bin");
+    let part2 = part_path_for(&target2.to_string_lossy());
+    std::fs::write(&part2, vec![0xFFu8; payload.len()]).unwrap();
+    let task2 = TransferTask {
+        id: "task-resume-2".to_string(),
+        server_id: cfg.id.clone(),
+        direction: TransferDirection::Download,
+        remote_path: "/resume-v2.bin".to_string(),
+        local_path: target2.to_string_lossy().to_string(),
+        file_name: "resume-v2.bin".to_string(),
+        total_bytes: payload.len() as i64,
+        transferred_bytes: 32 * 1024,
+        status: TransferStatus::Paused,
+        error_message: None,
+        etag: Some("\"etag-old\"".to_string()),
+        created_at: 2,
+        updated_at: 2,
+    };
+    db.upsert_transfer_task(&task2).unwrap();
+    db.save_transfer_chunks(
+        &task2.id,
+        &[
+            (0, 0, 16 * 1024 - 1),
+            (1, 16 * 1024, 32 * 1024 - 1),
+            (2, 32 * 1024, 48 * 1024 - 1),
+            (3, 48 * 1024, 64 * 1024 - 1),
+        ],
+    )
+    .unwrap();
+    db.update_transfer_chunk_progress(&task2.id, 0, 16 * 1024, true)
+        .unwrap();
+
+    let provider2: Arc<dyn StorageProvider> = Arc::new(StubProvider {
+        resolved: ResolvedStream {
+            url: format!("{}/resume-v2.bin", server.uri()),
+            headers: vec![],
+            content_length: Some(payload.len() as i64),
+            accept_ranges: true,
+            expires_at: None,
+        },
+    });
+    manager
+        .resume_download(
+            &tokio::runtime::Handle::current(),
+            &cfg,
+            provider2,
+            &task2.id,
+        )
+        .unwrap();
+
+    let mut completed2 = false;
+    let deadline2 = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline2 {
+        if let Ok(Ok(event)) = tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
+            if event.task_id == task2.id && event.status == TransferStatus::Completed {
+                completed2 = true;
+                break;
+            }
+        }
+    }
+    assert!(completed2);
+    // All 4 chunks must be re-fetched because ETag changed!
+    assert_eq!(range_calls_v2.load(Ordering::SeqCst), 4);
+    assert_eq!(std::fs::read(&target2).unwrap(), payload);
+}
+
+// ---------------------------------------------------------------- Stage 2 proxy tests
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn proxy_sliding_window_caches_and_prefetches_blocks() {
+    use rust_lib_orbis::proxy::ProxyConfig;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let upstream = MockServer::start().await;
+    let payload: Vec<u8> = (0..(64 * 1024))
+        .map(|i| ((i * 17 + 3) % 251) as u8)
+        .collect();
+    let range_calls = Arc::new(AtomicUsize::new(0));
+
+    Mock::given(path("/movie.mkv"))
+        .respond_with(RangeResponder {
+            payload: payload.clone(),
+            etag: "\"movie-v1\"".to_string(),
+            range_calls: Arc::clone(&range_calls),
+            fail_429_first_n: 0,
+        })
+        .mount(&upstream)
+        .await;
+
+    let runtime = tokio::runtime::Handle::current();
+    let proxy = LocalProxyServer::start_with_client_and_config(
+        &runtime,
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap(),
+        ProxyConfig {
+            block_size: 16 * 1024,
+            max_cache_bytes: 64 * 1024,
+            read_ahead_blocks: 2,
+            max_redirects: 3,
+        },
+    )
+    .await
+    .unwrap();
+
+    let url = proxy
+        .register_stream(ResolvedStream {
+            url: format!("{}/movie.mkv", upstream.uri()),
+            headers: vec![],
+            content_length: Some(payload.len() as i64),
+            accept_ranges: true,
+            expires_at: None,
+        })
+        .await;
+
+    // 1. Read first 4 KiB (fetches block 0 and prefetches blocks 1 & 2).
+    let r1 = http_client()
+        .get(&url)
+        .header("Range", "bytes=0-4095")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r1.status().as_u16(), 206);
+    assert_eq!(
+        r1.headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok()),
+        Some("bytes 0-4095/65536")
+    );
+    assert_eq!(r1.bytes().await.unwrap().as_ref(), &payload[0..4096]);
+
+    // Give read-ahead tasks a brief moment to populate blocks 1 & 2.
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    let calls_after_first = range_calls.load(Ordering::SeqCst);
+    assert!(
+        (1..=3).contains(&calls_after_first),
+        "expected block 0 + up to 2 read-ahead blocks, got {calls_after_first}"
+    );
+
+    // 2. Read next 4 KiB inside block 0 -> MUST be served from cache (no new fetch for block 0).
+    let r2 = http_client()
+        .get(&url)
+        .header("Range", "bytes=4096-8191")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r2.status().as_u16(), 206);
+    assert_eq!(r2.bytes().await.unwrap().as_ref(), &payload[4096..8192]);
+
+    // 3. Cross-block Range spanning block 0 and block 1.
+    let r3 = http_client()
+        .get(&url)
+        .header("Range", "bytes=15000-20000")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r3.status().as_u16(), 206);
+    assert_eq!(r3.bytes().await.unwrap().as_ref(), &payload[15000..=20000]);
+
+    // 4. Seek to the very end (block 3) -> exact bytes returned.
+    let r4 = http_client()
+        .get(&url)
+        .header("Range", "bytes=60000-65535")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r4.status().as_u16(), 206);
+    assert_eq!(r4.bytes().await.unwrap().as_ref(), &payload[60000..65536]);
+
+    // Total upstream calls should be at most 4 (one per 16 KiB block in the 64 KiB file).
+    assert!(
+        range_calls.load(Ordering::SeqCst) <= 4,
+        "sliding window cache should avoid duplicate block fetches, got {}",
+        range_calls.load(Ordering::SeqCst)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn proxy_transparently_refreshes_expired_403_link() {
+    use rust_lib_orbis::proxy::{ProxyConfig, StreamResolver};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct RefreshingResolver {
+        fresh_url: String,
+        refresh_calls: Arc<AtomicUsize>,
+        total_len: i64,
+    }
+
+    #[async_trait]
+    impl StreamResolver for RefreshingResolver {
+        async fn resolve(&self) -> rust_lib_orbis::error::CoreResult<ResolvedStream> {
+            self.refresh_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(ResolvedStream {
+                url: self.fresh_url.clone(),
+                headers: vec![HeaderPair {
+                    name: "X-Fresh-Auth".to_string(),
+                    value: "renewed-token".to_string(),
+                }],
+                content_length: Some(self.total_len),
+                accept_ranges: true,
+                expires_at: None,
+            })
+        }
+    }
+
+    let upstream = MockServer::start().await;
+    let payload: Vec<u8> = (0..(40 * 1024)).map(|i| (i % 233) as u8).collect();
+    let range_calls = Arc::new(AtomicUsize::new(0));
+
+    // Expired link returns 403 Forbidden.
+    Mock::given(method("GET"))
+        .and(path("/expired.mkv"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&upstream)
+        .await;
+
+    // Renewed link requires the refreshed header and serves 206 Partial Content.
+    Mock::given(method("GET"))
+        .and(path("/fresh.mkv"))
+        .and(header("X-Fresh-Auth", "renewed-token"))
+        .respond_with(RangeResponder {
+            payload: payload.clone(),
+            etag: "\"fresh-1\"".to_string(),
+            range_calls: Arc::clone(&range_calls),
+            fail_429_first_n: 0,
+        })
+        .mount(&upstream)
+        .await;
+
+    let refresh_calls = Arc::new(AtomicUsize::new(0));
+    let runtime = tokio::runtime::Handle::current();
+    let proxy = LocalProxyServer::start_with_client_and_config(
+        &runtime,
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap(),
+        ProxyConfig {
+            block_size: 16 * 1024,
+            max_cache_bytes: 64 * 1024,
+            read_ahead_blocks: 1,
+            max_redirects: 3,
+        },
+    )
+    .await
+    .unwrap();
+
+    let url = proxy
+        .register_resolvable_stream(
+            ResolvedStream {
+                url: format!("{}/expired.mkv", upstream.uri()),
+                headers: vec![],
+                content_length: Some(payload.len() as i64),
+                accept_ranges: true,
+                expires_at: None,
+            },
+            Arc::new(RefreshingResolver {
+                fresh_url: format!("{}/fresh.mkv", upstream.uri()),
+                refresh_calls: Arc::clone(&refresh_calls),
+                total_len: payload.len() as i64,
+            }),
+        )
+        .await;
+
+    let resp = http_client()
+        .get(&url)
+        .header("Range", "bytes=0-1023")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 206);
+    assert_eq!(resp.bytes().await.unwrap().as_ref(), &payload[0..1024]);
+    assert_eq!(refresh_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn proxy_manual_redirect_preserves_custom_headers_and_supports_head() {
+    let upstream = MockServer::start().await;
+    let payload = b"redirected-stream-bytes".to_vec();
+
+    Mock::given(method("GET"))
+        .and(path("/redirect.mkv"))
+        .respond_with(ResponseTemplate::new(302).insert_header(
+            "Location",
+            format!("{}/cdn/media.mkv", upstream.uri()).as_str(),
+        ))
+        .mount(&upstream)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/cdn/media.mkv"))
+        .and(header("X-Referer-Guard", "must-survive-302"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Content-Type", "video/mp4")
+                .insert_header("Accept-Ranges", "bytes")
+                .set_body_bytes(payload.clone()),
+        )
+        .mount(&upstream)
+        .await;
+
+    Mock::given(method("HEAD"))
+        .and(path("/redirect.mkv"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Content-Length", payload.len().to_string().as_str())
+                .insert_header("Accept-Ranges", "bytes"),
+        )
+        .mount(&upstream)
+        .await;
+
+    let runtime = tokio::runtime::Handle::current();
+    let proxy = LocalProxyServer::start(&runtime).await.unwrap();
+    let url = proxy
+        .register_stream(ResolvedStream {
+            url: format!("{}/redirect.mkv", upstream.uri()),
+            headers: vec![HeaderPair {
+                name: "X-Referer-Guard".to_string(),
+                value: "must-survive-302".to_string(),
+            }],
+            content_length: Some(payload.len() as i64),
+            accept_ranges: true,
+            expires_at: None,
+        })
+        .await;
+
+    let head = http_client().head(&url).send().await.unwrap();
+    assert_eq!(head.status().as_u16(), 200);
+    assert_eq!(
+        head.headers()
+            .get("accept-ranges")
+            .and_then(|v| v.to_str().ok()),
+        Some("bytes")
+    );
+
+    let get = http_client().get(&url).send().await.unwrap();
+    assert_eq!(get.status().as_u16(), 200);
+    assert_eq!(get.bytes().await.unwrap().as_ref(), payload.as_slice());
 }

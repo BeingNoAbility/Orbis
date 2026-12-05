@@ -10,9 +10,19 @@ use rusqlite::{params, OptionalExtension, Row};
 use super::Database;
 use crate::error::{CoreError, CoreResult};
 use crate::models::{
-    DirPage, FileEntry, PlaybackProgress, ServerConfig, ServerType, TransferDirection,
-    TransferStatus, TransferTask,
+    normalize_virtual_path, DirPage, FileEntry, PlaybackProgress, ServerConfig, ServerType,
+    TransferDirection, TransferStatus, TransferTask,
 };
+
+/// Snapshot of one persisted chunk checkpoint row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferChunkRow {
+    pub chunk_index: i32,
+    pub start_byte: i64,
+    pub end_byte: i64,
+    pub downloaded_bytes: i64,
+    pub completed: bool,
+}
 
 /// Snapshot of a cached directory listing row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,6 +270,45 @@ impl Database {
         })
     }
 
+    /// Finds the saved folder password whose normalized prefix is the longest match
+    /// for `path` (exact match or ancestor directory).
+    pub fn get_folder_password_for_path(
+        &self,
+        server_id: &str,
+        path: &str,
+    ) -> CoreResult<Option<String>> {
+        let target = normalize_virtual_path(path);
+        let candidates = self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT path_prefix, password FROM folder_passwords WHERE server_id = ?1",
+            )?;
+            let rows = stmt.query_map(params![server_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })?;
+
+        let mut best: Option<(usize, String)> = None;
+        for (raw_prefix, password) in candidates {
+            let prefix = normalize_virtual_path(&raw_prefix);
+            let matches = target == prefix
+                || prefix == "/"
+                || (target.starts_with(&prefix)
+                    && target.as_bytes().get(prefix.len()) == Some(&b'/'));
+            if matches {
+                let score = prefix.len();
+                if best.as_ref().is_none_or(|(best_len, _)| score > *best_len) {
+                    best = Some((score, password));
+                }
+            }
+        }
+        Ok(best.map(|(_, pwd)| pwd))
+    }
+
     // ----------------------------------------------------------- transfer tasks
 
     /// Inserts or replaces a transfer task row.
@@ -427,6 +476,52 @@ impl Database {
                 out.push(row?);
             }
             Ok(out)
+        })
+    }
+
+    /// Lists full chunk checkpoint rows for Stage-2 resumable downloads.
+    pub fn list_transfer_chunks_with_progress(
+        &self,
+        task_id: &str,
+    ) -> CoreResult<Vec<TransferChunkRow>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT chunk_index, start_byte, end_byte, downloaded_bytes, completed
+                 FROM transfer_chunks WHERE task_id = ?1 ORDER BY chunk_index ASC",
+            )?;
+            let rows = stmt.query_map(params![task_id], |row| {
+                Ok(TransferChunkRow {
+                    chunk_index: row.get(0)?,
+                    start_byte: row.get(1)?,
+                    end_byte: row.get(2)?,
+                    downloaded_bytes: row.get(3)?,
+                    completed: row.get::<_, i64>(4)? != 0,
+                })
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })
+    }
+
+    /// Updates byte progress and completion state for one chunk checkpoint.
+    pub fn update_transfer_chunk_progress(
+        &self,
+        task_id: &str,
+        chunk_index: i32,
+        downloaded_bytes: i64,
+        completed: bool,
+    ) -> CoreResult<()> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE transfer_chunks
+                 SET downloaded_bytes = ?3, completed = ?4
+                 WHERE task_id = ?1 AND chunk_index = ?2",
+                params![task_id, chunk_index, downloaded_bytes, i64::from(completed)],
+            )?;
+            Ok(())
         })
     }
 

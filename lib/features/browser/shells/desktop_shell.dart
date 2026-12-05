@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
@@ -9,7 +10,8 @@ import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
 
-/// Wide-window shell: fixed site sidebar, sortable table, transfer drawer.
+/// Wide-window shell: fixed site sidebar, sortable table, multi-select,
+/// keyboard shortcuts, right-click context menu, and transfer drawer.
 class DesktopShell extends ConsumerStatefulWidget {
   /// Creates the shell.
   const DesktopShell({required this.onOpenEntry, super.key});
@@ -23,47 +25,259 @@ class DesktopShell extends ConsumerStatefulWidget {
 
 class _DesktopShellState extends ConsumerState<DesktopShell> {
   final TextEditingController _search = TextEditingController();
+  final FocusNode _searchFocus = FocusNode(debugLabel: 'desktop-search');
+  final FocusNode _shellFocus = FocusNode(debugLabel: 'desktop-shell');
+  final Set<String> _selectedPaths = <String>{};
+  int? _lastAnchorIndex;
+  String _lastPath = '/';
 
   @override
   void dispose() {
     _search.dispose();
+    _searchFocus.dispose();
+    _shellFocus.dispose();
     super.dispose();
+  }
+
+  void _syncSelectionForState(BrowserState state) {
+    if (state.path != _lastPath) {
+      _lastPath = state.path;
+      _selectedPaths.clear();
+      _lastAnchorIndex = null;
+      return;
+    }
+    final valid = state.entries.map((e) => e.path).toSet();
+    _selectedPaths.removeWhere((p) => !valid.contains(p));
+  }
+
+  List<FileEntry> _selectedEntries(BrowserState state) {
+    if (_selectedPaths.isEmpty) return const <FileEntry>[];
+    return state.entries
+        .where((entry) => _selectedPaths.contains(entry.path))
+        .toList();
+  }
+
+  void _handleRowTap(BrowserState state, int index, FileEntry entry) {
+    final keys = HardwareKeyboard.instance.logicalKeysPressed;
+    final ctrlOrMeta =
+        keys.contains(LogicalKeyboardKey.controlLeft) ||
+        keys.contains(LogicalKeyboardKey.controlRight) ||
+        keys.contains(LogicalKeyboardKey.metaLeft) ||
+        keys.contains(LogicalKeyboardKey.metaRight);
+    final shift =
+        keys.contains(LogicalKeyboardKey.shiftLeft) ||
+        keys.contains(LogicalKeyboardKey.shiftRight);
+
+    if (shift && _lastAnchorIndex != null) {
+      final start = _lastAnchorIndex! < index ? _lastAnchorIndex! : index;
+      final end = _lastAnchorIndex! > index ? _lastAnchorIndex! : index;
+      setState(() {
+        for (var i = start; i <= end && i < state.entries.length; i++) {
+          _selectedPaths.add(state.entries[i].path);
+        }
+      });
+      return;
+    }
+
+    if (ctrlOrMeta) {
+      setState(() {
+        if (!_selectedPaths.add(entry.path)) {
+          _selectedPaths.remove(entry.path);
+        }
+        _lastAnchorIndex = index;
+      });
+      return;
+    }
+
+    if (_selectedPaths.isNotEmpty) {
+      setState(() {
+        _selectedPaths.clear();
+        _lastAnchorIndex = index;
+      });
+    } else {
+      _lastAnchorIndex = index;
+    }
+    _open(entry);
+  }
+
+  void _selectAll(BrowserState state) {
+    if (state.entries.isEmpty) return;
+    setState(() {
+      _selectedPaths
+        ..clear()
+        ..addAll(state.entries.map((e) => e.path));
+      _lastAnchorIndex = 0;
+    });
+  }
+
+  void _clearSelection() {
+    if (_selectedPaths.isEmpty) return;
+    setState(() {
+      _selectedPaths.clear();
+      _lastAnchorIndex = null;
+    });
+  }
+
+  Future<void> _showContextMenu(
+    BuildContext context,
+    Offset globalPosition,
+    FileEntry entry,
+  ) async {
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final position = RelativeRect.fromRect(
+      Rect.fromPoints(globalPosition, globalPosition),
+      Offset.zero & overlay.size,
+    );
+    final action = await showMenu<String>(
+      context: context,
+      position: position,
+      items: <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(
+          value: entry.isDir ? 'open' : 'preview',
+          child: Text(entry.isDir ? 'Open' : 'Preview'),
+        ),
+        if (!entry.isDir)
+          const PopupMenuItem<String>(
+            value: 'download',
+            child: Text('Download'),
+          ),
+        const PopupMenuItem<String>(value: 'rename', child: Text('Rename')),
+        const PopupMenuItem<String>(value: 'delete', child: Text('Delete')),
+      ],
+    );
+    if (!context.mounted || action == null) return;
+    if (action == 'open') {
+      _open(entry);
+    } else {
+      await _handleAction(context, ref, entry, action);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final drawerOpen = ref.watch(transferDrawerProvider);
-    return Scaffold(
-      body: Row(
-        children: [
-          SizedBox(
-            width: 236,
-            child: _SiteSidebar(onOpenEntry: widget.onOpenEntry),
-          ),
-          const VerticalDivider(width: 1),
-          Expanded(
-            child: Column(
-              children: [
-                _toolbar(context),
-                const Divider(height: 1),
-                Expanded(child: _content(context)),
-              ],
-            ),
-          ),
-          if (drawerOpen) ...[
-            const VerticalDivider(width: 1),
-            SizedBox(
-              width: 300,
-              child: ColoredBox(
-                color: theme.colorScheme.surfaceContainerLowest,
-                child: const TransfersPanel(compact: true),
+    final state = ref.watch(browserProvider);
+    final notifier = ref.read(browserProvider.notifier);
+    _syncSelectionForState(state);
+
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.f5): () {
+          notifier.refresh();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyA, control: true): () {
+          if (!_searchFocus.hasFocus) _selectAll(state);
+        },
+        const SingleActivator(LogicalKeyboardKey.keyA, meta: true): () {
+          if (!_searchFocus.hasFocus) _selectAll(state);
+        },
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_selectedPaths.isNotEmpty) {
+            _clearSelection();
+          } else if (state.isSearching) {
+            _search.clear();
+            notifier.clearSearch();
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.backspace): () {
+          if (!_searchFocus.hasFocus && !state.isAtRoot) {
+            notifier.goUp();
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.f2): () {
+          if (_searchFocus.hasFocus) return;
+          final picked = _selectedEntries(state);
+          if (picked.length == 1) {
+            _promptRename(context, ref, picked.first);
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.delete): () {
+          if (_searchFocus.hasFocus) return;
+          final picked = _selectedEntries(state);
+          if (picked.isNotEmpty) {
+            notifier.delete(picked);
+            _clearSelection();
+          }
+        },
+      },
+      child: Focus(
+        focusNode: _shellFocus,
+        autofocus: true,
+        child: Scaffold(
+          body: Row(
+            children: [
+              SizedBox(
+                width: 236,
+                child: _SiteSidebar(onOpenEntry: widget.onOpenEntry),
               ),
+              const VerticalDivider(width: 1),
+              Expanded(
+                child: Column(
+                  children: [
+                    _toolbar(context),
+                    if (_selectedPaths.isNotEmpty)
+                      _selectionBar(context, state),
+                    const Divider(height: 1),
+                    Expanded(child: _content(context)),
+                  ],
+                ),
+              ),
+              if (drawerOpen) ...[
+                const VerticalDivider(width: 1),
+                SizedBox(
+                  width: 300,
+                  child: ColoredBox(
+                    color: theme.colorScheme.surfaceContainerLowest,
+                    child: const TransfersPanel(compact: true),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _selectionBar(BuildContext context, BrowserState state) {
+    final theme = Theme.of(context);
+    final selected = _selectedEntries(state);
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      color: theme.colorScheme.primaryContainer.withValues(alpha: 0.35),
+      child: Row(
+        children: [
+          Text(
+            '${selected.length} selected',
+            style: theme.textTheme.labelMedium?.copyWith(
+              fontWeight: FontWeight.w600,
             ),
-          ],
+          ),
+          const Spacer(),
+          if (selected.length == 1)
+            TextButton.icon(
+              onPressed: () => _promptRename(context, ref, selected.first),
+              icon: const Icon(Icons.drive_file_rename_outline, size: 16),
+              label: const Text('Rename (F2)'),
+            ),
+          TextButton.icon(
+            onPressed: () async {
+              await ref.read(browserProvider.notifier).delete(selected);
+              _clearSelection();
+            },
+            icon: const Icon(Icons.delete_outline, size: 16),
+            label: const Text('Delete'),
+          ),
+          IconButton(
+            tooltip: 'Clear selection (Esc)',
+            visualDensity: VisualDensity.compact,
+            onPressed: _clearSelection,
+            icon: const Icon(Icons.close, size: 16),
+          ),
         ],
       ),
-      // TODO(STAGE2-ARCHITECT): Add box selection, Ctrl/Shift multi-select, keyboard shortcuts, context menu, and OS drag-and-drop upload.
     );
   }
 
@@ -97,6 +311,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             height: 34,
             child: TextField(
               controller: _search,
+              focusNode: _searchFocus,
               decoration: InputDecoration(
                 hintText: 'Search this folder',
                 prefixIcon: const Icon(Icons.search, size: 16),
@@ -160,11 +375,20 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                   itemCount: state.entries.length,
                   itemBuilder: (context, index) {
                     final entry = state.entries[index];
-                    return FileListTile(
-                      entry: entry,
-                      onTap: () => _open(entry),
-                      onAction: (action) =>
-                          _handleAction(context, ref, entry, action),
+                    final isSelected = _selectedPaths.contains(entry.path);
+                    return GestureDetector(
+                      onSecondaryTapDown: (details) => _showContextMenu(
+                        context,
+                        details.globalPosition,
+                        entry,
+                      ),
+                      child: FileListTile(
+                        entry: entry,
+                        selected: isSelected,
+                        onTap: () => _handleRowTap(state, index, entry),
+                        onAction: (action) =>
+                            _handleAction(context, ref, entry, action),
+                      ),
                     );
                   },
                 ),
