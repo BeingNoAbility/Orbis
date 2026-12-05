@@ -234,6 +234,7 @@ class PlaybackStatus {
     this.position = Duration.zero,
     this.duration = Duration.zero,
     this.errorMessage,
+    this.warningMessage,
     this.hardwareDecode = true,
     this.rate = 1.0,
     this.volume = 100.0,
@@ -254,8 +255,11 @@ class PlaybackStatus {
   /// Total duration (`Duration.zero` until known).
   final Duration duration;
 
-  /// Last error, if any.
+  /// Last fatal playback error, if any.
   final String? errorMessage;
+
+  /// Non-fatal engine warning (e.g. auto-switched away from unsupported TrueHD audio).
+  final String? warningMessage;
 
   /// Whether hardware decoding is requested.
   final bool hardwareDecode;
@@ -291,6 +295,8 @@ class PlaybackStatus {
     Duration? duration,
     String? errorMessage,
     bool clearError = false,
+    String? warningMessage,
+    bool clearWarning = false,
     bool? hardwareDecode,
     double? rate,
     double? volume,
@@ -308,6 +314,9 @@ class PlaybackStatus {
       position: position ?? this.position,
       duration: duration ?? this.duration,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      warningMessage: clearWarning
+          ? null
+          : (warningMessage ?? this.warningMessage),
       hardwareDecode: hardwareDecode ?? this.hardwareDecode,
       rate: rate ?? this.rate,
       volume: volume ?? this.volume,
@@ -389,3 +398,68 @@ abstract interface class PlayerBackend {
 
 /// Creates a [PlayerBackend].
 typedef PlayerBackendFactory = PlayerBackend Function();
+
+/// Classifies raw `libmpv` error stream messages into fatal stream errors vs
+/// non-fatal decoder/subtitle warnings (such as missing TrueHD audio decoder)
+/// and selects compatible fallback audio tracks automatically.
+abstract final class PlayerErrorClassifier {
+  static final RegExp _codecPattern = RegExp(
+    r"decoder for codec '([^']+)'",
+    caseSensitive: false,
+  );
+
+  /// Extracts the failing codec name (e.g. `truehd`) if present.
+  static String? extractFailedCodec(String message) {
+    final match = _codecPattern.firstMatch(message);
+    return match?.group(1)?.trim().toLowerCase();
+  }
+
+  /// Returns `true` when [message] is a non-fatal warning that should NOT
+  /// replace the active video surface with a fatal error screen.
+  static bool isNonFatalWarning(String message) {
+    final lower = message.toLowerCase();
+    if (lower.contains('failed to initialize a decoder for codec') ||
+        lower.contains('could not open codec') ||
+        lower.contains('audio decoder') ||
+        lower.contains('sub-add') ||
+        lower.contains('subtitle') ||
+        lower.contains('cannot load') && lower.contains('sub')) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Picks the best compatible fallback audio track when [failedCodec] fails
+  /// to initialize (e.g. preferring EAC3 / AC3 / AAC / Opus / FLAC over TrueHD).
+  static MediaTrackInfo? pickFallbackAudioTrack(
+    List<MediaTrackInfo> tracks,
+    String failedCodec,
+  ) {
+    final blocked = failedCodec.toLowerCase();
+    final candidates = tracks
+        .where((t) {
+          final codec = (t.codec ?? '').toLowerCase();
+          final title = (t.title ?? '').toLowerCase();
+          if (codec.contains(blocked) || title.contains(blocked)) return false;
+          if (blocked == 'truehd' && codec.contains('mlp')) return false;
+          return true;
+        })
+        .toList(growable: false);
+    if (candidates.isEmpty) return null;
+
+    int score(MediaTrackInfo t) {
+      final c = (t.codec ?? '').toLowerCase();
+      if (c.contains('eac3')) return 100;
+      if (c.contains('ac3')) return 95;
+      if (c.contains('aac')) return 90;
+      if (c.contains('opus')) return 85;
+      if (c.contains('flac')) return 80;
+      if (c.contains('dts')) return 70;
+      if (c.contains('mp3')) return 60;
+      return 50;
+    }
+
+    candidates.sort((a, b) => score(b).compareTo(score(a)));
+    return candidates.first;
+  }
+}

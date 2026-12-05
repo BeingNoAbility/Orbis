@@ -335,13 +335,18 @@ impl StorageProvider for SmbProvider {
         }
         self.ensure_connected().await?;
         let unc = self.unc_for(path)?;
-        let args =
-            FileCreateArgs::make_open_existing(FileAccessMask::new().with_generic_read(true));
-        let resource = self
-            .client
-            .create_file(&unc, &args)
-            .await
-            .map_err(map_smb_err)?;
+        let args = FileCreateArgs::make_open_existing(
+            FileAccessMask::new()
+                .with_file_read_data(true)
+                .with_file_read_attributes(true),
+        );
+        let resource = match self.client.create_file(&unc, &args).await {
+            Ok(res) => res,
+            Err(err) => {
+                *self.connected.lock().await = false;
+                return Err(map_smb_err(err));
+            }
+        };
         let file: File = match resource {
             Resource::File(f) => f,
             _ => {
@@ -354,10 +359,16 @@ impl StorageProvider for SmbProvider {
         let mut out = vec![0u8; length];
         let mut filled = 0usize;
         while filled < length {
-            let n = file
+            let n = match file
                 .read_block(&mut out[filled..], offset + filled as u64, None, false)
                 .await
-                .map_err(|e| CoreError::Network(format!("SMB read failed: {e}")))?;
+            {
+                Ok(n) => n,
+                Err(e) => {
+                    *self.connected.lock().await = false;
+                    return Err(CoreError::Network(format!("SMB read failed: {e}")));
+                }
+            };
             if n == 0 {
                 break;
             }

@@ -119,6 +119,7 @@ impl BlockCache {
 struct ProxySession {
     resolved: RwLock<(ResolvedStream, u64)>,
     resolver: Option<Arc<dyn StreamResolver>>,
+    allow_insecure_tls: bool,
     re_resolve_lock: AsyncMutex<()>,
     cache: AsyncMutex<BlockCache>,
     last_block: AtomicU64,
@@ -130,10 +131,12 @@ impl ProxySession {
         resolved: ResolvedStream,
         resolver: Option<Arc<dyn StreamResolver>>,
         max_blocks: usize,
+        allow_insecure_tls: bool,
     ) -> Self {
         Self {
             resolved: RwLock::new((resolved, 1)),
             resolver,
+            allow_insecure_tls,
             re_resolve_lock: AsyncMutex::new(()),
             cache: AsyncMutex::new(BlockCache::new(max_blocks)),
             last_block: AtomicU64::new(u64::MAX),
@@ -172,6 +175,7 @@ struct ProxyState {
     access_token: String,
     sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>>,
     client: reqwest::Client,
+    insecure_client: reqwest::Client,
     config: ProxyConfig,
     runtime: tokio::runtime::Handle,
 }
@@ -196,8 +200,12 @@ impl std::fmt::Debug for LocalProxyServer {
 impl LocalProxyServer {
     /// Binds `127.0.0.1:0`, generates a random token and serves in the background.
     pub async fn start(runtime: &tokio::runtime::Handle) -> CoreResult<Self> {
-        Self::start_with_client_and_config(runtime, build_proxy_client(), ProxyConfig::default())
-            .await
+        Self::start_with_client_and_config(
+            runtime,
+            build_proxy_client(false),
+            ProxyConfig::default(),
+        )
+        .await
     }
 
     /// Same as [`Self::start`] but with an injected client (used by tests).
@@ -229,6 +237,7 @@ impl LocalProxyServer {
             access_token: access_token.clone(),
             sessions: Arc::clone(&sessions),
             client,
+            insecure_client: build_proxy_client(true),
             config: config.clone(),
             runtime: runtime.clone(),
         };
@@ -266,7 +275,7 @@ impl LocalProxyServer {
 
     /// Registers a static resolved stream and returns the loopback URL to play it.
     pub async fn register_stream(&self, resolved: ResolvedStream) -> String {
-        self.register_session(resolved, None).await
+        self.register_session(resolved, None, false).await
     }
 
     /// Registers a stream with a [`StreamResolver`] for transparent 401/403/410 link refresh.
@@ -275,18 +284,36 @@ impl LocalProxyServer {
         resolved: ResolvedStream,
         resolver: Arc<dyn StreamResolver>,
     ) -> String {
-        self.register_session(resolved, Some(resolver)).await
+        self.register_session(resolved, Some(resolver), false).await
+    }
+
+    /// Registers a resolvable stream with explicit TLS verification preference
+    /// (so self-signed HTTPS NAS servers stream cleanly through the loopback proxy).
+    pub async fn register_resolvable_stream_with_tls(
+        &self,
+        resolved: ResolvedStream,
+        resolver: Arc<dyn StreamResolver>,
+        allow_insecure_tls: bool,
+    ) -> String {
+        self.register_session(resolved, Some(resolver), allow_insecure_tls)
+            .await
     }
 
     async fn register_session(
         &self,
         resolved: ResolvedStream,
         resolver: Option<Arc<dyn StreamResolver>>,
+        allow_insecure_tls: bool,
     ) -> String {
         let session_id = Uuid::new_v4().simple().to_string();
         let max_bytes = self.max_cache_bytes.load(Ordering::SeqCst);
         let max_blocks = (max_bytes / self.config.block_size.max(1)).max(2);
-        let session = Arc::new(ProxySession::new(resolved, resolver, max_blocks));
+        let session = Arc::new(ProxySession::new(
+            resolved,
+            resolver,
+            max_blocks,
+            allow_insecure_tls,
+        ));
         self.sessions
             .write()
             .await
@@ -314,10 +341,11 @@ impl LocalProxyServer {
     }
 }
 
-fn build_proxy_client() -> reqwest::Client {
+fn build_proxy_client(allow_insecure_tls: bool) -> reqwest::Client {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))
+        .danger_accept_invalid_certs(allow_insecure_tls)
         .user_agent(concat!("Orbis-Proxy/", env!("CARGO_PKG_VERSION")))
         .build()
         .unwrap_or_default()
@@ -376,9 +404,14 @@ async fn send_with_refresh(
     method: reqwest::Method,
     range_header: Option<&str>,
 ) -> Result<reqwest::Response, String> {
+    let http_client = if session.allow_insecure_tls {
+        &state.insecure_client
+    } else {
+        &state.client
+    };
     let (resolved, epoch) = session.current_stream().await;
     let resp = send_preserving_headers(
-        &state.client,
+        http_client,
         method.clone(),
         &resolved,
         range_header,
@@ -390,7 +423,7 @@ async fn send_with_refresh(
     if matches!(resp.status().as_u16(), 401 | 403 | 410) && session.resolver.is_some() {
         if let Ok((fresh, _)) = session.refresh_stream(epoch).await {
             return send_preserving_headers(
-                &state.client,
+                http_client,
                 method,
                 &fresh,
                 range_header,
@@ -440,11 +473,13 @@ async fn fetch_block(
         // We own the fetch slot for `block_idx`.
         let range = format!("bytes={start}-{end}");
         let result = async {
+            let (resolved_now, _) = session.current_stream().await;
+            let want_len = (end.saturating_sub(start) + 1) as usize;
             if let Some(resolver) = &session.resolver {
-                let want_len = (end.saturating_sub(start) + 1) as usize;
                 match resolver.read_range(start, want_len).await {
                     Ok(Some(bytes)) => {
-                        return Ok((bytes, Some("application/octet-stream".to_string()), None));
+                        let mime = guess_mime_from_url(&resolved_now.url).to_string();
+                        return Ok((bytes, Some(mime), None));
                     }
                     Ok(None) => {}
                     Err(e) => {
@@ -454,9 +489,20 @@ async fn fetch_block(
                     }
                 }
             }
+            if is_direct_non_http_stream(&resolved_now.url) {
+                return Err(format!(
+                    "direct stream reader unavailable for non-HTTP URL: {}",
+                    resolved_now.url
+                ));
+            }
             let resp =
                 send_with_refresh(state, session, reqwest::Method::GET, Some(&range)).await?;
             let status = resp.status().as_u16();
+            if status == 200 && start > 0 {
+                return Err(format!(
+                    "upstream ignored Range header (returned 200 OK for offset {start})"
+                ));
+            }
             if status != 206 && status != 200 {
                 return Err(format!("upstream returned {status} for block {block_idx}"));
             }
@@ -470,10 +516,13 @@ async fn fetch_block(
                 .get(reqwest::header::ETAG)
                 .and_then(|v| v.to_str().ok())
                 .map(|v| v.to_string());
-            let bytes = resp
+            let mut bytes = resp
                 .bytes()
                 .await
                 .map_err(|e| format!("failed reading block {block_idx}: {e}"))?;
+            if status == 200 && bytes.len() > want_len {
+                bytes = bytes.slice(0..want_len);
+            }
             Ok((bytes, ct, etag))
         }
         .await;

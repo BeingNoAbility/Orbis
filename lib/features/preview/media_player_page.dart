@@ -642,13 +642,47 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     PlaybackStatus status,
   ) {
     if (status.state == PlaybackState.error) {
+      final strings = ref.watch(appStringsProvider);
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(
-            status.errorMessage ?? 'Playback error',
-            style: const TextStyle(color: Colors.white),
-            textAlign: TextAlign.center,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.error_outline_rounded,
+                  color: Colors.white70,
+                  size: 40,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  status.errorMessage ??
+                      (strings.isZh ? '播放失败' : 'Playback error'),
+                  style: const TextStyle(color: Colors.white),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () => unawaited(_prepare()),
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: Text(strings.isZh ? '重试播放' : 'Retry'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => unawaited(_openExternally()),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                      label: Text(strings.openExternalApp),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       );

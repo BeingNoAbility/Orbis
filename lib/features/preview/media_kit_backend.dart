@@ -105,6 +105,27 @@ class MediaKitBackend implements PlayerBackend {
         }
       }),
       _player.stream.error.listen((message) {
+        if (PlayerErrorClassifier.isNonFatalWarning(message)) {
+          final failedCodec = PlayerErrorClassifier.extractFailedCodec(message);
+          if (failedCodec != null) {
+            final fallback = PlayerErrorClassifier.pickFallbackAudioTrack(
+              _status.audioTracks,
+              failedCodec,
+            );
+            if (fallback != null && fallback.id != _status.activeAudioTrackId) {
+              unawaited(setAudioTrack(fallback.id));
+              _emit(
+                _status.copyWith(
+                  warningMessage:
+                      'Audio codec "$failedCodec" unsupported — switched to ${fallback.displayLabel}',
+                ),
+              );
+              return;
+            }
+          }
+          _emit(_status.copyWith(warningMessage: message));
+          return;
+        }
         _emit(
           _status.copyWith(state: PlaybackState.error, errorMessage: message),
         );
@@ -140,6 +161,7 @@ class MediaKitBackend implements PlayerBackend {
         duration: Duration.zero,
         subtitleDelay: Duration.zero,
         clearError: true,
+        clearWarning: true,
         clearSubtitleTrack: true,
       ),
     );
@@ -332,7 +354,9 @@ class MediaKitBackend implements PlayerBackend {
     // 3. HDR-to-SDR tone mapping.
     await safeSet('tone-mapping', config.hdrToneMapping.mpvValue);
 
-    // 4. Audio enhancements & passthrough.
+    // 4. Audio resilience, enhancements & passthrough.
+    // Ensure unsupported audio codecs (e.g. TrueHD on LGPL builds) never abort video playback.
+    await safeSet('audio-fallback-to-null', 'yes');
     if (config.audioPassthrough) {
       await safeSet('audio-spdif', 'ac3,eac3,dts,dts-hd,truehd');
     } else {

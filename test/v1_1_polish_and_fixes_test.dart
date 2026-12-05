@@ -359,4 +359,27 @@ void main() {
       expect(restored.subtitleFont, 'Source Han Sans SC');
     },
   );
+
+  test('PlayerErrorClassifier treats TrueHD decoder error as non-fatal and picks AC3/EAC3 fallback', () {
+    const msg = "Failed to initialize a decoder for codec 'truehd'.";
+    expect(PlayerErrorClassifier.isNonFatalWarning(msg), isTrue);
+    expect(PlayerErrorClassifier.extractFailedCodec(msg), 'truehd');
+    expect(
+      PlayerErrorClassifier.isNonFatalWarning(
+        'Failed to open http://127.0.0.1:12345/stream/abc',
+      ),
+      isFalse,
+    );
+
+    final fallback = PlayerErrorClassifier.pickFallbackAudioTrack(
+      const <MediaTrackInfo>[
+        MediaTrackInfo(id: '1', title: 'TrueHD Atmos', codec: 'truehd'),
+        MediaTrackInfo(id: '2', title: 'Dolby Digital', codec: 'ac3'),
+        MediaTrackInfo(id: '3', title: 'Stereo AAC', codec: 'aac'),
+      ],
+      'truehd',
+    );
+    expect(fallback, isNotNull);
+    expect(fallback!.id, '2');
+  });
 }

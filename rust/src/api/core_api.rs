@@ -37,6 +37,14 @@ impl StreamResolver for ProviderStreamResolver {
             .resolve_stream(&self.path, self.password.as_deref())
             .await
     }
+
+    async fn read_range(&self, offset: u64, length: usize) -> CoreResult<Option<bytes::Bytes>> {
+        match self.provider.read_range(&self.path, offset, length).await {
+            Ok(data) => Ok(Some(data)),
+            Err(CoreError::Unsupported(_)) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
 }
 
 fn ffi<T>(result: CoreResult<T>) -> Result<T, String> {
@@ -375,6 +383,11 @@ pub async fn resolve_playback_url(
                 .db
                 .get_folder_password_for_path(&server_id, &normalized)?,
         };
+        let allow_insecure_tls = core
+            .db
+            .get_server(&server_id)?
+            .map(|s| s.allow_insecure_tls)
+            .unwrap_or(false);
         let provider = core.provider_for(&server_id).await?;
         let resolved = provider
             .resolve_stream(&normalized, effective_password.as_deref())
@@ -386,7 +399,7 @@ pub async fn resolve_playback_url(
         });
         Ok(core
             .proxy
-            .register_resolvable_stream(resolved, resolver)
+            .register_resolvable_stream_with_tls(resolved, resolver, allow_insecure_tls)
             .await)
     })
     .await
@@ -418,11 +431,33 @@ pub async fn peek_archive(
                 .db
                 .get_folder_password_for_path(&server_id, &normalized)?,
         };
+        let allow_insecure_tls = core
+            .db
+            .get_server(&server_id)?
+            .map(|s| s.allow_insecure_tls)
+            .unwrap_or(false);
         let provider = core.provider_for(&server_id).await?;
-        let stream = provider
+        let resolved = provider
             .resolve_stream(&normalized, effective_password.as_deref())
             .await?;
-        let entries = peek_zip_entries(&core.http, &stream).await?;
+        let content_length = resolved.content_length;
+        let resolver = Arc::new(ProviderStreamResolver {
+            provider,
+            path: normalized,
+            password: effective_password,
+        });
+        let proxy_url = core
+            .proxy
+            .register_resolvable_stream_with_tls(resolved, resolver, allow_insecure_tls)
+            .await;
+        let proxied_stream = ResolvedStream {
+            url: proxy_url,
+            headers: Vec::new(),
+            content_length,
+            accept_ranges: true,
+            expires_at: None,
+        };
+        let entries = peek_zip_entries(&core.http, &proxied_stream).await?;
         Ok(entries
             .into_iter()
             .map(|e| ArchiveEntryInfo {
@@ -455,16 +490,38 @@ pub async fn extract_archive_entry(
                 .db
                 .get_folder_password_for_path(&server_id, &normalized)?,
         };
+        let allow_insecure_tls = core
+            .db
+            .get_server(&server_id)?
+            .map(|s| s.allow_insecure_tls)
+            .unwrap_or(false);
         let provider = core.provider_for(&server_id).await?;
-        let stream = provider
+        let resolved = provider
             .resolve_stream(&normalized, effective_password.as_deref())
             .await?;
-        let entries = peek_zip_entries(&core.http, &stream).await?;
+        let content_length = resolved.content_length;
+        let resolver = Arc::new(ProviderStreamResolver {
+            provider,
+            path: normalized,
+            password: effective_password,
+        });
+        let proxy_url = core
+            .proxy
+            .register_resolvable_stream_with_tls(resolved, resolver, allow_insecure_tls)
+            .await;
+        let proxied_stream = ResolvedStream {
+            url: proxy_url,
+            headers: Vec::new(),
+            content_length,
+            accept_ranges: true,
+            expires_at: None,
+        };
+        let entries = peek_zip_entries(&core.http, &proxied_stream).await?;
         let target: ArchiveEntry = entries
             .into_iter()
             .find(|e| e.name == entry_name)
             .ok_or_else(|| CoreError::NotFound(format!("archive entry {entry_name}")))?;
-        extract_zip_entry(&core.http, &stream, &target).await
+        extract_zip_entry(&core.http, &proxied_stream, &target).await
     })
     .await
 }
