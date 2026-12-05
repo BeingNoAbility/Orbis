@@ -127,97 +127,110 @@ class _TvShellState extends ConsumerState<TvShell> {
       },
       child: Scaffold(
         backgroundColor: AppTheme.tvCanvas,
-        body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(28, 22, 28, 18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.blur_on,
-                      color: AppTheme.focusRing,
-                      size: 28,
-                    ),
-                    const SizedBox(width: 10),
-                    Text(
-                      'Orbis',
-                      style: theme.textTheme.headlineMedium?.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Text(
-                        state.path,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: Colors.white60,
-                        ),
-                      ),
-                    ),
-                    _QrPairingButton(
-                      onPressed: () => _openPairingDialog(context),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                if (focusedEntry != null)
-                  RepaintBoundary(child: _TvHeroBanner(entry: focusedEntry)),
-                if (focusedEntry != null) const SizedBox(height: 16),
-                Expanded(
-                  child: state.isLoading
-                      ? const Center(child: CircularProgressIndicator())
-                      : state.entries.isEmpty
-                      ? const Center(
-                          child: Text(
-                            'This folder is empty',
-                            style: TextStyle(color: Colors.white70),
-                          ),
-                        )
-                      : GridView.builder(
-                          gridDelegate:
-                              const SliverGridDelegateWithMaxCrossAxisExtent(
-                                maxCrossAxisExtent: 256,
-                                mainAxisSpacing: 16,
-                                crossAxisSpacing: 16,
-                                childAspectRatio: 0.96,
-                              ),
-                          itemCount: state.entries.length,
-                          itemBuilder: (context, index) {
-                            final entry = state.entries[index];
-                            return RepaintBoundary(
-                              child: _TvCard(
-                                entry: entry,
-                                autofocus: index == _focusedIndex,
-                                focusNode: _nodeForIndex(index),
-                                onFocused: () {
-                                  _focusMemory[state.path] = index;
-                                  setState(() => _focusedIndex = index);
-                                },
-                                onSelect: () {
-                                  if (entry.isDir) {
-                                    _enterDir(state, index, entry);
-                                  } else {
-                                    widget.onOpenEntry(entry);
-                                  }
-                                },
-                              ),
-                            );
-                          },
-                        ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '$_focusedIndex / ${state.entries.length}  ·  D-pad to move, OK to open, BACK to go up',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: Colors.white38,
-                  ),
-                ),
+        body: DecoratedBox(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: <Color>[
+                Color(0xFF070B12),
+                Color(0xFF0C1524),
+                Color(0xFF0A0E18),
               ],
+            ),
+          ),
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(28, 22, 28, 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.blur_on,
+                        color: AppTheme.focusRing,
+                        size: 28,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        'Orbis',
+                        style: theme.textTheme.headlineMedium?.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Text(
+                          state.path,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: Colors.white60,
+                          ),
+                        ),
+                      ),
+                      _QrPairingButton(
+                        onPressed: () => _openPairingDialog(context),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  if (focusedEntry != null)
+                    RepaintBoundary(child: _TvHeroBanner(entry: focusedEntry)),
+                  if (focusedEntry != null) const SizedBox(height: 16),
+                  Expanded(
+                    child: state.isLoading
+                        ? const Center(child: CircularProgressIndicator())
+                        : state.entries.isEmpty
+                        ? const Center(
+                            child: Text(
+                              'This folder is empty',
+                              style: TextStyle(color: Colors.white70),
+                            ),
+                          )
+                        : GridView.builder(
+                            gridDelegate:
+                                const SliverGridDelegateWithMaxCrossAxisExtent(
+                                  maxCrossAxisExtent: 256,
+                                  mainAxisSpacing: 16,
+                                  crossAxisSpacing: 16,
+                                  childAspectRatio: 0.96,
+                                ),
+                            itemCount: state.entries.length,
+                            itemBuilder: (context, index) {
+                              final entry = state.entries[index];
+                              return RepaintBoundary(
+                                child: _TvCard(
+                                  entry: entry,
+                                  autofocus: index == _focusedIndex,
+                                  focusNode: _nodeForIndex(index),
+                                  onFocused: () {
+                                    _focusMemory[state.path] = index;
+                                    setState(() => _focusedIndex = index);
+                                  },
+                                  onSelect: () {
+                                    if (entry.isDir) {
+                                      _enterDir(state, index, entry);
+                                    } else {
+                                      widget.onOpenEntry(entry);
+                                    }
+                                  },
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '$_focusedIndex / ${state.entries.length}  ·  D-pad to move, OK to open, BACK to go up',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: Colors.white38,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -354,41 +367,66 @@ class _TvCardState extends State<_TvCard> {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 120),
             decoration: AppTheme.focusableCard(context, focused: _focused),
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(10),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Icon(
-                  iconForFileType(widget.entry.fileType),
-                  size: 42,
-                  color: _focused
-                      ? AppTheme.focusRing
-                      : colorForFileType(
-                          widget.entry.fileType,
-                          theme.colorScheme,
-                        ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  widget.entry.name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w600,
+                Expanded(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: <Color>[
+                          colorForFileType(
+                            widget.entry.fileType,
+                            theme.colorScheme,
+                          ).withValues(alpha: _focused ? 0.34 : 0.20),
+                          const Color(0xFF0E1420),
+                        ],
+                      ),
+                    ),
+                    child: Center(
+                      child: Icon(
+                        iconForFileType(widget.entry.fileType),
+                        size: 46,
+                        color: _focused
+                            ? AppTheme.focusRing
+                            : colorForFileType(
+                                widget.entry.fileType,
+                                theme.colorScheme,
+                              ),
+                      ),
+                    ),
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  widget.entry.isDir
-                      ? 'Folder'
-                      : '${formatFileSize(widget.entry.size)}  ·  '
-                            '${formatModifiedAt(widget.entry.modifiedAt)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: Colors.white54,
+                const SizedBox(height: 10),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    widget.entry.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    widget.entry.isDir
+                        ? 'Folder'
+                        : '${formatFileSize(widget.entry.size)}  ·  '
+                              '${formatModifiedAt(widget.entry.modifiedAt)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: Colors.white54,
+                    ),
                   ),
                 ),
               ],

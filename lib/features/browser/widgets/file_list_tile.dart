@@ -20,13 +20,13 @@ IconData iconForFileType(FileType type) {
 /// Colour tint applied to the icon of a given [FileType].
 Color colorForFileType(FileType type, ColorScheme scheme) {
   return switch (type) {
-    FileType.directory => const Color(0xFFE0A93B),
-    FileType.video => const Color(0xFF6C8CD5),
-    FileType.audio => const Color(0xFF9B7BD4),
-    FileType.image => const Color(0xFF4FAE8B),
-    FileType.pdf => const Color(0xFFD26A5C),
-    FileType.epub => const Color(0xFFB07CC6),
-    FileType.archive => const Color(0xFF8A8F98),
+    FileType.directory => const Color(0xFFE5A42B),
+    FileType.video => const Color(0xFF4F7DF3),
+    FileType.audio => const Color(0xFF9366E8),
+    FileType.image => const Color(0xFF14B8A6),
+    FileType.pdf => const Color(0xFFE05D52),
+    FileType.epub => const Color(0xFFB56BD6),
+    FileType.archive => const Color(0xFF64748B),
     FileType.text => scheme.primary,
     FileType.other => scheme.onSurfaceVariant,
   };
@@ -54,7 +54,35 @@ String formatModifiedAt(int seconds) {
   return DateFormat('yyyy-MM-dd HH:mm').format(date);
 }
 
-/// One row of the unified file list.
+/// Tinted squircle icon badge used across list rows and cards.
+class FileTypeBadge extends StatelessWidget {
+  /// Creates the badge.
+  const FileTypeBadge({required this.fileType, this.size = 32, super.key});
+
+  /// File type determining icon & colour.
+  final FileType fileType;
+
+  /// Outer square dimension.
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = colorForFileType(fileType, Theme.of(context).colorScheme);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(size * 0.28),
+        border: Border.all(color: color.withValues(alpha: 0.22), width: 0.8),
+      ),
+      child: Icon(iconForFileType(fileType), size: size * 0.56, color: color),
+    );
+  }
+}
+
+/// One row of the unified file list (supports both mobile ListTile layout and
+/// Windows Explorer-aligned desktop tabular columns).
 class FileListTile extends StatelessWidget {
   /// Creates the tile.
   const FileListTile({
@@ -63,6 +91,7 @@ class FileListTile extends StatelessWidget {
     this.onAction,
     this.trailing,
     this.selected = false,
+    this.tabular = false,
     super.key,
   });
 
@@ -81,62 +110,155 @@ class FileListTile extends StatelessWidget {
   /// Whether the row is highlighted.
   final bool selected;
 
+  /// When true, renders Name / Size / Modified aligned under desktop column headers.
+  final bool tabular;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return ListTile(
-      onTap: onTap,
-      selected: selected,
-      dense: true,
-      leading: Icon(
-        iconForFileType(entry.fileType),
-        size: 20,
-        color: colorForFileType(entry.fileType, scheme),
-      ),
-      title: Text(
-        entry.name,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.bodyMedium,
-      ),
-      subtitle: entry.isDir
-          ? null
-          : Text(
-              '${formatFileSize(entry.size)}  ·  ${formatModifiedAt(entry.modifiedAt)}',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
+    final menu = _buildTrailing();
+
+    if (tabular) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        child: Material(
+          color: selected
+              ? scheme.primary.withValues(alpha: 0.14)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(10),
+            hoverColor: scheme.primary.withValues(alpha: 0.06),
+            child: Container(
+              height: 44,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: selected
+                  ? BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: scheme.primary.withValues(alpha: 0.32),
+                      ),
+                    )
+                  : null,
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: Row(
+                      children: [
+                        FileTypeBadge(fileType: entry.fileType, size: 30),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            entry.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: entry.isDir
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text(
+                        entry.isDir ? '—' : formatFileSize(entry.size),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    flex: 2,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            formatModifiedAt(entry.modifiedAt),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        ?menu,
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
-      trailing:
-          trailing ??
-          (onAction == null
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      child: Material(
+        color: selected
+            ? scheme.primary.withValues(alpha: 0.14)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        child: ListTile(
+          onTap: onTap,
+          selected: selected,
+          dense: true,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+          leading: FileTypeBadge(fileType: entry.fileType, size: 32),
+          title: Text(
+            entry.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: entry.isDir ? FontWeight.w600 : FontWeight.w400,
+            ),
+          ),
+          subtitle: entry.isDir
               ? null
-              : PopupMenuButton<String>(
-                  tooltip: 'Actions',
-                  icon: const Icon(Icons.more_vert, size: 18),
-                  onSelected: onAction,
-                  itemBuilder: (context) => <PopupMenuEntry<String>>[
-                    if (!entry.isDir)
-                      const PopupMenuItem<String>(
-                        value: 'preview',
-                        child: Text('Preview'),
-                      ),
-                    if (!entry.isDir)
-                      const PopupMenuItem<String>(
-                        value: 'download',
-                        child: Text('Download'),
-                      ),
-                    const PopupMenuItem<String>(
-                      value: 'rename',
-                      child: Text('Rename'),
-                    ),
-                    const PopupMenuItem<String>(
-                      value: 'delete',
-                      child: Text('Delete'),
-                    ),
-                  ],
-                )),
+              : Text(
+                  '${formatFileSize(entry.size)}  ·  ${formatModifiedAt(entry.modifiedAt)}',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+          trailing: menu,
+        ),
+      ),
+    );
+  }
+
+  Widget? _buildTrailing() {
+    if (trailing != null) return trailing;
+    if (onAction == null) return null;
+    return PopupMenuButton<String>(
+      tooltip: 'Actions',
+      icon: const Icon(Icons.more_vert, size: 18),
+      onSelected: onAction,
+      itemBuilder: (context) => <PopupMenuEntry<String>>[
+        if (!entry.isDir)
+          const PopupMenuItem<String>(value: 'preview', child: Text('Preview')),
+        if (!entry.isDir)
+          const PopupMenuItem<String>(
+            value: 'download',
+            child: Text('Download'),
+          ),
+        const PopupMenuItem<String>(value: 'rename', child: Text('Rename')),
+        const PopupMenuItem<String>(value: 'delete', child: Text('Delete')),
+      ],
     );
   }
 }

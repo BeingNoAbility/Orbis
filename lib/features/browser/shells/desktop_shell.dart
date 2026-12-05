@@ -15,13 +15,12 @@ import 'package:orbis/src/rust/models.dart';
 /// Desktop file browser layout mode.
 enum DesktopViewMode { details, grid }
 
-/// Wide-window Fluent shell:
-/// - Layered frosted site sidebar
-/// - Editable breadcrumb address bar & instant search
-/// - Details table & zoomable Thumbnail Grid view toggle (D1)
-/// - Collapsible right Inspector preview pane (D2)
-/// - Upload action, multi-select shortcuts, context menu & bottom Status Bar
-///   with live transfer summary + global speed-limit popover (D4)
+/// Wide-window 2B Modern Frosted / Fluent Mica shell:
+/// - Ambient Mica gradient canvas with floating frosted-glass panels
+/// - Single-pass BackdropFilter ONLY on outer panes (never inside scrolling items)
+/// - Details table (aligned columns) & Thumbnail Grid view toggle (D1)
+/// - Collapsible right Inspector glass pane (D2)
+/// - Editable breadcrumb address bar, upload button & bottom Status Bar (D4)
 class DesktopShell extends ConsumerStatefulWidget {
   /// Creates the shell.
   const DesktopShell({required this.onOpenEntry, super.key});
@@ -41,7 +40,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   int? _lastAnchorIndex;
   String _lastPath = '/';
   DesktopViewMode _viewMode = DesktopViewMode.details;
-  double _gridTileExtent = 168;
+  double _gridTileExtent = 184;
   bool _inspectorOpen = false;
   int _speedLimitBps = 0;
 
@@ -182,7 +181,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final notifier = ref.read(browserProvider.notifier);
     _syncSelectionForState(state);
     final selected = _selectedEntries(state);
-    final inspectedEntry = selected.length == 1 ? selected.first : null;
+    final inspectedEntry = selected.length == 1
+        ? selected.first
+        : (state.entries.isNotEmpty ? state.entries.first : null);
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
@@ -228,64 +229,87 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         focusNode: _shellFocus,
         autofocus: true,
         child: Scaffold(
-          body: Row(
-            children: [
-              SizedBox(
-                width: 236,
-                child: _SiteSidebar(onOpenEntry: widget.onOpenEntry),
-              ),
-              const VerticalDivider(width: 1),
-              Expanded(
-                child: Column(
-                  children: [
-                    _toolbar(context),
-                    if (_selectedPaths.isNotEmpty)
-                      _selectionBar(context, state),
-                    const Divider(height: 1),
-                    Expanded(child: _content(context)),
-                    const Divider(height: 1),
-                    _statusBar(context, state, selected),
+          backgroundColor: Colors.transparent,
+          body: AppTheme.micaBackdrop(
+            context,
+            child: Padding(
+              padding: const EdgeInsets.all(AppTheme.gutter),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 238,
+                    child: AppTheme.frostedPanel(
+                      context,
+                      child: _SiteSidebar(onOpenEntry: widget.onOpenEntry),
+                    ),
+                  ),
+                  const SizedBox(width: AppTheme.gutter),
+                  Expanded(
+                    child: AppTheme.frostedPanel(
+                      context,
+                      elevated: true,
+                      child: Column(
+                        children: [
+                          _toolbar(context),
+                          if (_selectedPaths.isNotEmpty)
+                            _selectionBar(context, state),
+                          const Divider(height: 1),
+                          Expanded(child: _content(context)),
+                          const Divider(height: 1),
+                          _statusBar(context, state, selected),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (_inspectorOpen) ...[
+                    const SizedBox(width: AppTheme.gutter),
+                    SizedBox(
+                      width: 284,
+                      child: AppTheme.frostedPanel(
+                        context,
+                        child: _InspectorPane(
+                          entry: inspectedEntry,
+                          onClose: () => setState(() => _inspectorOpen = false),
+                          onOpen: inspectedEntry == null
+                              ? null
+                              : () => _open(inspectedEntry),
+                          onDownload:
+                              inspectedEntry == null || inspectedEntry.isDir
+                              ? null
+                              : () => _enqueueDownload(
+                                  context,
+                                  ref,
+                                  inspectedEntry,
+                                ),
+                          onRename: inspectedEntry == null
+                              ? null
+                              : () =>
+                                    _promptRename(context, ref, inspectedEntry),
+                          onDelete: inspectedEntry == null
+                              ? null
+                              : () async {
+                                  await ref
+                                      .read(browserProvider.notifier)
+                                      .delete(<FileEntry>[inspectedEntry]);
+                                  _clearSelection();
+                                },
+                        ),
+                      ),
+                    ),
                   ],
-                ),
+                  if (drawerOpen) ...[
+                    const SizedBox(width: AppTheme.gutter),
+                    SizedBox(
+                      width: 304,
+                      child: AppTheme.frostedPanel(
+                        context,
+                        child: const TransfersPanel(compact: true),
+                      ),
+                    ),
+                  ],
+                ],
               ),
-              if (_inspectorOpen) ...[
-                const VerticalDivider(width: 1),
-                SizedBox(
-                  width: 280,
-                  child: _InspectorPane(
-                    entry: inspectedEntry,
-                    onClose: () => setState(() => _inspectorOpen = false),
-                    onOpen: inspectedEntry == null
-                        ? null
-                        : () => _open(inspectedEntry),
-                    onDownload: inspectedEntry == null || inspectedEntry.isDir
-                        ? null
-                        : () => _enqueueDownload(context, ref, inspectedEntry),
-                    onRename: inspectedEntry == null
-                        ? null
-                        : () => _promptRename(context, ref, inspectedEntry),
-                    onDelete: inspectedEntry == null
-                        ? null
-                        : () async {
-                            await ref.read(browserProvider.notifier).delete(
-                              <FileEntry>[inspectedEntry],
-                            );
-                            _clearSelection();
-                          },
-                  ),
-                ),
-              ],
-              if (drawerOpen) ...[
-                const VerticalDivider(width: 1),
-                SizedBox(
-                  width: 300,
-                  child: ColoredBox(
-                    color: AppTheme.chromeSurface(context),
-                    child: const TransfersPanel(compact: true),
-                  ),
-                ),
-              ],
-            ],
+            ),
           ),
         ),
       ),
@@ -298,13 +322,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     return Container(
       height: 40,
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      color: theme.colorScheme.primaryContainer.withValues(alpha: 0.35),
+      color: theme.colorScheme.primary.withValues(alpha: 0.12),
       child: Row(
         children: [
           Text(
             '${selected.length} selected',
             style: theme.textTheme.labelMedium?.copyWith(
               fontWeight: FontWeight.w600,
+              color: theme.colorScheme.primary,
             ),
           ),
           const Spacer(),
@@ -337,8 +362,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final state = ref.watch(browserProvider);
     final notifier = ref.read(browserProvider.notifier);
     return Container(
-      height: 52,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      height: 54,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
       color: AppTheme.chromeSurface(context),
       child: Row(
         children: [
@@ -358,7 +383,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           ),
           const SizedBox(width: 10),
           SizedBox(
-            width: 210,
+            width: 206,
             height: 34,
             child: TextField(
               controller: _search,
@@ -408,6 +433,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             icon: Icon(
               _inspectorOpen ? Icons.info : Icons.info_outline,
               size: 18,
+              color: _inspectorOpen
+                  ? Theme.of(context).colorScheme.primary
+                  : null,
             ),
           ),
           IconButton(
@@ -429,6 +457,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             icon: Icon(
               drawerOpenIcon(ref.watch(transferDrawerProvider)),
               size: 18,
+              color: ref.watch(transferDrawerProvider)
+                  ? Theme.of(context).colorScheme.primary
+                  : null,
             ),
           ),
         ],
@@ -466,6 +497,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   Widget _buildDetailsList(BuildContext context, BrowserState state) {
     return ListView.builder(
+      padding: const EdgeInsets.symmetric(vertical: 6),
       itemCount: state.entries.length + (state.hasMore ? 1 : 0),
       itemBuilder: (context, index) {
         if (index >= state.entries.length) {
@@ -481,6 +513,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
               _showContextMenu(context, details.globalPosition, entry),
           child: FileListTile(
             entry: entry,
+            tabular: true,
             selected: isSelected,
             onTap: () => _handleRowTap(state, index, entry),
             onAction: (action) => _handleAction(context, ref, entry, action),
@@ -503,7 +536,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           if (ctrlOrMeta) {
             setState(() {
               _gridTileExtent = (_gridTileExtent - signal.scrollDelta.dy * 0.25)
-                  .clamp(120, 260);
+                  .clamp(136, 260);
             });
           }
         }
@@ -514,7 +547,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           maxCrossAxisExtent: _gridTileExtent,
           mainAxisSpacing: 12,
           crossAxisSpacing: 12,
-          childAspectRatio: 0.92,
+          childAspectRatio: 0.90,
         ),
         itemCount: state.entries.length,
         itemBuilder: (context, index) {
@@ -554,8 +587,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         : 'Cap: ${formatFileSize(_speedLimitBps)}/s';
 
     return Container(
-      height: 30,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
       color: AppTheme.chromeSurface(context),
       child: Row(
         children: [
@@ -577,16 +610,24 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           ],
           if (state.fromCache) ...[
             const SizedBox(width: 12),
-            Text(
-              'SWR cache',
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: scheme.onSurfaceVariant,
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: scheme.primary.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                'SWR cache',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.primary,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
           ],
           const Spacer(),
           if (runningCount > 0) ...[
-            Icon(Icons.sync, size: 13, color: AppTheme.accent),
+            const Icon(Icons.sync, size: 13, color: AppTheme.accent),
             const SizedBox(width: 4),
             Text(
               '$runningCount active',
@@ -787,53 +828,74 @@ class _GridFileCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final tint = colorForFileType(entry.fileType, scheme);
     return GestureDetector(
       onSecondaryTapDown: onSecondaryTapDown,
       child: Material(
         color: selected
-            ? scheme.primaryContainer.withValues(alpha: 0.45)
+            ? scheme.primary.withValues(alpha: 0.16)
             : AppTheme.panelSurface(context),
-        borderRadius: BorderRadius.circular(AppTheme.radius),
+        borderRadius: BorderRadius.circular(12),
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(AppTheme.radius),
+          borderRadius: BorderRadius.circular(12),
           child: Container(
-            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AppTheme.radius),
+              borderRadius: BorderRadius.circular(12),
               border: Border.all(
                 color: selected ? scheme.primary : AppTheme.hairline(context),
                 width: selected ? 1.5 : 1,
               ),
             ),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Expanded(
-                  child: Center(
-                    child: Icon(
-                      iconForFileType(entry.fileType),
-                      size: 46,
-                      color: colorForFileType(entry.fileType, scheme),
+                  child: Container(
+                    margin: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(9),
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: <Color>[
+                          tint.withValues(alpha: 0.18),
+                          tint.withValues(alpha: 0.06),
+                        ],
+                      ),
+                    ),
+                    child: Center(
+                      child: Icon(
+                        iconForFileType(entry.fileType),
+                        size: 42,
+                        color: tint,
+                      ),
                     ),
                   ),
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  entry.name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  entry.isDir ? 'Folder' : formatFileSize(entry.size),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        entry.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        entry.isDir ? 'Folder' : formatFileSize(entry.size),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -867,126 +929,134 @@ class _InspectorPane extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final item = entry;
-    return ColoredBox(
-      color: AppTheme.chromeSurface(context),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 6, 8),
-            child: Row(
-              children: [
-                Text(
-                  'Inspector',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 8, 10),
+          child: Row(
+            children: [
+              Text(
+                'Inspector',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
                 ),
-                const Spacer(),
-                IconButton(
-                  tooltip: 'Close inspector',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: onClose,
-                  icon: const Icon(Icons.close, size: 16),
-                ),
-              ],
-            ),
+              ),
+              const Spacer(),
+              IconButton(
+                tooltip: 'Close inspector',
+                visualDensity: VisualDensity.compact,
+                onPressed: onClose,
+                icon: const Icon(Icons.close, size: 16),
+              ),
+            ],
           ),
-          const Divider(height: 1),
-          Expanded(
-            child: item == null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Text(
-                        'Ctrl-click or right-click an item to inspect details.',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
+        ),
+        const Divider(height: 1),
+        Expanded(
+          child: item == null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Text(
+                      'Select an item to inspect details.',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                )
+              : ListView(
+                  padding: const EdgeInsets.all(14),
+                  children: [
+                    Container(
+                      height: 118,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: <Color>[
+                            colorForFileType(
+                              item.fileType,
+                              scheme,
+                            ).withValues(alpha: 0.22),
+                            colorForFileType(
+                              item.fileType,
+                              scheme,
+                            ).withValues(alpha: 0.06),
+                          ],
+                        ),
+                        border: Border.all(color: AppTheme.hairline(context)),
+                      ),
+                      child: Center(
+                        child: Icon(
+                          iconForFileType(item.fileType),
+                          size: 52,
+                          color: colorForFileType(item.fileType, scheme),
                         ),
                       ),
                     ),
-                  )
-                : ListView(
-                    padding: const EdgeInsets.all(14),
-                    children: [
-                      Container(
-                        height: 112,
-                        decoration: BoxDecoration(
-                          color: AppTheme.panelSurface(context),
-                          borderRadius: BorderRadius.circular(AppTheme.radius),
-                          border: Border.all(color: AppTheme.hairline(context)),
-                        ),
-                        child: Center(
-                          child: Icon(
-                            iconForFileType(item.fileType),
-                            size: 52,
-                            color: colorForFileType(item.fileType, scheme),
-                          ),
-                        ),
+                    const SizedBox(height: 12),
+                    Text(
+                      item.name,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
                       ),
-                      const SizedBox(height: 12),
-                      Text(
-                        item.name,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
+                    ),
+                    const SizedBox(height: 10),
+                    _MetaRow(label: 'Type', value: item.fileType.name),
+                    _MetaRow(
+                      label: 'Size',
+                      value: item.isDir ? 'Folder' : formatFileSize(item.size),
+                    ),
+                    _MetaRow(
+                      label: 'Modified',
+                      value: formatModifiedAt(item.modifiedAt),
+                    ),
+                    _MetaRow(label: 'Path', value: item.path),
+                    if (item.etag != null)
+                      _MetaRow(label: 'ETag', value: item.etag!),
+                    const SizedBox(height: 14),
+                    FilledButton.icon(
+                      onPressed: onOpen,
+                      icon: Icon(
+                        item.isDir ? Icons.folder_open : Icons.open_in_new,
+                        size: 16,
                       ),
-                      const SizedBox(height: 10),
-                      _MetaRow(label: 'Type', value: item.fileType.name),
-                      _MetaRow(
-                        label: 'Size',
-                        value: item.isDir
-                            ? 'Folder'
-                            : formatFileSize(item.size),
-                      ),
-                      _MetaRow(
-                        label: 'Modified',
-                        value: formatModifiedAt(item.modifiedAt),
-                      ),
-                      _MetaRow(label: 'Path', value: item.path),
-                      if (item.etag != null)
-                        _MetaRow(label: 'ETag', value: item.etag!),
-                      const SizedBox(height: 14),
-                      FilledButton.icon(
-                        onPressed: onOpen,
-                        icon: Icon(
-                          item.isDir ? Icons.folder_open : Icons.open_in_new,
-                          size: 16,
-                        ),
-                        label: Text(item.isDir ? 'Open Folder' : 'Preview'),
-                      ),
-                      if (!item.isDir && onDownload != null) ...[
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          onPressed: onDownload,
-                          icon: const Icon(Icons.download_outlined, size: 16),
-                          label: const Text('Download'),
-                        ),
-                      ],
+                      label: Text(item.isDir ? 'Open Folder' : 'Preview'),
+                    ),
+                    if (!item.isDir && onDownload != null) ...[
                       const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton(
-                              onPressed: onRename,
-                              child: const Text('Rename'),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: OutlinedButton(
-                              onPressed: onDelete,
-                              child: const Text('Delete'),
-                            ),
-                          ),
-                        ],
+                      OutlinedButton.icon(
+                        onPressed: onDownload,
+                        icon: const Icon(Icons.download_outlined, size: 16),
+                        label: const Text('Download'),
                       ),
                     ],
-                  ),
-          ),
-        ],
-      ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: onRename,
+                            child: const Text('Rename'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: onDelete,
+                            child: const Text('Delete'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+        ),
+      ],
     );
   }
 }
@@ -1059,104 +1129,159 @@ class _SiteSidebar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final servers = ref.watch(serverListProvider);
     final activeId = ref.watch(activeServerIdProvider);
-    return Material(
-      color: AppTheme.sidebarSurface(context),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 16, 8, 12),
-            child: Row(
-              children: [
-                Icon(Icons.blur_on, color: theme.colorScheme.primary, size: 22),
-                const SizedBox(width: 8),
-                Text(
-                  'Orbis',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 16, 12, 12),
+          child: Row(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: <Color>[AppTheme.seed, AppTheme.accent],
                   ),
+                  borderRadius: BorderRadius.circular(9),
                 ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          Expanded(
-            child: servers.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (error, _) => Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(error.toString(), style: theme.textTheme.bodySmall),
+                child: const Icon(Icons.blur_on, color: Colors.white, size: 18),
               ),
-              data: (list) {
-                if (list.isEmpty) {
-                  return const Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Text('No sites yet'),
-                  );
-                }
-                return ListView.builder(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
-                  ),
-                  itemCount: list.length,
-                  itemBuilder: (context, index) {
-                    final server = list[index];
-                    final selected = server.id == activeId;
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: ListTile(
-                        dense: true,
-                        selected: selected,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        selectedTileColor: theme.colorScheme.primary.withValues(
-                          alpha: 0.12,
-                        ),
-                        leading: Icon(
-                          server.serverType == ServerType.openList
-                              ? Icons.cloud_outlined
-                              : Icons.dns_outlined,
-                          size: 18,
-                        ),
-                        title: Text(
-                          server.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Text(
-                          server.serverType == ServerType.openList
-                              ? 'OpenList'
-                              : 'WebDAV',
-                          style: theme.textTheme.labelSmall,
-                        ),
+              const SizedBox(width: 10),
+              Text(
+                'Orbis',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        Expanded(
+          child: servers.when(
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (error, _) => Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(error.toString(), style: theme.textTheme.bodySmall),
+            ),
+            data: (list) {
+              if (list.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text('No sites yet'),
+                );
+              }
+              return ListView.builder(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                itemCount: list.length,
+                itemBuilder: (context, index) {
+                  final server = list[index];
+                  final selected = server.id == activeId;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Material(
+                      color: selected
+                          ? scheme.primary.withValues(alpha: 0.14)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
                         onTap: () {
                           ref
                               .read(activeServerIdProvider.notifier)
                               .select(server.id);
                           ref.read(browserProvider.notifier).navigateTo('/');
                         },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          decoration: selected
+                              ? BoxDecoration(
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: scheme.primary.withValues(
+                                      alpha: 0.28,
+                                    ),
+                                  ),
+                                )
+                              : null,
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 3,
+                                height: 20,
+                                decoration: BoxDecoration(
+                                  color: selected
+                                      ? scheme.primary
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Icon(
+                                server.serverType == ServerType.openList
+                                    ? Icons.cloud_outlined
+                                    : Icons.dns_outlined,
+                                size: 18,
+                                color: selected
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      server.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            fontWeight: selected
+                                                ? FontWeight.w600
+                                                : FontWeight.w500,
+                                          ),
+                                    ),
+                                    Text(
+                                      server.serverType == ServerType.openList
+                                          ? 'OpenList'
+                                          : 'WebDAV',
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                    );
-                  },
-                );
-              },
-            ),
+                    ),
+                  );
+                },
+              );
+            },
           ),
-          const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.all(10),
-            child: OutlinedButton.icon(
-              onPressed: () => ServerFormDialog.show(context),
-              icon: const Icon(Icons.add, size: 16),
-              label: const Text('Add site'),
-            ),
+        ),
+        const Divider(height: 1),
+        Padding(
+          padding: const EdgeInsets.all(10),
+          child: OutlinedButton.icon(
+            onPressed: () => ServerFormDialog.show(context),
+            icon: const Icon(Icons.add, size: 16),
+            label: const Text('Add site'),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -1182,7 +1307,7 @@ class _SortHeader extends StatelessWidget {
         child: InkWell(
           onTap: () => onSort(target),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             child: Row(
               children: [
                 Text(
@@ -1194,12 +1319,14 @@ class _SortHeader extends StatelessWidget {
                         : theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
-                if (active)
+                if (active) ...[
+                  const SizedBox(width: 4),
                   Icon(
                     ascending ? Icons.arrow_upward : Icons.arrow_downward,
                     size: 12,
                     color: theme.colorScheme.primary,
                   ),
+                ],
               ],
             ),
           ),
@@ -1208,6 +1335,7 @@ class _SortHeader extends StatelessWidget {
     }
 
     return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       color: AppTheme.chromeSurface(context),
       child: Row(
         children: [

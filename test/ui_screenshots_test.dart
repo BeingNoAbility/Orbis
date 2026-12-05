@@ -241,6 +241,19 @@ void main() {
 
     // 2. Desktop Browser + Multi-select + Transfers Drawer
     await renderScreen(
+      filename: '01b_desktop_grid_inspector.png',
+      size: const Size(1280, 800),
+      theme: AppTheme.light(),
+      child: DesktopShell(onOpenEntry: (_) {}),
+      afterPump: (_) async {
+        await tester.tap(find.byTooltip('Switch to thumbnail grid'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Inspector pane'));
+        await tester.pumpAndSettle();
+      },
+    );
+
+    await renderScreen(
       filename: '02_desktop_multiselect_transfers.png',
       size: const Size(1280, 800),
       theme: AppTheme.light(),

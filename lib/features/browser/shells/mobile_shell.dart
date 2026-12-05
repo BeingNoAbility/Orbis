@@ -175,24 +175,41 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 ],
               ],
             ),
-      body: Stack(
-        children: [
-          switch (_tab) {
-            0 => _fileList(context, state),
-            1 => const _MobileTransfers(),
-            _ => const SettingsPage(),
-          },
-          if (_tab == 0 && activeTransfers.isNotEmpty)
-            Positioned(
-              left: 14,
-              right: 14,
-              bottom: 12,
-              child: _MiniTransferPill(
-                tasks: activeTransfers,
-                onTap: () => setState(() => _tab = 1),
+      body: AppTheme.micaBackdrop(
+        context,
+        child: Stack(
+          children: [
+            switch (_tab) {
+              0 => Padding(
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                child: AppTheme.frostedPanel(
+                  context,
+                  elevated: true,
+                  child: _fileList(context, state),
+                ),
               ),
-            ),
-        ],
+              1 => Padding(
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                child: AppTheme.frostedPanel(
+                  context,
+                  elevated: true,
+                  child: const _MobileTransfers(),
+                ),
+              ),
+              _ => const SettingsPage(),
+            },
+            if (_tab == 0 && activeTransfers.isNotEmpty)
+              Positioned(
+                left: 18,
+                right: 18,
+                bottom: 16,
+                child: _MiniTransferPill(
+                  tasks: activeTransfers,
+                  onTap: () => setState(() => _tab = 1),
+                ),
+              ),
+          ],
+        ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
@@ -429,50 +446,55 @@ class _MiniTransferPill extends StatelessWidget {
               .clamp(0, 100)
               .toStringAsFixed(0)
         : '0';
-    return Material(
-      color: AppTheme.panelSurface(context),
-      elevation: 3,
-      borderRadius: BorderRadius.circular(24),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(24),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: AppTheme.accent.withValues(alpha: 0.45)),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                primary.direction == TransferDirection.download
-                    ? Icons.downloading
-                    : Icons.cloud_upload_outlined,
-                size: 18,
-                color: AppTheme.accent,
+    return AppTheme.frostedPanel(
+      context,
+      borderRadius: 24,
+      elevated: true,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(24),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(
+                color: AppTheme.accent.withValues(alpha: 0.45),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  tasks.length == 1
-                      ? primary.fileName
-                      : '${primary.fileName} (+${tasks.length - 1} more)',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  primary.direction == TransferDirection.download
+                      ? Icons.downloading
+                      : Icons.cloud_upload_outlined,
+                  size: 18,
+                  color: AppTheme.accent,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    tasks.length == 1
+                        ? primary.fileName
+                        : '${primary.fileName} (+${tasks.length - 1} more)',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                '$pct%',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: AppTheme.accent,
-                  fontWeight: FontWeight.w700,
+                const SizedBox(width: 8),
+                Text(
+                  '$pct%',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: AppTheme.accent,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
