@@ -1,6 +1,7 @@
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
@@ -40,6 +41,7 @@ class TransfersPanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final strings = ref.watch(appStringsProvider);
     final transfers = ref.watch(transferListProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -49,14 +51,14 @@ class TransfersPanel extends ConsumerWidget {
           child: Row(
             children: [
               Text(
-                'Transfers',
+                strings.transfers,
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w600,
                 ),
               ),
               const Spacer(),
               IconButton(
-                tooltip: 'Refresh queue',
+                tooltip: strings.refresh,
                 visualDensity: VisualDensity.compact,
                 onPressed: () =>
                     ref.read(transferListProvider.notifier).reload(),
@@ -77,7 +79,9 @@ class TransfersPanel extends ConsumerWidget {
             ),
             data: (tasks) {
               if (tasks.isEmpty) {
-                return const Center(child: Text('No transfers yet'));
+                return Center(
+                  child: Text(strings.isZh ? '暂无传输任务' : 'No transfers yet'),
+                );
               }
               return ListView.separated(
                 itemCount: tasks.length,

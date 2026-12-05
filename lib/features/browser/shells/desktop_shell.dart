@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
+import 'package:orbis/core/platform/shortcut_matcher.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
@@ -451,15 +452,25 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         ? selected.first
         : (state.entries.isNotEmpty ? state.entries.first : null);
 
+    final customShortcuts = ref.watch(appSettingsProvider).shortcuts;
+    SingleActivator bind(String id, SingleActivator fallback) =>
+        ShortcutMatcher.parseActivator(customShortcuts[id]) ?? fallback;
+
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.keyT, control: true): () {
+        bind(
+          'newTab',
+          const SingleActivator(LogicalKeyboardKey.keyT, control: true),
+        ): () {
           if (!_searchFocus.hasFocus) _openNewTab();
         },
         const SingleActivator(LogicalKeyboardKey.keyT, meta: true): () {
           if (!_searchFocus.hasFocus) _openNewTab();
         },
-        const SingleActivator(LogicalKeyboardKey.keyW, control: true): () {
+        bind(
+          'closeTab',
+          const SingleActivator(LogicalKeyboardKey.keyW, control: true),
+        ): () {
           if (!_searchFocus.hasFocus && _tabs.length > 1) {
             _closeTab(_activeTabIndex);
           }
@@ -469,8 +480,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             _closeTab(_activeTabIndex);
           }
         },
-        const SingleActivator(LogicalKeyboardKey.f5): () {
+        bind('refresh', const SingleActivator(LogicalKeyboardKey.f5)): () {
           notifier.refresh();
+        },
+        bind(
+          'focusSearch',
+          const SingleActivator(LogicalKeyboardKey.keyF, control: true),
+        ): () {
+          _searchFocus.requestFocus();
         },
         const SingleActivator(LogicalKeyboardKey.keyA, control: true): () {
           if (!_searchFocus.hasFocus) _selectAll(state);
@@ -1017,9 +1034,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       0,
       (sum, e) => sum + (e.isDir ? 0 : e.size),
     );
+    final strings = ref.watch(appStringsProvider);
     final speedLabel = _speedLimitBps <= 0
-        ? 'Speed: Unlimited'
-        : 'Cap: ${formatFileSize(_speedLimitBps)}/s';
+        ? (strings.isZh ? '限速：不限速' : 'Speed: Unlimited')
+        : (strings.isZh
+              ? '限速：${formatFileSize(_speedLimitBps)}/s'
+              : 'Cap: ${formatFileSize(_speedLimitBps)}/s');
 
     return Container(
       height: 32,
@@ -1028,7 +1048,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       child: Row(
         children: [
           Text(
-            '${state.entries.length} items${state.total > state.entries.length ? ' of ${state.total}' : ''}',
+            strings.isZh
+                ? '共 ${state.entries.length} 项${state.total > state.entries.length ? ' / ${state.total}' : ''}'
+                : '${state.entries.length} items${state.total > state.entries.length ? ' of ${state.total}' : ''}',
             style: theme.textTheme.labelSmall?.copyWith(
               color: scheme.onSurfaceVariant,
             ),
@@ -1036,7 +1058,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           if (selected.isNotEmpty) ...[
             const SizedBox(width: 12),
             Text(
-              '${selected.length} selected${totalBytes > 0 ? ' (${formatFileSize(totalBytes)})' : ''}',
+              strings.isZh
+                  ? '已选 ${selected.length} 项${totalBytes > 0 ? ' (${formatFileSize(totalBytes)})' : ''}'
+                  : '${selected.length} selected${totalBytes > 0 ? ' (${formatFileSize(totalBytes)})' : ''}',
               style: theme.textTheme.labelSmall?.copyWith(
                 color: scheme.primary,
                 fontWeight: FontWeight.w600,
@@ -1052,7 +1076,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                 borderRadius: BorderRadius.circular(AppTheme.radiusSm),
               ),
               child: Text(
-                'SWR cache',
+                strings.isZh ? '本地缓存' : 'SWR cache',
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: scheme.primary,
                   fontWeight: FontWeight.w500,
@@ -1156,7 +1180,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
               ),
               FilledButton(
                 onPressed: () => Navigator.of(ctx).pop(true),
-                child: const Text('Delete'),
+                child: Text(ref.read(appStringsProvider).delete),
               ),
             ],
           ),
@@ -1389,7 +1413,7 @@ class _GridFileCard extends StatelessWidget {
   }
 }
 
-class _InspectorPane extends StatelessWidget {
+class _InspectorPane extends ConsumerWidget {
   const _InspectorPane({
     required this.entry,
     required this.onClose,
@@ -1407,7 +1431,8 @@ class _InspectorPane extends StatelessWidget {
   final VoidCallback? onDelete;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final strings = ref.watch(appStringsProvider);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final item = entry;
@@ -1468,16 +1493,24 @@ class _InspectorPane extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    _MetaRow(label: 'Type', value: item.fileType.name),
                     _MetaRow(
-                      label: 'Size',
-                      value: item.isDir ? 'Folder' : formatFileSize(item.size),
+                      label: strings.isZh ? '类型' : 'Type',
+                      value: item.fileType.name,
                     ),
                     _MetaRow(
-                      label: 'Modified',
+                      label: strings.colSize,
+                      value: item.isDir
+                          ? strings.folder
+                          : formatFileSize(item.size),
+                    ),
+                    _MetaRow(
+                      label: strings.colModified,
                       value: formatModifiedAt(item.modifiedAt),
                     ),
-                    _MetaRow(label: 'Path', value: item.path),
+                    _MetaRow(
+                      label: strings.isZh ? '路径' : 'Path',
+                      value: item.path,
+                    ),
                     if (item.etag != null)
                       _MetaRow(label: 'ETag', value: item.etag!),
                     const SizedBox(height: 14),
@@ -1487,14 +1520,18 @@ class _InspectorPane extends StatelessWidget {
                         item.isDir ? Icons.folder_open : Icons.open_in_new,
                         size: 16,
                       ),
-                      label: Text(item.isDir ? 'Open Folder' : 'Preview'),
+                      label: Text(
+                        item.isDir
+                            ? (strings.isZh ? '打开文件夹' : 'Open Folder')
+                            : strings.preview,
+                      ),
                     ),
                     if (!item.isDir && onDownload != null) ...[
                       const SizedBox(height: 8),
                       OutlinedButton.icon(
                         onPressed: onDownload,
                         icon: const Icon(Icons.download_outlined, size: 16),
-                        label: const Text('Download'),
+                        label: Text(strings.download),
                       ),
                     ],
                     const SizedBox(height: 8),
@@ -1503,14 +1540,14 @@ class _InspectorPane extends StatelessWidget {
                         Expanded(
                           child: OutlinedButton(
                             onPressed: onRename,
-                            child: const Text('Rename'),
+                            child: Text(strings.rename),
                           ),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: OutlinedButton(
                             onPressed: onDelete,
-                            child: const Text('Delete'),
+                            child: Text(strings.delete),
                           ),
                         ),
                       ],
@@ -1560,14 +1597,14 @@ class _MetaRow extends StatelessWidget {
   }
 }
 
-class _LoadMoreRow extends StatelessWidget {
+class _LoadMoreRow extends ConsumerWidget {
   const _LoadMoreRow({required this.isLoading, required this.onLoadMore});
 
   final bool isLoading;
   final VoidCallback onLoadMore;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Center(
@@ -1577,7 +1614,12 @@ class _LoadMoreRow extends StatelessWidget {
                 height: 18,
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
-            : TextButton(onPressed: onLoadMore, child: const Text('Load more')),
+            : TextButton(
+                onPressed: onLoadMore,
+                child: Text(
+                  ref.watch(appStringsProvider).isZh ? '加载更多' : 'Load more',
+                ),
+              ),
       ),
     );
   }

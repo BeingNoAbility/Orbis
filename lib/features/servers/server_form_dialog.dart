@@ -122,8 +122,9 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final strings = ref.watch(appStringsProvider);
     return AlertDialog(
-      title: Text(widget.existing == null ? 'Add site' : 'Edit site'),
+      title: Text(widget.existing == null ? strings.addSite : strings.editSite),
       content: SizedBox(
         width: 460,
         child: SingleChildScrollView(
@@ -133,11 +134,11 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
             children: [
               TextField(
                 controller: _name,
-                decoration: const InputDecoration(labelText: 'Display name'),
+                decoration: InputDecoration(labelText: strings.displayName),
               ),
               const SizedBox(height: 10),
               SegmentedButton<ServerType>(
-                segments: const [
+                segments: [
                   ButtonSegment<ServerType>(
                     value: ServerType.openList,
                     label: Text('OpenList'),
@@ -148,7 +149,7 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
                   ),
                   ButtonSegment<ServerType>(
                     value: ServerType.smb,
-                    label: Text('SMB (Beta)'),
+                    label: Text(strings.smbBetaLabel),
                   ),
                 ],
                 selected: {_type},
@@ -167,8 +168,8 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
                         .withValues(alpha: 0.10),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Text(
-                    'Experimental SMB 3.1.1 (Pure Rust) · LAN shares via sliding-window streaming proxy',
+                  child: Text(
+                    strings.smbExperimentalHint,
                     style: TextStyle(fontSize: 12),
                   ),
                 ),
@@ -178,8 +179,8 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
                 controller: _baseUrl,
                 decoration: InputDecoration(
                   labelText: _type == ServerType.smb
-                      ? 'SMB Share URL'
-                      : 'Base URL',
+                      ? strings.smbShareUrl
+                      : strings.baseUrl,
                   hintText: _type == ServerType.smb
                       ? r'smb://192.168.1.10/Movies or \192.168.1.10\Movies'
                       : 'http://192.168.1.10:5244',
@@ -190,15 +191,15 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
                 controller: _username,
                 decoration: InputDecoration(
                   labelText: _type == ServerType.smb
-                      ? 'Username (leave empty for Guest)'
-                      : 'Username (leave empty for anonymous OpenList)',
+                      ? strings.smbUsername
+                      : strings.username,
                 ),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: _password,
                 obscureText: true,
-                decoration: const InputDecoration(labelText: 'Password'),
+                decoration: InputDecoration(labelText: strings.password),
               ),
               const SizedBox(height: 6),
               if (_type != ServerType.smb)
@@ -206,7 +207,7 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
                   value: _allowInsecureTls,
                   onChanged: (value) =>
                       setState(() => _allowInsecureTls = value),
-                  title: const Text('Allow self-signed TLS'),
+                  title: Text(strings.allowInsecureTls),
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                 ),
@@ -225,15 +226,15 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(strings.cancel),
         ),
         TextButton(
           onPressed: _busy ? null : _testConnection,
-          child: const Text('Test connection'),
+          child: Text(strings.testConnection),
         ),
         FilledButton(
           onPressed: _busy ? null : _save,
-          child: const Text('Save'),
+          child: Text(strings.save),
         ),
       ],
     );

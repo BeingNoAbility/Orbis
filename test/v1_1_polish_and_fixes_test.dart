@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:orbis/core/platform/shortcut_matcher.dart';
 import 'package:orbis/core/platform/window_control_bridge.dart';
 import 'package:orbis/features/settings/settings_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -319,6 +320,43 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       expect(find.text('Advanced Custom mpv Options'), findsOneWidget);
+    },
+  );
+
+  test(
+    'ShortcutMatcher parses custom key specs and engine/subtitle prefs persist',
+    () {
+      final ctrlF = ShortcutMatcher.parseActivator('Ctrl+F');
+      expect(ctrlF, isNotNull);
+      expect(ctrlF!.control, isTrue);
+      expect(ctrlF.trigger, LogicalKeyboardKey.keyF);
+
+      final space = ShortcutMatcher.parseActivator('Space');
+      expect(space, isNotNull);
+      expect(space!.trigger, LogicalKeyboardKey.space);
+
+      final container = ProviderContainer(
+        overrides: [
+          settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      container
+          .read(playerEnginePreferenceProvider.notifier)
+          .select(PlayerEnginePreference.media3);
+      container
+          .read(subtitleCodepageProvider.notifier)
+          .select(SubtitleCodepagePreference.gb18030);
+      container
+          .read(subtitleFontProvider.notifier)
+          .select('Source Han Sans SC');
+
+      final raw = container.read(appSettingsProvider).toJsonString();
+      final restored = AppSettingsState.fromJsonString(raw);
+      expect(restored.playerEnginePreference, PlayerEnginePreference.media3);
+      expect(restored.subtitleCodepageName, 'gb18030');
+      expect(restored.subtitleFont, 'Source Han Sans SC');
     },
   );
 }

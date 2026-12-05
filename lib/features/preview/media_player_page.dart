@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
+import 'package:orbis/core/platform/shortcut_matcher.dart';
 import 'package:orbis/core/platform/window_control_bridge.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
@@ -447,10 +449,15 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
 
   @override
   Widget build(BuildContext context) {
+    final shortcuts = ref.watch(appSettingsProvider).shortcuts;
+    SingleActivator bind(String id, LogicalKeyboardKey fallback) =>
+        ShortcutMatcher.parseActivator(shortcuts[id]) ??
+        SingleActivator(fallback);
+
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.space): _togglePlayPause,
-        const SingleActivator(LogicalKeyboardKey.keyF): () =>
+        bind('playPause', LogicalKeyboardKey.space): _togglePlayPause,
+        bind('fullscreen', LogicalKeyboardKey.keyF): () =>
             unawaited(_toggleFullscreen()),
         const SingleActivator(LogicalKeyboardKey.escape): () {
           if (_isFullscreen) {
@@ -459,13 +466,12 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
             Navigator.of(context).maybePop();
           }
         },
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+        bind('seekBack', LogicalKeyboardKey.arrowLeft): () =>
             _seekRelative(-10),
-        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+        bind('seekForward', LogicalKeyboardKey.arrowRight): () =>
             _seekRelative(10),
-        const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
-            _adjustVolume(5),
-        const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+        bind('volumeUp', LogicalKeyboardKey.arrowUp): () => _adjustVolume(5),
+        bind('volumeDown', LogicalKeyboardKey.arrowDown): () =>
             _adjustVolume(-5),
       },
       child: Focus(

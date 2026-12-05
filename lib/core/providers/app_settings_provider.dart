@@ -59,6 +59,9 @@ class AppSettingsState {
     this.subtitlePos = 95,
     this.subtitleAssOverride = false,
     this.customMpvOptions = '',
+    this.playerEnginePreference = PlayerEnginePreference.auto,
+    this.subtitleCodepageName = 'auto',
+    this.subtitleFont = 'Noto Sans CJK SC',
   });
 
   /// Light / Dark / System theme mode.
@@ -112,6 +115,15 @@ class AppSettingsState {
   /// Optional advanced `key=value` `mpv` options (sanitized at apply time).
   final String customMpvOptions;
 
+  /// Persisted playback engine choice (`auto` / `mediaKit` / `media3`).
+  final PlayerEnginePreference playerEnginePreference;
+
+  /// Persisted subtitle encoding preference name (`auto` / `utf8` / `gb18030` / `big5` / `shiftJis`).
+  final String subtitleCodepageName;
+
+  /// Persisted CJK subtitle fallback font family (`''` = system default).
+  final String subtitleFont;
+
   /// Projects playback tunables into a [PlayerEngineConfig].
   PlayerEngineConfig get playerEngineConfig => PlayerEngineConfig(
     hwdecMode: hwdecMode,
@@ -160,6 +172,9 @@ class AppSettingsState {
     int? subtitlePos,
     bool? subtitleAssOverride,
     String? customMpvOptions,
+    PlayerEnginePreference? playerEnginePreference,
+    String? subtitleCodepageName,
+    String? subtitleFont,
   }) => AppSettingsState(
     themeMode: themeMode ?? this.themeMode,
     languagePreference: languagePreference ?? this.languagePreference,
@@ -178,6 +193,10 @@ class AppSettingsState {
     subtitlePos: subtitlePos ?? this.subtitlePos,
     subtitleAssOverride: subtitleAssOverride ?? this.subtitleAssOverride,
     customMpvOptions: customMpvOptions ?? this.customMpvOptions,
+    playerEnginePreference:
+        playerEnginePreference ?? this.playerEnginePreference,
+    subtitleCodepageName: subtitleCodepageName ?? this.subtitleCodepageName,
+    subtitleFont: subtitleFont ?? this.subtitleFont,
   );
 
   /// Serializes to JSON string.
@@ -199,6 +218,9 @@ class AppSettingsState {
     'subtitlePos': subtitlePos,
     'subtitleAssOverride': subtitleAssOverride,
     'customMpvOptions': customMpvOptions,
+    'playerEnginePreference': playerEnginePreference.name,
+    'subtitleCodepageName': subtitleCodepageName,
+    'subtitleFont': subtitleFont,
   });
 
   /// Deserializes from JSON string.
@@ -271,6 +293,12 @@ class AppSettingsState {
       subtitlePos: subPos,
       subtitleAssOverride: map['subtitleAssOverride'] as bool? ?? false,
       customMpvOptions: map['customMpvOptions'] as String? ?? '',
+      playerEnginePreference: PlayerEnginePreference.values.firstWhere(
+        (v) => v.name == map['playerEnginePreference'],
+        orElse: () => PlayerEnginePreference.auto,
+      ),
+      subtitleCodepageName: map['subtitleCodepageName'] as String? ?? 'auto',
+      subtitleFont: map['subtitleFont'] as String? ?? 'Noto Sans CJK SC',
     );
   }
 }
@@ -463,6 +491,24 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   /// Updates optional custom `mpv` `key=value` lines.
   void setCustomMpvOptions(String raw) {
     state = state.copyWith(customMpvOptions: raw);
+    _persist();
+  }
+
+  /// Persists preferred player engine (`auto` / `mediaKit` / `media3`).
+  void setPlayerEnginePreference(PlayerEnginePreference pref) {
+    state = state.copyWith(playerEnginePreference: pref);
+    _persist();
+  }
+
+  /// Persists subtitle encoding preference name.
+  void setSubtitleCodepageName(String name) {
+    state = state.copyWith(subtitleCodepageName: name);
+    _persist();
+  }
+
+  /// Persists CJK subtitle fallback font family.
+  void setSubtitleFont(String fontFamily) {
+    state = state.copyWith(subtitleFont: fontFamily);
     _persist();
   }
 }

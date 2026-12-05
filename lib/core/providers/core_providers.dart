@@ -95,11 +95,14 @@ final appStringsProvider = Provider<AppStrings>(
 /// User-selected media playback engine preference.
 class PlayerEnginePreferenceNotifier extends Notifier<PlayerEnginePreference> {
   @override
-  PlayerEnginePreference build() => PlayerEnginePreference.auto;
+  PlayerEnginePreference build() =>
+      ref.watch(appSettingsProvider).playerEnginePreference;
 
-  /// Updates the active playback engine preference.
+  /// Updates the active playback engine preference and persists to disk.
   void select(PlayerEnginePreference preference) {
-    state = preference;
+    ref
+        .read(appSettingsProvider.notifier)
+        .setPlayerEnginePreference(preference);
   }
 }
 
@@ -112,11 +115,19 @@ final playerEnginePreferenceProvider =
 /// Subtitle charset/encoding fallback preference (prevents CJK garbling on TV/Desktop).
 class SubtitleCodepageNotifier extends Notifier<SubtitleCodepagePreference> {
   @override
-  SubtitleCodepagePreference build() => SubtitleCodepagePreference.auto;
+  SubtitleCodepagePreference build() {
+    final name = ref.watch(appSettingsProvider).subtitleCodepageName;
+    return SubtitleCodepagePreference.values.firstWhere(
+      (p) => p.name == name,
+      orElse: () => SubtitleCodepagePreference.auto,
+    );
+  }
 
-  /// Updates the active subtitle encoding fallback.
+  /// Updates the active subtitle encoding fallback and persists to disk.
   void select(SubtitleCodepagePreference preference) {
-    state = preference;
+    ref
+        .read(appSettingsProvider.notifier)
+        .setSubtitleCodepageName(preference.name);
   }
 }
 
@@ -129,11 +140,11 @@ final subtitleCodepageProvider =
 /// Preferred CJK fallback font family for `libass` / `libmpv` subtitles (especially Android TV).
 class SubtitleFontNotifier extends Notifier<String> {
   @override
-  String build() => 'Noto Sans CJK SC';
+  String build() => ref.watch(appSettingsProvider).subtitleFont;
 
-  /// Updates the subtitle fallback font family (`''` = system default).
+  /// Updates the subtitle fallback font family (`''` = system default) and persists.
   void select(String fontFamily) {
-    state = fontFamily;
+    ref.read(appSettingsProvider.notifier).setSubtitleFont(fontFamily);
   }
 }
 
