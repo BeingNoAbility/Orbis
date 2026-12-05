@@ -414,7 +414,16 @@ impl TransferManager {
         self.register_control(&task.id, Arc::clone(&control))?;
 
         let db = Arc::clone(&self.db);
-        let http = self.http.clone();
+        let http = if server.allow_insecure_tls {
+            reqwest::Client::builder()
+                .danger_accept_invalid_certs(true)
+                .connect_timeout(Duration::from_secs(15))
+                .build()
+                .unwrap_or_else(|_| self.http.clone())
+        } else {
+            self.http.clone()
+        };
+        let server_id = server.id.clone();
         let config = self.config.clone();
         let tx = self.tx.clone();
         let controls = Arc::clone(&self.controls);
@@ -431,6 +440,7 @@ impl TransferManager {
                 &http,
                 &config,
                 provider,
+                &server_id,
                 &task_id,
                 &remote_path,
                 &local_path,
@@ -718,6 +728,7 @@ async fn run_download(
     http: &reqwest::Client,
     config: &TransferConfig,
     provider: Arc<dyn StorageProvider>,
+    server_id: &str,
     task_id: &str,
     remote_path: &str,
     local_path: &str,
@@ -736,7 +747,13 @@ async fn run_download(
         error_message: None,
     });
 
-    let resolved = provider.resolve_stream(remote_path, None).await?;
+    let folder_password = db
+        .get_folder_password_for_path(server_id, remote_path)
+        .ok()
+        .flatten();
+    let resolved = provider
+        .resolve_stream(remote_path, folder_password.as_deref())
+        .await?;
     let local = std::path::Path::new(local_path);
     if let Some(parent) = local.parent() {
         if !parent.as_os_str().is_empty() {
@@ -744,6 +761,21 @@ async fn run_download(
                 CoreError::Io(format!("failed to create {}: {e}", parent.display()))
             })?;
         }
+    }
+
+    if !(resolved.url.starts_with("http://") || resolved.url.starts_with("https://")) {
+        return download_direct_range_stream(
+            db,
+            provider,
+            resolved.content_length.unwrap_or(0),
+            task_id,
+            remote_path,
+            local_path,
+            control,
+            speed_limit_bps,
+            tx,
+        )
+        .await;
     }
 
     let probe = probe_upstream(http, &resolved).await;
@@ -1429,4 +1461,109 @@ pub fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn download_direct_range_stream(
+    db: &Arc<Database>,
+    provider: Arc<dyn StorageProvider>,
+    total_bytes: i64,
+    task_id: &str,
+    remote_path: &str,
+    local_path: &str,
+    control: &Arc<TaskControl>,
+    speed_limit_bps: &Arc<AtomicI64>,
+    tx: &broadcast::Sender<TransferProgressEvent>,
+) -> CoreResult<()> {
+    let part_path = part_path_for(local_path);
+    let mut file = tokio::fs::File::create(&part_path)
+        .await
+        .map_err(|e| CoreError::Io(format!("failed to create {}: {e}", part_path)))?;
+    let mut offset: u64 = 0;
+    let total_u64 = total_bytes.max(0) as u64;
+    let chunk_size: usize = 512 * 1024;
+    let mut last_emit = Instant::now();
+    let mut bytes_since_emit: i64 = 0;
+
+    while total_u64 == 0 || offset < total_u64 {
+        if control.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+        if control.is_paused() {
+            return Err(CoreError::Cancelled);
+        }
+        let want = if total_u64 == 0 {
+            chunk_size
+        } else {
+            ((total_u64 - offset) as usize).min(chunk_size)
+        };
+        let data = provider.read_range(remote_path, offset, want).await?;
+        if data.is_empty() {
+            break;
+        }
+        file.write_all(&data)
+            .await
+            .map_err(|e| CoreError::Io(format!("write failed: {e}")))?;
+        let n = data.len() as i64;
+        offset += data.len() as u64;
+        bytes_since_emit += n;
+
+        let limit = speed_limit_bps.load(Ordering::Relaxed);
+        if limit > 0 {
+            let sleep_ms = ((n as f64 / limit as f64) * 1000.0) as u64;
+            if sleep_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(sleep_ms.min(500))).await;
+            }
+        }
+
+        if last_emit.elapsed() >= Duration::from_millis(120) {
+            let secs = last_emit.elapsed().as_secs_f64().max(0.001);
+            let speed = (bytes_since_emit as f64 / secs) as i64;
+            let _ = db.update_transfer_progress(
+                task_id,
+                offset as i64,
+                total_bytes,
+                TransferStatus::Running,
+                None,
+                now_ms(),
+            );
+            let _ = tx.send(TransferProgressEvent {
+                task_id: task_id.to_string(),
+                transferred_bytes: offset as i64,
+                total_bytes,
+                speed_bytes_per_sec: speed,
+                status: TransferStatus::Running,
+                error_message: None,
+            });
+            last_emit = Instant::now();
+            bytes_since_emit = 0;
+        }
+    }
+
+    file.flush()
+        .await
+        .map_err(|e| CoreError::Io(format!("flush failed: {e}")))?;
+    drop(file);
+    tokio::fs::rename(&part_path, local_path)
+        .await
+        .map_err(|e| {
+            CoreError::Io(format!(
+                "failed to rename {} -> {}: {e}",
+                part_path, local_path
+            ))
+        })?;
+    let final_total = if total_bytes > 0 {
+        total_bytes
+    } else {
+        offset as i64
+    };
+    let _ = db.update_transfer_progress(
+        task_id,
+        final_total,
+        final_total,
+        TransferStatus::Running,
+        None,
+        now_ms(),
+    );
+    Ok(())
 }

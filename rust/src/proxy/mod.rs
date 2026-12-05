@@ -31,6 +31,9 @@ use crate::error::{CoreError, CoreResult};
 use crate::models::ResolvedStream;
 
 /// Response headers that are safe to forward to the player.
+/// Maximum concurrent proxy sessions retained in RAM (oldest evicted FIFO).
+const MAX_ACTIVE_SESSIONS: usize = 64;
+
 const FORWARDED_HEADERS: [&str; 5] = [
     "content-type",
     "content-length",
@@ -185,6 +188,7 @@ pub struct LocalProxyServer {
     port: u16,
     access_token: String,
     sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>>,
+    session_order: Arc<AsyncMutex<VecDeque<String>>>,
     config: ProxyConfig,
     max_cache_bytes: Arc<AtomicUsize>,
 }
@@ -258,6 +262,7 @@ impl LocalProxyServer {
             port,
             access_token,
             sessions,
+            session_order: Arc::new(AsyncMutex::new(VecDeque::new())),
             config,
             max_cache_bytes,
         })
@@ -314,10 +319,17 @@ impl LocalProxyServer {
             max_blocks,
             allow_insecure_tls,
         ));
-        self.sessions
-            .write()
-            .await
-            .insert(session_id.clone(), session);
+        {
+            let mut order = self.session_order.lock().await;
+            let mut map = self.sessions.write().await;
+            map.insert(session_id.clone(), session);
+            order.push_back(session_id.clone());
+            while order.len() > MAX_ACTIVE_SESSIONS {
+                if let Some(evicted) = order.pop_front() {
+                    map.remove(&evicted);
+                }
+            }
+        }
         format!(
             "http://127.0.0.1:{}/stream/{}/{session_id}",
             self.port, self.access_token
@@ -841,7 +853,12 @@ async fn serve_from_window_cache(
 
     let (content_type, etag) = {
         let cache = session.cache.lock().await;
-        (cache.content_type.clone(), cache.etag.clone())
+        let (resolved_now, _) = session.current_stream().await;
+        let ct = cache
+            .content_type
+            .clone()
+            .or_else(|| Some(guess_mime_from_url(&resolved_now.url).to_string()));
+        (ct, cache.etag.clone())
     };
 
     let response_len = req_end - req_start + 1;

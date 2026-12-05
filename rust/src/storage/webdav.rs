@@ -334,6 +334,22 @@ impl StorageProvider for WebDavProvider {
                     .and_then(|v| v.trim().parse::<i64>().ok()),
             });
         }
+        if matches!(status.as_u16(), 405 | 501) {
+            let mut headers = Vec::new();
+            if let Some(value) = &self.authorization {
+                headers.push(HeaderPair {
+                    name: "Authorization".to_string(),
+                    value: value.clone(),
+                });
+            }
+            return Ok(ResolvedStream {
+                url,
+                headers,
+                content_length: None,
+                accept_ranges: true,
+                expires_at: None,
+            });
+        }
         if !status.is_success() {
             let code = status.as_u16();
             return Err(self.map_status(code, "", &target));
