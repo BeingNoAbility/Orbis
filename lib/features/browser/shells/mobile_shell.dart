@@ -116,16 +116,29 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 padding: EdgeInsets.only(
                   bottom: runningTransfers.isNotEmpty ? 52 : 0,
                 ),
-                child: FloatingActionButton(
-                  elevation: 3,
-                  backgroundColor: AppTheme.seed,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(18),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppTheme.seed.withValues(alpha: 0.34),
+                        blurRadius: 16,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
                   ),
-                  tooltip: strings.isZh ? '新建或上传' : 'Create or Upload',
-                  onPressed: () => _showQuickCreateSheet(context, strings),
-                  child: const Icon(Icons.add_rounded, size: 26),
+                  child: FloatingActionButton(
+                    elevation: 0,
+                    highlightElevation: 0,
+                    backgroundColor: AppTheme.seed,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    tooltip: strings.isZh ? '新建或上传' : 'Create or Upload',
+                    onPressed: () => _showQuickCreateSheet(context, strings),
+                    child: const Icon(Icons.add_rounded, size: 26),
+                  ),
                 ),
               )
             : null,
