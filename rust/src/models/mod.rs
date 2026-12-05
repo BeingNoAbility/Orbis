@@ -328,6 +328,37 @@ pub fn infer_file_type(name: &str, is_dir: bool) -> FileType {
     }
 }
 
+/// Priority-ordered local folder cover stems (no external scraping).
+const COVER_STEMS: &[&str] = &["folder", "poster", "cover", "backdrop", "fanart"];
+/// Supported lightweight image extensions for local folder covers.
+const COVER_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
+
+/// Picks the highest-priority local cover image (`folder.jpg`, `poster.jpg`,
+/// `cover.png`, `backdrop.jpg`, `fanart.jpg`, …) inside a directory's listing.
+pub fn detect_folder_cover(entries: &[FileEntry]) -> Option<&FileEntry> {
+    let mut best: Option<(usize, usize, &FileEntry)> = None;
+    for entry in entries {
+        if entry.is_dir {
+            continue;
+        }
+        let lower = entry.name.to_ascii_lowercase();
+        let Some((stem, ext)) = lower.rsplit_once('.') else {
+            continue;
+        };
+        let Some(stem_rank) = COVER_STEMS.iter().position(|s| *s == stem) else {
+            continue;
+        };
+        let Some(ext_rank) = COVER_EXTS.iter().position(|e| *e == ext) else {
+            continue;
+        };
+        match best {
+            Some((b_stem, b_ext, _)) if (stem_rank, ext_rank) >= (b_stem, b_ext) => {}
+            _ => best = Some((stem_rank, ext_rank, entry)),
+        }
+    }
+    best.map(|(_, _, entry)| entry)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,5 +470,37 @@ mod tests {
         assert_eq!(cfg.base_url, "http://127.0.0.1:5244");
         assert_eq!(cfg.root_path, "/");
         assert_eq!(cfg.max_concurrency, 4);
+    }
+
+    #[test]
+    fn detects_local_folder_cover_by_priority_case_insensitively() {
+        let mk = |name: &str, is_dir: bool| FileEntry {
+            name: name.to_string(),
+            path: format!("/Movies/{name}"),
+            is_dir,
+            size: 1024,
+            modified_at: 0,
+            file_type: infer_file_type(name, is_dir),
+            thumb_url: None,
+            etag: None,
+            sign: None,
+        };
+        let entries = vec![
+            mk("movie.mkv", false),
+            mk("fanart.jpg", false),
+            mk("Cover.PNG", false),
+            mk("poster.jpg", false),
+            mk("folder.jpg", true), // directory must be ignored
+        ];
+        let picked = detect_folder_cover(&entries).expect("should find poster.jpg");
+        assert_eq!(picked.name, "poster.jpg");
+
+        let mut with_folder = entries.clone();
+        with_folder.push(mk("Folder.JPG", false));
+        let picked2 = detect_folder_cover(&with_folder).expect("should prefer Folder.JPG");
+        assert_eq!(picked2.name, "Folder.JPG");
+
+        let none_entries = vec![mk("movie.mkv", false), mk("notes.txt", false)];
+        assert!(detect_folder_cover(&none_entries).is_none());
     }
 }

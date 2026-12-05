@@ -78,6 +78,13 @@ abstract interface class CoreRepository {
     String? password,
   });
 
+  /// Resolves a lightweight local cover image (`folder.jpg`, `poster.jpg`,
+  /// `cover.png`, `backdrop.jpg`, `fanart.jpg`) inside [dirPath] with zero scraping.
+  Future<String?> resolveFolderCover({
+    required String serverId,
+    required String dirPath,
+  });
+
   /// Configures the local proxy's per-session memory cap (e.g. 16 MiB on TV).
   Future<void> setProxyMemoryCap(int maxCacheBytes);
 

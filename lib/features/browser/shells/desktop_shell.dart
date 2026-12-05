@@ -7,6 +7,7 @@ import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
+import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
@@ -14,6 +15,20 @@ import 'package:orbis/src/rust/models.dart';
 
 /// Desktop file browser layout mode.
 enum DesktopViewMode { details, grid }
+
+class _BrowserTab {
+  _BrowserTab({required this.id, required this.path, this.serverId});
+
+  final int id;
+  String? serverId;
+  String path;
+
+  String get label {
+    if (path == '/' || path.isEmpty) return 'Home';
+    final segs = path.split('/').where((s) => s.isNotEmpty).toList();
+    return segs.isEmpty ? 'Home' : segs.last;
+  }
+}
 
 /// Wide-window 2B Modern Frosted / Fluent Mica shell:
 /// - Ambient Mica gradient canvas with floating frosted-glass panels
@@ -43,6 +58,61 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   double _gridTileExtent = 184;
   bool _inspectorOpen = false;
   int _speedLimitBps = 0;
+  int _nextTabId = 2;
+  final List<_BrowserTab> _tabs = <_BrowserTab>[_BrowserTab(id: 1, path: '/')];
+  int _activeTabIndex = 0;
+
+  void _syncActiveTab(BrowserState state) {
+    if (_activeTabIndex >= _tabs.length) {
+      _activeTabIndex = _tabs.length - 1;
+    }
+    final active = _tabs[_activeTabIndex];
+    active.path = state.path;
+    active.serverId = ref.read(activeServerIdProvider);
+  }
+
+  void _openNewTab() {
+    final current = _tabs[_activeTabIndex];
+    setState(() {
+      _tabs.add(
+        _BrowserTab(id: _nextTabId++, serverId: current.serverId, path: '/'),
+      );
+      _activeTabIndex = _tabs.length - 1;
+    });
+    ref.read(browserProvider.notifier).navigateTo('/');
+  }
+
+  void _switchTab(int index) {
+    if (index < 0 || index >= _tabs.length || index == _activeTabIndex) return;
+    final target = _tabs[index];
+    setState(() => _activeTabIndex = index);
+    if (target.serverId != null &&
+        target.serverId != ref.read(activeServerIdProvider)) {
+      ref.read(activeServerIdProvider.notifier).select(target.serverId!);
+    }
+    ref.read(browserProvider.notifier).navigateTo(target.path);
+  }
+
+  void _closeTab(int index) {
+    if (_tabs.length <= 1 || index < 0 || index >= _tabs.length) return;
+    final wasActive = index == _activeTabIndex;
+    setState(() {
+      _tabs.removeAt(index);
+      if (_activeTabIndex >= _tabs.length) {
+        _activeTabIndex = _tabs.length - 1;
+      } else if (index < _activeTabIndex) {
+        _activeTabIndex -= 1;
+      }
+    });
+    if (wasActive) {
+      final target = _tabs[_activeTabIndex];
+      if (target.serverId != null &&
+          target.serverId != ref.read(activeServerIdProvider)) {
+        ref.read(activeServerIdProvider.notifier).select(target.serverId!);
+      }
+      ref.read(browserProvider.notifier).navigateTo(target.path);
+    }
+  }
 
   @override
   void dispose() {
@@ -180,6 +250,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final state = ref.watch(browserProvider);
     final notifier = ref.read(browserProvider.notifier);
     _syncSelectionForState(state);
+    _syncActiveTab(state);
     final selected = _selectedEntries(state);
     final inspectedEntry = selected.length == 1
         ? selected.first
@@ -187,6 +258,22 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.keyT, control: true): () {
+          if (!_searchFocus.hasFocus) _openNewTab();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyT, meta: true): () {
+          if (!_searchFocus.hasFocus) _openNewTab();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyW, control: true): () {
+          if (!_searchFocus.hasFocus && _tabs.length > 1) {
+            _closeTab(_activeTabIndex);
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.keyW, meta: true): () {
+          if (!_searchFocus.hasFocus && _tabs.length > 1) {
+            _closeTab(_activeTabIndex);
+          }
+        },
         const SingleActivator(LogicalKeyboardKey.f5): () {
           notifier.refresh();
         },
@@ -250,6 +337,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                       elevated: true,
                       child: Column(
                         children: [
+                          _tabStrip(context),
+                          const Divider(height: 1),
                           _toolbar(context),
                           if (_selectedPaths.isNotEmpty)
                             _selectionBar(context, state),
@@ -352,6 +441,109 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             visualDensity: VisualDensity.compact,
             onPressed: _clearSelection,
             icon: const Icon(Icons.close, size: 16),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tabStrip(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      height: 36,
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+      color: AppTheme.chromeSurface(context),
+      child: Row(
+        children: [
+          Expanded(
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _tabs.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 4),
+              itemBuilder: (context, index) {
+                final tab = _tabs[index];
+                final active = index == _activeTabIndex;
+                return Material(
+                  color: active
+                      ? AppTheme.panelSurface(context)
+                      : Colors.transparent,
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(8),
+                  ),
+                  child: InkWell(
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(8),
+                    ),
+                    onTap: () => _switchTab(index),
+                    child: Container(
+                      constraints: const BoxConstraints(
+                        minWidth: 112,
+                        maxWidth: 196,
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: active
+                          ? BoxDecoration(
+                              borderRadius: const BorderRadius.vertical(
+                                top: Radius.circular(8),
+                              ),
+                              border: Border.all(
+                                color: scheme.primary.withValues(alpha: 0.34),
+                              ),
+                            )
+                          : null,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.folder_outlined,
+                            size: 14,
+                            color: active
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              tab.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontWeight: active
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                              ),
+                            ),
+                          ),
+                          if (_tabs.length > 1) ...[
+                            const SizedBox(width: 4),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(4),
+                              onTap: () => _closeTab(index),
+                              child: Padding(
+                                padding: const EdgeInsets.all(2),
+                                child: Icon(
+                                  Icons.close,
+                                  size: 12,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          IconButton(
+            tooltip: 'New tab (Ctrl+T)',
+            visualDensity: VisualDensity.compact,
+            iconSize: 16,
+            onPressed: _openNewTab,
+            icon: const Icon(Icons.add),
           ),
         ],
       ),
@@ -828,7 +1020,6 @@ class _GridFileCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final tint = colorForFileType(entry.fileType, scheme);
     return GestureDetector(
       onSecondaryTapDown: onSecondaryTapDown,
       child: Material(
@@ -851,25 +1042,12 @@ class _GridFileCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Expanded(
-                  child: Container(
-                    margin: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(9),
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: <Color>[
-                          tint.withValues(alpha: 0.18),
-                          tint.withValues(alpha: 0.06),
-                        ],
-                      ),
-                    ),
-                    child: Center(
-                      child: Icon(
-                        iconForFileType(entry.fileType),
-                        size: 42,
-                        color: tint,
-                      ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: EntryArtwork(
+                      entry: entry,
+                      borderRadius: 9,
+                      iconSize: 42,
                     ),
                   ),
                 ),
@@ -970,32 +1148,12 @@ class _InspectorPane extends StatelessWidget {
               : ListView(
                   padding: const EdgeInsets.all(14),
                   children: [
-                    Container(
-                      height: 118,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(12),
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: <Color>[
-                            colorForFileType(
-                              item.fileType,
-                              scheme,
-                            ).withValues(alpha: 0.22),
-                            colorForFileType(
-                              item.fileType,
-                              scheme,
-                            ).withValues(alpha: 0.06),
-                          ],
-                        ),
-                        border: Border.all(color: AppTheme.hairline(context)),
-                      ),
-                      child: Center(
-                        child: Icon(
-                          iconForFileType(item.fileType),
-                          size: 52,
-                          color: colorForFileType(item.fileType, scheme),
-                        ),
+                    SizedBox(
+                      height: 126,
+                      child: EntryArtwork(
+                        entry: item,
+                        borderRadius: 12,
+                        iconSize: 52,
                       ),
                     ),
                     const SizedBox(height: 12),

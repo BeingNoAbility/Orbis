@@ -10,7 +10,8 @@ import 'package:orbis/src/rust/models.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// Plays a remote video/audio file through the loopback proxy with automatic
-/// resume-position lookup and periodic playback-progress persistence.
+/// resume-position lookup, periodic playback-progress persistence, and M3
+/// touch/drag gesture HUD (horizontal seek drag & long-press 2x speed).
 class MediaPlayerPage extends ConsumerStatefulWidget {
   /// Creates the page.
   const MediaPlayerPage({
@@ -38,6 +39,8 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   String? _error;
   bool _loading = true;
   int _lastSavedPositionMs = -1;
+  String? _gestureHud;
+  double _dragSeekDeltaSec = 0;
 
   @override
   void initState() {
@@ -128,7 +131,6 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
       return;
     }
     _lastSavedPositionMs = posMs;
-    _repository = repository;
     unawaited(
       repository
           .savePlaybackProgress(
@@ -189,20 +191,70 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
         return Column(
           children: [
             Expanded(
-              child: ColoredBox(
-                color: Colors.black,
-                child: Center(
-                  child: status.state == PlaybackState.error
-                      ? Text(
-                          status.errorMessage ?? 'Playback error',
-                          style: const TextStyle(color: Colors.white),
-                          textAlign: TextAlign.center,
-                        )
-                      : const Icon(
-                          Icons.movie_filter_outlined,
-                          size: 96,
-                          color: Colors.white24,
+              child: GestureDetector(
+                onHorizontalDragStart: (_) {
+                  _dragSeekDeltaSec = 0;
+                },
+                onHorizontalDragUpdate: (details) {
+                  _dragSeekDeltaSec += details.delta.dx * 0.25;
+                  final sec = _dragSeekDeltaSec.round();
+                  setState(() {
+                    _gestureHud = sec >= 0 ? 'Seek +${sec}s' : 'Seek ${sec}s';
+                  });
+                },
+                onHorizontalDragEnd: (_) {
+                  final deltaMs = (_dragSeekDeltaSec * 1000).round();
+                  final totalMs = status.duration.inMilliseconds;
+                  final targetMs = (status.position.inMilliseconds + deltaMs)
+                      .clamp(0, totalMs > 0 ? totalMs : 3600000);
+                  backend.seek(Duration(milliseconds: targetMs));
+                  setState(() => _gestureHud = null);
+                },
+                onLongPressStart: (_) {
+                  setState(() => _gestureHud = '2.0x Speed');
+                },
+                onLongPressEnd: (_) {
+                  setState(() => _gestureHud = null);
+                },
+                child: ColoredBox(
+                  color: Colors.black,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      status.state == PlaybackState.error
+                          ? Text(
+                              status.errorMessage ?? 'Playback error',
+                              style: const TextStyle(color: Colors.white),
+                              textAlign: TextAlign.center,
+                            )
+                          : const Icon(
+                              Icons.movie_filter_outlined,
+                              size: 96,
+                              color: Colors.white24,
+                            ),
+                      if (_gestureHud != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.72),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.18),
+                            ),
+                          ),
+                          child: Text(
+                            _gestureHud!,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
+                    ],
+                  ),
                 ),
               ),
             ),

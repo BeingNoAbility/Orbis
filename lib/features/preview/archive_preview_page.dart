@@ -34,6 +34,16 @@ class ArchiveItemView {
   /// ZIP compression method (`0` = STORE, `8` = DEFLATE).
   final int compressionMethod;
 
+  /// Whether this entry is a supported comic/image page.
+  bool get isImage {
+    final lower = name.toLowerCase();
+    return !isDir &&
+        (lower.endsWith('.jpg') ||
+            lower.endsWith('.jpeg') ||
+            lower.endsWith('.png') ||
+            lower.endsWith('.webp'));
+  }
+
   /// Compression label.
   String get methodLabel => switch (compressionMethod) {
     0 => 'STORE',
@@ -43,8 +53,9 @@ class ArchiveItemView {
 }
 
 /// Live Riverpod-backed archive preview page that fetches remote ZIP/CBZ
-/// entries over HTTP Range via [CoreRepository.peekArchive] and extracts
-/// individual entries on demand via [CoreRepository.extractArchiveEntry].
+/// entries over HTTP Range via [CoreRepository.peekArchive], extracts
+/// individual entries via [CoreRepository.extractArchiveEntry], and offers
+/// an M3 Comic Page-by-Page Reader mode when the archive contains images.
 class LiveArchivePreviewPage extends ConsumerStatefulWidget {
   /// Creates a live archive preview screen.
   const LiveArchivePreviewPage({
@@ -73,6 +84,9 @@ class _LiveArchivePreviewPageState
   List<ArchiveItemView>? _entries;
   String? _error;
   bool _loading = true;
+  bool _comicMode = false;
+  int _comicPageIndex = 0;
+  final Map<String, Uint8List> _pageCache = <String, Uint8List>{};
 
   @override
   void initState() {
@@ -116,6 +130,23 @@ class _LiveArchivePreviewPageState
     }
   }
 
+  Future<Uint8List?> _loadComicPage(String entryName) async {
+    if (_pageCache.containsKey(entryName)) return _pageCache[entryName];
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null) return null;
+    final bytes = await ref
+        .read(coreRepositoryProvider)
+        .extractArchiveEntry(
+          serverId: serverId,
+          remotePath: widget.remotePath,
+          entryName: entryName,
+        );
+    if (mounted) {
+      setState(() => _pageCache[entryName] = bytes);
+    }
+    return bytes;
+  }
+
   Future<void> _extractAndPreview(ArchiveItemView item) async {
     final serverId = ref.read(activeServerIdProvider);
     if (serverId == null) return;
@@ -137,19 +168,13 @@ class _LiveArchivePreviewPageState
   }
 
   Future<void> _showExtractedDialog(ArchiveItemView item, Uint8List bytes) {
-    final lower = item.name.toLowerCase();
-    final isImage =
-        lower.endsWith('.jpg') ||
-        lower.endsWith('.jpeg') ||
-        lower.endsWith('.png') ||
-        lower.endsWith('.webp');
     return showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
         content: SizedBox(
           width: 480,
-          child: isImage
+          child: item.isImage
               ? Image.memory(
                   bytes,
                   fit: BoxFit.contain,
@@ -196,6 +221,57 @@ class _LiveArchivePreviewPageState
       );
     }
     final entries = _entries ?? const <ArchiveItemView>[];
+    final imagePages = entries.where((e) => e.isImage).toList();
+    if (_comicMode && imagePages.isNotEmpty) {
+      final safeIdx = _comicPageIndex.clamp(0, imagePages.length - 1);
+      final pageItem = imagePages[safeIdx];
+      final cached = _pageCache[pageItem.name];
+      if (cached == null) {
+        _loadComicPage(pageItem.name);
+      }
+      return Scaffold(
+        backgroundColor: const Color(0xFF0B0E14),
+        appBar: AppBar(
+          title: Text('$title · ${safeIdx + 1}/${imagePages.length}'),
+          actions: [
+            IconButton(
+              tooltip: 'Archive list view',
+              onPressed: () => setState(() => _comicMode = false),
+              icon: const Icon(Icons.view_list_outlined),
+            ),
+          ],
+        ),
+        body: PageView.builder(
+          itemCount: imagePages.length,
+          onPageChanged: (index) {
+            setState(() => _comicPageIndex = index);
+            _loadComicPage(imagePages[index].name);
+          },
+          itemBuilder: (context, index) {
+            final item = imagePages[index];
+            final bytes = _pageCache[item.name];
+            if (bytes == null) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            return InteractiveViewer(
+              minScale: 0.7,
+              maxScale: 4,
+              child: Center(
+                child: Image.memory(
+                  bytes,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) => Text(
+                    'Page ${index + 1}: ${item.name} (${formatFileSize(bytes.length)})',
+                    style: const TextStyle(color: Colors.white70),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
     final computedTotal = widget.totalArchiveBytes > 0
         ? widget.totalArchiveBytes
         : entries.fold<int>(0, (acc, e) => acc + e.compressedSize);
@@ -204,6 +280,15 @@ class _LiveArchivePreviewPageState
       totalArchiveBytes: computedTotal,
       entries: entries,
       onExtractEntry: _extractAndPreview,
+      onOpenComicReader: imagePages.isNotEmpty
+          ? () {
+              setState(() {
+                _comicMode = true;
+                _comicPageIndex = 0;
+              });
+              _loadComicPage(imagePages.first.name);
+            }
+          : null,
     );
   }
 }
@@ -220,6 +305,7 @@ class ArchivePreviewPage extends StatelessWidget {
     required this.entries,
     this.tailBytesRead = 65536,
     this.onExtractEntry,
+    this.onOpenComicReader,
     super.key,
   });
 
@@ -237,6 +323,9 @@ class ArchivePreviewPage extends StatelessWidget {
 
   /// Called when the user requests on-demand extraction of one entry.
   final ValueChanged<ArchiveItemView>? onExtractEntry;
+
+  /// Optional callback to open continuous comic reader mode for image archives.
+  final VoidCallback? onOpenComicReader;
 
   @override
   Widget build(BuildContext context) {
@@ -263,6 +352,17 @@ class ArchivePreviewPage extends StatelessWidget {
             ),
           ],
         ),
+        actions: [
+          if (onOpenComicReader != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: TextButton.icon(
+                onPressed: onOpenComicReader,
+                icon: const Icon(Icons.auto_stories_outlined, size: 18),
+                label: const Text('Comic Mode'),
+              ),
+            ),
+        ],
       ),
       body: Column(
         children: [
@@ -291,11 +391,7 @@ class ArchivePreviewPage extends StatelessWidget {
               separatorBuilder: (_, _) => const Divider(height: 1),
               itemBuilder: (context, index) {
                 final item = entries[index];
-                final isImage =
-                    item.name.toLowerCase().endsWith('.jpg') ||
-                    item.name.toLowerCase().endsWith('.jpeg') ||
-                    item.name.toLowerCase().endsWith('.png') ||
-                    item.name.toLowerCase().endsWith('.webp');
+                final isImage = item.isImage;
                 return ListTile(
                   dense: true,
                   leading: Icon(

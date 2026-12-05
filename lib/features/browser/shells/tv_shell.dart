@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -372,33 +373,12 @@ class _TvCardState extends State<_TvCard> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Expanded(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(10),
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: <Color>[
-                          colorForFileType(
-                            widget.entry.fileType,
-                            theme.colorScheme,
-                          ).withValues(alpha: _focused ? 0.34 : 0.20),
-                          const Color(0xFF0E1420),
-                        ],
-                      ),
-                    ),
-                    child: Center(
-                      child: Icon(
-                        iconForFileType(widget.entry.fileType),
-                        size: 46,
-                        color: _focused
-                            ? AppTheme.focusRing
-                            : colorForFileType(
-                                widget.entry.fileType,
-                                theme.colorScheme,
-                              ),
-                      ),
-                    ),
+                  child: EntryArtwork(
+                    entry: widget.entry,
+                    borderRadius: 10,
+                    iconSize: 46,
+                    darkFallback: true,
+                    focused: _focused,
                   ),
                 ),
                 const SizedBox(height: 10),

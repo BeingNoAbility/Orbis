@@ -220,3 +220,15 @@ List<FileEntry> sortFileEntries({
   ascending: ascending,
   locale: locale,
 );
+
+/// Resolves a lightweight local cover image (`folder.jpg`, `poster.jpg`,
+/// `cover.png`, `backdrop.jpg`, `fanart.jpg`) inside `dir_path` without any
+/// external scraping. Checks SQLite `dir_cache` first; falls back to one
+/// cached `list_dir` peek if unseen.
+Future<String?> resolveFolderCover({
+  required String serverId,
+  required String dirPath,
+}) => RustLib.instance.api.crateApiCoreApiResolveFolderCover(
+  serverId: serverId,
+  dirPath: dirPath,
+);

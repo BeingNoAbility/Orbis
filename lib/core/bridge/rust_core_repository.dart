@@ -105,6 +105,12 @@ class RustCoreRepository implements CoreRepository {
   );
 
   @override
+  Future<String?> resolveFolderCover({
+    required String serverId,
+    required String dirPath,
+  }) => rust.resolveFolderCover(serverId: serverId, dirPath: dirPath);
+
+  @override
   Future<void> setProxyMemoryCap(int maxCacheBytes) =>
       rust.setProxyMemoryCap(maxCacheBytes: maxCacheBytes);
 

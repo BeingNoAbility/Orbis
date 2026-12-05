@@ -666,3 +666,59 @@ pub fn sort_file_entries(
     );
     entries
 }
+
+/// Resolves a lightweight local cover image (`folder.jpg`, `poster.jpg`,
+/// `cover.png`, `backdrop.jpg`, `fanart.jpg`) inside `dir_path` without any
+/// external scraping. Checks SQLite `dir_cache` first; falls back to one
+/// cached `list_dir` peek if unseen.
+pub async fn resolve_folder_cover(
+    server_id: String,
+    dir_path: String,
+) -> Result<Option<String>, String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        let norm_path = normalize_virtual_path(&dir_path);
+        let core = core()?;
+
+        let entries = match core
+            .db
+            .get_dir_cache(&server_id, &norm_path, now_ms(), None)?
+        {
+            Some(cached) => cached.entries,
+            None => {
+                let provider = core.provider_for(&server_id).await?;
+                let folder_pw = core
+                    .db
+                    .get_folder_password_for_path(&server_id, &norm_path)?;
+                let page = provider
+                    .list_dir(&norm_path, 1, 50, false, folder_pw.as_deref())
+                    .await?;
+                let _ = core.db.put_dir_cache(
+                    &server_id,
+                    &norm_path,
+                    &page.entries,
+                    page.total,
+                    now_ms(),
+                );
+                page.entries
+            }
+        };
+
+        let Some(cover) = crate::models::detect_folder_cover(&entries) else {
+            return Ok(None);
+        };
+        if let Some(thumb) = cover.thumb_url.as_ref().filter(|u| !u.is_empty()) {
+            return Ok(Some(thumb.clone()));
+        }
+        let provider = core.provider_for(&server_id).await?;
+        let folder_pw = core
+            .db
+            .get_folder_password_for_path(&server_id, &cover.path)?;
+        let resolved = provider
+            .resolve_stream(&cover.path, folder_pw.as_deref())
+            .await?;
+        let url = core.proxy.register_stream(resolved).await;
+        Ok(Some(url))
+    })
+    .await
+}

@@ -410,6 +410,44 @@ class FakeCoreRepository implements CoreRepository {
     return 'http://127.0.0.1:12345/stream/test-token/session-1?path=$path';
   }
 
+  static const List<String> _coverStems = <String>[
+    'folder',
+    'poster',
+    'cover',
+    'backdrop',
+    'fanart',
+  ];
+  static const List<String> _coverExts = <String>['jpg', 'jpeg', 'png', 'webp'];
+
+  @override
+  Future<String?> resolveFolderCover({
+    required String serverId,
+    required String dirPath,
+  }) async {
+    _guard();
+    final entries = _tree[dirPath] ?? const <FileEntry>[];
+    FileEntry? best;
+    var bestStem = 999;
+    var bestExt = 999;
+    for (final entry in entries) {
+      if (entry.isDir) continue;
+      final lower = entry.name.toLowerCase();
+      final dot = lower.lastIndexOf('.');
+      if (dot <= 0) continue;
+      final stemIdx = _coverStems.indexOf(lower.substring(0, dot));
+      final extIdx = _coverExts.indexOf(lower.substring(dot + 1));
+      if (stemIdx < 0 || extIdx < 0) continue;
+      if (stemIdx < bestStem || (stemIdx == bestStem && extIdx < bestExt)) {
+        best = entry;
+        bestStem = stemIdx;
+        bestExt = extIdx;
+      }
+    }
+    if (best == null) return null;
+    return best.thumbUrl ??
+        'http://127.0.0.1:12345/stream/test-token/cover?path=${best.path}';
+  }
+
   @override
   Future<void> setProxyMemoryCap(int maxCacheBytes) async {
     _guard();
