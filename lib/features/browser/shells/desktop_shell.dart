@@ -1,8 +1,10 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
+import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
@@ -58,6 +60,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   double _gridTileExtent = 184;
   bool _inspectorOpen = false;
   int _speedLimitBps = 0;
+  String _localFilter = '';
+  final List<FileEntry> _pinnedFolders = <FileEntry>[];
   int _nextTabId = 2;
   final List<_BrowserTab> _tabs = <_BrowserTab>[_BrowserTab(id: 1, path: '/')];
   int _activeTabIndex = 0;
@@ -219,12 +223,30 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           value: entry.isDir ? 'open' : 'preview',
           child: Text(entry.isDir ? 'Open' : 'Preview'),
         ),
-        const PopupMenuItem<String>(value: 'inspect', child: Text('Inspect')),
-        if (!entry.isDir)
+        if (entry.isDir)
+          PopupMenuItem<String>(
+            value: 'pin',
+            child: Text(
+              _pinnedFolders.any((f) => f.path == entry.path)
+                  ? 'Unpin from sidebar'
+                  : 'Pin to Quick Access',
+            ),
+          ),
+        if (!entry.isDir) ...[
+          const PopupMenuItem<String>(
+            value: 'open_external',
+            child: Text('Open in External App'),
+          ),
+          const PopupMenuItem<String>(
+            value: 'copy_link',
+            child: Text('Copy Stream Link'),
+          ),
           const PopupMenuItem<String>(
             value: 'download',
             child: Text('Download'),
           ),
+        ],
+        const PopupMenuItem<String>(value: 'inspect', child: Text('Inspect')),
         const PopupMenuItem<String>(value: 'rename', child: Text('Rename')),
         const PopupMenuItem<String>(value: 'delete', child: Text('Delete')),
       ],
@@ -232,6 +254,15 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     if (!context.mounted || action == null) return;
     if (action == 'open') {
       _open(entry);
+    } else if (action == 'pin') {
+      setState(() {
+        final idx = _pinnedFolders.indexWhere((f) => f.path == entry.path);
+        if (idx >= 0) {
+          _pinnedFolders.removeAt(idx);
+        } else {
+          _pinnedFolders.add(entry);
+        }
+      });
     } else if (action == 'inspect') {
       setState(() {
         _selectedPaths
@@ -327,7 +358,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                     width: 238,
                     child: AppTheme.frostedPanel(
                       context,
-                      child: _SiteSidebar(onOpenEntry: widget.onOpenEntry),
+                      child: _SiteSidebar(
+                        onOpenEntry: widget.onOpenEntry,
+                        pinnedFolders: _pinnedFolders,
+                        onOpenPinned: (path) =>
+                            ref.read(browserProvider.notifier).navigateTo(path),
+                      ),
                     ),
                   ),
                   const SizedBox(width: AppTheme.gutter),
@@ -586,17 +622,19 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                 hintText: 'Search this folder',
                 prefixIcon: const Icon(Icons.search, size: 16),
                 contentPadding: const EdgeInsets.symmetric(vertical: 4),
-                suffixIcon: state.isSearching
+                suffixIcon: (state.isSearching || _localFilter.isNotEmpty)
                     ? IconButton(
                         iconSize: 16,
                         onPressed: () {
                           _search.clear();
+                          setState(() => _localFilter = '');
                           notifier.clearSearch();
                         },
                         icon: const Icon(Icons.close),
                       )
                     : null,
               ),
+              onChanged: (value) => setState(() => _localFilter = value.trim()),
               onSubmitted: notifier.search,
             ),
           ),
@@ -689,18 +727,28 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     );
   }
 
+  List<FileEntry> _visibleEntries(BrowserState state) {
+    if (_localFilter.isEmpty) return state.entries;
+    final needle = _localFilter.toLowerCase();
+    return state.entries
+        .where((e) => e.name.toLowerCase().contains(needle))
+        .toList(growable: false);
+  }
+
   Widget _buildDetailsList(BuildContext context, BrowserState state) {
+    final entries = _visibleEntries(state);
+    final showLoadMore = _localFilter.isEmpty && state.hasMore;
     return ListView.builder(
       padding: const EdgeInsets.symmetric(vertical: 6),
-      itemCount: state.entries.length + (state.hasMore ? 1 : 0),
+      itemCount: entries.length + (showLoadMore ? 1 : 0),
       itemBuilder: (context, index) {
-        if (index >= state.entries.length) {
+        if (index >= entries.length) {
           return _LoadMoreRow(
             isLoading: state.isLoadingMore,
             onLoadMore: () => ref.read(browserProvider.notifier).loadMore(),
           );
         }
-        final entry = state.entries[index];
+        final entry = entries[index];
         final isSelected = _selectedPaths.contains(entry.path);
         return GestureDetector(
           onSecondaryTapDown: (details) =>
@@ -743,9 +791,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           crossAxisSpacing: 12,
           childAspectRatio: 0.90,
         ),
-        itemCount: state.entries.length,
+        itemCount: _visibleEntries(state).length,
         itemBuilder: (context, index) {
-          final entry = state.entries[index];
+          final entry = _visibleEntries(state)[index];
           final isSelected = _selectedPaths.contains(entry.path);
           return RepaintBoundary(
             child: _GridFileCard(
@@ -894,12 +942,35 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     switch (action) {
       case 'preview':
         widget.onOpenEntry(entry);
+      case 'open_external':
+        await _openExternally(context, ref, entry);
+      case 'copy_link':
+        await _copyStreamLink(context, ref, entry);
       case 'download':
         await _enqueueDownload(context, ref, entry);
       case 'rename':
         await _promptRename(context, ref, entry);
       case 'delete':
-        await ref.read(browserProvider.notifier).delete(<FileEntry>[entry]);
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Confirm Delete'),
+            content: Text('Delete "${entry.name}"? This cannot be undone.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('Delete'),
+              ),
+            ],
+          ),
+        );
+        if (confirmed == true) {
+          await ref.read(browserProvider.notifier).delete(<FileEntry>[entry]);
+        }
     }
   }
 
@@ -922,6 +993,44 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text('Queued download: ${entry.name}')));
+  }
+
+  Future<void> _copyStreamLink(
+    BuildContext context,
+    WidgetRef ref,
+    FileEntry entry,
+  ) async {
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null) return;
+    final url = await ref
+        .read(coreRepositoryProvider)
+        .resolvePlaybackUrl(serverId: serverId, path: entry.path);
+    await Clipboard.setData(ClipboardData(text: url));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Copied stream link: ${entry.name}')),
+    );
+  }
+
+  Future<void> _openExternally(
+    BuildContext context,
+    WidgetRef ref,
+    FileEntry entry,
+  ) async {
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null) return;
+    final url = await ref
+        .read(coreRepositoryProvider)
+        .resolvePlaybackUrl(serverId: serverId, path: entry.path);
+    final ok = await launchUrl(
+      Uri.parse(url),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open in an external app')),
+      );
+    }
   }
 
   Future<void> _promptUpload(
@@ -1282,7 +1391,14 @@ class _LoadMoreRow extends StatelessWidget {
 }
 
 class _SiteSidebar extends ConsumerWidget {
-  const _SiteSidebar({required this.onOpenEntry});
+  const _SiteSidebar({
+    required this.onOpenEntry,
+    required this.pinnedFolders,
+    required this.onOpenPinned,
+  });
+
+  final List<FileEntry> pinnedFolders;
+  final ValueChanged<String> onOpenPinned;
 
   final void Function(FileEntry entry) onOpenEntry;
 
@@ -1434,6 +1550,30 @@ class _SiteSidebar extends ConsumerWidget {
             },
           ),
         ),
+        if (pinnedFolders.isNotEmpty) ...[
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: Text(
+              'Quick Access',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: scheme.primary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          for (final pinned in pinnedFolders)
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.push_pin_outlined, size: 16),
+              title: Text(
+                pinned.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              onTap: () => onOpenPinned(pinned.path),
+            ),
+        ],
         const Divider(height: 1),
         Padding(
           padding: const EdgeInsets.all(10),
