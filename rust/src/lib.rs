@@ -7,6 +7,7 @@
 //! stay declared here verbatim.
 
 pub mod api;
+pub mod archive;
 pub mod db;
 pub mod error;
 pub mod models;

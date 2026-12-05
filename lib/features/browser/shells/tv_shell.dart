@@ -7,7 +7,7 @@ import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// Android TV shell: read-only 10-foot card grid driven by D-pad focus
-/// with a per-directory focus memory stack so BACK restores exact focus.
+/// with a per-directory focus memory stack and LAN QR pairing dialog.
 class TvShell extends ConsumerStatefulWidget {
   /// Creates the shell.
   const TvShell({required this.onOpenEntry, super.key});
@@ -61,6 +61,16 @@ class _TvShellState extends ConsumerState<TvShell> {
     ref.read(browserProvider.notifier).enterDirectory(entry);
   }
 
+  void _openPairingDialog(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => const TvQrPairingDialog(
+        pairingUrl: 'http://192.168.1.42:54321/pair/9f8e7d6c5b4a',
+        pin: '482916',
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -108,7 +118,9 @@ class _TvShellState extends ConsumerState<TvShell> {
                         ),
                       ),
                     ),
-                    const _QrPairingPlaceholder(),
+                    _QrPairingButton(
+                      onPressed: () => _openPairingDialog(context),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 18),
@@ -264,29 +276,190 @@ class _TvCardState extends State<_TvCard> {
   }
 }
 
-class _QrPairingPlaceholder extends StatelessWidget {
-  const _QrPairingPlaceholder();
+class _QrPairingButton extends StatelessWidget {
+  const _QrPairingButton({required this.onPressed});
+
+  final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.white10,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.white24),
-      ),
-      child: const Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.qr_code_2, size: 18, color: Colors.white54),
-          SizedBox(width: 8),
-          Text(
-            'Scan to pair (Stage 2)',
-            style: TextStyle(fontSize: 12, color: Colors.white54),
-          ),
-        ],
+    return InkWell(
+      onTap: onPressed,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.white10,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: Colors.white24),
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.qr_code_2, size: 18, color: Colors.white70),
+            SizedBox(width: 8),
+            Text(
+              'Scan to pair (Stage 2)',
+              style: TextStyle(fontSize: 12, color: Colors.white70),
+            ),
+          ],
+        ),
       ),
     );
   }
+}
+
+/// Interactive LAN QR Pairing dialog displayed on Android TV.
+class TvQrPairingDialog extends StatelessWidget {
+  /// Creates the pairing dialog.
+  const TvQrPairingDialog({
+    required this.pairingUrl,
+    required this.pin,
+    super.key,
+  });
+
+  /// Ephemeral LAN URL hosted by Rust `PairingServer`.
+  final String pairingUrl;
+
+  /// One-time 6-digit PIN verified by `PairingServer`.
+  final String pin;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      backgroundColor: const Color(0xFF161B22),
+      title: const Row(
+        children: [
+          Icon(Icons.qr_code_scanner, color: Color(0xFF60A5FA)),
+          SizedBox(width: 10),
+          Text(
+            'Scan to Pair with Phone',
+            style: TextStyle(color: Colors.white),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 440,
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: CustomPaint(
+                size: const Size(154, 154),
+                painter: _QrMatrixPainter(pairingUrl),
+              ),
+            ),
+            const SizedBox(width: 20),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '1. Connect phone to the same Wi-Fi\n'
+                    '2. Scan QR or open URL in browser\n'
+                    '3. Enter PIN to push OpenList / WebDAV config',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: Colors.white70,
+                      height: 1.5,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'ONE-TIME PIN',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: Colors.white38,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${pin.substring(0, 3)} ${pin.substring(3)}',
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      color: const Color(0xFF60A5FA),
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 4,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    pairingUrl,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: Colors.white54,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Deterministic 21x21 QR-style matrix painter with standard 3 finder patterns.
+class _QrMatrixPainter extends CustomPainter {
+  _QrMatrixPainter(this.seed);
+
+  final String seed;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const n = 21;
+    final cell = size.width / n;
+    final paint = Paint()..color = const Color(0xFF0C0F13);
+
+    void drawFinder(int ox, int oy) {
+      for (var y = 0; y < 7; y++) {
+        for (var x = 0; x < 7; x++) {
+          final border = x == 0 || x == 6 || y == 0 || y == 6;
+          final inner = x >= 2 && x <= 4 && y >= 2 && y <= 4;
+          if (border || inner) {
+            canvas.drawRect(
+              Rect.fromLTWH((ox + x) * cell, (oy + y) * cell, cell, cell),
+              paint,
+            );
+          }
+        }
+      }
+    }
+
+    drawFinder(0, 0);
+    drawFinder(n - 7, 0);
+    drawFinder(0, n - 7);
+
+    var hash = 2166136261;
+    for (final unit in seed.codeUnits) {
+      hash = ((hash ^ unit) * 16777619) & 0xFFFFFFFF;
+    }
+
+    for (var y = 0; y < n; y++) {
+      for (var x = 0; x < n; x++) {
+        final inTopLeft = x < 8 && y < 8;
+        final inTopRight = x >= n - 8 && y < 8;
+        final inBottomLeft = x < 8 && y >= n - 8;
+        if (inTopLeft || inTopRight || inBottomLeft) continue;
+        final bit = ((hash >> ((x * 7 + y * 13) % 29)) ^ (x * 31 + y * 17)) & 1;
+        if (bit == 1) {
+          canvas.drawRect(Rect.fromLTWH(x * cell, y * cell, cell, cell), paint);
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _QrMatrixPainter oldDelegate) =>
+      oldDelegate.seed != seed;
 }

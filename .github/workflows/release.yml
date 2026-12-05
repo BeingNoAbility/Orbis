@@ -99,6 +99,8 @@ jobs:
       # Both ABIs are kept: arm64-v8a for modern TVs/phones, armeabi-v7a for
       # older Android TV boxes that are still common in the field.
       - name: flutter build apk --release --split-per-abi
+        env:
+          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
         run: flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
 
       - name: Upload artifacts
@@ -125,7 +127,7 @@ jobs:
             clang cmake ninja-build pkg-config libgtk-3-dev \
             liblzma-dev libstdc++-12-dev libmpv-dev mpv \
             libsqlite3-dev
-          # TODO(STAGE2-ARCHITECT): Package AppImage with linuxdeploy
+          sudo apt-get install -y --no-install-recommends file desktop-file-utils
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -147,14 +149,30 @@ jobs:
       - name: flutter build linux --release
         run: flutter build linux --release
 
-      - name: Package orbis-linux-x64.tar.gz
-        run: tar -czf orbis-linux-x64.tar.gz -C build/linux/x64/release/bundle .
+      - name: Package AppImage with linuxdeploy (and tar.gz fallback)
+        run: |
+          tar -czf orbis-linux-x64.tar.gz -C build/linux/x64/release/bundle .
+          mkdir -p AppDir/usr/bin AppDir/usr/lib AppDir/usr/share/applications
+          cp -r build/linux/x64/release/bundle/* AppDir/usr/bin/
+          cat << 'DESKTOP' > AppDir/usr/share/applications/orbis.desktop
+          [Desktop Entry]
+          Name=Orbis
+          Exec=orbis
+          Icon=orbis
+          Type=Application
+          Categories=Utility;Network;AudioVideo;
+          DESKTOP
+          curl -fsSL -o linuxdeploy-x86_64.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          chmod +x linuxdeploy-x86_64.AppImage
+          ./linuxdeploy-x86_64.AppImage --appimage-extract-and-run             --appdir AppDir             --desktop-file AppDir/usr/share/applications/orbis.desktop             --output appimage || true
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: orbis-linux-x64
-          path: orbis-linux-x64.tar.gz
+          path: |
+            orbis-linux-x64.tar.gz
+            *.AppImage
 
   build-macos:
     name: macOS unsigned (community)

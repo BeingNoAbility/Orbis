@@ -1,5 +1,17 @@
 import 'package:flutter/foundation.dart';
 
+/// Preferred playback engine.
+enum PlayerEnginePreference {
+  /// Use `media_kit` (`libmpv`) by default, with Media3 fallback on Android TV.
+  auto,
+
+  /// Force `media_kit` (`libmpv`).
+  mediaKit,
+
+  /// Force AndroidX Media3 (hardware decode fallback for Android TV).
+  media3,
+}
+
 /// Playback state exposed to the UI.
 enum PlaybackState { idle, opening, playing, paused, completed, error }
 
@@ -85,7 +97,7 @@ abstract interface class PlayerBackend {
   /// Latest known status.
   PlaybackStatus get status;
 
-  // TODO(STAGE2-ARCHITECT): Add AndroidX Media3 implementation for Android TV hardware decode fallback.
+  // Implementations: MediaKitBackend (primary) and Media3Backend (Android TV fallback).
 }
 
 /// Creates a [PlayerBackend].

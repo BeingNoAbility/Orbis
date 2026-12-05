@@ -113,6 +113,12 @@ class FakeCoreRepository implements CoreRepository {
   final Map<String, List<FileEntry>> _tree;
   final Map<String, PlaybackProgress> _progress = <String, PlaybackProgress>{};
   final List<TransferTask> _transfers = <TransferTask>[];
+
+  /// Seeds sample transfer rows for widget and screenshot tests.
+  void seedTransfers(Iterable<TransferTask> items) {
+    _transfers.addAll(items);
+  }
+
   final StreamController<TransferProgressEvent> _progressEvents =
       StreamController<TransferProgressEvent>.broadcast();
 

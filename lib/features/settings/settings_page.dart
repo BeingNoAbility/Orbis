@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
 
-/// Site management and app information.
+/// Site management, playback engine selection, keychain status, and app info.
 class SettingsPage extends ConsumerWidget {
   /// Creates the page.
   const SettingsPage({super.key});
@@ -12,6 +14,9 @@ class SettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final servers = ref.watch(serverListProvider);
+    final engine = ref.watch(playerEnginePreferenceProvider);
+    final secretStore = ref.watch(secretStoreProvider);
+
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
@@ -59,6 +64,55 @@ class SettingsPage extends ConsumerWidget {
                   onTap: () => ServerFormDialog.show(context),
                 ),
               ],
+            ),
+          ),
+          const Divider(),
+          const _SectionHeader('Playback & Decoding'),
+          ListTile(
+            leading: const Icon(Icons.video_settings_outlined),
+            title: const Text('Player Engine'),
+            subtitle: Text(switch (engine) {
+              PlayerEnginePreference.auto =>
+                'Auto (libmpv primary · Media3 TV hardware fallback)',
+              PlayerEnginePreference.mediaKit => 'media_kit (libmpv)',
+              PlayerEnginePreference.media3 =>
+                'AndroidX Media3 (TV Hardware Decode)',
+            }),
+            trailing: SegmentedButton<PlayerEnginePreference>(
+              segments: const <ButtonSegment<PlayerEnginePreference>>[
+                ButtonSegment<PlayerEnginePreference>(
+                  value: PlayerEnginePreference.auto,
+                  label: Text('Auto'),
+                ),
+                ButtonSegment<PlayerEnginePreference>(
+                  value: PlayerEnginePreference.mediaKit,
+                  label: Text('libmpv'),
+                ),
+                ButtonSegment<PlayerEnginePreference>(
+                  value: PlayerEnginePreference.media3,
+                  label: Text('Media3'),
+                ),
+              ],
+              selected: <PlayerEnginePreference>{engine},
+              onSelectionChanged: (selected) {
+                ref
+                    .read(playerEnginePreferenceProvider.notifier)
+                    .select(selected.first);
+              },
+            ),
+          ),
+          const Divider(),
+          const _SectionHeader('Security & Streaming'),
+          ListTile(
+            leading: const Icon(Icons.key_outlined),
+            title: const Text('Credential Storage'),
+            subtitle: Text(secretStore.backendLabel),
+          ),
+          const ListTile(
+            leading: Icon(Icons.speed_outlined),
+            title: Text('Local Streaming Proxy'),
+            subtitle: Text(
+              'Sliding-window RingBuffer read-ahead · 403 auto-refresh · 302 header preservation',
             ),
           ),
           const Divider(),

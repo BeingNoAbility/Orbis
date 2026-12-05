@@ -1,0 +1,250 @@
+//! Integration tests for Android TV LAN QR pairing server and HTTP Range ZIP/CBZ peeker.
+
+use std::io::Write;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use flate2::write::DeflateEncoder;
+use flate2::Compression;
+use rust_lib_orbis::archive::{extract_zip_entry, peek_zip_entries};
+use rust_lib_orbis::models::{ResolvedStream, ServerType};
+use rust_lib_orbis::proxy::pairing::PairingServer;
+use wiremock::matchers::path;
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pairing_server_validates_token_pin_and_blocks_replay() {
+    let runtime = tokio::runtime::Handle::current();
+    let server = PairingServer::start(&runtime, "127.0.0.1:0").await.unwrap();
+    let url = server.pairing_url("127.0.0.1");
+    let client = reqwest::Client::new();
+
+    // Wrong token -> 403
+    let bad_url = format!("http://127.0.0.1:{}/pair/wrongtoken", server.port());
+    assert_eq!(
+        client.get(&bad_url).send().await.unwrap().status().as_u16(),
+        403
+    );
+
+    // Valid GET -> 200 HTML form
+    let form_resp = client.get(&url).send().await.unwrap();
+    assert_eq!(form_resp.status().as_u16(), 200);
+    assert!(form_resp.text().await.unwrap().contains("Orbis TV"));
+
+    // Wrong PIN -> 401
+    let bad_pin = client
+        .post(&url)
+        .json(&serde_json::json!({
+            "pin": "000000",
+            "name": "Home NAS",
+            "server_type": "openlist",
+            "base_url": "http://192.168.1.50:5244",
+            "username": "admin",
+            "password": "secret"
+        }))
+        .send()
+        .await
+        .unwrap();
+    // If random PIN happened to be 000000, use 111111 instead.
+    if server.pin() != "000000" {
+        assert_eq!(bad_pin.status().as_u16(), 401);
+    }
+
+    // Valid PIN -> 200 and notifies TV waiter
+    let ok_resp = client
+        .post(&url)
+        .json(&serde_json::json!({
+            "pin": server.pin(),
+            "name": "Living Room OpenList",
+            "server_type": "openlist",
+            "base_url": "http://192.168.1.50:5244/",
+            "username": "admin",
+            "password": "tv-password"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok_resp.status().as_u16(), 200);
+
+    let paired = tokio::time::timeout(Duration::from_secs(2), server.wait_for_config())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(paired.name, "Living Room OpenList");
+    assert_eq!(paired.server_type, ServerType::OpenList);
+    assert_eq!(paired.base_url, "http://192.168.1.50:5244");
+    assert_eq!(paired.password, "tv-password");
+
+    // Replay -> 410 Gone
+    let replay = client
+        .post(&url)
+        .json(&serde_json::json!({
+            "pin": server.pin(),
+            "name": "Replay",
+            "server_type": "openlist",
+            "base_url": "http://192.168.1.50:5244"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay.status().as_u16(), 410);
+}
+
+/// Builds a minimal valid ZIP archive containing STORE and DEFLATE entries.
+fn build_test_zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut cd = Vec::new();
+
+    for &(name, data, deflate) in entries {
+        let local_offset = out.len() as u32;
+        let (method, payload): (u16, Vec<u8>) = if deflate {
+            let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
+            enc.write_all(data).unwrap();
+            (8, enc.finish().unwrap())
+        } else {
+            (0, data.to_vec())
+        };
+        let name_bytes = name.as_bytes();
+        let comp_len = payload.len() as u32;
+        let uncomp_len = data.len() as u32;
+
+        // Local file header
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // version
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&method.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // time
+        out.extend_from_slice(&0u16.to_le_bytes()); // date
+        out.extend_from_slice(&0u32.to_le_bytes()); // crc32 (unused by peeker)
+        out.extend_from_slice(&comp_len.to_le_bytes());
+        out.extend_from_slice(&uncomp_len.to_le_bytes());
+        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(&payload);
+
+        // Central directory header
+        cd.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        cd.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        cd.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        cd.extend_from_slice(&0u16.to_le_bytes()); // flags
+        cd.extend_from_slice(&method.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes()); // time
+        cd.extend_from_slice(&0u16.to_le_bytes()); // date
+        cd.extend_from_slice(&0u32.to_le_bytes()); // crc32
+        cd.extend_from_slice(&comp_len.to_le_bytes());
+        cd.extend_from_slice(&uncomp_len.to_le_bytes());
+        cd.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        cd.extend_from_slice(&0u16.to_le_bytes()); // comment len
+        cd.extend_from_slice(&0u16.to_le_bytes()); // disk start
+        cd.extend_from_slice(&0u16.to_le_bytes()); // internal attr
+        cd.extend_from_slice(&0u32.to_le_bytes()); // external attr
+        cd.extend_from_slice(&local_offset.to_le_bytes());
+        cd.extend_from_slice(name_bytes);
+    }
+
+    let cd_offset = out.len() as u32;
+    let cd_size = cd.len() as u32;
+    out.extend_from_slice(&cd);
+
+    // End of Central Directory (EOCD)
+    let count = entries.len() as u16;
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // disk
+    out.extend_from_slice(&0u16.to_le_bytes()); // cd disk
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+    out
+}
+
+struct ZipRangeResponder {
+    archive: Vec<u8>,
+    bytes_served: Arc<AtomicUsize>,
+}
+
+impl Respond for ZipRangeResponder {
+    fn respond(&self, req: &Request) -> ResponseTemplate {
+        if let Some(range) = req.headers.get("range").and_then(|v| v.to_str().ok()) {
+            if let Some(spec) = range.strip_prefix("bytes=") {
+                if let Some((s, e)) = spec.split_once('-') {
+                    if let (Ok(start), Ok(end)) = (s.parse::<usize>(), e.parse::<usize>()) {
+                        let end = end.min(self.archive.len() - 1);
+                        let slice = self.archive[start..=end].to_vec();
+                        self.bytes_served.fetch_add(slice.len(), Ordering::SeqCst);
+                        return ResponseTemplate::new(206)
+                            .insert_header(
+                                "content-range",
+                                format!("bytes {start}-{end}/{}", self.archive.len()).as_str(),
+                            )
+                            .set_body_bytes(slice);
+                    }
+                }
+            }
+        }
+        ResponseTemplate::new(200).set_body_bytes(self.archive.clone())
+    }
+}
+
+#[tokio::test]
+async fn zip_peeker_lists_and_extracts_entries_over_http_range() {
+    let big_page = vec![0xABu8; 100 * 1024]; // 100 KiB stored image
+    let comic_text =
+        b"Chapter 1: Orbis HTTP Range Archive Peeker works without downloading the full CBZ!";
+    let archive = build_test_zip(&[
+        ("chapter01/", &[], false),
+        ("chapter01/001.jpg", &big_page, false),
+        ("chapter01/notes.txt", comic_text, true),
+    ]);
+
+    let server = MockServer::start().await;
+    let bytes_served = Arc::new(AtomicUsize::new(0));
+    Mock::given(path("/manga.cbz"))
+        .respond_with(ZipRangeResponder {
+            archive: archive.clone(),
+            bytes_served: Arc::clone(&bytes_served),
+        })
+        .mount(&server)
+        .await;
+
+    let stream = ResolvedStream {
+        url: format!("{}/manga.cbz", server.uri()),
+        headers: vec![],
+        content_length: Some(archive.len() as i64),
+        accept_ranges: true,
+        expires_at: None,
+    };
+    let client = reqwest::Client::new();
+
+    let entries = peek_zip_entries(&client, &stream).await.unwrap();
+    assert_eq!(entries.len(), 3);
+    assert!(entries[0].is_dir);
+    assert_eq!(entries[1].name, "chapter01/001.jpg");
+    assert_eq!(entries[1].uncompressed_size, (100 * 1024) as i64);
+    assert_eq!(entries[2].name, "chapter01/notes.txt");
+    assert_eq!(entries[2].compression_method, 8); // DEFLATE
+
+    // Peeking must NOT download the entire 100+ KiB archive!
+    assert!(
+        bytes_served.load(Ordering::SeqCst) < archive.len(),
+        "peeking should only fetch the tail 64 KiB, served {} of {}",
+        bytes_served.load(Ordering::SeqCst),
+        archive.len()
+    );
+
+    // On-demand single-entry DEFLATE extraction
+    let extracted_txt = extract_zip_entry(&client, &stream, &entries[2])
+        .await
+        .unwrap();
+    assert_eq!(extracted_txt, comic_text);
+
+    // On-demand single-entry STORE extraction
+    let extracted_img = extract_zip_entry(&client, &stream, &entries[1])
+        .await
+        .unwrap();
+    assert_eq!(extracted_img, big_page);
+}

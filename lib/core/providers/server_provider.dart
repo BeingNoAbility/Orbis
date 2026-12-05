@@ -18,10 +18,14 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
     state = servers;
   }
 
-  /// Inserts or updates a site and refreshes the list.
+  /// Inserts or updates a site, syncing its password into the OS keychain.
   Future<ServerConfig> save(ServerConfig config) async {
     final repository = ref.read(coreRepositoryProvider);
+    final secretStore = ref.read(secretStoreProvider);
     final stored = await repository.upsertServer(config);
+    if (stored.password.isNotEmpty) {
+      await secretStore.writePassword(stored.id, stored.password);
+    }
     if (!ref.mounted) return stored;
     final current = state.value ?? const <ServerConfig>[];
     final next = <ServerConfig>[
@@ -33,10 +37,12 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
     return stored;
   }
 
-  /// Deletes a site.
+  /// Deletes a site and purges its password from the OS keychain.
   Future<void> remove(String serverId) async {
     final repository = ref.read(coreRepositoryProvider);
+    final secretStore = ref.read(secretStoreProvider);
     await repository.deleteServer(serverId);
+    await secretStore.deletePassword(serverId);
     if (!ref.mounted) return;
     final current = state.value ?? const <ServerConfig>[];
     state = AsyncValue<List<ServerConfig>>.data(

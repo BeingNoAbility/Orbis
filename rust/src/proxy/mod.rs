@@ -8,6 +8,8 @@
 //!
 //! **axum 0.8 syntax**: path parameters use braces (`/stream/{token}/{session_id}`).
 
+pub mod pairing;
+
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;

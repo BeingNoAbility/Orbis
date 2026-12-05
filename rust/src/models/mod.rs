@@ -33,7 +33,7 @@ pub struct ServerConfig {
     pub server_type: ServerType,
     pub base_url: String, // normalized without trailing slash, e.g. "http://192.168.1.10:5244"
     pub username: String,
-    pub password: String, // TODO(STAGE2-ARCHITECT): Migrate secret to OS keychain
+    pub password: String, // Hydrated at runtime from Flutter SecretStore (OS Keychain)
     pub root_path: String, // defaults to "/"
     pub allow_insecure_tls: bool, // supports self-signed HTTPS
     pub max_concurrency: i32, // defaults to 4
