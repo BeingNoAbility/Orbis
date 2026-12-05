@@ -66,6 +66,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   double _gridTileExtent = 184;
   bool _inspectorOpen = false;
   DateTime? _lastEntryMenuAt;
+  String? _lastTappedPath;
+  DateTime? _lastTapAt;
   int _speedLimitBps = 0;
   String _localFilter = '';
   final List<String> _navBackStack = <String>[];
@@ -185,15 +187,25 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       return;
     }
 
-    if (_selectedPaths.isNotEmpty) {
-      setState(() {
-        _selectedPaths.clear();
-        _lastAnchorIndex = index;
-      });
-    } else {
-      _lastAnchorIndex = index;
+    final now = DateTime.now();
+    final isDoubleClick =
+        _lastTappedPath == entry.path &&
+        _lastTapAt != null &&
+        now.difference(_lastTapAt!).inMilliseconds <= 380;
+    if (isDoubleClick) {
+      _lastTappedPath = null;
+      _lastTapAt = null;
+      _open(entry);
+      return;
     }
-    _open(entry);
+    _lastTappedPath = entry.path;
+    _lastTapAt = now;
+    setState(() {
+      _selectedPaths
+        ..clear()
+        ..add(entry.path);
+      _lastAnchorIndex = index;
+    });
   }
 
   void _selectAll(BrowserState state) {
@@ -1092,7 +1104,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         final entry = entries[index];
         final isSelected = _selectedPaths.contains(entry.path);
         return GestureDetector(
-          onDoubleTap: () => _open(entry),
           onSecondaryTapDown: (details) =>
               _showContextMenu(context, details.globalPosition, entry),
           child: FileListTile(

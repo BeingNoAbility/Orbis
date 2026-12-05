@@ -243,9 +243,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Open a second tab and navigate into /Movies.
+      // Open a second tab and double-click to navigate into /Movies.
       await tester.tap(find.byTooltip('New tab (Ctrl+T)'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Movies').first);
+      await tester.pump(const Duration(milliseconds: 50));
       await tester.tap(find.text('Movies').first);
       await tester.pumpAndSettle();
       expect(container.read(browserProvider).path, '/Movies');

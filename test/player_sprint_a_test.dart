@@ -252,4 +252,35 @@ void main() {
       expect(backend.openedUrls.last, contains('/Anime/EP02.mkv'));
     },
   );
+
+  test('PlayerErrorClassifier picks same-language AC3 5.1 fallback on TrueHD BluRay REMUX', () {
+    const tracks = <MediaTrackInfo>[
+      MediaTrackInfo(
+        id: '1',
+        title: 'TrueHD 7.1 Atmos',
+        language: 'eng',
+        codec: 'truehd',
+      ),
+      MediaTrackInfo(
+        id: '2',
+        title: 'DTS-HD MA 7.1',
+        language: 'eng',
+        codec: 'dts',
+      ),
+      MediaTrackInfo(id: '3', title: 'DD 5.1', language: 'eng', codec: 'ac3'),
+      MediaTrackInfo(id: '4', title: 'DDP 7.1', language: 'spa', codec: 'eac3'),
+      MediaTrackInfo(id: '5', title: 'DDP 7.1', language: 'fre', codec: 'eac3'),
+      MediaTrackInfo(id: '6', title: 'DD 2.0', language: 'eng', codec: 'ac3'),
+    ];
+
+    final fallback = PlayerErrorClassifier.pickFallbackAudioTrack(
+      tracks,
+      'truehd',
+      preferredLanguage: 'eng',
+    );
+    expect(fallback, isNotNull);
+    expect(fallback!.id, '3');
+    expect(fallback.codec, 'ac3');
+    expect(fallback.title, 'DD 5.1');
+  });
 }

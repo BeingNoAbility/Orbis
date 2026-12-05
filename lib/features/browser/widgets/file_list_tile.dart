@@ -92,6 +92,7 @@ class FileListTile extends ConsumerWidget {
   const FileListTile({
     required this.entry,
     this.onTap,
+    this.onDoubleTap,
     this.onAction,
     this.trailing,
     this.selected = false,
@@ -102,8 +103,11 @@ class FileListTile extends ConsumerWidget {
   /// Entry to render.
   final FileEntry entry;
 
-  /// Invoked on tap (enter directory or preview).
+  /// Invoked on tap (select or enter directory/preview).
   final VoidCallback? onTap;
+
+  /// Invoked on double-tap (desktop open).
+  final VoidCallback? onDoubleTap;
 
   /// Invoked when the trailing menu is used.
   final ValueChanged<String>? onAction;
@@ -134,6 +138,7 @@ class FileListTile extends ConsumerWidget {
           borderRadius: BorderRadius.circular(AppTheme.radiusMd),
           child: InkWell(
             onTap: onTap,
+            onDoubleTap: onDoubleTap,
             borderRadius: BorderRadius.circular(AppTheme.radiusMd),
             hoverColor: scheme.primary.withValues(alpha: 0.06),
             child: Container(

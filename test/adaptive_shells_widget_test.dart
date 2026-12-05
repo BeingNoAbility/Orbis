@@ -93,36 +93,48 @@ void main() {
     },
   );
 
-  testWidgets('DesktopShell enters a folder through a tap', (tester) async {
-    tester.view.physicalSize = const Size(1280, 800);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets(
+    'DesktopShell selects on single tap and enters a folder on double tap',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
 
-    final container = ProviderContainer(
-      overrides: [coreRepositoryProvider.overrideWithValue(repository)],
-    );
-    addTearDown(container.dispose);
-    container.read(activeServerIdProvider.notifier).select('srv-openlist');
+      final container = ProviderContainer(
+        overrides: [coreRepositoryProvider.overrideWithValue(repository)],
+      );
+      addTearDown(container.dispose);
+      container.read(activeServerIdProvider.notifier).select('srv-openlist');
 
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: DesktopShell(onOpenEntry: (_) {}),
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: DesktopShell(onOpenEntry: (_) {}),
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Movies').last);
-    await tester.pumpAndSettle();
+      // Single click selects without opening (Windows/macOS explorer convention).
+      await tester.tap(find.text('Movies').last);
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsAtLeastNWidgets(1));
+      expect(find.text('demo.mkv'), findsNothing);
 
-    expect(find.text('demo.mkv'), findsOneWidget);
-    expect(find.text('poster.jpg'), findsOneWidget);
-    expect(container.read(activeServerIdProvider), 'srv-openlist');
-  });
+      // Double click enters the folder.
+      await tester.tap(find.text('Movies').last);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.text('Movies').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('demo.mkv'), findsOneWidget);
+      expect(find.text('poster.jpg'), findsOneWidget);
+      expect(container.read(activeServerIdProvider), 'srv-openlist');
+    },
+  );
 
   testWidgets(
     'MobileShell renders the bottom NavigationBar and the file list',
@@ -295,9 +307,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('$totalEntries selected'), findsNothing);
 
-      // Enter Movies folder, then press Backspace to return to root.
-      await tester.tap(find.text('Movies'));
-      await tester.pump(const Duration(milliseconds: 50));
+      // Double-click Movies folder to enter, then press Backspace to return to root.
       await tester.tap(find.text('Movies'));
       await tester.pump(const Duration(milliseconds: 50));
       await tester.tap(find.text('Movies'));
