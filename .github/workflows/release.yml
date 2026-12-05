@@ -4,14 +4,18 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 env:
   CARGO_TERM_COLOR: always
-  FLUTTER_VERSION: "stable"
+  FLUTTER_CHANNEL: "stable"
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Tier-1: blocking. A tag is not released unless these two succeed.
+  # Tier-1: Blocking release builds (Windows x64 + Android APK arm64/armv7)
   # ---------------------------------------------------------------------------
   build-windows:
     name: Windows x64 (blocking)
@@ -30,7 +34,7 @@ jobs:
       - name: Install Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
 
       - name: flutter pub get
@@ -62,8 +66,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang cmake ninja-build pkg-config libgtk-3-dev \
-            liblzma-dev libstdc++-12-dev libsqlite3-dev
+            clang cmake ninja-build pkg-config g++ \
+            liblzma-dev libsqlite3-dev
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -73,6 +77,16 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+
+      - name: Ensure Android NDK is available
+        run: |
+          if [ -z "${ANDROID_NDK_HOME:-}" ] && [ -n "${ANDROID_NDK_LATEST_HOME:-}" ]; then
+            echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME}" >> "$GITHUB_ENV"
+          elif [ -z "${ANDROID_NDK_HOME:-}" ]; then
+            yes | sdkmanager --licenses > /dev/null || true
+            sdkmanager "ndk;27.0.12077973"
+            echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          fi
 
       - name: Install Rust toolchain with Android targets
         uses: dtolnay/rust-toolchain@stable
@@ -90,14 +104,14 @@ jobs:
       - name: Install Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
 
       - name: flutter pub get
         run: flutter pub get
 
-      # Both ABIs are kept: arm64-v8a for modern TVs/phones, armeabi-v7a for
-      # older Android TV boxes that are still common in the field.
+      # Keep both ABIs: arm64-v8a (modern phones/TVs) + armeabi-v7a (older TV boxes)
+      # with 16KB ELF page-size alignment for Android 15+.
       - name: flutter build apk --release --split-per-abi
         env:
           RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
@@ -111,11 +125,11 @@ jobs:
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
-  # Tier-2: community builds. Allowed to fail without blocking the release.
+  # Tier-2: Community builds (Linux AppImage + tar.gz, macOS unsigned)
   # ---------------------------------------------------------------------------
   build-linux:
-    name: Linux x64 (community)
-    runs-on: ubuntu-22.04
+    name: Linux x64 AppImage + tar.gz
+    runs-on: ubuntu-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
@@ -124,10 +138,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang cmake ninja-build pkg-config libgtk-3-dev \
-            liblzma-dev libstdc++-12-dev libmpv-dev mpv \
-            libsqlite3-dev
-          sudo apt-get install -y --no-install-recommends file desktop-file-utils
+            clang cmake ninja-build pkg-config g++ \
+            libgtk-3-dev liblzma-dev libmpv-dev mpv \
+            libsqlite3-dev libsecret-1-dev file desktop-file-utils
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -140,7 +153,7 @@ jobs:
       - name: Install Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
 
       - name: flutter pub get
@@ -149,11 +162,12 @@ jobs:
       - name: flutter build linux --release
         run: flutter build linux --release
 
-      - name: Package AppImage with linuxdeploy (and tar.gz fallback)
+      - name: Package tar.gz and AppImage
         run: |
           tar -czf orbis-linux-x64.tar.gz -C build/linux/x64/release/bundle .
-          mkdir -p AppDir/usr/bin AppDir/usr/lib AppDir/usr/share/applications
+          mkdir -p AppDir/usr/bin AppDir/usr/lib AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/256x256/apps
           cp -r build/linux/x64/release/bundle/* AppDir/usr/bin/
+          cp linux/orbis.png AppDir/usr/share/icons/hicolor/256x256/apps/orbis.png
           cat << 'DESKTOP' > AppDir/usr/share/applications/orbis.desktop
           [Desktop Entry]
           Name=Orbis
@@ -164,7 +178,11 @@ jobs:
           DESKTOP
           curl -fsSL -o linuxdeploy-x86_64.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           chmod +x linuxdeploy-x86_64.AppImage
-          ./linuxdeploy-x86_64.AppImage --appimage-extract-and-run             --appdir AppDir             --desktop-file AppDir/usr/share/applications/orbis.desktop             --output appimage || true
+          ./linuxdeploy-x86_64.AppImage --appimage-extract-and-run \
+            --appdir AppDir \
+            --icon-file AppDir/usr/share/icons/hicolor/256x256/apps/orbis.png \
+            --desktop-file AppDir/usr/share/applications/orbis.desktop \
+            --output appimage || true
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -175,7 +193,7 @@ jobs:
             *.AppImage
 
   build-macos:
-    name: macOS unsigned (community)
+    name: macOS unsigned
     runs-on: macos-latest
     continue-on-error: true
     steps:
@@ -192,7 +210,7 @@ jobs:
       - name: Install Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
 
       - name: flutter pub get
@@ -214,33 +232,26 @@ jobs:
           path: orbis-macos-unsigned.zip
 
   # ---------------------------------------------------------------------------
-  # Tier-3: compile-only check. No signing, no distribution.
+  # Tier-3: Publish GitHub Release with SHA256SUMS (runs on v* tags)
   # ---------------------------------------------------------------------------
-  build-ios-unsigned:
-    name: iOS compile-only (community)
-    runs-on: macos-latest
-    continue-on-error: true
+  publish-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-windows, build-android, build-linux, build-macos]
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain with iOS targets
-        uses: dtolnay/rust-toolchain@stable
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
         with:
-          targets: aarch64-apple-ios
+          path: release-artifacts
+          merge-multiple: true
 
-      - name: Cache cargo registry and target
-        uses: Swatinem/rust-cache@v2
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-artifacts
+        run: sha256sum * > SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          workspaces: rust -> target
-
-      - name: Install Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: ${{ env.FLUTTER_VERSION }}
-          cache: true
-
-      - name: flutter pub get
-        run: flutter pub get
-
-      - name: flutter build ios --release --no-codesign
-        run: flutter build ios --release --no-codesign
+          generate_release_notes: true
+          files: release-artifacts/*
