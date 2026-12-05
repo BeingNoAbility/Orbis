@@ -751,7 +751,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text(
-                              tab.label,
+                              tab.path == '/'
+                                  ? (ref.watch(appStringsProvider).isZh
+                                        ? '根目录'
+                                        : 'Home')
+                                  : tab.label,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.labelSmall?.copyWith(

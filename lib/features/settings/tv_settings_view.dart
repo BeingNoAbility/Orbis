@@ -286,12 +286,20 @@ class _TvCategoryTile extends StatefulWidget {
 }
 
 class _TvCategoryTileState extends State<_TvCategoryTile> {
+  final FocusNode _focusNode = FocusNode();
   bool _focused = false;
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final active = widget.selected || _focused;
     return Focus(
+      focusNode: _focusNode,
       autofocus: widget.autofocus,
       onFocusChange: (focused) {
         setState(() => _focused = focused);
@@ -307,7 +315,10 @@ class _TvCategoryTileState extends State<_TvCategoryTile> {
         return KeyEventResult.ignored;
       },
       child: InkWell(
-        onTap: widget.onSelect,
+        onTap: () {
+          _focusNode.requestFocus();
+          widget.onSelect();
+        },
         borderRadius: BorderRadius.circular(14),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 120),
