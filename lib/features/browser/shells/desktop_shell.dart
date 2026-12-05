@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
+import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
@@ -61,7 +62,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   bool _inspectorOpen = false;
   int _speedLimitBps = 0;
   String _localFilter = '';
-  final List<FileEntry> _pinnedFolders = <FileEntry>[];
   int _nextTabId = 2;
   final List<_BrowserTab> _tabs = <_BrowserTab>[_BrowserTab(id: 1, path: '/')];
   int _activeTabIndex = 0;
@@ -227,7 +227,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           PopupMenuItem<String>(
             value: 'pin',
             child: Text(
-              _pinnedFolders.any((f) => f.path == entry.path)
+              ref
+                      .read(libraryProvider)
+                      .isFavorite(ref.read(activeServerIdProvider), entry.path)
                   ? 'Unpin from sidebar'
                   : 'Pin to Quick Access',
             ),
@@ -255,14 +257,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     if (action == 'open') {
       _open(entry);
     } else if (action == 'pin') {
-      setState(() {
-        final idx = _pinnedFolders.indexWhere((f) => f.path == entry.path);
-        if (idx >= 0) {
-          _pinnedFolders.removeAt(idx);
-        } else {
-          _pinnedFolders.add(entry);
-        }
-      });
+      final serverId = ref.read(activeServerIdProvider);
+      if (serverId != null) {
+        ref
+            .read(libraryProvider.notifier)
+            .toggleFavorite(serverId: serverId, entry: entry);
+      }
     } else if (action == 'inspect') {
       setState(() {
         _selectedPaths
@@ -360,7 +360,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                       context,
                       child: _SiteSidebar(
                         onOpenEntry: widget.onOpenEntry,
-                        pinnedFolders: _pinnedFolders,
+                        pinnedFolders: ref
+                            .watch(libraryProvider)
+                            .favoritesFor(ref.watch(activeServerIdProvider))
+                            .where((f) => f.isDir)
+                            .map((f) => f.toFileEntry())
+                            .toList(growable: false),
                         onOpenPinned: (path) =>
                             ref.read(browserProvider.notifier).navigateTo(path),
                       ),

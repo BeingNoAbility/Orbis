@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
+import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/preview/player_backend.dart';
@@ -24,6 +25,7 @@ class SettingsPage extends ConsumerWidget {
     final themeMode = ref.watch(themeModeProvider);
     final language = ref.watch(appLanguageProvider);
     final strings = ref.watch(appStringsProvider);
+    final library = ref.watch(libraryProvider);
 
     return Scaffold(
       extendBodyBehindAppBar: true,
@@ -88,6 +90,34 @@ class SettingsPage extends ConsumerWidget {
                                 .select(selected.first);
                           },
                         ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  _SettingsGroupCard(
+                    title: strings.privacySection,
+                    children: [
+                      SwitchListTile(
+                        secondary: const Icon(Icons.history_rounded),
+                        title: Text(strings.historyToggleTitle),
+                        subtitle: Text(strings.historyToggleSubtitle),
+                        value: library.historyEnabled,
+                        onChanged: (enabled) => ref
+                            .read(libraryProvider.notifier)
+                            .setHistoryEnabled(enabled),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.delete_sweep_outlined),
+                        title: Text(strings.clearHistoryTitle),
+                        subtitle: Text('${library.history.length} items'),
+                        enabled: library.history.isNotEmpty,
+                        onTap: () {
+                          ref.read(libraryProvider.notifier).clearHistory();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(strings.historyCleared)),
+                          );
+                        },
                       ),
                     ],
                   ),

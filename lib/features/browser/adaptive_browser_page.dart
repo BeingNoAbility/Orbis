@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/providers/core_providers.dart';
+import 'package:orbis/core/providers/library_provider.dart';
+import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/features/browser/shells/desktop_shell.dart';
 import 'package:orbis/features/browser/shells/mobile_shell.dart';
 import 'package:orbis/features/browser/shells/tv_shell.dart';
@@ -14,8 +16,15 @@ class AdaptiveBrowserPage extends ConsumerWidget {
   /// Creates the page.
   const AdaptiveBrowserPage({super.key});
 
-  /// Opens the preview route matching [entry]'s [FileType].
-  void openEntry(BuildContext context, FileEntry entry) {
+  /// Opens the preview route matching [entry]'s [FileType] and records history
+  /// when history recording is enabled.
+  void openEntry(BuildContext context, WidgetRef ref, FileEntry entry) {
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId != null) {
+      ref
+          .read(libraryProvider.notifier)
+          .recordVisit(serverId: serverId, entry: entry);
+    }
     final route = _previewRouteFor(entry);
     final uri = Uri(
       path: '/preview/$route',
@@ -62,13 +71,13 @@ class AdaptiveBrowserPage extends ConsumerWidget {
 
     return switch (formFactor) {
       AppFormFactor.desktop => DesktopShell(
-        onOpenEntry: (entry) => openEntry(context, entry),
+        onOpenEntry: (entry) => openEntry(context, ref, entry),
       ),
       AppFormFactor.mobile => MobileShell(
-        onOpenEntry: (entry) => openEntry(context, entry),
+        onOpenEntry: (entry) => openEntry(context, ref, entry),
       ),
       AppFormFactor.tv => TvShell(
-        onOpenEntry: (entry) => openEntry(context, entry),
+        onOpenEntry: (entry) => openEntry(context, ref, entry),
       ),
     };
   }

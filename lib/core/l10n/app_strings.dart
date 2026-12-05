@@ -25,6 +25,15 @@ class AppStrings {
   String get themeDark => _zh ? '深色' : 'Dark';
   String get languageLabel => _zh ? '界面语言' : 'Language';
 
+  String get privacySection => _zh ? '隐私与历史' : 'Privacy & History';
+  String get historyToggleTitle =>
+      _zh ? '记录浏览与播放历史' : 'Save Browsing & Playback History';
+  String get historyToggleSubtitle => _zh
+      ? '关闭后将不再记录最近打开的文件与剧集'
+      : 'Turn off to stop recording recently opened files and media';
+  String get clearHistoryTitle => _zh ? '清空历史记录' : 'Clear History';
+  String get historyCleared => _zh ? '已清空历史记录' : 'History cleared';
+
   String get sitesSection => _zh ? '站点管理' : 'Sites';
   String get addSite => _zh ? '添加站点' : 'Add site';
   String get editTooltip => _zh ? '编辑' : 'Edit';
@@ -53,6 +62,11 @@ class AppStrings {
       : 'High-Performance OpenList & WebDAV Client · GPL-3.0';
 
   String get transfersTitle => _zh ? '传输队列' : 'Transfers';
+  String get libraryTitle => _zh ? '收藏与历史' : 'Library';
+  String get favoritesTitle => _zh ? '我的收藏' : 'Favorites';
+  String get recentHistoryTitle => _zh ? '最近打开' : 'Recent History';
+  String get historyPausedLabel =>
+      _zh ? '历史记录已在设置中关闭' : 'History recording is turned off in Settings';
 
   String get fileInfoNoInlineTitle =>
       _zh ? '此文件格式暂不支持内联预览' : 'Inline preview is not built in for this format';
