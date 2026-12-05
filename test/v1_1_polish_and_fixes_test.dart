@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:orbis/core/platform/window_control_bridge.dart';
+import 'package:orbis/features/settings/settings_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -215,6 +218,107 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Refresh'), findsOneWidget);
       expect(find.text('Grid image preview'), findsOneWidget);
+    },
+  );
+
+  test('PlayerEngineConfig blocks unsafe vo=gpu-next and persists all playback tunables', () async {
+    final parsed = PlayerEngineConfig.sanitizeCustomMpvOptions(
+      '# comment\nvo=gpu-next\nGPU-CONTEXT=d3d11\nsharpen=0.35\ndeband-iterations=2\n',
+    );
+    expect(parsed.blockedKeys, containsAll(<String>['vo', 'gpu-context']));
+    expect(
+      parsed.applied,
+      equals(<String, String>{'sharpen': '0.35', 'deband-iterations': '2'}),
+    );
+
+    final storage = MemorySettingsStorage();
+    final container = ProviderContainer(
+      overrides: [settingsStorageProvider.overrideWithValue(storage)],
+    );
+    addTearDown(container.dispose);
+
+    final notifier = container.read(appSettingsProvider.notifier);
+    notifier
+      ..setHwdecMode(HwdecMode.autoCopy)
+      ..setVideoQualityProfile(VideoQualityProfile.high)
+      ..setHdrToneMapping(HdrToneMapping.bt2446a)
+      ..setAudioDownmixStereo(true)
+      ..setAudioNightMode(true)
+      ..setAudioPassthrough(false)
+      ..setPlayerBufferMb(256)
+      ..setSubtitleScale(1.2)
+      ..setSubtitlePos(90)
+      ..setSubtitleAssOverride(true)
+      ..setCustomMpvOptions('sharpen=0.35');
+
+    final rawJson = container.read(appSettingsProvider).toJsonString();
+    final restored = AppSettingsState.fromJsonString(rawJson);
+    expect(restored.hwdecMode, HwdecMode.autoCopy);
+    expect(restored.videoQualityProfile, VideoQualityProfile.high);
+    expect(restored.hdrToneMapping, HdrToneMapping.bt2446a);
+    expect(restored.audioDownmixStereo, isTrue);
+    expect(restored.audioNightMode, isTrue);
+    expect(restored.playerBufferMb, 256);
+    expect(restored.subtitleScale, closeTo(1.2, 0.001));
+    expect(restored.subtitlePos, 90);
+    expect(restored.subtitleAssOverride, isTrue);
+    expect(restored.customMpvOptions, 'sharpen=0.35');
+  });
+
+  testWidgets(
+    'WindowControlBridge sends DWM title bar appearance payload and SettingsPage exposes playback tunables',
+    (tester) async {
+      final calls = <MethodCall>[];
+      const channel = MethodChannel('com.orbis.orbis/window_control');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        calls.add(call);
+        return null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+
+      await WindowControlBridge.setTitleBarAppearance(
+        isDark: true,
+        captionColorRgb: 0x151B28,
+        textColorRgb: 0xF0F4FA,
+      );
+      expect(calls, hasLength(1));
+      expect(calls.single.method, 'setTitleBarAppearance');
+      expect(calls.single.arguments, <String, Object>{
+        'isDark': true,
+        'captionColorRgb': 0x151B28,
+        'textColorRgb': 0xF0F4FA,
+      });
+
+      final storage = MemorySettingsStorage();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [settingsStorageProvider.overrideWithValue(storage)],
+          child: const MaterialApp(home: SettingsPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Hardware Decode Mode'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Hardware Decode Mode'), findsOneWidget);
+      expect(find.text('Video Quality & Deband'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Advanced Custom mpv Options'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Advanced Custom mpv Options'), findsOneWidget);
     },
   );
 }

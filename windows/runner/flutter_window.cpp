@@ -1,14 +1,60 @@
 #include "flutter_window.h"
 
+#include <dwmapi.h>
+
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "resource.h"
 
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+
+#ifndef DWMWA_CAPTION_COLOR
+#define DWMWA_CAPTION_COLOR 35
+#endif
+
+#ifndef DWMWA_TEXT_COLOR
+#define DWMWA_TEXT_COLOR 36
+#endif
+
 namespace {
 constexpr UINT kTrayCallbackMsg = WM_APP + 101;
 constexpr UINT kTrayMenuRestore = 40001;
 constexpr UINT kTrayMenuQuit = 40002;
+
+COLORREF RgbToColorRef(uint32_t rgb) {
+  const BYTE r = static_cast<BYTE>((rgb >> 16) & 0xFF);
+  const BYTE g = static_cast<BYTE>((rgb >> 8) & 0xFF);
+  const BYTE b = static_cast<BYTE>(rgb & 0xFF);
+  return RGB(r, g, b);
+}
+
+int64_t ReadIntArg(const flutter::EncodableMap* args, const char* key,
+                   int64_t fallback) {
+  if (!args) return fallback;
+  auto it = args->find(flutter::EncodableValue(key));
+  if (it == args->end()) return fallback;
+  if (const auto* v32 = std::get_if<int32_t>(&it->second)) {
+    return static_cast<int64_t>(*v32);
+  }
+  if (const auto* v64 = std::get_if<int64_t>(&it->second)) {
+    return *v64;
+  }
+  return fallback;
+}
+
+bool ReadBoolArg(const flutter::EncodableMap* args, const char* key,
+                 bool fallback) {
+  if (!args) return fallback;
+  auto it = args->find(flutter::EncodableValue(key));
+  if (it == args->end()) return fallback;
+  if (const auto* b = std::get_if<bool>(&it->second)) {
+    return *b;
+  }
+  return fallback;
+}
 }  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -54,17 +100,9 @@ void FlutterWindow::SetupWindowChannel() {
                  result) {
         const auto* args =
             std::get_if<flutter::EncodableMap>(call.arguments());
-        bool enabled = false;
-        if (args) {
-          auto it = args->find(flutter::EncodableValue("enabled"));
-          if (it != args->end()) {
-            if (const auto* b = std::get_if<bool>(&it->second)) {
-              enabled = *b;
-            }
-          }
-        }
 
         if (call.method_name() == "setCloseToTray") {
+          const bool enabled = ReadBoolArg(args, "enabled", false);
           close_to_tray_ = enabled;
           if (enabled) {
             AddTrayIcon();
@@ -73,12 +111,36 @@ void FlutterWindow::SetupWindowChannel() {
           }
           result->Success();
         } else if (call.method_name() == "setFullscreen") {
+          const bool enabled = ReadBoolArg(args, "enabled", false);
           SetFullscreen(enabled);
+          result->Success();
+        } else if (call.method_name() == "setTitleBarAppearance") {
+          const bool is_dark = ReadBoolArg(args, "isDark", false);
+          const uint32_t caption_rgb = static_cast<uint32_t>(
+              ReadIntArg(args, "captionColorRgb", is_dark ? 0x151B28 : 0xF2F6FC));
+          const uint32_t text_rgb = static_cast<uint32_t>(
+              ReadIntArg(args, "textColorRgb", is_dark ? 0xF0F4FA : 0x161E2E));
+          SetTitleBarAppearance(is_dark, caption_rgb, text_rgb);
           result->Success();
         } else {
           result->NotImplemented();
         }
       });
+}
+
+void FlutterWindow::SetTitleBarAppearance(bool is_dark, uint32_t caption_rgb,
+                                          uint32_t text_rgb) {
+  HWND hwnd = GetHandle();
+  if (!hwnd) return;
+  const BOOL dark_value = is_dark ? TRUE : FALSE;
+  DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark_value,
+                        sizeof(dark_value));
+  const COLORREF caption_color = RgbToColorRef(caption_rgb);
+  DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption_color,
+                        sizeof(caption_color));
+  const COLORREF text_color = RgbToColorRef(text_rgb);
+  DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &text_color,
+                        sizeof(text_color));
 }
 
 void FlutterWindow::AddTrayIcon() {

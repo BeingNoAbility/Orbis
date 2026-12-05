@@ -145,6 +145,65 @@ class AppStrings {
       ? '防止 TV 或系统缺字出现方块，也可将自定义字体放入应用 fonts 目录'
       : 'Fallback font for libass/libmpv; custom .ttf/.otf also loaded from app fonts/ folder';
   String get playerEngineTitle => isZh ? '播放器内核' : 'Player Engine';
+  String get hwdecModeTitle => isZh ? '硬件解码策略' : 'Hardware Decode Mode';
+  String get hwdecModeSubtitle => isZh
+      ? '自动安全兼顾功耗与稳定；老显卡或花屏时可切换兼容拷贝或软解'
+      : 'Auto-safe balances speed and stability; use auto-copy or software for compatibility';
+  String get hwdecAutoSafe => isZh ? '自动安全' : 'Auto Safe';
+  String get hwdecAutoCopy => isZh ? '兼容拷贝' : 'Auto Copy';
+  String get hwdecDisabled => isZh ? '纯软解' : 'Software';
+
+  String get videoQualityTitle => isZh ? '画质与去色带预设' : 'Video Quality & Deband';
+  String get videoQualitySubtitle => isZh
+      ? '全端兼容 libmpv 渲染；高画质启用锐利缩放与去色带，改善动漫与低码率片源'
+      : 'Cross-platform libmpv scaling preset; High enables sharp scaling and debanding';
+  String get qualityFast => isZh ? '省电流畅' : 'Fast';
+  String get qualityBalanced => isZh ? '均衡' : 'Balanced';
+  String get qualityHigh => isZh ? '高画质' : 'High';
+
+  String get hdrToneMappingTitle => isZh ? 'HDR 色调映射' : 'HDR Tone Mapping';
+  String get hdrToneMappingSubtitle => isZh
+      ? '改善普通 SDR 屏幕播放 4K HDR 电影发灰的问题'
+      : 'Maps HDR highlights naturally onto standard SDR displays';
+
+  String get bufferSizeTitle => isZh ? '流媒体预读缓冲' : 'Streaming Buffer Size';
+  String get bufferSizeSubtitle => isZh
+      ? '配合本地滑窗代理使用；TV 端建议 32 MB，公网弱网可调至 256 MB'
+      : 'Paired with the local sliding-window proxy (32 MB for TV, 256 MB for WAN)';
+
+  String get audioDownmixTitle =>
+      isZh ? '多声道下混为立体声' : 'Downmix Surround to Stereo';
+  String get audioDownmixSubtitle => isZh
+      ? '解决 5.1/7.1 片源在笔记本或耳机上人声偏小的问题'
+      : 'Improves dialogue clarity for 5.1/7.1 audio on laptops and headphones';
+
+  String get audioNightModeTitle =>
+      isZh ? '夜间模式（人声均衡）' : 'Night Mode (Dynamic Compression)';
+  String get audioNightModeSubtitle => isZh
+      ? '压低爆炸声、抬高对白音量，深夜观影更舒适'
+      : 'Compresses loud peaks and boosts quiet dialogue for late-night viewing';
+
+  String get audioPassthroughTitle =>
+      isZh ? '音频源码直通' : 'Audio Bitstream Passthrough';
+  String get audioPassthroughSubtitle => isZh
+      ? '将 AC3 / EAC3 / DTS / TrueHD 直通输出给功放或回音壁'
+      : 'Pass AC3 / EAC3 / DTS / TrueHD directly to AV receivers or soundbars';
+
+  String get subtitleScaleTitle => isZh ? '字幕缩放大小' : 'Subtitle Scale';
+  String get subtitlePosTitle => isZh ? '字幕垂直位置' : 'Subtitle Vertical Position';
+  String get subtitleAssOverrideTitle =>
+      isZh ? '强制统一 ASS 字幕样式' : 'Override Embedded ASS Styles';
+  String get subtitleAssOverrideSubtitle => isZh
+      ? '忽略内嵌特效字体，强制应用上方字体与缩放大小'
+      : 'Force user subtitle font and scale over embedded ASS/SSA styles';
+
+  String get customMpvTitle =>
+      isZh ? '高级自定义 mpv 参数' : 'Advanced Custom mpv Options';
+  String get customMpvSubtitle => isZh
+      ? '每行一条 key=value（自动拦截 vo=gpu-next 等会破坏嵌入画面的危险键）'
+      : 'One key=value per line (unsafe renderer keys like vo=gpu-next are blocked)';
+  String get customMpvBlockedNotice =>
+      isZh ? '已自动拦截不兼容渲染键：' : 'Blocked unsafe renderer keys: ';
 
   String get shortcutsSection =>
       isZh ? '快捷键与鼠标操作' : 'Shortcuts & Mouse Controls';

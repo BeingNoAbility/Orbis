@@ -142,17 +142,20 @@ final subtitleFontProvider = NotifierProvider<SubtitleFontNotifier, String>(
   SubtitleFontNotifier.new,
 );
 
-/// Creates the media player backend according to [playerEnginePreferenceProvider].
+/// Creates the media player backend according to [playerEnginePreferenceProvider]
+/// and the persisted [PlayerEngineConfig] tunables in [appSettingsProvider].
 final playerBackendFactoryProvider = Provider<PlayerBackendFactory>((ref) {
   final pref = ref.watch(playerEnginePreferenceProvider);
   final codepage = ref.watch(subtitleCodepageProvider);
   final font = ref.watch(subtitleFontProvider);
+  final engineConfig = ref.watch(appSettingsProvider).playerEngineConfig;
   return switch (pref) {
     PlayerEnginePreference.media3 => createMedia3Backend,
     PlayerEnginePreference.auto ||
     PlayerEnginePreference.mediaKit => () => MediaKitBackend(
       subtitleCodepage: codepage.mpvValue,
       subtitleFont: font,
+      engineConfig: engineConfig,
     ),
   };
 });

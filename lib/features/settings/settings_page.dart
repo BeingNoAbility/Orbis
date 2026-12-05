@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -332,6 +333,247 @@ class SettingsPage extends ConsumerWidget {
                           },
                         ),
                       ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.memory_outlined),
+                        title: Text(strings.hwdecModeTitle),
+                        subtitle: Text(strings.hwdecModeSubtitle),
+                        trailing: DropdownButton<HwdecMode>(
+                          value: settings.hwdecMode,
+                          underline: const SizedBox.shrink(),
+                          borderRadius: BorderRadius.circular(
+                            AppTheme.radiusMd,
+                          ),
+                          items: <DropdownMenuItem<HwdecMode>>[
+                            DropdownMenuItem(
+                              value: HwdecMode.autoSafe,
+                              child: Text(strings.hwdecAutoSafe),
+                            ),
+                            DropdownMenuItem(
+                              value: HwdecMode.autoCopy,
+                              child: Text(strings.hwdecAutoCopy),
+                            ),
+                            DropdownMenuItem(
+                              value: HwdecMode.disabled,
+                              child: Text(strings.hwdecDisabled),
+                            ),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) {
+                              settingsNotifier.setHwdecMode(value);
+                            }
+                          },
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.high_quality_outlined),
+                        title: Text(strings.videoQualityTitle),
+                        subtitle: Text(strings.videoQualitySubtitle),
+                        trailing: DropdownButton<VideoQualityProfile>(
+                          value: settings.videoQualityProfile,
+                          underline: const SizedBox.shrink(),
+                          borderRadius: BorderRadius.circular(
+                            AppTheme.radiusMd,
+                          ),
+                          items: <DropdownMenuItem<VideoQualityProfile>>[
+                            DropdownMenuItem(
+                              value: VideoQualityProfile.fast,
+                              child: Text(strings.qualityFast),
+                            ),
+                            DropdownMenuItem(
+                              value: VideoQualityProfile.balanced,
+                              child: Text(strings.qualityBalanced),
+                            ),
+                            DropdownMenuItem(
+                              value: VideoQualityProfile.high,
+                              child: Text(strings.qualityHigh),
+                            ),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) {
+                              settingsNotifier.setVideoQualityProfile(value);
+                            }
+                          },
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.hdr_on_outlined),
+                        title: Text(strings.hdrToneMappingTitle),
+                        subtitle: Text(strings.hdrToneMappingSubtitle),
+                        trailing: DropdownButton<HdrToneMapping>(
+                          value: settings.hdrToneMapping,
+                          underline: const SizedBox.shrink(),
+                          borderRadius: BorderRadius.circular(
+                            AppTheme.radiusMd,
+                          ),
+                          items: <DropdownMenuItem<HdrToneMapping>>[
+                            DropdownMenuItem(
+                              value: HdrToneMapping.auto,
+                              child: Text(strings.isZh ? '自动' : 'Auto'),
+                            ),
+                            const DropdownMenuItem(
+                              value: HdrToneMapping.bt2446a,
+                              child: Text('BT.2446a'),
+                            ),
+                            const DropdownMenuItem(
+                              value: HdrToneMapping.hable,
+                              child: Text('Hable'),
+                            ),
+                            const DropdownMenuItem(
+                              value: HdrToneMapping.reinhard,
+                              child: Text('Reinhard'),
+                            ),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) {
+                              settingsNotifier.setHdrToneMapping(value);
+                            }
+                          },
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.storage_outlined),
+                        title: Text(strings.bufferSizeTitle),
+                        subtitle: Text(strings.bufferSizeSubtitle),
+                        trailing: DropdownButton<int>(
+                          value: settings.playerBufferMb,
+                          underline: const SizedBox.shrink(),
+                          borderRadius: BorderRadius.circular(
+                            AppTheme.radiusMd,
+                          ),
+                          items: const <DropdownMenuItem<int>>[
+                            DropdownMenuItem(value: 32, child: Text('32 MB')),
+                            DropdownMenuItem(value: 128, child: Text('128 MB')),
+                            DropdownMenuItem(value: 256, child: Text('256 MB')),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) {
+                              settingsNotifier.setPlayerBufferMb(value);
+                            }
+                          },
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.headphones_outlined),
+                        title: Text(strings.audioDownmixTitle),
+                        subtitle: Text(strings.audioDownmixSubtitle),
+                        value: settings.audioDownmixStereo,
+                        onChanged: settingsNotifier.setAudioDownmixStereo,
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.nightlight_outlined),
+                        title: Text(strings.audioNightModeTitle),
+                        subtitle: Text(strings.audioNightModeSubtitle),
+                        value: settings.audioNightMode,
+                        onChanged: settingsNotifier.setAudioNightMode,
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.speaker_group_outlined),
+                        title: Text(strings.audioPassthroughTitle),
+                        subtitle: Text(strings.audioPassthroughSubtitle),
+                        value: settings.audioPassthrough,
+                        onChanged: settingsNotifier.setAudioPassthrough,
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.format_size_outlined),
+                        title: Text(strings.subtitleScaleTitle),
+                        trailing: DropdownButton<double>(
+                          value:
+                              const <double>[
+                                0.8,
+                                1.0,
+                                1.2,
+                                1.4,
+                              ].contains(settings.subtitleScale)
+                              ? settings.subtitleScale
+                              : 1.0,
+                          underline: const SizedBox.shrink(),
+                          borderRadius: BorderRadius.circular(
+                            AppTheme.radiusMd,
+                          ),
+                          items: const <DropdownMenuItem<double>>[
+                            DropdownMenuItem(value: 0.8, child: Text('80%')),
+                            DropdownMenuItem(value: 1.0, child: Text('100%')),
+                            DropdownMenuItem(value: 1.2, child: Text('120%')),
+                            DropdownMenuItem(value: 1.4, child: Text('140%')),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) {
+                              settingsNotifier.setSubtitleScale(value);
+                            }
+                          },
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(
+                          Icons.vertical_align_bottom_outlined,
+                        ),
+                        title: Text(strings.subtitlePosTitle),
+                        trailing: DropdownButton<int>(
+                          value:
+                              const <int>[
+                                85,
+                                90,
+                                95,
+                                100,
+                              ].contains(settings.subtitlePos)
+                              ? settings.subtitlePos
+                              : 95,
+                          underline: const SizedBox.shrink(),
+                          borderRadius: BorderRadius.circular(
+                            AppTheme.radiusMd,
+                          ),
+                          items: const <DropdownMenuItem<int>>[
+                            DropdownMenuItem(value: 85, child: Text('85%')),
+                            DropdownMenuItem(value: 90, child: Text('90%')),
+                            DropdownMenuItem(value: 95, child: Text('95%')),
+                            DropdownMenuItem(value: 100, child: Text('100%')),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) {
+                              settingsNotifier.setSubtitlePos(value);
+                            }
+                          },
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.subtitles_outlined),
+                        title: Text(strings.subtitleAssOverrideTitle),
+                        subtitle: Text(strings.subtitleAssOverrideSubtitle),
+                        value: settings.subtitleAssOverride,
+                        onChanged: settingsNotifier.setSubtitleAssOverride,
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.tune_outlined),
+                        title: Text(strings.customMpvTitle),
+                        subtitle: Text(
+                          settings.customMpvOptions.trim().isEmpty
+                              ? strings.customMpvSubtitle
+                              : settings.customMpvOptions.trim().replaceAll(
+                                  '\n',
+                                  ' · ',
+                                ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _editCustomMpvOptions(
+                          context,
+                          ref,
+                          strings,
+                          settings.customMpvOptions,
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 12),
@@ -527,6 +769,74 @@ class _KeyCaptureDialogState extends State<_KeyCaptureDialog> {
         content: Text(widget.prompt),
       ),
     );
+  }
+}
+
+Future<void> _editCustomMpvOptions(
+  BuildContext context,
+  WidgetRef ref,
+  AppStrings strings,
+  String initialValue,
+) async {
+  final controller = TextEditingController(text: initialValue);
+  final saved = await showDialog<String>(
+    context: context,
+    builder: (ctx) {
+      return StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final parsed = PlayerEngineConfig.sanitizeCustomMpvOptions(
+            controller.text,
+          );
+          return AlertDialog(
+            title: Text(strings.customMpvTitle),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    strings.customMpvSubtitle,
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: controller,
+                    maxLines: 5,
+                    decoration: const InputDecoration(
+                      hintText: 'sharpen=0.3\ndeband-iterations=2',
+                    ),
+                    onChanged: (_) => setModalState(() {}),
+                  ),
+                  if (parsed.blockedKeys.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      '${strings.customMpvBlockedNotice}${parsed.blockedKeys.join(', ')}',
+                      style: Theme.of(ctx).textTheme.bodySmall
+                          ?.copyWith(color: Theme.of(ctx).colorScheme.error),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: Text(strings.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+                child: Text(strings.save),
+              ),
+            ],
+          );
+        },
+      );
+    },
+  );
+  controller.dispose();
+  if (saved != null) {
+    ref.read(appSettingsProvider.notifier).setCustomMpvOptions(saved);
   }
 }
 

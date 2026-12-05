@@ -7,11 +7,13 @@
 #include <flutter/standard_method_codec.h>
 #include <shellapi.h>
 
+#include <cstdint>
 #include <memory>
 
 #include "win32_window.h"
 
-// A window that hosts the Flutter view plus native Windows system-tray & fullscreen controls.
+// A window that hosts the Flutter view plus native Windows DWM title bar,
+// system-tray & fullscreen controls.
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
@@ -32,6 +34,8 @@ class FlutterWindow : public Win32Window {
   void ShowTrayContextMenu();
   void RestoreFromTray();
   void SetFullscreen(bool enabled);
+  void SetTitleBarAppearance(bool is_dark, uint32_t caption_rgb,
+                             uint32_t text_rgb);
 
   // The project to run.
   flutter::DartProject project_;

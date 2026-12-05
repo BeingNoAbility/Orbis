@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/platform/window_control_bridge.dart';
+import 'package:orbis/features/preview/player_backend.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -47,6 +48,17 @@ class AppSettingsState {
     this.gridInlinePreview = true,
     this.closeToTray = false,
     this.shortcuts = defaultAppShortcuts,
+    this.hwdecMode = HwdecMode.autoSafe,
+    this.videoQualityProfile = VideoQualityProfile.balanced,
+    this.hdrToneMapping = HdrToneMapping.auto,
+    this.audioDownmixStereo = false,
+    this.audioNightMode = false,
+    this.audioPassthrough = false,
+    this.playerBufferMb = 128,
+    this.subtitleScale = 1.0,
+    this.subtitlePos = 95,
+    this.subtitleAssOverride = false,
+    this.customMpvOptions = '',
   });
 
   /// Light / Dark / System theme mode.
@@ -66,6 +78,54 @@ class AppSettingsState {
 
   /// Customizable keyboard shortcut labels (`actionId -> keySpec`).
   final Map<String, String> shortcuts;
+
+  /// Hardware decoding strategy (`auto-safe` / `auto-copy` / `no`).
+  final HwdecMode hwdecMode;
+
+  /// Cross-platform `libmpv` video quality & debanding preset.
+  final VideoQualityProfile videoQualityProfile;
+
+  /// HDR-to-SDR tone-mapping curve.
+  final HdrToneMapping hdrToneMapping;
+
+  /// Downmix surround channels to stereo for laptops/headphones.
+  final bool audioDownmixStereo;
+
+  /// Dynamic range compression (`acompressor`) for late-night viewing.
+  final bool audioNightMode;
+
+  /// Bitstream passthrough (`ac3,eac3,dts,dts-hd,truehd`) for AVRs/soundbars.
+  final bool audioPassthrough;
+
+  /// Demuxer buffer budget in MiB (`32` / `128` / `256`).
+  final int playerBufferMb;
+
+  /// Subtitle scale factor (`0.7`..`1.6`).
+  final double subtitleScale;
+
+  /// Subtitle vertical position (`80`..`100`).
+  final int subtitlePos;
+
+  /// Force override embedded ASS/SSA styles.
+  final bool subtitleAssOverride;
+
+  /// Optional advanced `key=value` `mpv` options (sanitized at apply time).
+  final String customMpvOptions;
+
+  /// Projects playback tunables into a [PlayerEngineConfig].
+  PlayerEngineConfig get playerEngineConfig => PlayerEngineConfig(
+    hwdecMode: hwdecMode,
+    videoQualityProfile: videoQualityProfile,
+    hdrToneMapping: hdrToneMapping,
+    audioDownmixStereo: audioDownmixStereo,
+    audioNightMode: audioNightMode,
+    audioPassthrough: audioPassthrough,
+    bufferMb: playerBufferMb,
+    subtitleScale: subtitleScale,
+    subtitlePos: subtitlePos,
+    subtitleAssOverride: subtitleAssOverride,
+    customMpvOptions: customMpvOptions,
+  );
 
   /// Resolves the effective [AppLanguage] considering OS locale when `system`.
   AppLanguage resolveLanguage({Locale? systemLocale}) {
@@ -89,6 +149,17 @@ class AppSettingsState {
     bool? gridInlinePreview,
     bool? closeToTray,
     Map<String, String>? shortcuts,
+    HwdecMode? hwdecMode,
+    VideoQualityProfile? videoQualityProfile,
+    HdrToneMapping? hdrToneMapping,
+    bool? audioDownmixStereo,
+    bool? audioNightMode,
+    bool? audioPassthrough,
+    int? playerBufferMb,
+    double? subtitleScale,
+    int? subtitlePos,
+    bool? subtitleAssOverride,
+    String? customMpvOptions,
   }) => AppSettingsState(
     themeMode: themeMode ?? this.themeMode,
     languagePreference: languagePreference ?? this.languagePreference,
@@ -96,6 +167,17 @@ class AppSettingsState {
     gridInlinePreview: gridInlinePreview ?? this.gridInlinePreview,
     closeToTray: closeToTray ?? this.closeToTray,
     shortcuts: shortcuts ?? this.shortcuts,
+    hwdecMode: hwdecMode ?? this.hwdecMode,
+    videoQualityProfile: videoQualityProfile ?? this.videoQualityProfile,
+    hdrToneMapping: hdrToneMapping ?? this.hdrToneMapping,
+    audioDownmixStereo: audioDownmixStereo ?? this.audioDownmixStereo,
+    audioNightMode: audioNightMode ?? this.audioNightMode,
+    audioPassthrough: audioPassthrough ?? this.audioPassthrough,
+    playerBufferMb: playerBufferMb ?? this.playerBufferMb,
+    subtitleScale: subtitleScale ?? this.subtitleScale,
+    subtitlePos: subtitlePos ?? this.subtitlePos,
+    subtitleAssOverride: subtitleAssOverride ?? this.subtitleAssOverride,
+    customMpvOptions: customMpvOptions ?? this.customMpvOptions,
   );
 
   /// Serializes to JSON string.
@@ -106,6 +188,17 @@ class AppSettingsState {
     'gridInlinePreview': gridInlinePreview,
     'closeToTray': closeToTray,
     'shortcuts': shortcuts,
+    'hwdecMode': hwdecMode.name,
+    'videoQualityProfile': videoQualityProfile.name,
+    'hdrToneMapping': hdrToneMapping.name,
+    'audioDownmixStereo': audioDownmixStereo,
+    'audioNightMode': audioNightMode,
+    'audioPassthrough': audioPassthrough,
+    'playerBufferMb': playerBufferMb,
+    'subtitleScale': subtitleScale,
+    'subtitlePos': subtitlePos,
+    'subtitleAssOverride': subtitleAssOverride,
+    'customMpvOptions': customMpvOptions,
   });
 
   /// Deserializes from JSON string.
@@ -134,6 +227,32 @@ class AppSettingsState {
         }
       }
     }
+    final hwdecName = map['hwdecMode'] as String?;
+    final hwdec = HwdecMode.values.firstWhere(
+      (v) => v.name == hwdecName,
+      orElse: () => HwdecMode.autoSafe,
+    );
+    final qualityName = map['videoQualityProfile'] as String?;
+    final quality = VideoQualityProfile.values.firstWhere(
+      (v) => v.name == qualityName,
+      orElse: () => VideoQualityProfile.balanced,
+    );
+    final toneName = map['hdrToneMapping'] as String?;
+    final tone = HdrToneMapping.values.firstWhere(
+      (v) => v.name == toneName,
+      orElse: () => HdrToneMapping.auto,
+    );
+    final rawBuffer = (map['playerBufferMb'] as num?)?.toInt() ?? 128;
+    final bufferMb = rawBuffer <= 48
+        ? 32
+        : rawBuffer >= 200
+        ? 256
+        : 128;
+    final subScale = ((map['subtitleScale'] as num?)?.toDouble() ?? 1.0).clamp(
+      0.7,
+      1.6,
+    );
+    final subPos = ((map['subtitlePos'] as num?)?.toInt() ?? 95).clamp(80, 100);
     return AppSettingsState(
       themeMode: theme,
       languagePreference: lang,
@@ -141,6 +260,17 @@ class AppSettingsState {
       gridInlinePreview: map['gridInlinePreview'] as bool? ?? true,
       closeToTray: map['closeToTray'] as bool? ?? false,
       shortcuts: Map<String, String>.unmodifiable(mergedShortcuts),
+      hwdecMode: hwdec,
+      videoQualityProfile: quality,
+      hdrToneMapping: tone,
+      audioDownmixStereo: map['audioDownmixStereo'] as bool? ?? false,
+      audioNightMode: map['audioNightMode'] as bool? ?? false,
+      audioPassthrough: map['audioPassthrough'] as bool? ?? false,
+      playerBufferMb: bufferMb,
+      subtitleScale: subScale,
+      subtitlePos: subPos,
+      subtitleAssOverride: map['subtitleAssOverride'] as bool? ?? false,
+      customMpvOptions: map['customMpvOptions'] as String? ?? '',
     );
   }
 }
@@ -203,7 +333,7 @@ final settingsStorageProvider = Provider<SettingsStorage>(
   (ref) => FileSettingsStorage(),
 );
 
-/// Manages persisted user settings (language, theme, font scale, grid preview, tray, shortcuts).
+/// Manages persisted user settings (language, theme, font scale, grid preview, tray, shortcuts, playback).
 class AppSettingsNotifier extends Notifier<AppSettingsState> {
   @override
   AppSettingsState build() {
@@ -267,6 +397,72 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   /// Restores default keyboard shortcuts.
   void resetShortcuts() {
     state = state.copyWith(shortcuts: defaultAppShortcuts);
+    _persist();
+  }
+
+  /// Sets hardware decoding mode (`autoSafe` / `autoCopy` / `disabled`).
+  void setHwdecMode(HwdecMode mode) {
+    state = state.copyWith(hwdecMode: mode);
+    _persist();
+  }
+
+  /// Sets video quality & debanding preset.
+  void setVideoQualityProfile(VideoQualityProfile profile) {
+    state = state.copyWith(videoQualityProfile: profile);
+    _persist();
+  }
+
+  /// Sets HDR-to-SDR tone-mapping curve.
+  void setHdrToneMapping(HdrToneMapping mapping) {
+    state = state.copyWith(hdrToneMapping: mapping);
+    _persist();
+  }
+
+  /// Toggles multi-channel surround to stereo downmix.
+  void setAudioDownmixStereo(bool enabled) {
+    state = state.copyWith(audioDownmixStereo: enabled);
+    _persist();
+  }
+
+  /// Toggles dynamic range compression (night mode / voice boost).
+  void setAudioNightMode(bool enabled) {
+    state = state.copyWith(audioNightMode: enabled);
+    _persist();
+  }
+
+  /// Toggles HDMI/S-PDIF audio passthrough.
+  void setAudioPassthrough(bool enabled) {
+    state = state.copyWith(audioPassthrough: enabled);
+    _persist();
+  }
+
+  /// Sets demuxer forward buffer size in MiB (`32` / `128` / `256`).
+  void setPlayerBufferMb(int mb) {
+    state = state.copyWith(playerBufferMb: mb);
+    _persist();
+  }
+
+  /// Sets subtitle scale multiplier (`0.7`..`1.6`).
+  void setSubtitleScale(double scale) {
+    state = state.copyWith(subtitleScale: scale.clamp(0.7, 1.6));
+    _persist();
+  }
+
+  /// Sets subtitle vertical position (`80`..`100`).
+  void setSubtitlePos(int pos) {
+    state = state.copyWith(subtitlePos: pos.clamp(80, 100));
+    _persist();
+  }
+
+  /// Toggles ASS/SSA style override.
+  void setSubtitleAssOverride(bool enabled) {
+    state = state.copyWith(subtitleAssOverride: enabled);
+    _persist();
+  }
+
+  /// Updates optional custom `mpv` `key=value` lines.
+  void setCustomMpvOptions(String raw) {
+    state = state.copyWith(customMpvOptions: raw);
     _persist();
   }
 }

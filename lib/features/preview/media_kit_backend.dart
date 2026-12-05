@@ -1,13 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
-
 import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:orbis/features/preview/player_backend.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 /// Creates the production `libmpv`-backed player.
 PlayerBackend createMediaKitBackend() => MediaKitBackend();
@@ -18,13 +17,22 @@ class MediaKitBackend implements PlayerBackend {
   MediaKitBackend({
     String subtitleCodepage = 'uchardet',
     String subtitleFont = 'Noto Sans CJK SC',
-  }) {
-    _player = Player();
+    PlayerEngineConfig engineConfig = const PlayerEngineConfig(),
+  }) : _engineConfig = engineConfig {
+    _player = Player(
+      configuration: PlayerConfiguration(
+        bufferSize: engineConfig.bufferMb * 1024 * 1024,
+      ),
+    );
     _controller = VideoController(_player);
+    _status = PlaybackStatus(
+      hardwareDecode: engineConfig.hwdecMode != HwdecMode.disabled,
+    );
     unawaited(
-      _configureSubtitleRendering(
+      _configureEngine(
         codepage: subtitleCodepage,
         fontFamily: subtitleFont,
+        config: engineConfig,
       ),
     );
     _subscriptions.addAll(<StreamSubscription<dynamic>>[
@@ -106,6 +114,7 @@ class MediaKitBackend implements PlayerBackend {
 
   late final Player _player;
   late final VideoController _controller;
+  PlayerEngineConfig _engineConfig;
   final List<StreamSubscription<dynamic>> _subscriptions =
       <StreamSubscription<dynamic>>[];
   final StreamController<PlaybackStatus> _controllerStream =
@@ -173,7 +182,12 @@ class MediaKitBackend implements PlayerBackend {
     final platform = _player.platform;
     if (platform is NativePlayer) {
       try {
-        await platform.setProperty('hwdec', enabled ? 'auto' : 'no');
+        final target = enabled
+            ? (_engineConfig.hwdecMode == HwdecMode.disabled
+                  ? HwdecMode.autoSafe.mpvValue
+                  : _engineConfig.hwdecMode.mpvValue)
+            : 'no';
+        await platform.setProperty('hwdec', target);
       } catch (error) {
         _emit(_status.copyWith(errorMessage: error.toString()));
       }
@@ -274,32 +288,102 @@ class MediaKitBackend implements PlayerBackend {
     await _player.dispose();
   }
 
-  /// Configures `libmpv` / `libass` to prevent CJK subtitle garbling & tofu boxes,
-  /// especially on stripped-down Android TV boxes:
-  /// - `sub-codepage`: auto-detects UTF-8 / GB18030 / Big5 / Shift-JIS (`uchardet`)
-  /// - `embeddedfonts=yes`: honors fonts muxed inside MKV/ASS files
-  /// - `sub-font`: CJK-safe fallback font family
-  /// - `sub-fonts-dir`: auto-created `<appSupportDir>/fonts` for user `.ttf/.otf` packs
-  Future<void> _configureSubtitleRendering({
+  /// Applies cross-platform `vo=libmpv`-safe engine tunables and CJK subtitle
+  /// anti-garble configuration without touching the Flutter texture renderer.
+  Future<void> _configureEngine({
     required String codepage,
     required String fontFamily,
+    required PlayerEngineConfig config,
   }) async {
+    _engineConfig = config;
     final platform = _player.platform;
     if (platform is! NativePlayer) return;
-    try {
-      await platform.setProperty('sub-codepage', codepage);
-      await platform.setProperty('embeddedfonts', 'yes');
-      if (fontFamily.trim().isNotEmpty) {
-        await platform.setProperty('sub-font', fontFamily.trim());
+
+    Future<void> safeSet(String key, String value) async {
+      try {
+        await platform.setProperty(key, value);
+      } catch (_) {
+        // Ignore unsupported property on specific platform builds.
       }
+    }
+
+    // 1. Hardware decode mode (`auto-safe` / `auto-copy` / `no`).
+    await safeSet('hwdec', config.hwdecMode.mpvValue);
+
+    // 2. Scaling & debanding preset (100% compatible with `vo=libmpv`).
+    switch (config.videoQualityProfile) {
+      case VideoQualityProfile.fast:
+        await safeSet('scale', 'bilinear');
+        await safeSet('dscale', 'bilinear');
+        await safeSet('cscale', 'bilinear');
+        await safeSet('deband', 'no');
+      case VideoQualityProfile.balanced:
+        await safeSet('scale', 'spline36');
+        await safeSet('dscale', 'mitchell');
+        await safeSet('cscale', 'bilinear');
+        await safeSet('deband', 'no');
+      case VideoQualityProfile.high:
+        await safeSet('scale', 'ewa_lanczossharp');
+        await safeSet('dscale', 'mitchell');
+        await safeSet('cscale', 'spline36');
+        await safeSet('deband', 'yes');
+    }
+
+    // 3. HDR-to-SDR tone mapping.
+    await safeSet('tone-mapping', config.hdrToneMapping.mpvValue);
+
+    // 4. Audio enhancements & passthrough.
+    if (config.audioPassthrough) {
+      await safeSet('audio-spdif', 'ac3,eac3,dts,dts-hd,truehd');
+    } else {
+      await safeSet('audio-spdif', '');
+      await safeSet(
+        'audio-channels',
+        config.audioDownmixStereo ? 'stereo' : 'auto-safe',
+      );
+      await safeSet(
+        'af',
+        config.audioNightMode
+            ? 'lavfi=[acompressor=threshold=-20dB:ratio=4:attack=20:release=250:makeup=2]'
+            : '',
+      );
+    }
+
+    // 5. Demuxer cache budget.
+    final forwardBytes = config.bufferMb * 1024 * 1024;
+    final backBytes = (config.bufferMb ~/ 4).clamp(8, 64) * 1024 * 1024;
+    await safeSet('demuxer-max-bytes', '$forwardBytes');
+    await safeSet('demuxer-max-back-bytes', '$backBytes');
+
+    // 6. Subtitle anti-garble + visual tuning.
+    await safeSet('sub-codepage', codepage);
+    await safeSet('embeddedfonts', 'yes');
+    await safeSet('sub-scale', config.subtitleScale.toStringAsFixed(2));
+    await safeSet('sub-pos', '${config.subtitlePos}');
+    await safeSet(
+      'sub-ass-override',
+      config.subtitleAssOverride ? 'force' : 'no',
+    );
+    if (fontFamily.trim().isNotEmpty) {
+      await safeSet('sub-font', fontFamily.trim());
+    }
+    try {
       final supportDir = await getApplicationSupportDirectory();
       final fontsDir = Directory(p.join(supportDir.path, 'fonts'));
       if (!await fontsDir.exists()) {
         await fontsDir.create(recursive: true);
       }
-      await platform.setProperty('sub-fonts-dir', fontsDir.path);
+      await safeSet('sub-fonts-dir', fontsDir.path);
     } catch (_) {
-      // Non-fatal on platforms or test environments without native libmpv/path_provider.
+      // Non-fatal in headless test environments.
+    }
+
+    // 7. Sanitized advanced custom `mpv` options (blocks `vo=gpu-next` etc.).
+    final custom = PlayerEngineConfig.sanitizeCustomMpvOptions(
+      config.customMpvOptions,
+    );
+    for (final entry in custom.applied.entries) {
+      await safeSet(entry.key, entry.value);
     }
   }
 
