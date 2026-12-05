@@ -343,7 +343,7 @@ class ServerConfig {
 }
 
 /// Which storage protocol a configured server speaks.
-enum ServerType { openList, webDav, smb }
+enum ServerType { openList, webDav }
 
 enum TransferDirection { download, upload }
 

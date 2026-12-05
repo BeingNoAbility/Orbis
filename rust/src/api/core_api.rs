@@ -8,9 +8,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::archive::{
-    extract_tar_entry, extract_zip_entry, peek_tar_entries, peek_zip_entries, ArchiveEntry,
-};
+use crate::archive::{extract_zip_entry, peek_zip_entries, ArchiveEntry};
 use crate::error::{CoreError, CoreResult};
 use crate::frb_generated::StreamSink;
 use crate::models::*;
@@ -459,14 +457,7 @@ pub async fn peek_archive(
             accept_ranges: true,
             expires_at: None,
         };
-        let lower_name = remote_path.to_ascii_lowercase();
-        let entries = if lower_name.ends_with(".tar.gz") || lower_name.ends_with(".tgz") {
-            peek_tar_entries(&core.http, &proxied_stream, true).await?
-        } else if lower_name.ends_with(".tar") {
-            peek_tar_entries(&core.http, &proxied_stream, false).await?
-        } else {
-            peek_zip_entries(&core.http, &proxied_stream).await?
-        };
+        let entries = peek_zip_entries(&core.http, &proxied_stream).await?;
         Ok(entries
             .into_iter()
             .map(|e| ArchiveEntryInfo {
@@ -525,12 +516,6 @@ pub async fn extract_archive_entry(
             accept_ranges: true,
             expires_at: None,
         };
-        let lower_name = remote_path.to_ascii_lowercase();
-        if lower_name.ends_with(".tar.gz") || lower_name.ends_with(".tgz") {
-            return extract_tar_entry(&core.http, &proxied_stream, &entry_name, true).await;
-        } else if lower_name.ends_with(".tar") {
-            return extract_tar_entry(&core.http, &proxied_stream, &entry_name, false).await;
-        }
         let entries = peek_zip_entries(&core.http, &proxied_stream).await?;
         let target: ArchiveEntry = entries
             .into_iter()

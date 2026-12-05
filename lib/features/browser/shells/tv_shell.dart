@@ -1,28 +1,31 @@
 import 'dart:async';
 
-import 'package:go_router/go_router.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
+import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
 
-/// Android TV shell: performance-first 10-foot Dark Cinema poster wall driven
-/// by D-pad focus, with:
+/// Android TV shell: genuine 10-foot Dark Cinema living-room interface
+/// calibrated for standard 960x540 dp (xhdpi 2.0x) TV screens and D-pad remotes:
 /// - 16 MiB proxy RingBuffer memory cap on mount
 /// - Per-directory focus memory stack
-/// - Top dynamic Focus Hero Banner (T1)
-/// - RepaintBoundary-isolated cards with zero expensive blur shadows (60fps on ARM TV boxes)
-/// - Live LAN QR Pairing dialog (T2)
+/// - Top bar with Orbis wordmark, remote-friendly site switcher, QR pairing & Settings
+/// - Lush 116dp Cinema Hero Spotlight for the focused item
+/// - RepaintBoundary-isolated 10-foot cards with radiant focus border (60fps on ARM TV boxes)
+/// - Full Chinese / English localization
 class TvShell extends ConsumerStatefulWidget {
   /// Creates the shell.
   const TvShell({required this.onOpenEntry, super.key});
 
-  /// Opens a file entry (routed to the matching preview page).
+  /// Opens a file entry (routed to the matching preview / player page).
   final void Function(FileEntry entry) onOpenEntry;
 
   @override
@@ -40,7 +43,6 @@ class _TvShellState extends ConsumerState<TvShell> {
   @override
   void initState() {
     super.initState();
-    // Cap Rust LocalProxyServer RingBuffer to 16 MiB on memory-constrained TV boxes.
     unawaited(
       ref
           .read(coreRepositoryProvider)
@@ -85,27 +87,140 @@ class _TvShellState extends ConsumerState<TvShell> {
     ref.read(browserProvider.notifier).enterDirectory(entry);
   }
 
-  Future<void> _openPairingDialog(BuildContext context) async {
+  Future<void> _openPairingDialog(
+    BuildContext context,
+    AppStrings strings,
+  ) async {
     try {
       final session = await ref.read(coreRepositoryProvider).startTvPairing();
       if (!context.mounted) return;
       await showDialog<void>(
         context: context,
-        builder: (_) =>
-            TvQrPairingDialog(pairingUrl: session.url, pin: session.pin),
+        builder: (_) => TvQrPairingDialog(
+          pairingUrl: session.url,
+          pin: session.pin,
+          isZh: strings.isZh,
+        ),
       );
     } catch (error) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not start pairing server: $error')),
+        SnackBar(
+          content: Text(
+            strings.isZh
+                ? '无法启动扫码配对服务：$error'
+                : 'Could not start pairing server: $error',
+          ),
+        ),
       );
     }
+  }
+
+  Future<void> _openSitePicker(
+    BuildContext context,
+    List<ServerConfig> servers,
+    String? activeId,
+    AppStrings strings,
+  ) async {
+    if (servers.isEmpty) {
+      await _openPairingDialog(context, strings);
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF141B29),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+        ),
+        title: Text(
+          strings.isZh ? '切换媒体站点' : 'Switch Media Server',
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 22,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final server in servers)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(
+                        color: server.id == activeId
+                            ? AppTheme.focusRing
+                            : Colors.white.withValues(alpha: 0.08),
+                      ),
+                    ),
+                    tileColor: server.id == activeId
+                        ? AppTheme.focusRing.withValues(alpha: 0.16)
+                        : Colors.white.withValues(alpha: 0.04),
+                    leading: Icon(
+                      server.serverType == ServerType.openList
+                          ? Icons.cloud_outlined
+                          : Icons.storage_rounded,
+                      color: server.id == activeId
+                          ? AppTheme.focusRing
+                          : Colors.white70,
+                    ),
+                    title: Text(
+                      server.name,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 16,
+                      ),
+                    ),
+                    subtitle: Text(
+                      server.baseUrl,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white54,
+                        fontSize: 12,
+                      ),
+                    ),
+                    trailing: server.id == activeId
+                        ? const Icon(
+                            Icons.check_circle_rounded,
+                            color: AppTheme.focusRing,
+                          )
+                        : null,
+                    onTap: () {
+                      ref
+                          .read(activeServerIdProvider.notifier)
+                          .select(server.id);
+                      Navigator.of(dialogContext).pop();
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final state = ref.watch(browserProvider);
+    final strings = ref.watch(appStringsProvider);
+    final servers =
+        ref.watch(serverListProvider).value ?? const <ServerConfig>[];
+    final activeId = ref.watch(activeServerIdProvider);
+    final activeServer = servers
+        .where((s) => s.id == activeId)
+        .cast<ServerConfig?>()
+        .firstOrNull;
+
     _syncFocusOnDirectoryChange(state);
     final focusedEntry =
         state.entries.isNotEmpty &&
@@ -131,81 +246,146 @@ class _TvShellState extends ConsumerState<TvShell> {
         backgroundColor: AppTheme.tvCanvas,
         body: DecoratedBox(
           decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
+            gradient: RadialGradient(
+              center: Alignment(-0.55, -0.75),
+              radius: 1.45,
               colors: <Color>[
-                Color(0xFF070B12),
-                Color(0xFF0C1524),
-                Color(0xFF0A0E18),
+                Color(0xFF13223D),
+                Color(0xFF0A101D),
+                Color(0xFF060911),
               ],
             ),
           ),
           child: SafeArea(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(28, 22, 28, 18),
+              padding: const EdgeInsets.fromLTRB(32, 20, 32, 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      const Icon(
-                        Icons.blur_on,
-                        color: AppTheme.focusRing,
-                        size: 28,
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        'Orbis',
-                        style: theme.textTheme.headlineMedium?.copyWith(
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: const LinearGradient(
+                            colors: <Color>[
+                              Color(0xFF38BDF8),
+                              Color(0xFF6366F1),
+                            ],
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: AppTheme.focusRing.withValues(alpha: 0.35),
+                              blurRadius: 12,
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.blur_on_rounded,
                           color: Colors.white,
-                          fontWeight: FontWeight.w700,
+                          size: 20,
                         ),
                       ),
-                      const SizedBox(width: 16),
+                      const SizedBox(width: 12),
+                      Text(
+                        'Orbis',
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      _TvHeaderPill(
+                        icon: Icons.cloud_outlined,
+                        label:
+                            activeServer?.name ??
+                            (strings.isZh ? '未连接站点' : 'No Server'),
+                        highlighted: activeServer != null,
+                        onPressed: () => unawaited(
+                          _openSitePicker(context, servers, activeId, strings),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          state.path,
+                          state.path == '/'
+                              ? (strings.isZh ? '根目录' : 'Home')
+                              : state.path,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodyMedium?.copyWith(
-                            color: Colors.white60,
+                            color: Colors.white54,
+                            fontSize: 14,
                           ),
                         ),
                       ),
-                      _QrPairingButton(
-                        onPressed: () => _openPairingDialog(context),
+                      const SizedBox(width: 12),
+                      _TvHeaderPill(
+                        icon: Icons.qr_code_2_rounded,
+                        label: strings.isZh ? '扫码配对' : 'Scan to pair',
+                        onPressed: () =>
+                            unawaited(_openPairingDialog(context, strings)),
                       ),
                       const SizedBox(width: 10),
-                      IconButton(
+                      _TvHeaderPill(
+                        icon: Icons.settings_outlined,
+                        label: strings.settingsTitle,
                         tooltip: 'Settings',
-                        color: Colors.white70,
                         onPressed: () => context.push('/settings'),
-                        icon: const Icon(Icons.settings_outlined),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 16),
                   if (focusedEntry != null)
-                    RepaintBoundary(child: _TvHeroBanner(entry: focusedEntry)),
-                  if (focusedEntry != null) const SizedBox(height: 16),
+                    RepaintBoundary(
+                      child: _TvHeroBanner(
+                        entry: focusedEntry,
+                        isZh: strings.isZh,
+                      ),
+                    ),
+                  if (focusedEntry != null) const SizedBox(height: 18),
                   Expanded(
                     child: state.isLoading
                         ? const Center(child: CircularProgressIndicator())
                         : state.entries.isEmpty
-                        ? const Center(
-                            child: Text(
-                              'This folder is empty',
-                              style: TextStyle(color: Colors.white70),
+                        ? Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  activeServer == null
+                                      ? Icons.qr_code_scanner_rounded
+                                      : Icons.folder_open_rounded,
+                                  size: 56,
+                                  color: Colors.white38,
+                                ),
+                                const SizedBox(height: 14),
+                                Text(
+                                  activeServer == null
+                                      ? (strings.isZh
+                                            ? '使用右上角「扫码配对」添加 OpenList / WebDAV 站点'
+                                            : 'Use "Scan to pair" above to add an OpenList / WebDAV site')
+                                      : (strings.isZh
+                                            ? '此目录暂无内容'
+                                            : 'This folder is empty'),
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 17,
+                                  ),
+                                ),
+                              ],
                             ),
                           )
                         : GridView.builder(
                             gridDelegate:
                                 const SliverGridDelegateWithMaxCrossAxisExtent(
-                                  maxCrossAxisExtent: 256,
+                                  maxCrossAxisExtent: 230,
                                   mainAxisSpacing: 16,
                                   crossAxisSpacing: 16,
-                                  childAspectRatio: 0.96,
+                                  childAspectRatio: 0.92,
                                 ),
                             itemCount: state.entries.length,
                             itemBuilder: (context, index) {
@@ -213,6 +393,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                               return RepaintBoundary(
                                 child: _TvCard(
                                   entry: entry,
+                                  isZh: strings.isZh,
                                   autofocus: index == _focusedIndex,
                                   focusNode: _nodeForIndex(index),
                                   onFocused: () {
@@ -231,12 +412,28 @@ class _TvShellState extends ConsumerState<TvShell> {
                             },
                           ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '${state.entries.isEmpty ? 0 : _focusedIndex + 1} / ${state.entries.length}  ·  D-pad to move, OK to open, BACK to go up',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: Colors.white38,
-                    ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Text(
+                        '${state.entries.isEmpty ? 0 : _focusedIndex + 1} / ${state.entries.length}',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: AppTheme.focusRing,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Text(
+                          strings.isZh ? '方向键移动焦点  ·  确认键播放 / 打开  ·  返回键回到上级' : 'D-pad to move  ·  OK to open  ·  BACK to go up',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: Colors.white38,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -248,32 +445,60 @@ class _TvShellState extends ConsumerState<TvShell> {
   }
 }
 
-/// Lightweight 10-foot cinema hero bar displaying the currently focused item
-/// with zero layout shifts or heavy blur passes.
+/// Focusable 10-foot Cinema Hero Spotlight displaying the focused item.
 class _TvHeroBanner extends StatelessWidget {
-  const _TvHeroBanner({required this.entry});
+  const _TvHeroBanner({required this.entry, required this.isZh});
 
   final FileEntry entry;
+  final bool isZh;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final typeBadge = entry.isDir
+        ? (isZh ? '目录' : 'FOLDER')
+        : entry.fileType.name.toUpperCase();
+    final actionText = entry.isDir
+        ? (isZh ? '按确认键打开' : 'OPEN')
+        : (isZh ? '按确认键播放 / 查看' : 'PLAY / VIEW');
+
     return Container(
-      height: 76,
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      height: 108,
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
       decoration: BoxDecoration(
-        color: AppTheme.tvCard,
-        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+        gradient: LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: <Color>[
+            const Color(0xFF17253F).withValues(alpha: 0.92),
+            const Color(0xFF101829).withValues(alpha: 0.88),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: AppTheme.focusRing.withValues(alpha: 0.28),
+          width: 1.2,
+        ),
       ),
       child: Row(
         children: [
-          Icon(
-            iconForFileType(entry.fileType),
-            size: 36,
-            color: AppTheme.focusRing,
+          Container(
+            width: 64,
+            height: 64,
+            decoration: BoxDecoration(
+              color: AppTheme.focusRing.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: AppTheme.focusRing.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Icon(
+              iconForFileType(entry.fileType),
+              size: 34,
+              color: AppTheme.focusRing,
+            ),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 18),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -283,41 +508,81 @@ class _TvHeroBanner extends StatelessWidget {
                   entry.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleMedium?.copyWith(
+                  style: theme.textTheme.titleLarge?.copyWith(
                     color: Colors.white,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 21,
                   ),
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  entry.isDir
-                      ? 'Folder  ·  Press OK to open'
-                      : '${entry.fileType.name.toUpperCase()}  ·  ${formatFileSize(entry.size)}  ·  ${formatModifiedAt(entry.modifiedAt)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: Colors.white60,
-                  ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        typeBadge,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.6,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        entry.isDir
+                            ? (isZh ? '进入文件夹浏览媒体' : 'Enter folder to browse')
+                            : '${formatFileSize(entry.size)}  ·  ${formatModifiedAt(entry.modifiedAt)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: Colors.white60,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
+          const SizedBox(width: 16),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             decoration: BoxDecoration(
-              color: AppTheme.focusRing.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-              border: Border.all(
-                color: AppTheme.focusRing.withValues(alpha: 0.5),
-              ),
+              color: AppTheme.focusRing,
+              borderRadius: BorderRadius.circular(12),
             ),
-            child: Text(
-              entry.isDir ? 'OPEN' : 'PLAY / VIEW',
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: AppTheme.focusRing,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.8,
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  entry.isDir
+                      ? Icons.folder_open_rounded
+                      : Icons.play_arrow_rounded,
+                  size: 18,
+                  color: const Color(0xFF07111F),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  actionText,
+                  style: const TextStyle(
+                    color: Color(0xFF07111F),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.4,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -326,9 +591,99 @@ class _TvHeroBanner extends StatelessWidget {
   }
 }
 
+class _TvHeaderPill extends StatefulWidget {
+  const _TvHeaderPill({
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    this.tooltip,
+    this.highlighted = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onPressed;
+  final String? tooltip;
+  final bool highlighted;
+
+  @override
+  State<_TvHeaderPill> createState() => _TvHeaderPillState();
+}
+
+class _TvHeaderPillState extends State<_TvHeaderPill> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final pill = Focus(
+      onFocusChange: (focused) => setState(() => _focused = focused),
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            (event.logicalKey == LogicalKeyboardKey.select ||
+                event.logicalKey == LogicalKeyboardKey.enter)) {
+          widget.onPressed();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: InkWell(
+        onTap: widget.onPressed,
+        borderRadius: BorderRadius.circular(999),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          decoration: BoxDecoration(
+            color: _focused
+                ? AppTheme.focusRing.withValues(alpha: 0.24)
+                : widget.highlighted
+                ? Colors.white.withValues(alpha: 0.1)
+                : Colors.white.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: _focused
+                  ? AppTheme.focusRing
+                  : Colors.white.withValues(alpha: 0.14),
+              width: _focused ? 2 : 1,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                widget.icon,
+                size: 17,
+                color: _focused ? AppTheme.focusRing : Colors.white70,
+              ),
+              const SizedBox(width: 7),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 120),
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: _focused ? Colors.white : Colors.white70,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (widget.tooltip != null) {
+      return Tooltip(message: widget.tooltip!, child: pill);
+    }
+    return pill;
+  }
+}
+
 class _TvCard extends StatefulWidget {
   const _TvCard({
     required this.entry,
+    required this.isZh,
     required this.onSelect,
     required this.onFocused,
     this.autofocus = false,
@@ -336,6 +691,7 @@ class _TvCard extends StatefulWidget {
   });
 
   final FileEntry entry;
+  final bool isZh;
   final VoidCallback onSelect;
   final VoidCallback onFocused;
   final bool autofocus;
@@ -371,11 +727,22 @@ class _TvCardState extends State<_TvCard> {
       child: GestureDetector(
         onTap: widget.onSelect,
         child: AnimatedScale(
-          scale: _focused ? 1.035 : 1,
+          scale: _focused ? 1.04 : 1,
           duration: const Duration(milliseconds: 120),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 120),
-            decoration: AppTheme.focusableCard(context, focused: _focused),
+            decoration: BoxDecoration(
+              color: _focused
+                  ? const Color(0xFF1A2842)
+                  : const Color(0xFF111827).withValues(alpha: 0.9),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: _focused
+                    ? AppTheme.focusRing
+                    : Colors.white.withValues(alpha: 0.08),
+                width: _focused ? 2.4 : 1,
+              ),
+            ),
             padding: const EdgeInsets.all(10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -383,8 +750,8 @@ class _TvCardState extends State<_TvCard> {
                 Expanded(
                   child: EntryArtwork(
                     entry: widget.entry,
-                    borderRadius: 10,
-                    iconSize: 46,
+                    borderRadius: 12,
+                    iconSize: 48,
                     darkFallback: true,
                     focused: _focused,
                   ),
@@ -399,21 +766,23 @@ class _TvCardState extends State<_TvCard> {
                     style: theme.textTheme.titleSmall?.copyWith(
                       color: Colors.white,
                       fontWeight: FontWeight.w700,
+                      fontSize: 14,
                     ),
                   ),
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(height: 3),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: Text(
                     widget.entry.isDir
-                        ? 'Folder'
+                        ? (widget.isZh ? '文件夹' : 'Folder')
                         : '${formatFileSize(widget.entry.size)}  ·  '
                               '${formatModifiedAt(widget.entry.modifiedAt)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: Colors.white54,
+                      color: _focused ? Colors.white70 : Colors.white54,
+                      fontSize: 11,
                     ),
                   ),
                 ),
@@ -426,45 +795,13 @@ class _TvCardState extends State<_TvCard> {
   }
 }
 
-class _QrPairingButton extends StatelessWidget {
-  const _QrPairingButton({required this.onPressed});
-
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onPressed,
-      borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: Colors.white10,
-          borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-          border: Border.all(color: Colors.white24),
-        ),
-        child: const Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.qr_code_2, size: 18, color: Colors.white70),
-            SizedBox(width: 8),
-            Text(
-              'Scan to pair',
-              style: TextStyle(fontSize: 12, color: Colors.white70),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// Interactive LAN QR Pairing dialog displayed on Android TV.
 class TvQrPairingDialog extends StatelessWidget {
   /// Creates the pairing dialog.
   const TvQrPairingDialog({
     required this.pairingUrl,
     required this.pin,
+    this.isZh = false,
     super.key,
   });
 
@@ -474,6 +811,9 @@ class TvQrPairingDialog extends StatelessWidget {
   /// One-time 6-digit PIN verified by `PairingServer`.
   final String pin;
 
+  /// Whether to render Simplified Chinese copy.
+  final bool isZh;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -481,50 +821,61 @@ class TvQrPairingDialog extends StatelessWidget {
         ? '${pin.substring(0, 3)} ${pin.substring(3)}'
         : pin;
     return AlertDialog(
-      backgroundColor: const Color(0xFF161B22),
-      title: const Row(
+      backgroundColor: const Color(0xFF141B29),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+      ),
+      title: Row(
         children: [
-          Icon(Icons.qr_code_scanner, color: Color(0xFF60A5FA)),
-          SizedBox(width: 10),
+          const Icon(Icons.qr_code_scanner_rounded, color: AppTheme.focusRing),
+          const SizedBox(width: 10),
           Text(
-            'Scan to Pair with Phone',
-            style: TextStyle(color: Colors.white),
+            isZh ? '手机扫码添加站点' : 'Scan to Pair with Phone',
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ],
       ),
       content: SizedBox(
-        width: 440,
+        width: 480,
         child: Row(
           children: [
             Container(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                borderRadius: BorderRadius.circular(16),
               ),
               child: CustomPaint(
-                size: const Size(154, 154),
+                size: const Size(164, 164),
                 painter: _QrMatrixPainter(pairingUrl),
               ),
             ),
-            const SizedBox(width: 20),
+            const SizedBox(width: 22),
             Expanded(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '1. Connect phone to the same Wi-Fi\n'
-                    '2. Scan QR or open URL in browser\n'
-                    '3. Enter PIN to push OpenList / WebDAV config',
-                    style: theme.textTheme.bodySmall?.copyWith(
+                    isZh
+                        ? '1. 手机与电视连接同一 Wi-Fi\n'
+                              '2. 扫码或浏览器打开下方地址\n'
+                              '3. 输入一次性配对码推送站点配置'
+                        : '1. Connect phone to the same Wi-Fi\n'
+                              '2. Scan QR or open URL in browser\n'
+                              '3. Enter PIN to push OpenList / WebDAV config',
+                    style: theme.textTheme.bodyMedium?.copyWith(
                       color: Colors.white70,
-                      height: 1.5,
+                      height: 1.55,
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 16),
                   Text(
-                    'ONE-TIME PIN',
+                    isZh ? '一次性配对码' : 'ONE-TIME PIN',
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: Colors.white38,
                       letterSpacing: 1.2,
@@ -534,8 +885,8 @@ class TvQrPairingDialog extends StatelessWidget {
                   Text(
                     formattedPin,
                     style: theme.textTheme.headlineMedium?.copyWith(
-                      color: const Color(0xFF60A5FA),
-                      fontWeight: FontWeight.w700,
+                      color: AppTheme.focusRing,
+                      fontWeight: FontWeight.w800,
                       letterSpacing: 4,
                     ),
                   ),
@@ -553,9 +904,9 @@ class TvQrPairingDialog extends StatelessWidget {
         ),
       ),
       actions: [
-        TextButton(
+        FilledButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
+          child: Text(isZh ? '关闭' : 'Close'),
         ),
       ],
     );

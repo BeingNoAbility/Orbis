@@ -14,53 +14,50 @@ import 'package:orbis/src/rust/models.dart';
 import 'fakes/fake_core_repository.dart';
 
 void main() {
-  testWidgets(
-    'ServerFormDialog supports creating an experimental SMB (Beta) site',
-    (tester) async {
-      final repo = FakeCoreRepository();
-      final container = ProviderContainer(
-        overrides: [
-          coreRepositoryProvider.overrideWithValue(repo),
-          secretStoreProvider.overrideWithValue(MemorySecretStore()),
-        ],
-      );
-      addTearDown(container.dispose);
+  testWidgets('ServerFormDialog supports creating a WebDAV site', (
+    tester,
+  ) async {
+    final repo = FakeCoreRepository();
+    final container = ProviderContainer(
+      overrides: [
+        coreRepositoryProvider.overrideWithValue(repo),
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
+      ],
+    );
+    addTearDown(container.dispose);
 
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp(
-            theme: AppTheme.light(),
-            home: const Scaffold(body: ServerFormDialog()),
-          ),
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const Scaffold(body: ServerFormDialog()),
         ),
-      );
-      await tester.pumpAndSettle();
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      await tester.tap(find.text('SMB (Beta)'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Experimental SMB 3.1.1'), findsOneWidget);
-      expect(find.text('SMB Share URL'), findsOneWidget);
-      expect(find.text('Allow self-signed TLS'), findsNothing);
+    await tester.tap(find.text('WebDAV'));
+    await tester.pumpAndSettle();
+    expect(find.text('Allow self-signed TLS'), findsOneWidget);
 
-      final fields = find.byType(TextField);
-      await tester.enterText(fields.at(0), 'Win11 LAN Share');
-      await tester.enterText(fields.at(1), 'smb://192.168.1.50/Movies');
-      await tester.tap(find.text('Save'));
-      await tester.pumpAndSettle();
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'Win11 LAN Share');
+    await tester.enterText(fields.at(1), 'https://nas.local/dav');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
 
-      final saved = await repo.listServers();
-      expect(
-        saved.any(
-          (s) =>
-              s.name == 'Win11 LAN Share' &&
-              s.serverType == ServerType.smb &&
-              s.baseUrl == 'smb://192.168.1.50/Movies',
-        ),
-        isTrue,
-      );
-    },
-  );
+    final saved = await repo.listServers();
+    expect(
+      saved.any(
+        (s) =>
+            s.name == 'Win11 LAN Share' &&
+            s.serverType == ServerType.webDav &&
+            s.baseUrl == 'https://nas.local/dav',
+      ),
+      isTrue,
+    );
+  });
 
   testWidgets(
     'SettingsPage exposes Subtitle Encoding and CJK Font anti-garble selectors',

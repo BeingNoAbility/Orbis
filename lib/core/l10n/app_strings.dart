@@ -222,8 +222,8 @@ class AppStrings {
 
   String get aboutSection => isZh ? '关于' : 'About';
   String get aboutSubtitle => isZh
-      ? '高性能跨平台 OpenList / WebDAV / SMB 客户端 · GPL-3.0'
-      : 'High-Performance OpenList, WebDAV & SMB Client · GPL-3.0';
+      ? '高性能跨平台 OpenList / WebDAV 客户端 · GPL-3.0'
+      : 'High-Performance OpenList & WebDAV Client · GPL-3.0';
 
   // -- Library & Transfers --
   String get transfersTitle => isZh ? '传输队列' : 'Transfers';

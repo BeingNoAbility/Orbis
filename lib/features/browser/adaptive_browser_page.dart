@@ -53,11 +53,7 @@ class AdaptiveBrowserPage extends ConsumerWidget {
 
   static bool _isSupportedArchive(String name) {
     final lower = name.toLowerCase();
-    return lower.endsWith('.zip') ||
-        lower.endsWith('.cbz') ||
-        lower.endsWith('.tar') ||
-        lower.endsWith('.tar.gz') ||
-        lower.endsWith('.tgz');
+    return lower.endsWith('.zip') || lower.endsWith('.cbz');
   }
 
   @override

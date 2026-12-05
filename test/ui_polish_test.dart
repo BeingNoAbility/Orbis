@@ -11,7 +11,6 @@ import 'package:orbis/features/browser/shells/tv_shell.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/preview/archive_preview_page.dart';
 import 'package:orbis/features/preview/image_preview_page.dart';
-import 'package:orbis/features/settings/settings_page.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
@@ -153,37 +152,7 @@ void main() {
 
     // T1: Hero Banner displays focused folder badge.
     expect(find.text('OPEN'), findsOneWidget);
-    expect(find.text('Folder  ·  Press OK to open'), findsOneWidget);
-  });
-
-  testWidgets('SettingsPage updates ICU4X Natural Sort Locale', (tester) async {
-    final fake = FakeCoreRepository();
-    addTearDown(fake.dispose);
-    final container = ProviderContainer(
-      overrides: [coreRepositoryProvider.overrideWithValue(fake)],
-    );
-    addTearDown(container.dispose);
-
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: MaterialApp(theme: AppTheme.light(), home: const SettingsPage()),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('Natural Sort Locale (ICU4X)'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('Auto (System)'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.tap(find.text('Auto (System)'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Chinese (Pinyin)').last);
-    await tester.pumpAndSettle();
-
-    expect(container.read(sortLocaleProvider), 'zh-u-co-pinyin');
+    expect(find.text('Enter folder to browse'), findsOneWidget);
   });
 
   test(

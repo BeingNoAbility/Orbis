@@ -29,10 +29,8 @@ chrono = { version = "0.4", features = ["serde"] }
 tracing = "0.1"
 base64 = "0.22"
 flate2 = "1"
-tar = "0.4"
 icu_collator = "2"
 icu_locale_core = "2"
-smb = "0.12.3"
 
 [dev-dependencies]
 wiremock = "0.6"

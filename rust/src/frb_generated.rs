@@ -1491,7 +1491,6 @@ impl SseDecode for crate::models::ServerType {
         return match inner {
             0 => crate::models::ServerType::OpenList,
             1 => crate::models::ServerType::WebDav,
-            2 => crate::models::ServerType::Smb,
             _ => unreachable!("Invalid variant for ServerType: {}", inner),
         };
     }
@@ -1902,7 +1901,6 @@ impl flutter_rust_bridge::IntoDart for crate::models::ServerType {
         match self {
             Self::OpenList => 0.into_dart(),
             Self::WebDav => 1.into_dart(),
-            Self::Smb => 2.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -2275,7 +2273,6 @@ impl SseEncode for crate::models::ServerType {
             match self {
                 crate::models::ServerType::OpenList => 0,
                 crate::models::ServerType::WebDav => 1,
-                crate::models::ServerType::Smb => 2,
                 _ => {
                     unimplemented!("");
                 }

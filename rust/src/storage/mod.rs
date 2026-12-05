@@ -6,7 +6,6 @@
 
 pub mod openlist;
 pub mod provider;
-pub mod smb;
 pub mod webdav;
 
 use std::sync::Arc;
@@ -16,7 +15,6 @@ use crate::models::{ServerConfig, ServerType};
 
 use self::openlist::OpenListProvider;
 use self::provider::StorageProvider;
-use self::smb::SmbProvider;
 use self::webdav::WebDavProvider;
 
 /// Builds the driver matching `config.server_type`.
@@ -24,7 +22,6 @@ pub fn build_provider(config: &ServerConfig) -> CoreResult<Arc<dyn StorageProvid
     match config.server_type {
         ServerType::OpenList => Ok(Arc::new(OpenListProvider::new(config.clone())?)),
         ServerType::WebDav => Ok(Arc::new(WebDavProvider::new(config.clone())?)),
-        ServerType::Smb => Ok(Arc::new(SmbProvider::new(config.clone())?)),
     }
 }
 

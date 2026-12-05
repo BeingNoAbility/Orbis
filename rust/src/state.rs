@@ -18,7 +18,6 @@ use crate::proxy::pairing::PairingServer;
 use crate::proxy::LocalProxyServer;
 use crate::storage::openlist::OpenListProvider;
 use crate::storage::provider::StorageProvider;
-use crate::storage::smb::SmbProvider;
 use crate::storage::webdav::WebDavProvider;
 use crate::transfer::manager::TransferManager;
 
@@ -143,7 +142,6 @@ impl AppCore {
         match config.server_type {
             ServerType::OpenList => Ok(Arc::new(OpenListProvider::new(config.clone())?)),
             ServerType::WebDav => Ok(Arc::new(WebDavProvider::new(config.clone())?)),
-            ServerType::Smb => Ok(Arc::new(SmbProvider::new(config.clone())?)),
         }
     }
 }

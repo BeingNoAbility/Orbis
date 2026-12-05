@@ -295,7 +295,6 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                     : switch (activeServer.serverType) {
                         ServerType.openList => Icons.cloud_outlined,
                         ServerType.webDav => Icons.dns_outlined,
-                        ServerType.smb => Icons.lan_outlined,
                       },
                 size: 16,
                 color: scheme.primary,
@@ -449,9 +448,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  strings.isZh
-                      ? '添加你的 OpenList、WebDAV 或局域网 SMB 站点，即可直接浏览与播放媒体文件。'
-                      : 'Add your OpenList, WebDAV, or LAN SMB server to start browsing and streaming.',
+                  strings.isZh ? '添加你的 OpenList 或 WebDAV 站点，即可直接浏览与播放媒体文件。' : 'Add your OpenList or WebDAV server to start browsing and streaming.',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: scheme.onSurfaceVariant,
@@ -952,7 +949,6 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                           switch (server.serverType) {
                             ServerType.openList => Icons.cloud_outlined,
                             ServerType.webDav => Icons.dns_outlined,
-                            ServerType.smb => Icons.lan_outlined,
                           },
                           color: server.id == activeId
                               ? Theme.of(ctx).colorScheme.primary

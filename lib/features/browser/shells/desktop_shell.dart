@@ -1757,7 +1757,6 @@ class _SiteSidebar extends ConsumerWidget {
                                   switch (server.serverType) {
                                     ServerType.openList => Icons.cloud_outlined,
                                     ServerType.webDav => Icons.dns_outlined,
-                                    ServerType.smb => Icons.lan_outlined,
                                   },
                                   size: 18,
                                   color: selected
@@ -1785,7 +1784,6 @@ class _SiteSidebar extends ConsumerWidget {
                                         switch (server.serverType) {
                                           ServerType.openList => 'OpenList',
                                           ServerType.webDav => 'WebDAV',
-                                          ServerType.smb => 'SMB (Beta)',
                                         },
                                         style: theme.textTheme.labelSmall
                                             ?.copyWith(

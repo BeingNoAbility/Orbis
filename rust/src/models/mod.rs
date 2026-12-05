@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 pub enum ServerType {
     OpenList,
     WebDav,
-    Smb,
 }
 
 impl ServerType {
@@ -16,7 +15,6 @@ impl ServerType {
         match self {
             ServerType::OpenList => "openlist",
             ServerType::WebDav => "webdav",
-            ServerType::Smb => "smb",
         }
     }
 
@@ -24,7 +22,6 @@ impl ServerType {
     pub fn from_db(value: &str) -> Self {
         match value.to_ascii_lowercase().as_str() {
             "webdav" => ServerType::WebDav,
-            "smb" => ServerType::Smb,
             _ => ServerType::OpenList,
         }
     }

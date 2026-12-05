@@ -2,7 +2,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
-import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
@@ -26,7 +25,6 @@ class DesktopSettingsView extends ConsumerWidget {
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
     final strings = ref.watch(appStringsProvider);
     final secretStore = ref.watch(secretStoreProvider);
-    final sortLocale = ref.watch(sortLocaleProvider);
     final library = ref.watch(libraryProvider);
     final subCodepage = ref.watch(subtitleCodepageProvider);
     final subFont = ref.watch(subtitleFontProvider);
@@ -141,32 +139,6 @@ class DesktopSettingsView extends ConsumerWidget {
                     onChanged: settingsNotifier.setCloseToTray,
                   ),
                 ],
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.sort_by_alpha_rounded),
-                  title: Text(strings.naturalSortTitle),
-                  subtitle: Text(strings.naturalSortSubtitle),
-                  trailing: DropdownButton<String>(
-                    value: sortLocale ?? '',
-                    underline: const SizedBox.shrink(),
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    items: sortLocaleOptions(strings)
-                        .map(
-                          (pair) => DropdownMenuItem<String>(
-                            value: pair.$1,
-                            child: Text(pair.$2),
-                          ),
-                        )
-                        .toList(growable: false),
-                    onChanged: (value) {
-                      ref
-                          .read(sortLocaleProvider.notifier)
-                          .setLocale(
-                            (value == null || value.isEmpty) ? null : value,
-                          );
-                    },
-                  ),
-                ),
               ],
             ),
             const SizedBox(height: 12),

@@ -2,7 +2,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
-import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/features/preview/player_backend.dart';
@@ -26,7 +25,6 @@ class MobileSettingsView extends ConsumerWidget {
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
     final strings = ref.watch(appStringsProvider);
     final secretStore = ref.watch(secretStoreProvider);
-    final sortLocale = ref.watch(sortLocaleProvider);
     final library = ref.watch(libraryProvider);
     final engine = ref.watch(playerEnginePreferenceProvider);
     final subCodepage = ref.watch(subtitleCodepageProvider);
@@ -136,27 +134,6 @@ class MobileSettingsView extends ConsumerWidget {
               ),
               value: settings.gridInlinePreview,
               onChanged: settingsNotifier.setGridInlinePreview,
-            ),
-            const Divider(height: 1),
-            _MobileSelectTile(
-              icon: Icons.sort_by_alpha_rounded,
-              title: strings.naturalSortTitle,
-              value: sortLocaleLabel(sortLocale, strings),
-              onTap: () async {
-                final picked = await showOptionBottomSheet<String>(
-                  context: context,
-                  title: strings.naturalSortTitle,
-                  selected: sortLocale ?? '',
-                  options: sortLocaleOptions(strings)
-                      .map((p) => (p.$1, p.$2, null))
-                      .toList(growable: false),
-                );
-                if (picked != null) {
-                  ref
-                      .read(sortLocaleProvider.notifier)
-                      .setLocale(picked.isEmpty ? null : picked);
-                }
-              },
             ),
           ],
         ),
