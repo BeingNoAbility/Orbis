@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -79,6 +81,8 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   bool _loading = true;
   bool _controlsVisible = true;
   bool _isFullscreen = false;
+  PlaybackState? _lastPlaybackState;
+  bool _truehdChecked = false;
   bool _autoNextEnabled = true;
   bool _advancingEpisode = false;
   int _lastSavedPositionMs = -1;
@@ -120,7 +124,14 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     _hudTimer?.cancel();
     _autoHideTimer?.cancel();
     if (_isFullscreen) {
-      unawaited(WindowControlBridge.setFullscreen(enabled: false));
+      if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+        unawaited(
+          SystemChrome.setPreferredOrientations(DeviceOrientation.values),
+        );
+        unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+      } else {
+        unawaited(WindowControlBridge.setFullscreen(enabled: false));
+      }
     }
     _persistProgress(_backend?.status, force: true);
     _statusSub?.cancel();
@@ -155,7 +166,20 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   Future<void> _toggleFullscreen() async {
     final next = !_isFullscreen;
     setState(() => _isFullscreen = next);
-    await WindowControlBridge.setFullscreen(enabled: next);
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      if (next) {
+        await SystemChrome.setPreferredOrientations(const <DeviceOrientation>[
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ]);
+        await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      } else {
+        await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+        await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      }
+    } else {
+      await WindowControlBridge.setFullscreen(enabled: next);
+    }
     final strings = ref.read(appStringsProvider);
     _showHud(next ? strings.fullscreen : strings.exitFullscreen);
   }
@@ -177,9 +201,45 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
 
     _statusSub = backend.statusStream.listen((status) {
       _persistProgress(status, force: false);
-      if (status.state == PlaybackState.playing && _controlsVisible) {
+      // Proactive TrueHD check: if active track is TrueHD and passthrough is off,
+      // automatically switch to a compatible fallback track (AC3/EAC3/AAC/FLAC).
+      if (!_truehdChecked && status.audioTracks.isNotEmpty) {
+        _truehdChecked = true;
+        final passthrough = ref.read(appSettingsProvider).audioPassthrough;
+        if (!passthrough) {
+          final active =
+              status.audioTracks
+                  .where((t) => t.id == status.activeAudioTrackId)
+                  .firstOrNull ??
+              status.audioTracks.first;
+          final codec = (active.codec ?? '').toLowerCase();
+          final title = (active.title ?? '').toLowerCase();
+          if (codec.contains('truehd') || title.contains('truehd')) {
+            final fallback = PlayerErrorClassifier.pickFallbackAudioTrack(
+              status.audioTracks,
+              active.id,
+            );
+            if (fallback != null && fallback.id != active.id) {
+              unawaited(backend.setAudioTrack(fallback.id));
+              final strings = ref.read(appStringsProvider);
+              _showHud(
+                strings.isZh
+                    ? '已自动切换兼容音轨：${fallback.displayLabel}'
+                    : 'Switched to compatible audio: ${fallback.displayLabel}',
+              );
+            }
+          }
+        }
+      }
+      final prevState = _lastPlaybackState;
+      _lastPlaybackState = status.state;
+      // Only start auto-hide when transitioning INTO playing (never reset on 200ms ticks!).
+      if (status.state == PlaybackState.playing &&
+          prevState != PlaybackState.playing &&
+          _controlsVisible) {
         _scheduleAutoHide();
-      } else if (status.state == PlaybackState.paused) {
+      } else if (status.state == PlaybackState.paused &&
+          prevState != PlaybackState.paused) {
         _autoHideTimer?.cancel();
         if (mounted && !_controlsVisible) {
           setState(() => _controlsVisible = true);
@@ -546,6 +606,14 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
         final status = snapshot.data ?? backend.status;
         return MouseRegion(
           onHover: (_) => _revealControls(),
+          onExit: (_) {
+            if (!_isAudio &&
+                _controlsVisible &&
+                _backend?.status.state == PlaybackState.playing) {
+              _autoHideTimer?.cancel();
+              setState(() => _controlsVisible = false);
+            }
+          },
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -926,10 +994,9 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
               ],
             ),
             const SizedBox(height: 2),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final controls = <Widget>[
                   if (_playlist.length > 1)
                     IconButton(
                       tooltip: strings.isZh ? '上一集' : 'Previous episode',
@@ -988,7 +1055,10 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
                       icon: Icons.subtitles_outlined,
                       label: strings.subtitles,
                       active: status.activeSubtitleTrackId != null,
-                      onTap: () => _showSubtitleSheet(context, backend, status),
+                      onTap: () async {
+                        await _showSubtitleSheet(context, backend, status);
+                        if (mounted) _revealControls();
+                      },
                     ),
                     const SizedBox(width: 8),
                   ],
@@ -996,14 +1066,20 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
                     icon: Icons.audiotrack_outlined,
                     label: strings.audioTrack,
                     active: status.audioTracks.length > 1,
-                    onTap: () => _showAudioSheet(context, backend, status),
+                    onTap: () async {
+                      await _showAudioSheet(context, backend, status);
+                      if (mounted) _revealControls();
+                    },
                   ),
                   const SizedBox(width: 8),
                   _DockPill(
                     icon: Icons.speed_rounded,
                     label: '${_formatRate(status.rate)}x',
                     active: status.rate != 1.0,
-                    onTap: () => _showSpeedSheet(context, backend, status),
+                    onTap: () async {
+                      await _showSpeedSheet(context, backend, status);
+                      if (mounted) _revealControls();
+                    },
                   ),
                   if (!_isAudio) ...[
                     const SizedBox(width: 8),
@@ -1042,8 +1118,23 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
                     active: _isFullscreen,
                     onTap: () => unawaited(_toggleFullscreen()),
                   ),
-                ],
-              ),
+                ];
+                if (constraints.maxWidth < 560) {
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: controls
+                        .where((w) => w is! SizedBox)
+                        .toList(growable: false),
+                  );
+                }
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: controls),
+                );
+              },
             ),
           ],
         ),

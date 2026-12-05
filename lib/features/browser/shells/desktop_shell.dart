@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -11,6 +13,7 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
+import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
@@ -296,7 +299,70 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     }
   }
 
+  void _clearFilterState() {
+    if (_search.text.isNotEmpty || _localFilter.isNotEmpty) {
+      _search.clear();
+      setState(() => _localFilter = '');
+    }
+    if (ref.read(browserProvider).isSearching) {
+      ref.read(browserProvider.notifier).clearSearch();
+    }
+  }
+
+  Future<void> _copySelectedFilesToOsClipboard(BrowserState state) async {
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null) return;
+    final files = _selectedEntries(state).where((e) => !e.isDir).toList();
+    if (files.isEmpty) return;
+    final strings = ref.read(appStringsProvider);
+    ref.read(transferDrawerProvider.notifier).setOpen(true);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            strings.isZh
+                ? '正在缓存 ${files.length} 个文件到剪贴板（详见右侧传输进度）…'
+                : 'Caching ${files.length} file(s) to OS clipboard (see Transfers)…',
+          ),
+        ),
+      );
+    }
+    try {
+      final paths = <String>[];
+      for (final file in files) {
+        final local = await NativeFileBridge.cacheViaTransferQueue(
+          ref: ref,
+          serverId: serverId,
+          entry: file,
+        );
+        paths.add(local);
+      }
+      final ok = await NativeFileBridge.copyFilesToOsClipboard(paths);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              ok
+                  ? (strings.isZh
+                        ? '已复制 ${paths.length} 个文件，可直接 Ctrl+V 粘贴到电脑文件夹'
+                        : 'Copied ${paths.length} file(s) to OS clipboard — paste anywhere')
+                  : (strings.isZh
+                        ? '文件已缓存，但写入系统剪贴板失败'
+                        : 'Cached locally, but OS clipboard copy failed'),
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    }
+  }
+
   void _navigateBack() {
+    _clearFilterState();
     if (_navBackStack.isEmpty) {
       ref.read(browserProvider.notifier).goUp();
       return;
@@ -308,6 +374,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   }
 
   void _navigateForward() {
+    _clearFilterState();
     if (_navForwardStack.isEmpty) return;
     final next = _navForwardStack.removeLast();
     _navBackStack.add(_trackedNavPath);
@@ -495,29 +562,19 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         ): () {
           _searchFocus.requestFocus();
         },
-        const SingleActivator(LogicalKeyboardKey.keyA, control: true): () {
-          if (!_searchFocus.hasFocus) _selectAll(state);
-        },
-        const SingleActivator(LogicalKeyboardKey.keyA, meta: true): () {
-          if (!_searchFocus.hasFocus) _selectAll(state);
-        },
         const SingleActivator(LogicalKeyboardKey.escape): () {
           if (_selectedPaths.isNotEmpty) {
             _clearSelection();
-          } else if (state.isSearching) {
-            _search.clear();
-            notifier.clearSearch();
+          } else if (_search.text.isNotEmpty ||
+              _localFilter.isNotEmpty ||
+              state.isSearching) {
+            _clearFilterState();
           }
         },
         const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true):
             _navigateBack,
         const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true):
             _navigateForward,
-        const SingleActivator(LogicalKeyboardKey.backspace): () {
-          if (!_searchFocus.hasFocus && !state.isAtRoot) {
-            notifier.goUp();
-          }
-        },
         const SingleActivator(LogicalKeyboardKey.f2): () {
           if (_searchFocus.hasFocus) return;
           final picked = _selectedEntries(state);
@@ -525,18 +582,54 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             _promptRename(context, ref, picked.first);
           }
         },
-        const SingleActivator(LogicalKeyboardKey.delete): () {
-          if (_searchFocus.hasFocus) return;
-          final picked = _selectedEntries(state);
-          if (picked.isNotEmpty) {
-            notifier.delete(picked);
-            _clearSelection();
-          }
-        },
       },
       child: Focus(
         focusNode: _shellFocus,
         autofocus: true,
+        onKeyEvent: (node, event) {
+          if (event is! KeyDownEvent) return KeyEventResult.ignored;
+          // Never hijack Backspace / Delete / Ctrl+A / Ctrl+C while typing in any TextField!
+          final focusedWidget =
+              FocusManager.instance.primaryFocus?.context?.widget;
+          final editingText =
+              _searchFocus.hasFocus ||
+              focusedWidget is EditableText ||
+              FocusManager.instance.primaryFocus?.context
+                      ?.findAncestorWidgetOfExactType<EditableText>() !=
+                  null;
+          if (editingText) return KeyEventResult.ignored;
+
+          final key = event.logicalKey;
+          final isCtrl =
+              HardwareKeyboard.instance.isControlPressed ||
+              HardwareKeyboard.instance.isMetaPressed;
+          if (isCtrl && key == LogicalKeyboardKey.keyA) {
+            _selectAll(state);
+            return KeyEventResult.handled;
+          }
+          if (isCtrl &&
+              key == LogicalKeyboardKey.keyC &&
+              _selectedPaths.isNotEmpty) {
+            unawaited(_copySelectedFilesToOsClipboard(state));
+            return KeyEventResult.handled;
+          }
+          if (key == LogicalKeyboardKey.backspace) {
+            _clearFilterState();
+            if (!state.isAtRoot) {
+              notifier.goUp();
+            }
+            return KeyEventResult.handled;
+          }
+          if (key == LogicalKeyboardKey.delete) {
+            final picked = _selectedEntries(state);
+            if (picked.isNotEmpty) {
+              notifier.delete(picked);
+              _clearSelection();
+              return KeyEventResult.handled;
+            }
+          }
+          return KeyEventResult.ignored;
+        },
         child: Listener(
           onPointerDown: (event) {
             if (event.buttons == kBackMouseButton) {
@@ -1820,6 +1913,19 @@ class _SiteSidebar extends ConsumerWidget {
                 pinned.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
+              ),
+              trailing: IconButton(
+                tooltip: strings.isZh ? '取消固定' : 'Unpin',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.close_rounded, size: 15),
+                onPressed: () {
+                  final sid = ref.read(activeServerIdProvider);
+                  if (sid != null) {
+                    ref
+                        .read(libraryProvider.notifier)
+                        .toggleFavorite(serverId: sid, entry: pinned);
+                  }
+                },
               ),
               onTap: () => onOpenPinned(pinned.path),
             ),

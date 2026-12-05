@@ -357,6 +357,7 @@ fn build_proxy_client(allow_insecure_tls: bool) -> reqwest::Client {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(20))
         .danger_accept_invalid_certs(allow_insecure_tls)
         .user_agent(concat!("Orbis-Proxy/", env!("CARGO_PKG_VERSION")))
         .build()
@@ -448,6 +449,31 @@ async fn send_with_refresh(
     Ok(resp)
 }
 
+/// RAII guard that guarantees `block_idx` is ALWAYS removed from `cache.in_flight`
+/// and waiters are woken even if the HTTP client disconnects or seeks away mid-fetch.
+struct InFlightGuard {
+    runtime: tokio::runtime::Handle,
+    session: Arc<ProxySession>,
+    block_idx: u64,
+    disarmed: bool,
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if self.disarmed {
+            return;
+        }
+        let session = Arc::clone(&self.session);
+        let block_idx = self.block_idx;
+        self.runtime.spawn(async move {
+            let mut cache = session.cache.lock().await;
+            if let Some(notify) = cache.in_flight.remove(&block_idx) {
+                notify.notify_waiters();
+            }
+        });
+    }
+}
+
 /// Fetches a single aligned block `[block_idx * block_size .. block_end]` from cache or upstream,
 /// coalescing concurrent callers for the same block.
 async fn fetch_block(
@@ -482,7 +508,13 @@ async fn fetch_block(
             continue;
         }
 
-        // We own the fetch slot for `block_idx`.
+        // We own the fetch slot for `block_idx`. Ensure cancellation/drop never leaks it!
+        let mut _in_flight_guard = InFlightGuard {
+            runtime: state.runtime.clone(),
+            session: Arc::clone(session),
+            block_idx,
+            disarmed: false,
+        };
         let range = format!("bytes={start}-{end}");
         let result = async {
             let (resolved_now, _) = session.current_stream().await;
@@ -539,6 +571,7 @@ async fn fetch_block(
         }
         .await;
 
+        _in_flight_guard.disarmed = true;
         let mut cache = session.cache.lock().await;
         let notify = cache.in_flight.remove(&block_idx);
         match result {

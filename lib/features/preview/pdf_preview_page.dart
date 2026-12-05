@@ -6,9 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/src/rust/models.dart';
 import 'package:pdfx/pdfx.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 /// Cross-platform inline PDF reader backed by `pdfx` (native Android
 /// `PdfRenderer`, iOS/macOS `PDFKit`, Windows/Linux PDFium) loading through
@@ -120,9 +121,42 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
   }
 
   Future<void> _openExternally() async {
-    final url = _proxyUrl;
-    if (url == null) return;
-    await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null) return;
+    final strings = ref.read(appStringsProvider);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            strings.isZh
+                ? '正在缓存 PDF（可在传输列表查看进度），完成后调用本机应用打开…'
+                : 'Caching PDF (see Transfers for progress)…',
+          ),
+        ),
+      );
+    }
+    try {
+      final localPath = await NativeFileBridge.cacheViaTransferQueue(
+        ref: ref,
+        serverId: serverId,
+        entry: FileEntry(
+          name: widget.displayName.isEmpty
+              ? widget.remotePath.split('/').last
+              : widget.displayName,
+          path: widget.remotePath,
+          isDir: false,
+          size: 0,
+          modifiedAt: 0,
+          fileType: FileType.other,
+        ),
+      );
+      await NativeFileBridge.openWithNativeApp(localPath);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    }
   }
 
   @override

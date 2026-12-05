@@ -381,3 +381,187 @@ Future<T?> showOptionBottomSheet<T>({
     },
   );
 }
+
+/// Unified inline collapsible single-select tile shared across Desktop and
+/// Mobile settings. Replaces OS-mismatched dropdown popups and bottom sheets
+/// with a smooth in-place accordion that matches Orbis's frosted design system.
+class InlineAccordionSelector<T> extends StatefulWidget {
+  /// Creates an inline collapsible option selector.
+  const InlineAccordionSelector({
+    required this.icon,
+    required this.title,
+    required this.currentLabel,
+    required this.selectedValue,
+    required this.options,
+    required this.onSelected,
+    this.subtitle,
+    super.key,
+  });
+
+  /// Leading icon.
+  final IconData icon;
+
+  /// Setting title.
+  final String title;
+
+  /// Optional short explanation shown under the title.
+  final String? subtitle;
+
+  /// Currently selected value label displayed on the right before expansion.
+  final String currentLabel;
+
+  /// Currently active option value.
+  final T selectedValue;
+
+  /// List of `(value, label, optionalSubtitle)` choices.
+  final List<(T, String, String?)> options;
+
+  /// Called when the user picks a choice.
+  final ValueChanged<T> onSelected;
+
+  @override
+  State<InlineAccordionSelector<T>> createState() =>
+      _InlineAccordionSelectorState<T>();
+}
+
+class _InlineAccordionSelectorState<T>
+    extends State<InlineAccordionSelector<T>> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          leading: Icon(widget.icon, size: 22),
+          title: Text(
+            widget.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: widget.subtitle == null
+              ? null
+              : Text(
+                  widget.subtitle!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 150),
+                child: Text(
+                  widget.currentLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: _expanded ? scheme.primary : scheme.onSurfaceVariant,
+                    fontWeight: _expanded ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              AnimatedRotation(
+                turns: _expanded ? 0.5 : 0.0,
+                duration: const Duration(milliseconds: 160),
+                child: Icon(
+                  Icons.expand_more_rounded,
+                  size: 20,
+                  color: _expanded ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          onTap: () => setState(() => _expanded = !_expanded),
+        ),
+        AnimatedCrossFade(
+          firstChild: const SizedBox.shrink(),
+          secondChild: Container(
+            margin: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < widget.options.length; i++) ...[
+                  if (i > 0)
+                    Divider(
+                      height: 1,
+                      indent: 14,
+                      endIndent: 14,
+                      color: scheme.outlineVariant.withValues(alpha: 0.25),
+                    ),
+                  _buildOptionRow(context, widget.options[i]),
+                ],
+              ],
+            ),
+          ),
+          crossFadeState: _expanded
+              ? CrossFadeState.showSecond
+              : CrossFadeState.showFirst,
+          duration: const Duration(milliseconds: 160),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOptionRow(BuildContext context, (T, String, String?) opt) {
+    final scheme = Theme.of(context).colorScheme;
+    final active = opt.$1 == widget.selectedValue;
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+      onTap: () {
+        widget.onSelected(opt.$1);
+        setState(() => _expanded = false);
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    opt.$2,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                      color: active ? scheme.primary : scheme.onSurface,
+                    ),
+                  ),
+                  if (opt.$3 != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      opt.$3!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (active)
+              Icon(Icons.check_rounded, size: 18, color: scheme.primary),
+          ],
+        ),
+      ),
+    );
+  }
+}

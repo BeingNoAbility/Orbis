@@ -4,7 +4,6 @@ import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
-import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/settings/settings_shared.dart';
 
@@ -153,95 +152,60 @@ class DesktopSettingsView extends ConsumerWidget {
                   'libmpv · ${hwdecModeLabel(settings.hwdecMode, strings)} · ${videoQualityLabel(settings.videoQualityProfile, strings)} · ${settings.playerBufferMb} MB',
               children: [
                 const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.memory_outlined),
-                  title: Text(strings.hwdecModeTitle),
-                  subtitle: Text(strings.hwdecModeSubtitle),
-                  trailing: DropdownButton<HwdecMode>(
-                    value: settings.hwdecMode,
-                    underline: const SizedBox.shrink(),
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    items: HwdecMode.values
-                        .map(
-                          (m) => DropdownMenuItem(
-                            value: m,
-                            child: Text(hwdecModeLabel(m, strings)),
-                          ),
-                        )
-                        .toList(growable: false),
-                    onChanged: (value) {
-                      if (value != null) settingsNotifier.setHwdecMode(value);
-                    },
-                  ),
+                InlineAccordionSelector<HwdecMode>(
+                  icon: Icons.memory_outlined,
+                  title: strings.hwdecModeTitle,
+                  subtitle: strings.hwdecModeSubtitle,
+                  currentLabel: hwdecModeLabel(settings.hwdecMode, strings),
+                  selectedValue: settings.hwdecMode,
+                  options: HwdecMode.values
+                      .map((m) => (m, hwdecModeLabel(m, strings), null))
+                      .toList(growable: false),
+                  onSelected: settingsNotifier.setHwdecMode,
                 ),
                 const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.high_quality_outlined),
-                  title: Text(strings.videoQualityTitle),
-                  subtitle: Text(strings.videoQualitySubtitle),
-                  trailing: DropdownButton<VideoQualityProfile>(
-                    value: settings.videoQualityProfile,
-                    underline: const SizedBox.shrink(),
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    items: VideoQualityProfile.values
-                        .map(
-                          (q) => DropdownMenuItem(
-                            value: q,
-                            child: Text(videoQualityLabel(q, strings)),
-                          ),
-                        )
-                        .toList(growable: false),
-                    onChanged: (value) {
-                      if (value != null) {
-                        settingsNotifier.setVideoQualityProfile(value);
-                      }
-                    },
+                InlineAccordionSelector<VideoQualityProfile>(
+                  icon: Icons.high_quality_outlined,
+                  title: strings.videoQualityTitle,
+                  subtitle: strings.videoQualitySubtitle,
+                  currentLabel: videoQualityLabel(
+                    settings.videoQualityProfile,
+                    strings,
                   ),
+                  selectedValue: settings.videoQualityProfile,
+                  options: VideoQualityProfile.values
+                      .map((q) => (q, videoQualityLabel(q, strings), null))
+                      .toList(growable: false),
+                  onSelected: settingsNotifier.setVideoQualityProfile,
                 ),
                 const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.hdr_on_outlined),
-                  title: Text(strings.hdrToneMappingTitle),
-                  subtitle: Text(strings.hdrToneMappingSubtitle),
-                  trailing: DropdownButton<HdrToneMapping>(
-                    value: settings.hdrToneMapping,
-                    underline: const SizedBox.shrink(),
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    items: HdrToneMapping.values
-                        .map(
-                          (h) => DropdownMenuItem(
-                            value: h,
-                            child: Text(hdrToneMappingLabel(h, strings)),
-                          ),
-                        )
-                        .toList(growable: false),
-                    onChanged: (value) {
-                      if (value != null) {
-                        settingsNotifier.setHdrToneMapping(value);
-                      }
-                    },
+                InlineAccordionSelector<HdrToneMapping>(
+                  icon: Icons.hdr_on_outlined,
+                  title: strings.hdrToneMappingTitle,
+                  subtitle: strings.hdrToneMappingSubtitle,
+                  currentLabel: hdrToneMappingLabel(
+                    settings.hdrToneMapping,
+                    strings,
                   ),
+                  selectedValue: settings.hdrToneMapping,
+                  options: HdrToneMapping.values
+                      .map((h) => (h, hdrToneMappingLabel(h, strings), null))
+                      .toList(growable: false),
+                  onSelected: settingsNotifier.setHdrToneMapping,
                 ),
                 const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.storage_outlined),
-                  title: Text(strings.bufferSizeTitle),
-                  subtitle: Text(strings.bufferSizeSubtitle),
-                  trailing: DropdownButton<int>(
-                    value: settings.playerBufferMb,
-                    underline: const SizedBox.shrink(),
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    items: const <DropdownMenuItem<int>>[
-                      DropdownMenuItem(value: 32, child: Text('32 MB')),
-                      DropdownMenuItem(value: 128, child: Text('128 MB')),
-                      DropdownMenuItem(value: 256, child: Text('256 MB')),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) {
-                        settingsNotifier.setPlayerBufferMb(value);
-                      }
-                    },
-                  ),
+                InlineAccordionSelector<int>(
+                  icon: Icons.storage_outlined,
+                  title: strings.bufferSizeTitle,
+                  subtitle: strings.bufferSizeSubtitle,
+                  currentLabel: '${settings.playerBufferMb} MB',
+                  selectedValue: settings.playerBufferMb,
+                  options: const <(int, String, String?)>[
+                    (32, '32 MB', null),
+                    (128, '128 MB', null),
+                    (256, '256 MB', null),
+                  ],
+                  onSelected: settingsNotifier.setPlayerBufferMb,
                 ),
                 const Divider(height: 1),
                 SwitchListTile(
@@ -301,116 +265,62 @@ class DesktopSettingsView extends ConsumerWidget {
                   '${subCodepage.label} · ${subFont.isEmpty ? (strings.isZh ? '系统字体' : 'System') : subFont}',
               children: [
                 const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.closed_caption_outlined),
-                  title: Text(strings.subtitleEncodingTitle),
-                  subtitle: Text(strings.subtitleEncodingSubtitle),
-                  trailing: DropdownButton<SubtitleCodepagePreference>(
-                    value: subCodepage,
-                    underline: const SizedBox.shrink(),
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    items: SubtitleCodepagePreference.values
-                        .map(
-                          (p) =>
-                              DropdownMenuItem(value: p, child: Text(p.label)),
-                        )
-                        .toList(growable: false),
-                    onChanged: (value) {
-                      if (value != null) {
-                        ref
-                            .read(subtitleCodepageProvider.notifier)
-                            .select(value);
-                      }
-                    },
-                  ),
+                InlineAccordionSelector<SubtitleCodepagePreference>(
+                  icon: Icons.closed_caption_outlined,
+                  title: strings.subtitleEncodingTitle,
+                  subtitle: strings.subtitleEncodingSubtitle,
+                  currentLabel: subCodepage.label,
+                  selectedValue: subCodepage,
+                  options: SubtitleCodepagePreference.values
+                      .map((p) => (p, p.label, null))
+                      .toList(growable: false),
+                  onSelected: (v) =>
+                      ref.read(subtitleCodepageProvider.notifier).select(v),
                 ),
                 const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.font_download_outlined),
-                  title: Text(strings.subtitleFontTitle),
-                  subtitle: Text(strings.subtitleFontSubtitle),
-                  trailing: DropdownButton<String>(
-                    value: subFont,
-                    underline: const SizedBox.shrink(),
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    items: <DropdownMenuItem<String>>[
-                      const DropdownMenuItem(
-                        value: 'Noto Sans CJK SC',
-                        child: Text('Noto Sans CJK SC'),
-                      ),
-                      const DropdownMenuItem(
-                        value: 'Source Han Sans SC',
-                        child: Text('Source Han Sans SC'),
-                      ),
-                      DropdownMenuItem(
-                        value: '',
-                        child: Text(strings.isZh ? '跟随系统字体' : 'System Default'),
-                      ),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) {
-                        ref.read(subtitleFontProvider.notifier).select(value);
-                      }
-                    },
-                  ),
+                InlineAccordionSelector<String>(
+                  icon: Icons.font_download_outlined,
+                  title: strings.subtitleFontTitle,
+                  subtitle: strings.subtitleFontSubtitle,
+                  currentLabel: subFont.isEmpty
+                      ? (strings.isZh ? '跟随系统字体' : 'System Default')
+                      : subFont,
+                  selectedValue: subFont,
+                  options: <(String, String, String?)>[
+                    ('Noto Sans CJK SC', 'Noto Sans CJK SC', null),
+                    ('Source Han Sans SC', 'Source Han Sans SC', null),
+                    ('', strings.isZh ? '跟随系统字体' : 'System Default', null),
+                  ],
+                  onSelected: (v) =>
+                      ref.read(subtitleFontProvider.notifier).select(v),
                 ),
                 const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.format_size_outlined),
-                  title: Text(strings.subtitleScaleTitle),
-                  trailing: DropdownButton<double>(
-                    value:
-                        const <double>[
-                          0.8,
-                          1.0,
-                          1.2,
-                          1.4,
-                        ].contains(settings.subtitleScale)
-                        ? settings.subtitleScale
-                        : 1.0,
-                    underline: const SizedBox.shrink(),
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    items: const <DropdownMenuItem<double>>[
-                      DropdownMenuItem(value: 0.8, child: Text('80%')),
-                      DropdownMenuItem(value: 1.0, child: Text('100%')),
-                      DropdownMenuItem(value: 1.2, child: Text('120%')),
-                      DropdownMenuItem(value: 1.4, child: Text('140%')),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) {
-                        settingsNotifier.setSubtitleScale(value);
-                      }
-                    },
-                  ),
+                InlineAccordionSelector<double>(
+                  icon: Icons.format_size_outlined,
+                  title: strings.subtitleScaleTitle,
+                  currentLabel: '${(settings.subtitleScale * 100).round()}%',
+                  selectedValue: settings.subtitleScale,
+                  options: const <(double, String, String?)>[
+                    (0.8, '80%', null),
+                    (1.0, '100%', null),
+                    (1.2, '120%', null),
+                    (1.4, '140%', null),
+                  ],
+                  onSelected: settingsNotifier.setSubtitleScale,
                 ),
                 const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.vertical_align_bottom_outlined),
-                  title: Text(strings.subtitlePosTitle),
-                  trailing: DropdownButton<int>(
-                    value:
-                        const <int>[
-                          85,
-                          90,
-                          95,
-                          100,
-                        ].contains(settings.subtitlePos)
-                        ? settings.subtitlePos
-                        : 95,
-                    underline: const SizedBox.shrink(),
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    items: const <DropdownMenuItem<int>>[
-                      DropdownMenuItem(value: 85, child: Text('85%')),
-                      DropdownMenuItem(value: 90, child: Text('90%')),
-                      DropdownMenuItem(value: 95, child: Text('95%')),
-                      DropdownMenuItem(value: 100, child: Text('100%')),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) {
-                        settingsNotifier.setSubtitlePos(value);
-                      }
-                    },
-                  ),
+                InlineAccordionSelector<int>(
+                  icon: Icons.vertical_align_bottom_outlined,
+                  title: strings.subtitlePosTitle,
+                  currentLabel: '${settings.subtitlePos}%',
+                  selectedValue: settings.subtitlePos,
+                  options: const <(int, String, String?)>[
+                    (85, '85%', null),
+                    (90, '90%', null),
+                    (95, '95%', null),
+                    (100, '100%', null),
+                  ],
+                  onSelected: settingsNotifier.setSubtitlePos,
                 ),
                 const Divider(height: 1),
                 SwitchListTile(

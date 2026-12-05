@@ -120,16 +120,27 @@ jobs:
 
       # Keep both ABIs: arm64-v8a (modern phones/TVs) + armeabi-v7a (older TV boxes)
       # with 16KB ELF page-size alignment for Android 15+.
-      - name: flutter build apk --release --split-per-abi
+      - name: flutter build apk --release --split-per-abi (Phone / Tablet)
         env:
           RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
-        run: flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
+        run: |
+          flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
+          mkdir -p dist-android
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist-android/orbis-android-arm64.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist-android/orbis-android-armv7.apk
+
+      - name: flutter build apk --release (Android TV dedicated APK)
+        env:
+          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
+        run: |
+          flutter build apk --release --split-per-abi --target-platform android-arm64 --dart-define=ORBIS_FORCE_TV=true
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist-android/orbis-android-tv-arm64.apk
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: orbis-android-apk
-          path: build/app/outputs/flutter-apk/*.apk
+          path: dist-android/*.apk
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------

@@ -39,6 +39,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   int _tabIndex = 0;
   bool _searching = false;
   bool _gridView = false;
+  bool _showServersOverview = false;
   final TextEditingController _searchController = TextEditingController();
   final Set<String> _selectedPaths = <String>{};
   DateTime? _lastBackAttempt;
@@ -296,7 +297,13 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       titleSpacing: 12,
       title: InkWell(
         borderRadius: BorderRadius.circular(20),
-        onTap: () => _showSitesSheet(context, strings),
+        onTap: () {
+          if (servers.isEmpty) {
+            ServerFormDialog.show(context);
+          } else {
+            setState(() => _showServersOverview = !_showServersOverview);
+          }
+        },
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
           decoration: BoxDecoration(
@@ -377,6 +384,9 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     if (servers.isEmpty) {
       return _buildOnboardingEmptyState(context, strings);
     }
+    if (_showServersOverview) {
+      return _buildInlineServersView(context, strings, servers, activeServer);
+    }
     if (activeServer == null) {
       return Center(
         child: FilledButton.icon(
@@ -424,6 +434,117 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                       : _buildFileList(context, strings, state),
                 ),
         ),
+      ],
+    );
+  }
+
+  Widget _buildInlineServersView(
+    BuildContext context,
+    AppStrings strings,
+    List<ServerConfig> servers,
+    ServerConfig? activeServer,
+  ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 96),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  strings.isZh ? '已配置站点' : 'Configured Sites',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: () => ServerFormDialog.show(context),
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: Text(strings.addSite),
+              ),
+            ],
+          ),
+        ),
+        for (final srv in servers)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: AppTheme.frostedPanel(
+              context,
+              borderRadius: AppTheme.radiusLg,
+              child: ListTile(
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 6,
+                ),
+                leading: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color:
+                        (srv.id == activeServer?.id
+                                ? scheme.primary
+                                : scheme.surfaceContainerHighest)
+                            .withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    srv.serverType == ServerType.openList
+                        ? Icons.cloud_outlined
+                        : Icons.dns_outlined,
+                    color: srv.id == activeServer?.id
+                        ? scheme.primary
+                        : scheme.onSurfaceVariant,
+                  ),
+                ),
+                title: Text(
+                  srv.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15,
+                  ),
+                ),
+                subtitle: Text(
+                  '${srv.serverType == ServerType.openList ? 'OpenList' : 'WebDAV'} · ${srv.baseUrl}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: strings.editSite,
+                      icon: const Icon(Icons.edit_outlined, size: 20),
+                      onPressed: () =>
+                          ServerFormDialog.show(context, existing: srv),
+                    ),
+                    IconButton(
+                      tooltip: strings.delete,
+                      icon: Icon(
+                        Icons.delete_outline_rounded,
+                        size: 20,
+                        color: scheme.error,
+                      ),
+                      onPressed: () =>
+                          ref.read(serverListProvider.notifier).remove(srv.id),
+                    ),
+                  ],
+                ),
+                onTap: () {
+                  ref.read(activeServerIdProvider.notifier).select(srv.id);
+                  setState(() => _showServersOverview = false);
+                },
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -584,25 +705,28 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               _selectedPaths.add(entry.path);
             }
           }),
-          child: FileListTile(
-            entry: entry,
-            selected: isSelected,
-            onTap: () {
-              if (_selectedPaths.isNotEmpty) {
-                setState(() {
-                  if (isSelected) {
-                    _selectedPaths.remove(entry.path);
-                  } else {
-                    _selectedPaths.add(entry.path);
-                  }
-                });
-              } else {
-                _openEntry(context, entry);
-              }
-            },
-            trailing: IconButton(
-              icon: const Icon(Icons.more_vert_rounded, size: 20),
-              onPressed: () => _showEntryActionSheet(context, strings, entry),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: FileListTile(
+              entry: entry,
+              selected: isSelected,
+              onTap: () {
+                if (_selectedPaths.isNotEmpty) {
+                  setState(() {
+                    if (isSelected) {
+                      _selectedPaths.remove(entry.path);
+                    } else {
+                      _selectedPaths.add(entry.path);
+                    }
+                  });
+                } else {
+                  _openEntry(context, entry);
+                }
+              },
+              trailing: IconButton(
+                icon: const Icon(Icons.more_vert_rounded, size: 20),
+                onPressed: () => _showEntryActionSheet(context, strings, entry),
+              ),
             ),
           ),
         );

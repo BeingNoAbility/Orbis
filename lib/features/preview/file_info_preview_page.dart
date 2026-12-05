@@ -3,10 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 /// 2B Modern Frosted file card for formats without inline rendering (PDF, EPUB,
 /// non-ZIP archives, or arbitrary binary files) — prevents garbled text dumps
@@ -79,16 +79,54 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
   }
 
   Future<void> _openExternally() async {
-    final url = await _ensureProxyUrl();
-    if (url == null || !mounted) return;
-    final launched = await launchUrl(
-      Uri.parse(url),
-      mode: LaunchMode.externalApplication,
-    );
-    if (!launched && mounted) {
+    final serverId = ref.read(activeServerIdProvider);
+    final strings = ref.read(appStringsProvider);
+    if (serverId == null) return;
+    setState(() => _resolving = true);
+    if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open in an external app')),
+        SnackBar(
+          content: Text(
+            strings.isZh ? '正在缓存到本地（可在传输列表查看进度），完成后自动调用系统应用打开…' : 'Caching locally (see Transfers for progress); will open with default app…',
+          ),
+        ),
       );
+    }
+    try {
+      final entry = FileEntry(
+        name: widget.displayName.isEmpty
+            ? widget.remotePath.split('/').last
+            : widget.displayName,
+        path: widget.remotePath,
+        isDir: false,
+        size: 0,
+        modifiedAt: 0,
+        fileType: FileType.other,
+      );
+      final localPath = await NativeFileBridge.cacheViaTransferQueue(
+        ref: ref,
+        serverId: serverId,
+        entry: entry,
+      );
+      final launched = await NativeFileBridge.openWithNativeApp(localPath);
+      if (!launched && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              strings.isZh
+                  ? '无法调用系统默认应用打开此文件'
+                  : 'Could not open with a native app',
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _resolving = false);
     }
   }
 
