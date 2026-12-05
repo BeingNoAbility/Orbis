@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/core/bridge/rust_core_repository.dart';
+import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/security/secret_store.dart';
 import 'package:orbis/features/preview/media3_backend.dart';
@@ -24,6 +26,43 @@ final secretStoreProvider = Provider<SecretStore>(
 ///
 /// `null` (the default) means "derive it from the platform and viewport".
 final formFactorOverrideProvider = Provider<AppFormFactor?>((ref) => null);
+
+/// Active theme mode (System / Light / Dark).
+class ThemeModeNotifier extends Notifier<ThemeMode> {
+  @override
+  ThemeMode build() => ThemeMode.system;
+
+  /// Updates the active theme mode.
+  void select(ThemeMode mode) {
+    state = mode;
+  }
+}
+
+/// Global theme mode provider consumed by [OrbisApp].
+final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
+  ThemeModeNotifier.new,
+);
+
+/// Active UI language (English / Simplified Chinese).
+class AppLanguageNotifier extends Notifier<AppLanguage> {
+  @override
+  AppLanguage build() => AppLanguage.en;
+
+  /// Updates the active UI display language.
+  void select(AppLanguage language) {
+    state = language;
+  }
+}
+
+/// Global UI language provider.
+final appLanguageProvider = NotifierProvider<AppLanguageNotifier, AppLanguage>(
+  AppLanguageNotifier.new,
+);
+
+/// Convenience provider returning the active [AppStrings] bundle.
+final appStringsProvider = Provider<AppStrings>(
+  (ref) => AppStrings(ref.watch(appLanguageProvider)),
+);
 
 /// User-selected media playback engine preference.
 class PlayerEnginePreferenceNotifier extends Notifier<PlayerEnginePreference> {

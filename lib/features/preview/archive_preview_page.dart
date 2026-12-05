@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 
 /// Lightweight UI model for one entry inside a remote ZIP/CBZ archive.
@@ -339,6 +340,7 @@ class ArchivePreviewPage extends StatelessWidget {
         : '0.0';
 
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -364,80 +366,95 @@ class ArchivePreviewPage extends StatelessWidget {
             ),
         ],
       ),
-      body: Column(
-        children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            color: scheme.primaryContainer.withValues(alpha: 0.3),
-            child: Row(
-              children: [
-                Icon(Icons.bolt, size: 18, color: scheme.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Central Directory peeked using only ${formatFileSize(tailBytesRead)} '
-                    '($savedPct% bandwidth saved — zero full download).',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          Expanded(
-            child: ListView.separated(
-              itemCount: entries.length,
-              separatorBuilder: (_, _) => const Divider(height: 1),
-              itemBuilder: (context, index) {
-                final item = entries[index];
-                final isImage = item.isImage;
-                return ListTile(
-                  dense: true,
-                  leading: Icon(
-                    item.isDir
-                        ? Icons.folder_rounded
-                        : isImage
-                        ? Icons.image_outlined
-                        : Icons.description_outlined,
-                    size: 20,
-                    color: item.isDir
-                        ? const Color(0xFFE0A93B)
-                        : isImage
-                        ? const Color(0xFF4FAE8B)
-                        : scheme.primary,
-                  ),
-                  title: Text(
-                    item.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: item.isDir
-                      ? null
-                      : Text(
-                          '${formatFileSize(item.uncompressedSize)}  ·  '
-                          '${item.methodLabel} (${formatFileSize(item.compressedSize)})',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
+      body: AppTheme.micaBackdrop(
+        context,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(AppTheme.gutter),
+            child: AppTheme.frostedPanel(
+              context,
+              borderRadius: AppTheme.radiusLg,
+              child: Column(
+                children: [
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    color: scheme.primaryContainer.withValues(alpha: 0.3),
+                    child: Row(
+                      children: [
+                        Icon(Icons.bolt, size: 18, color: scheme.primary),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Central Directory peeked using only ${formatFileSize(tailBytesRead)} '
+                            '($savedPct% bandwidth saved — zero full download).',
+                            style: theme.textTheme.bodySmall,
                           ),
                         ),
-                  trailing: item.isDir
-                      ? null
-                      : TextButton.icon(
-                          onPressed: () => onExtractEntry?.call(item),
-                          icon: Icon(
-                            isImage
-                                ? Icons.visibility_outlined
-                                : Icons.download,
-                            size: 16,
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: ListView.separated(
+                      itemCount: entries.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final item = entries[index];
+                        final isImage = item.isImage;
+                        return ListTile(
+                          dense: true,
+                          leading: Icon(
+                            item.isDir
+                                ? Icons.folder_rounded
+                                : isImage
+                                ? Icons.image_outlined
+                                : Icons.description_outlined,
+                            size: 20,
+                            color: item.isDir
+                                ? const Color(0xFFE0A93B)
+                                : isImage
+                                ? const Color(0xFF4FAE8B)
+                                : scheme.primary,
                           ),
-                          label: Text(isImage ? 'Peek' : 'Extract'),
-                        ),
-                );
-              },
+                          title: Text(
+                            item.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: item.isDir
+                              ? null
+                              : Text(
+                                  '${formatFileSize(item.uncompressedSize)}  ·  '
+                                  '${item.methodLabel} (${formatFileSize(item.compressedSize)})',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                          trailing: item.isDir
+                              ? null
+                              : TextButton.icon(
+                                  onPressed: () => onExtractEntry?.call(item),
+                                  icon: Icon(
+                                    isImage
+                                        ? Icons.visibility_outlined
+                                        : Icons.download,
+                                    size: 16,
+                                  ),
+                                  label: Text(isImage ? 'Peek' : 'Extract'),
+                                ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }

@@ -518,7 +518,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                           if (_tabs.length > 1) ...[
                             const SizedBox(width: 4),
                             InkWell(
-                              borderRadius: BorderRadius.circular(4),
+                              borderRadius: BorderRadius.circular(
+                                AppTheme.radiusSm,
+                              ),
                               onTap: () => _closeTab(index),
                               child: Padding(
                                 padding: const EdgeInsets.all(2),
@@ -806,7 +808,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
               decoration: BoxDecoration(
                 color: scheme.primary.withValues(alpha: 0.10),
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(AppTheme.radiusSm),
               ),
               child: Text(
                 'SWR cache',
@@ -1026,13 +1028,13 @@ class _GridFileCard extends StatelessWidget {
         color: selected
             ? scheme.primary.withValues(alpha: 0.16)
             : AppTheme.panelSurface(context),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppTheme.radiusLg),
           child: Container(
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(AppTheme.radiusLg),
               border: Border.all(
                 color: selected ? scheme.primary : AppTheme.hairline(context),
                 width: selected ? 1.5 : 1,
@@ -1304,7 +1306,7 @@ class _SiteSidebar extends ConsumerWidget {
                   gradient: const LinearGradient(
                     colors: <Color>[AppTheme.seed, AppTheme.accent],
                   ),
-                  borderRadius: BorderRadius.circular(9),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                 ),
                 child: const Icon(Icons.blur_on, color: Colors.white, size: 18),
               ),
@@ -1345,9 +1347,9 @@ class _SiteSidebar extends ConsumerWidget {
                       color: selected
                           ? scheme.primary.withValues(alpha: 0.14)
                           : Colors.transparent,
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                       child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                         onTap: () {
                           ref
                               .read(activeServerIdProvider.notifier)
@@ -1361,7 +1363,9 @@ class _SiteSidebar extends ConsumerWidget {
                           ),
                           decoration: selected
                               ? BoxDecoration(
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: BorderRadius.circular(
+                                    AppTheme.radiusMd,
+                                  ),
                                   border: Border.all(
                                     color: scheme.primary.withValues(
                                       alpha: 0.28,

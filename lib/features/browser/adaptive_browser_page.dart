@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/features/browser/shells/desktop_shell.dart';
@@ -16,24 +16,34 @@ class AdaptiveBrowserPage extends ConsumerWidget {
 
   /// Opens the preview route matching [entry]'s [FileType].
   void openEntry(BuildContext context, FileEntry entry) {
+    final route = _previewRouteFor(entry);
     final uri = Uri(
-      path: '/preview/${_previewRouteFor(entry.fileType)}',
+      path: '/preview/$route',
       queryParameters: <String, String>{
         'path': entry.path,
         'name': entry.name,
-        if (entry.fileType == FileType.archive) 'size': entry.size.toString(),
+        if (route == 'archive' || route == 'info')
+          'size': entry.size.toString(),
+        if (route == 'info') 'type': entry.fileType.name,
       },
     );
     context.push(uri.toString());
   }
 
-  static String _previewRouteFor(FileType type) {
-    return switch (type) {
+  static String _previewRouteFor(FileEntry entry) {
+    return switch (entry.fileType) {
       FileType.video || FileType.audio => 'media',
       FileType.image => 'image',
-      FileType.archive => 'archive',
-      _ => 'text',
+      FileType.archive => _isZipOrCbz(entry.name) ? 'archive' : 'info',
+      FileType.text => 'text',
+      FileType.pdf || FileType.epub || FileType.other => 'info',
+      FileType.directory => 'info',
     };
+  }
+
+  static bool _isZipOrCbz(String name) {
+    final lower = name.toLowerCase();
+    return lower.endsWith('.zip') || lower.endsWith('.cbz');
   }
 
   @override

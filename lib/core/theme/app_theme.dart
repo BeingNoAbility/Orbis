@@ -170,7 +170,7 @@ abstract final class AppTheme {
               borderRadius: BorderRadius.circular(borderRadius),
               border: Border.all(color: borderColor, width: 1),
             ),
-            child: child,
+            child: Material(type: MaterialType.transparency, child: child),
           ),
         ),
       ),

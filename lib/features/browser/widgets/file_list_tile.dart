@@ -1,3 +1,4 @@
+import 'package:orbis/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 import 'package:orbis/src/rust/models.dart';
@@ -126,17 +127,17 @@ class FileListTile extends StatelessWidget {
           color: selected
               ? scheme.primary.withValues(alpha: 0.14)
               : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
           child: InkWell(
             onTap: onTap,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
             hoverColor: scheme.primary.withValues(alpha: 0.06),
             child: Container(
               height: 44,
               padding: const EdgeInsets.symmetric(horizontal: 10),
               decoration: selected
                   ? BoxDecoration(
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                       border: Border.all(
                         color: scheme.primary.withValues(alpha: 0.32),
                       ),
@@ -210,13 +211,13 @@ class FileListTile extends StatelessWidget {
         color: selected
             ? scheme.primary.withValues(alpha: 0.14)
             : Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
         child: ListTile(
           onTap: onTap,
           selected: selected,
           dense: true,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
           ),
           leading: FileTypeBadge(fileType: entry.fileType, size: 32),
           title: Text(

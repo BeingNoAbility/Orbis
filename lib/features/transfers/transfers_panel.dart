@@ -1,3 +1,4 @@
+import 'package:orbis/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
@@ -145,7 +146,7 @@ class _TransferTile extends ConsumerWidget {
                     task.status,
                     scheme,
                   ).withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusSm),
                 ),
                 child: Text(
                   transferStatusLabel(task.status),

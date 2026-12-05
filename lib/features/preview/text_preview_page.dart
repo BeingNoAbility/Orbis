@@ -1,15 +1,17 @@
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/preview/http_reader.dart';
 
 /// Maximum number of bytes read for a text preview (keeps huge logs off the heap).
 const int maxTextPreviewBytes = 256 * 1024;
 
-/// Lightweight text preview: reads at most [maxTextPreviewBytes] through the proxy.
+/// Lightweight 2B frosted text preview: reads at most [maxTextPreviewBytes]
+/// through the proxy and guards against accidental binary content.
 class TextPreviewPage extends ConsumerStatefulWidget {
   /// Creates the page.
   const TextPreviewPage({
@@ -32,11 +34,24 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
   String? _text;
   String? _error;
   bool _truncated = false;
+  bool _looksBinary = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  static bool _containsBinaryBytes(List<int> bytes) {
+    final sample = bytes.length > 4096 ? 4096 : bytes.length;
+    var nulCount = 0;
+    for (var i = 0; i < sample; i++) {
+      if (bytes[i] == 0) {
+        nulCount++;
+        if (nulCount >= 2) return true;
+      }
+    }
+    return false;
   }
 
   Future<void> _load() async {
@@ -54,6 +69,13 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
           ? response.sublist(0, maxTextPreviewBytes)
           : response;
       if (!mounted) return;
+      if (_containsBinaryBytes(bytes)) {
+        setState(() {
+          _looksBinary = true;
+          _text = '';
+        });
+        return;
+      }
       setState(() {
         _text = utf8.decode(bytes, allowMalformed: true);
         _truncated = response.length > maxTextPreviewBytes;
@@ -67,6 +89,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
         title: Text(
           widget.displayName.isEmpty ? widget.remotePath : widget.displayName,
@@ -81,16 +104,44 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
             ),
         ],
       ),
-      body: _buildBody(context),
+      body: AppTheme.micaBackdrop(
+        context,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(AppTheme.gutter),
+            child: AppTheme.frostedPanel(
+              context,
+              borderRadius: AppTheme.radiusLg,
+              child: _buildBody(context),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
   Widget _buildBody(BuildContext context) {
+    final strings = ref.watch(appStringsProvider);
     if (_error != null) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Text(_error!, textAlign: TextAlign.center),
+        ),
+      );
+    }
+    if (_looksBinary) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.block_outlined, size: 40),
+              const SizedBox(height: 12),
+              Text(strings.binaryFallbackBanner, textAlign: TextAlign.center),
+            ],
+          ),
         ),
       );
     }

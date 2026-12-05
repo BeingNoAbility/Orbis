@@ -157,7 +157,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
       padding: const EdgeInsets.symmetric(horizontal: 6),
       decoration: BoxDecoration(
         color: AppTheme.panelSurface(context).withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(AppTheme.radius - 2),
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
         border: Border.all(color: AppTheme.hairline(context)),
       ),
       child: Row(
@@ -212,7 +212,7 @@ class _Crumb extends StatelessWidget {
         : theme.colorScheme.primary;
     return InkWell(
       onTap: isLast ? null : onTap,
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(AppTheme.radiusSm),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         child: Row(
