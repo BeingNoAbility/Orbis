@@ -146,24 +146,52 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
                     value: ServerType.webDav,
                     label: Text('WebDAV'),
                   ),
+                  ButtonSegment<ServerType>(
+                    value: ServerType.smb,
+                    label: Text('SMB (Beta)'),
+                  ),
                 ],
                 selected: {_type},
                 onSelectionChanged: (selection) =>
                     setState(() => _type = selection.first),
               ),
               const SizedBox(height: 10),
+              if (_type == ServerType.smb) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.primary
+                        .withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Text(
+                    'Experimental SMB 3.1.1 (Pure Rust) · LAN shares via sliding-window streaming proxy',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
               TextField(
                 controller: _baseUrl,
-                decoration: const InputDecoration(
-                  labelText: 'Base URL',
-                  hintText: 'http://192.168.1.10:5244',
+                decoration: InputDecoration(
+                  labelText: _type == ServerType.smb
+                      ? 'SMB Share URL'
+                      : 'Base URL',
+                  hintText: _type == ServerType.smb
+                      ? r'smb://192.168.1.10/Movies or \192.168.1.10\Movies'
+                      : 'http://192.168.1.10:5244',
                 ),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: _username,
-                decoration: const InputDecoration(
-                  labelText: 'Username (leave empty for anonymous OpenList)',
+                decoration: InputDecoration(
+                  labelText: _type == ServerType.smb
+                      ? 'Username (leave empty for Guest)'
+                      : 'Username (leave empty for anonymous OpenList)',
                 ),
               ),
               const SizedBox(height: 10),
@@ -173,13 +201,15 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
                 decoration: const InputDecoration(labelText: 'Password'),
               ),
               const SizedBox(height: 6),
-              SwitchListTile(
-                value: _allowInsecureTls,
-                onChanged: (value) => setState(() => _allowInsecureTls = value),
-                title: const Text('Allow self-signed TLS'),
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-              ),
+              if (_type != ServerType.smb)
+                SwitchListTile(
+                  value: _allowInsecureTls,
+                  onChanged: (value) =>
+                      setState(() => _allowInsecureTls = value),
+                  title: const Text('Allow self-signed TLS'),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                ),
               if (_testResult != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),

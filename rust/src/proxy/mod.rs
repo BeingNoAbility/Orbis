@@ -68,6 +68,11 @@ impl Default for ProxyConfig {
 #[async_trait]
 pub trait StreamResolver: Send + Sync {
     async fn resolve(&self) -> CoreResult<ResolvedStream>;
+
+    /// Optional direct byte-range read for non-HTTP upstreams (e.g. SMB 3.1.1).
+    async fn read_range(&self, _offset: u64, _length: usize) -> CoreResult<Option<Bytes>> {
+        Ok(None)
+    }
 }
 
 /// Bounded FIFO/RingBuffer block cache with in-flight deduplication.
@@ -435,6 +440,20 @@ async fn fetch_block(
         // We own the fetch slot for `block_idx`.
         let range = format!("bytes={start}-{end}");
         let result = async {
+            if let Some(resolver) = &session.resolver {
+                let want_len = (end.saturating_sub(start) + 1) as usize;
+                match resolver.read_range(start, want_len).await {
+                    Ok(Some(bytes)) => {
+                        return Ok((bytes, Some("application/octet-stream".to_string()), None));
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        return Err(format!(
+                            "direct range read failed for block {block_idx}: {e}"
+                        ))
+                    }
+                }
+            }
             let resp =
                 send_with_refresh(state, session, reqwest::Method::GET, Some(&range)).await?;
             let status = resp.status().as_u16();

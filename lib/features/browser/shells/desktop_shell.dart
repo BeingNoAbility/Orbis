@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1508,9 +1509,11 @@ class _SiteSidebar extends ConsumerWidget {
                               ),
                               const SizedBox(width: 8),
                               Icon(
-                                server.serverType == ServerType.openList
-                                    ? Icons.cloud_outlined
-                                    : Icons.dns_outlined,
+                                switch (server.serverType) {
+                                  ServerType.openList => Icons.cloud_outlined,
+                                  ServerType.webDav => Icons.dns_outlined,
+                                  ServerType.smb => Icons.lan_outlined,
+                                },
                                 size: 18,
                                 color: selected
                                     ? scheme.primary
@@ -1533,9 +1536,11 @@ class _SiteSidebar extends ConsumerWidget {
                                           ),
                                     ),
                                     Text(
-                                      server.serverType == ServerType.openList
-                                          ? 'OpenList'
-                                          : 'WebDAV',
+                                      switch (server.serverType) {
+                                        ServerType.openList => 'OpenList',
+                                        ServerType.webDav => 'WebDAV',
+                                        ServerType.smb => 'SMB (Beta)',
+                                      },
                                       style: theme.textTheme.labelSmall
                                           ?.copyWith(
                                             color: scheme.onSurfaceVariant,
@@ -1582,10 +1587,23 @@ class _SiteSidebar extends ConsumerWidget {
         const Divider(height: 1),
         Padding(
           padding: const EdgeInsets.all(10),
-          child: OutlinedButton.icon(
-            onPressed: () => ServerFormDialog.show(context),
-            icon: const Icon(Icons.add, size: 16),
-            label: const Text('Add site'),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => ServerFormDialog.show(context),
+                  icon: const Icon(Icons.add, size: 16),
+                  label: const Text('Add site'),
+                ),
+              ),
+              const SizedBox(width: 6),
+              IconButton(
+                tooltip: 'Settings',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => context.push('/settings'),
+                icon: const Icon(Icons.settings_outlined, size: 18),
+              ),
+            ],
           ),
         ),
       ],

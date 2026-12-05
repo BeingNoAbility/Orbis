@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -175,6 +176,13 @@ class _TvShellState extends ConsumerState<TvShell> {
                       _QrPairingButton(
                         onPressed: () => _openPairingDialog(context),
                       ),
+                      const SizedBox(width: 10),
+                      IconButton(
+                        tooltip: 'Settings',
+                        color: Colors.white70,
+                        onPressed: () => context.push('/settings'),
+                        icon: const Icon(Icons.settings_outlined),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 14),
@@ -225,7 +233,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '$_focusedIndex / ${state.entries.length}  ·  D-pad to move, OK to open, BACK to go up',
+                    '${state.entries.isEmpty ? 0 : _focusedIndex + 1} / ${state.entries.length}  ·  D-pad to move, OK to open, BACK to go up',
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: Colors.white38,
                     ),

@@ -340,7 +340,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(container.read(browserProvider).path, '/');
       final totalEntries = container.read(browserProvider).entries.length;
-      expect(find.textContaining('1 / $totalEntries'), findsOneWidget);
+      expect(find.textContaining('2 / $totalEntries'), findsOneWidget);
     },
   );
 }

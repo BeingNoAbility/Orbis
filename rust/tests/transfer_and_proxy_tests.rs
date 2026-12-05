@@ -1350,3 +1350,86 @@ async fn transfer_manager_pause_preserves_part_and_speed_limit_throttles() {
     assert!(started.elapsed() >= Duration::from_millis(120));
     assert_eq!(std::fs::read(&target).unwrap(), payload);
 }
+
+#[tokio::test]
+async fn proxy_streams_direct_range_provider_like_smb() {
+    use async_trait::async_trait;
+    use bytes::Bytes;
+    use rust_lib_orbis::error::CoreResult;
+    use rust_lib_orbis::models::ResolvedStream;
+    use rust_lib_orbis::proxy::{LocalProxyServer, ProxyConfig, StreamResolver};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct FakeSmbRangeResolver {
+        payload: Vec<u8>,
+        read_calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl StreamResolver for FakeSmbRangeResolver {
+        async fn resolve(&self) -> CoreResult<ResolvedStream> {
+            Ok(ResolvedStream {
+                url: "smb://192.168.1.10/Movies/sample.mkv".to_string(),
+                headers: vec![],
+                content_length: Some(self.payload.len() as i64),
+                accept_ranges: true,
+                expires_at: None,
+            })
+        }
+
+        async fn read_range(&self, offset: u64, length: usize) -> CoreResult<Option<Bytes>> {
+            self.read_calls.fetch_add(1, Ordering::SeqCst);
+            let start = (offset as usize).min(self.payload.len());
+            let end = (start + length).min(self.payload.len());
+            Ok(Some(Bytes::copy_from_slice(&self.payload[start..end])))
+        }
+    }
+
+    let payload: Vec<u8> = (0..(128 * 1024)).map(|i| (i % 251) as u8).collect();
+    let read_calls = Arc::new(AtomicUsize::new(0));
+    let resolver = Arc::new(FakeSmbRangeResolver {
+        payload: payload.clone(),
+        read_calls: Arc::clone(&read_calls),
+    });
+
+    let cfg = ProxyConfig {
+        block_size: 32 * 1024,
+        max_cache_bytes: 256 * 1024,
+        read_ahead_blocks: 2,
+        max_redirects: 3,
+    };
+    let proxy = LocalProxyServer::start_with_client_and_config(
+        &tokio::runtime::Handle::current(),
+        reqwest::Client::new(),
+        cfg,
+    )
+    .await
+    .unwrap();
+    let resolved = resolver.resolve().await.unwrap();
+    let url = proxy.register_resolvable_stream(resolved, resolver).await;
+
+    let client = reqwest::Client::new();
+    // 1. Seek into middle of SMB file via HTTP Range
+    let resp = client
+        .get(&url)
+        .header(reqwest::header::RANGE, "bytes=40000-49999")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 206);
+    let body = resp.bytes().await.unwrap();
+    assert_eq!(body.len(), 10_000);
+    assert_eq!(&body[..], &payload[40_000..50_000]);
+    assert!(read_calls.load(Ordering::SeqCst) >= 1);
+
+    // 2. Second request for the same cached range must hit BlockCache cleanly
+    let resp2 = client
+        .get(&url)
+        .header(reqwest::header::RANGE, "bytes=40000-49999")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp2.status(), 206);
+    assert_eq!(&resp2.bytes().await.unwrap()[..], &payload[40_000..50_000]);
+}

@@ -26,6 +26,8 @@ class SettingsPage extends ConsumerWidget {
     final language = ref.watch(appLanguageProvider);
     final strings = ref.watch(appStringsProvider);
     final library = ref.watch(libraryProvider);
+    final subCodepage = ref.watch(subtitleCodepageProvider);
+    final subFont = ref.watch(subtitleFontProvider);
 
     return Scaffold(
       extendBodyBehindAppBar: true,
@@ -136,11 +138,11 @@ class SettingsPage extends ConsumerWidget {
                           children: [
                             for (var i = 0; i < list.length; i++) ...[
                               ListTile(
-                                leading: Icon(
-                                  list[i].serverType == ServerType.openList
-                                      ? Icons.cloud_outlined
-                                      : Icons.dns_outlined,
-                                ),
+                                leading: Icon(switch (list[i].serverType) {
+                                  ServerType.openList => Icons.cloud_outlined,
+                                  ServerType.webDav => Icons.dns_outlined,
+                                  ServerType.smb => Icons.lan_outlined,
+                                }),
                                 title: Text(list[i].name),
                                 subtitle: Text(list[i].baseUrl),
                                 trailing: Row(
@@ -240,6 +242,72 @@ class SettingsPage extends ConsumerWidget {
                   _SettingsGroupCard(
                     title: strings.playbackSection,
                     children: [
+                      ListTile(
+                        leading: const Icon(Icons.subtitles_outlined),
+                        title: const Text('Subtitle Encoding (Anti-Garble)'),
+                        subtitle: const Text(
+                          'Auto-detect UTF-8 / GB18030 / Big5 / Shift-JIS to prevent CJK mojibake',
+                        ),
+                        trailing: DropdownButton<SubtitleCodepagePreference>(
+                          value: subCodepage,
+                          underline: const SizedBox.shrink(),
+                          borderRadius: BorderRadius.circular(
+                            AppTheme.radiusMd,
+                          ),
+                          items: SubtitleCodepagePreference.values
+                              .map(
+                                (p) => DropdownMenuItem(
+                                  value: p,
+                                  child: Text(p.label),
+                                ),
+                              )
+                              .toList(growable: false),
+                          onChanged: (value) {
+                            if (value != null) {
+                              ref
+                                  .read(subtitleCodepageProvider.notifier)
+                                  .select(value);
+                            }
+                          },
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.font_download_outlined),
+                        title: const Text('Subtitle CJK Font (TV & Desktop)'),
+                        subtitle: const Text(
+                          'Fallback font for libass/libmpv; custom .ttf/.otf also loaded from app fonts/ folder',
+                        ),
+                        trailing: DropdownButton<String>(
+                          value: subFont,
+                          underline: const SizedBox.shrink(),
+                          borderRadius: BorderRadius.circular(
+                            AppTheme.radiusMd,
+                          ),
+                          items: const <DropdownMenuItem<String>>[
+                            DropdownMenuItem(
+                              value: 'Noto Sans CJK SC',
+                              child: Text('Noto Sans CJK SC'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'Source Han Sans SC',
+                              child: Text('Source Han Sans SC'),
+                            ),
+                            DropdownMenuItem(
+                              value: '',
+                              child: Text('System Default'),
+                            ),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) {
+                              ref
+                                  .read(subtitleFontProvider.notifier)
+                                  .select(value);
+                            }
+                          },
+                        ),
+                      ),
+                      const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.video_settings_outlined),
                         title: Text(strings.playerEngineTitle),

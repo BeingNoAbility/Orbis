@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
@@ -11,9 +15,18 @@ PlayerBackend createMediaKitBackend() => MediaKitBackend();
 /// [PlayerBackend] implemented on top of `media_kit` (`libmpv`).
 class MediaKitBackend implements PlayerBackend {
   /// Creates the backend. `MediaKit.ensureInitialized()` must already have run.
-  MediaKitBackend() {
+  MediaKitBackend({
+    String subtitleCodepage = 'uchardet',
+    String subtitleFont = 'Noto Sans CJK SC',
+  }) {
     _player = Player();
     _controller = VideoController(_player);
+    unawaited(
+      _configureSubtitleRendering(
+        codepage: subtitleCodepage,
+        fontFamily: subtitleFont,
+      ),
+    );
     _subscriptions.addAll(<StreamSubscription<dynamic>>[
       _player.stream.playing.listen((playing) {
         _emit(
@@ -259,6 +272,35 @@ class MediaKitBackend implements PlayerBackend {
     _subscriptions.clear();
     await _controllerStream.close();
     await _player.dispose();
+  }
+
+  /// Configures `libmpv` / `libass` to prevent CJK subtitle garbling & tofu boxes,
+  /// especially on stripped-down Android TV boxes:
+  /// - `sub-codepage`: auto-detects UTF-8 / GB18030 / Big5 / Shift-JIS (`uchardet`)
+  /// - `embeddedfonts=yes`: honors fonts muxed inside MKV/ASS files
+  /// - `sub-font`: CJK-safe fallback font family
+  /// - `sub-fonts-dir`: auto-created `<appSupportDir>/fonts` for user `.ttf/.otf` packs
+  Future<void> _configureSubtitleRendering({
+    required String codepage,
+    required String fontFamily,
+  }) async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      await platform.setProperty('sub-codepage', codepage);
+      await platform.setProperty('embeddedfonts', 'yes');
+      if (fontFamily.trim().isNotEmpty) {
+        await platform.setProperty('sub-font', fontFamily.trim());
+      }
+      final supportDir = await getApplicationSupportDirectory();
+      final fontsDir = Directory(p.join(supportDir.path, 'fonts'));
+      if (!await fontsDir.exists()) {
+        await fontsDir.create(recursive: true);
+      }
+      await platform.setProperty('sub-fonts-dir', fontsDir.path);
+    } catch (_) {
+      // Non-fatal on platforms or test environments without native libmpv/path_provider.
+    }
   }
 
   void _emit(PlaybackStatus status) {
