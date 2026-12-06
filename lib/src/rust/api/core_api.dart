@@ -8,8 +8,8 @@ import '../models.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `core_or_ffi`, `core`, `detect_lan_ip`, `ffi_async`, `ffi`, `require_id`, `to_ffi`
-// These functions are ignored because they have generic arguments: `read_range`, `resolve`
+// These functions are ignored because they are not marked as `pub`: `core_or_ffi`, `core`, `detect_lan_ip`, `ffi_async`, `ffi`, `get_or_peek_archive`, `require_id`, `to_ffi`
+// These functions are ignored because they have generic arguments: `resolve`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ProviderStreamResolver`
 
 /// Initializes the global core (idempotent).
@@ -27,6 +27,19 @@ Future<ServerConfig> upsertServer({required ServerConfig config}) =>
 /// Deletes a site and everything cascading from it.
 Future<void> deleteServer({required String serverId}) =>
     RustLib.instance.api.crateApiCoreApiDeleteServer(serverId: serverId);
+
+/// Hydrates a site's password into Rust's in-memory secret vault (never stored in SQLite).
+Future<void> setServerSecret({
+  required String serverId,
+  required String password,
+}) => RustLib.instance.api.crateApiCoreApiSetServerSecret(
+  serverId: serverId,
+  password: password,
+);
+
+/// Removes a site's password from Rust's in-memory secret vault.
+Future<void> clearServerSecret({required String serverId}) =>
+    RustLib.instance.api.crateApiCoreApiClearServerSecret(serverId: serverId);
 
 /// Verifies connectivity/credentials of a candidate configuration.
 Future<Capabilities> testServerConnection({required ServerConfig config}) =>
@@ -136,6 +149,19 @@ Future<String> resolvePlaybackUrl({
   password: password,
 );
 
+/// Resolves a lightweight zero-cache loopback URL for thumbnails, inline gallery
+/// previews, or sidecar subtitles. Uses the isolated Passthrough session pool so
+/// browsing images can never evict an active video/audio Media playback session.
+Future<String> resolvePassthroughUrl({
+  required String serverId,
+  required String path,
+  String? password,
+}) => RustLib.instance.api.crateApiCoreApiResolvePassthroughUrl(
+  serverId: serverId,
+  path: path,
+  password: password,
+);
+
 /// Configures the local proxy's per-session RingBuffer memory cap (e.g. 16 MiB on TV).
 Future<void> setProxyMemoryCap({required PlatformInt64 maxCacheBytes}) =>
     RustLib.instance.api.crateApiCoreApiSetProxyMemoryCap(
@@ -153,7 +179,8 @@ Future<List<ArchiveEntryInfo>> peekArchive({
   password: password,
 );
 
-/// Extracts one file from a remote ZIP/CBZ archive via a targeted HTTP Range request.
+/// Extracts one file from a remote ZIP/CBZ archive via a targeted HTTP Range request,
+/// reusing the cached Central Directory and passthrough proxy session across comic pages.
 Future<Uint8List> extractArchiveEntry({
   required String serverId,
   required String remotePath,
@@ -196,7 +223,7 @@ Future<TransferTask> enqueueUpload({
 Future<void> pauseTransfer({required String taskId}) =>
     RustLib.instance.api.crateApiCoreApiPauseTransfer(taskId: taskId);
 
-/// Resumes a paused or failed download from its verified ETag + SQLite chunk checkpoints.
+/// Resumes a paused or failed transfer respecting its direction (download or upload).
 Future<TransferTask> resumeTransfer({required String taskId}) =>
     RustLib.instance.api.crateApiCoreApiResumeTransfer(taskId: taskId);
 

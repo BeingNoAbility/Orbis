@@ -1,6 +1,7 @@
 //! High-throughput local HTTP streaming proxy with sliding-window RingBuffer
-//! read-ahead cache, manual 302 header-preserving redirects, transparent
-//! `401`/`403`/`410` link re-resolution, and seek cancellation.
+//! read-ahead cache, manual 302 header-preserving (cross-origin auth-safe)
+//! redirects, transparent `401`/`403`/`410` link re-resolution, and seek
+//! cancellation.
 //!
 //! Flutter (and external players like PotPlayer / MPV / MX Player) never talk to
 //! the remote host directly: they stream from `127.0.0.1:<ephemeral>` guarded by
@@ -24,16 +25,25 @@ use axum::routing::get;
 use axum::Router;
 use bytes::Bytes;
 use tokio::net::TcpListener;
-use tokio::sync::{Mutex as AsyncMutex, Notify, RwLock};
+use tokio::sync::{watch, Mutex as AsyncMutex, RwLock};
 use uuid::Uuid;
 
 use crate::error::{CoreError, CoreResult};
 use crate::models::ResolvedStream;
 
-/// Response headers that are safe to forward to the player.
-/// Maximum concurrent proxy sessions retained in RAM (oldest evicted FIFO).
-const MAX_ACTIVE_SESSIONS: usize = 64;
+/// Maximum concurrent media proxy sessions retained in RAM (oldest evicted FIFO).
+const MAX_MEDIA_SESSIONS: usize = 32;
 
+/// Maximum number of active media sessions allowed to retain warm block caches
+/// simultaneously (older media sessions clear their RAM blocks on eviction while
+/// keeping metadata alive so paused players can still resume cleanly).
+const MAX_WARM_MEDIA_CACHES: usize = 2;
+
+/// Maximum concurrent lightweight passthrough sessions (images, covers, subtitles).
+/// Kept in an isolated pool so browsing galleries can NEVER evict an active video/audio stream.
+const MAX_PASSTHROUGH_SESSIONS: usize = 256;
+
+/// Response headers that are safe to forward to the player.
 const FORWARDED_HEADERS: [&str; 5] = [
     "content-type",
     "content-length",
@@ -45,20 +55,20 @@ const FORWARDED_HEADERS: [&str; 5] = [
 /// Tunable configuration for the local proxy's sliding-window cache.
 #[derive(Debug, Clone)]
 pub struct ProxyConfig {
-    /// Fixed cache block size in bytes (default: 512 KiB).
+    /// Fixed cache block size in bytes (default: 2 MiB to cut WAN RTTs 4x on 4K REMUX).
     pub block_size: usize,
-    /// Hard memory ceiling per session cache (default: 32 MiB; cap to 16 MiB on TV).
+    /// Hard memory ceiling per warm media session cache (default: 32 MiB; cap to 16 MiB on TV).
     pub max_cache_bytes: usize,
-    /// Number of sequential blocks to prefetch ahead of the active read cursor.
+    /// Number of sequential blocks to prefetch concurrently ahead of the active read cursor.
     pub read_ahead_blocks: usize,
-    /// Maximum manual redirect hops (preserving custom headers across cross-origin 302s).
+    /// Maximum manual redirect hops (preserving anti-hotlink headers across cross-origin 302s).
     pub max_redirects: usize,
 }
 
 impl Default for ProxyConfig {
     fn default() -> Self {
         Self {
-            block_size: 512 * 1024,
+            block_size: 2 * 1024 * 1024,
             max_cache_bytes: 32 * 1024 * 1024,
             read_ahead_blocks: 3,
             max_redirects: 5,
@@ -66,24 +76,30 @@ impl Default for ProxyConfig {
     }
 }
 
+/// Distinguishes full sliding-window media sessions from zero-cache passthrough streams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamKind {
+    /// Audio/video/PDF/archive stream backed by the sliding-window read-ahead cache.
+    Media,
+    /// Lightweight passthrough stream (thumbnails, inline images, sidecar subtitles, covers).
+    Passthrough,
+}
+
 /// Callback used by the proxy to transparently refresh an expired 302 direct link
 /// when upstream responds with `401`, `403`, or `410`.
 #[async_trait]
 pub trait StreamResolver: Send + Sync {
     async fn resolve(&self) -> CoreResult<ResolvedStream>;
-
-    /// Optional direct byte-range read for non-HTTP upstreams (e.g. SMB 3.1.1).
-    async fn read_range(&self, _offset: u64, _length: usize) -> CoreResult<Option<Bytes>> {
-        Ok(None)
-    }
 }
 
-/// Bounded FIFO/RingBuffer block cache with in-flight deduplication.
+type InFlightValue = Option<Result<Bytes, String>>;
+
+/// Bounded FIFO/RingBuffer block cache with deadlock-free `watch` in-flight coalescing.
 struct BlockCache {
     max_blocks: usize,
     blocks: HashMap<u64, Bytes>,
     order: VecDeque<u64>,
-    in_flight: HashMap<u64, Arc<Notify>>,
+    in_flight: HashMap<u64, watch::Sender<InFlightValue>>,
     content_type: Option<String>,
     etag: Option<String>,
 }
@@ -104,6 +120,10 @@ impl BlockCache {
         self.blocks.get(&block_idx).cloned()
     }
 
+    fn has_or_in_flight(&self, block_idx: u64) -> bool {
+        self.blocks.contains_key(&block_idx) || self.in_flight.contains_key(&block_idx)
+    }
+
     fn insert(&mut self, block_idx: u64, data: Bytes) {
         if !self.blocks.contains_key(&block_idx) {
             while self.blocks.len() >= self.max_blocks {
@@ -117,9 +137,15 @@ impl BlockCache {
         }
         self.blocks.insert(block_idx, data);
     }
+
+    fn clear_blocks(&mut self) {
+        self.blocks.clear();
+        self.order.clear();
+    }
 }
 
 struct ProxySession {
+    kind: StreamKind,
     resolved: RwLock<(ResolvedStream, u64)>,
     resolver: Option<Arc<dyn StreamResolver>>,
     allow_insecure_tls: bool,
@@ -131,12 +157,14 @@ struct ProxySession {
 
 impl ProxySession {
     fn new(
+        kind: StreamKind,
         resolved: ResolvedStream,
         resolver: Option<Arc<dyn StreamResolver>>,
         max_blocks: usize,
         allow_insecure_tls: bool,
     ) -> Self {
         Self {
+            kind,
             resolved: RwLock::new((resolved, 1)),
             resolver,
             allow_insecure_tls,
@@ -176,19 +204,35 @@ impl ProxySession {
 #[derive(Clone)]
 struct ProxyState {
     access_token: String,
-    sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>>,
+    media_sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>>,
+    passthrough_sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>>,
     client: reqwest::Client,
     insecure_client: reqwest::Client,
     config: ProxyConfig,
     runtime: tokio::runtime::Handle,
 }
 
-/// A running loopback proxy.
+impl ProxyState {
+    async fn find_session(&self, session_id: &str) -> Option<Arc<ProxySession>> {
+        if let Some(s) = self.media_sessions.read().await.get(session_id) {
+            return Some(Arc::clone(s));
+        }
+        self.passthrough_sessions
+            .read()
+            .await
+            .get(session_id)
+            .cloned()
+    }
+}
+
+/// A running loopback proxy with isolated Media and Passthrough session pools.
 pub struct LocalProxyServer {
     port: u16,
     access_token: String,
-    sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>>,
-    session_order: Arc<AsyncMutex<VecDeque<String>>>,
+    media_sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>>,
+    media_order: Arc<AsyncMutex<VecDeque<String>>>,
+    passthrough_sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>>,
+    passthrough_order: Arc<AsyncMutex<VecDeque<String>>>,
     config: ProxyConfig,
     max_cache_bytes: Arc<AtomicUsize>,
 }
@@ -234,12 +278,15 @@ impl LocalProxyServer {
             .map_err(|e| CoreError::Io(format!("failed to read proxy port: {e}")))?
             .port();
         let access_token = Uuid::new_v4().simple().to_string();
-        let sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>> =
+        let media_sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>> =
+            Arc::new(RwLock::new(HashMap::new()));
+        let passthrough_sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>> =
             Arc::new(RwLock::new(HashMap::new()));
 
         let state = ProxyState {
             access_token: access_token.clone(),
-            sessions: Arc::clone(&sessions),
+            media_sessions: Arc::clone(&media_sessions),
+            passthrough_sessions: Arc::clone(&passthrough_sessions),
             client,
             insecure_client: build_proxy_client(true),
             config: config.clone(),
@@ -261,8 +308,10 @@ impl LocalProxyServer {
         Ok(Self {
             port,
             access_token,
-            sessions,
-            session_order: Arc::new(AsyncMutex::new(VecDeque::new())),
+            media_sessions,
+            media_order: Arc::new(AsyncMutex::new(VecDeque::new())),
+            passthrough_sessions,
+            passthrough_order: Arc::new(AsyncMutex::new(VecDeque::new())),
             config,
             max_cache_bytes,
         })
@@ -278,21 +327,40 @@ impl LocalProxyServer {
         &self.access_token
     }
 
-    /// Registers a static resolved stream and returns the loopback URL to play it.
+    /// Registers a static resolved media stream and returns the loopback URL to play it.
     pub async fn register_stream(&self, resolved: ResolvedStream) -> String {
-        self.register_session(resolved, None, false).await
+        self.register_session(StreamKind::Media, resolved, None, false)
+            .await
     }
 
-    /// Registers a stream with a [`StreamResolver`] for transparent 401/403/410 link refresh.
+    /// Registers a lightweight zero-cache passthrough stream (thumbnails, artwork, subtitles)
+    /// that lives in an isolated pool and can never evict active media sessions.
+    pub async fn register_passthrough_stream(
+        &self,
+        resolved: ResolvedStream,
+        resolver: Option<Arc<dyn StreamResolver>>,
+        allow_insecure_tls: bool,
+    ) -> String {
+        self.register_session(
+            StreamKind::Passthrough,
+            resolved,
+            resolver,
+            allow_insecure_tls,
+        )
+        .await
+    }
+
+    /// Registers a media stream with a [`StreamResolver`] for transparent 401/403/410 link refresh.
     pub async fn register_resolvable_stream(
         &self,
         resolved: ResolvedStream,
         resolver: Arc<dyn StreamResolver>,
     ) -> String {
-        self.register_session(resolved, Some(resolver), false).await
+        self.register_session(StreamKind::Media, resolved, Some(resolver), false)
+            .await
     }
 
-    /// Registers a resolvable stream with explicit TLS verification preference
+    /// Registers a resolvable media stream with explicit TLS verification preference
     /// (so self-signed HTTPS NAS servers stream cleanly through the loopback proxy).
     pub async fn register_resolvable_stream_with_tls(
         &self,
@@ -300,12 +368,18 @@ impl LocalProxyServer {
         resolver: Arc<dyn StreamResolver>,
         allow_insecure_tls: bool,
     ) -> String {
-        self.register_session(resolved, Some(resolver), allow_insecure_tls)
-            .await
+        self.register_session(
+            StreamKind::Media,
+            resolved,
+            Some(resolver),
+            allow_insecure_tls,
+        )
+        .await
     }
 
     async fn register_session(
         &self,
+        kind: StreamKind,
         resolved: ResolvedStream,
         resolver: Option<Arc<dyn StreamResolver>>,
         allow_insecure_tls: bool,
@@ -314,22 +388,51 @@ impl LocalProxyServer {
         let max_bytes = self.max_cache_bytes.load(Ordering::SeqCst);
         let max_blocks = (max_bytes / self.config.block_size.max(1)).max(2);
         let session = Arc::new(ProxySession::new(
+            kind,
             resolved,
             resolver,
             max_blocks,
             allow_insecure_tls,
         ));
-        {
-            let mut order = self.session_order.lock().await;
-            let mut map = self.sessions.write().await;
-            map.insert(session_id.clone(), session);
-            order.push_back(session_id.clone());
-            while order.len() > MAX_ACTIVE_SESSIONS {
-                if let Some(evicted) = order.pop_front() {
-                    map.remove(&evicted);
+
+        match kind {
+            StreamKind::Media => {
+                let sessions_to_cool: Vec<Arc<ProxySession>> = {
+                    let mut order = self.media_order.lock().await;
+                    let mut map = self.media_sessions.write().await;
+                    map.insert(session_id.clone(), session);
+                    order.push_back(session_id.clone());
+                    while order.len() > MAX_MEDIA_SESSIONS {
+                        if let Some(evicted) = order.pop_front() {
+                            map.remove(&evicted);
+                        }
+                    }
+                    // Keep RAM strictly bounded: only the most recent MAX_WARM_MEDIA_CACHES
+                    // media sessions retain cached blocks; older ones free their RAM blocks.
+                    let warm_cutoff = order.len().saturating_sub(MAX_WARM_MEDIA_CACHES);
+                    order
+                        .iter()
+                        .take(warm_cutoff)
+                        .filter_map(|id| map.get(id).cloned())
+                        .collect()
+                };
+                for cold in sessions_to_cool {
+                    cold.cache.lock().await.clear_blocks();
+                }
+            }
+            StreamKind::Passthrough => {
+                let mut order = self.passthrough_order.lock().await;
+                let mut map = self.passthrough_sessions.write().await;
+                map.insert(session_id.clone(), session);
+                order.push_back(session_id.clone());
+                while order.len() > MAX_PASSTHROUGH_SESSIONS {
+                    if let Some(evicted) = order.pop_front() {
+                        map.remove(&evicted);
+                    }
                 }
             }
         }
+
         format!(
             "http://127.0.0.1:{}/stream/{}/{session_id}",
             self.port, self.access_token
@@ -347,13 +450,18 @@ impl LocalProxyServer {
         self.max_cache_bytes.load(Ordering::SeqCst)
     }
 
-    /// Number of currently registered sessions (used by tests / diagnostics).
+    /// Total number of currently registered sessions across both pools (used by tests/diagnostics).
     pub async fn session_count(&self) -> usize {
-        self.sessions.read().await.len()
+        self.media_sessions.read().await.len() + self.passthrough_sessions.read().await.len()
+    }
+
+    /// Number of currently registered media sessions (used by tests/diagnostics).
+    pub async fn media_session_count(&self) -> usize {
+        self.media_sessions.read().await.len()
     }
 }
 
-fn build_proxy_client(allow_insecure_tls: bool) -> reqwest::Client {
+pub(crate) fn build_proxy_client(allow_insecure_tls: bool) -> reqwest::Client {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))
@@ -364,26 +472,58 @@ fn build_proxy_client(allow_insecure_tls: bool) -> reqwest::Client {
         .unwrap_or_default()
 }
 
-/// Sends an upstream request while manually following 301/302/303/307/308 redirects so
-/// custom headers (`User-Agent`, `Referer`, `Authorization`) are never stripped cross-origin.
-async fn send_preserving_headers(
+fn is_sensitive_auth_header(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "authorization" | "proxy-authorization" | "cookie"
+    )
+}
+
+/// Sends an upstream request while manually following `301`/`302`/`303`/`307`/`308`
+/// redirects.
+///
+/// Security & compatibility rule:
+/// * Same-origin hops preserve **all** headers (including WebDAV Basic Auth).
+/// * Cross-origin hops automatically strip `Authorization`, `Proxy-Authorization`,
+///   and `Cookie` (preventing credential leaks to third-party CDNs and preventing
+///   S3/OSS `400 InvalidArgument` conflicts with signed URLs), while preserving
+///   explicit anti-hotlink headers (`User-Agent`, `Referer`, custom tokens).
+pub(crate) async fn send_preserving_headers(
     client: &reqwest::Client,
     method: reqwest::Method,
     resolved: &ResolvedStream,
     range_header: Option<&str>,
     max_redirects: usize,
 ) -> Result<reqwest::Response, reqwest::Error> {
+    let initial_origin = url::Url::parse(&resolved.url).ok().map(|u| u.origin());
     let mut current_url = resolved.url.clone();
-    for _ in 0..=max_redirects {
+
+    for hop in 0..=max_redirects {
+        let same_origin = if hop == 0 {
+            true
+        } else {
+            match (
+                &initial_origin,
+                url::Url::parse(&current_url).ok().map(|u| u.origin()),
+            ) {
+                (Some(a), Some(b)) => *a == b,
+                _ => false,
+            }
+        };
+
         let mut req = client.request(method.clone(), &current_url);
         for h in &resolved.headers {
+            if !same_origin && is_sensitive_auth_header(&h.name) {
+                continue;
+            }
             req = req.header(h.name.as_str(), h.value.as_str());
         }
         if let Some(range) = range_header {
             req = req.header(reqwest::header::RANGE, range);
         }
         let resp = req.send().await?;
-        if matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+        if hop < max_redirects && matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
             if let Some(loc) = resp
                 .headers()
                 .get(reqwest::header::LOCATION)
@@ -399,14 +539,10 @@ async fn send_preserving_headers(
         }
         return Ok(resp);
     }
-    let mut req = client.request(method, &current_url);
-    for h in &resolved.headers {
-        req = req.header(h.name.as_str(), h.value.as_str());
-    }
-    if let Some(range) = range_header {
-        req = req.header(reqwest::header::RANGE, range);
-    }
-    req.send().await
+
+    // Unreachable because `hop == max_redirects` always returns above,
+    // kept as a defensive fallback.
+    client.request(method, &current_url).send().await
 }
 
 /// Sends an upstream request and performs a single transparent re-resolution retry
@@ -449,33 +585,34 @@ async fn send_with_refresh(
     Ok(resp)
 }
 
-/// RAII guard that guarantees `block_idx` is ALWAYS removed from `cache.in_flight`
-/// and waiters are woken even if the HTTP client disconnects or seeks away mid-fetch.
+const ABORTED_MARKER: &str = "__orbis_inflight_aborted__";
+
+/// RAII guard that guarantees waiters are woken synchronously on cancellation
+/// (via `watch::Sender`) and the `in_flight` map entry is always removed.
 struct InFlightGuard {
     runtime: tokio::runtime::Handle,
     session: Arc<ProxySession>,
     block_idx: u64,
-    disarmed: bool,
+    tx: Option<watch::Sender<InFlightValue>>,
 }
 
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
-        if self.disarmed {
-            return;
+        if let Some(tx) = self.tx.take() {
+            // Wake every subscribed waiter immediately without needing an async task first.
+            let _ = tx.send(Some(Err(ABORTED_MARKER.to_string())));
+            let session = Arc::clone(&self.session);
+            let block_idx = self.block_idx;
+            self.runtime.spawn(async move {
+                let mut cache = session.cache.lock().await;
+                cache.in_flight.remove(&block_idx);
+            });
         }
-        let session = Arc::clone(&self.session);
-        let block_idx = self.block_idx;
-        self.runtime.spawn(async move {
-            let mut cache = session.cache.lock().await;
-            if let Some(notify) = cache.in_flight.remove(&block_idx) {
-                notify.notify_waiters();
-            }
-        });
     }
 }
 
 /// Fetches a single aligned block `[block_idx * block_size .. block_end]` from cache or upstream,
-/// coalescing concurrent callers for the same block.
+/// coalescing concurrent callers with deadlock-free `watch` subscriptions.
 async fn fetch_block(
     state: &ProxyState,
     session: &Arc<ProxySession>,
@@ -490,55 +627,55 @@ async fn fetch_block(
     let end = (start + block_size - 1).min(total_len - 1);
 
     loop {
-        let waiter = {
+        let maybe_rx = {
             let mut cache = session.cache.lock().await;
             if let Some(hit) = cache.get(block_idx) {
                 return Ok(hit);
             }
-            if let Some(existing) = cache.in_flight.get(&block_idx) {
-                Some(Arc::clone(existing))
+            if let Some(existing_tx) = cache.in_flight.get(&block_idx) {
+                Some(existing_tx.subscribe())
             } else {
-                cache.in_flight.insert(block_idx, Arc::new(Notify::new()));
+                let (tx, _rx) = watch::channel::<InFlightValue>(None);
+                cache.in_flight.insert(block_idx, tx);
                 None
             }
         };
 
-        if let Some(notify) = waiter {
-            notify.notified().await;
-            continue;
-        }
-
-        // We own the fetch slot for `block_idx`. Ensure cancellation/drop never leaks it!
-        let mut _in_flight_guard = InFlightGuard {
-            runtime: state.runtime.clone(),
-            session: Arc::clone(session),
-            block_idx,
-            disarmed: false,
-        };
-        let range = format!("bytes={start}-{end}");
-        let result = async {
-            let (resolved_now, _) = session.current_stream().await;
-            let want_len = (end.saturating_sub(start) + 1) as usize;
-            if let Some(resolver) = &session.resolver {
-                match resolver.read_range(start, want_len).await {
-                    Ok(Some(bytes)) => {
-                        let mime = guess_mime_from_url(&resolved_now.url).to_string();
-                        return Ok((bytes, Some(mime), None));
-                    }
-                    Ok(None) => {}
-                    Err(e) => {
-                        return Err(format!(
-                            "direct range read failed for block {block_idx}: {e}"
-                        ))
+        if let Some(mut rx) = maybe_rx {
+            // `rx` was created BEFORE unlocking `session.cache`, so even if the owner
+            // finishes immediately after unlock, `wait_for` observes the terminal value
+            // immediately with zero possibility of a lost wakeup.
+            if rx.wait_for(|v| v.is_some()).await.is_ok() {
+                let outcome = rx.borrow().clone();
+                if let Some(res) = outcome {
+                    match res {
+                        Ok(bytes) => return Ok(bytes),
+                        Err(ref msg) if msg == ABORTED_MARKER => {
+                            // Previous owner was cancelled (e.g., client disconnected). Retry cleanly.
+                            continue;
+                        }
+                        Err(err) => return Err(err),
                     }
                 }
             }
-            if is_direct_non_http_stream(&resolved_now.url) {
-                return Err(format!(
-                    "direct stream reader unavailable for non-HTTP URL: {}",
-                    resolved_now.url
-                ));
-            }
+            continue;
+        }
+
+        // Grab a clone of the watch sender so InFlightGuard can notify synchronously on drop.
+        let tx_clone = {
+            let cache = session.cache.lock().await;
+            cache.in_flight.get(&block_idx).cloned()
+        };
+        let mut guard = InFlightGuard {
+            runtime: state.runtime.clone(),
+            session: Arc::clone(session),
+            block_idx,
+            tx: tx_clone,
+        };
+
+        let range = format!("bytes={start}-{end}");
+        let want_len = (end.saturating_sub(start) + 1) as usize;
+        let result = async {
             let resp =
                 send_with_refresh(state, session, reqwest::Method::GET, Some(&range)).await?;
             let status = resp.status().as_u16();
@@ -571,9 +708,9 @@ async fn fetch_block(
         }
         .await;
 
-        _in_flight_guard.disarmed = true;
         let mut cache = session.cache.lock().await;
-        let notify = cache.in_flight.remove(&block_idx);
+        let sender = cache.in_flight.remove(&block_idx);
+        guard.tx = None; // Disarm drop handler now that we're completing cleanly.
         match result {
             Ok((bytes, ct, etag)) => {
                 if cache.content_type.is_none() {
@@ -583,14 +720,14 @@ async fn fetch_block(
                     cache.etag = etag;
                 }
                 cache.insert(block_idx, bytes.clone());
-                if let Some(n) = notify {
-                    n.notify_waiters();
+                if let Some(tx) = sender {
+                    let _ = tx.send(Some(Ok(bytes.clone())));
                 }
                 return Ok(bytes);
             }
             Err(err) => {
-                if let Some(n) = notify {
-                    n.notify_waiters();
+                if let Some(tx) = sender {
+                    let _ = tx.send(Some(Err(err.clone())));
                 }
                 return Err(err);
             }
@@ -598,8 +735,9 @@ async fn fetch_block(
     }
 }
 
-/// Spawns read-ahead prefetch tasks for `start_block..` tied to `generation`.
-/// If the player seeks elsewhere, `seek_generation` advances and stale prefetches abort.
+/// Spawns concurrent read-ahead prefetch tasks for `first_ahead_block .. first_ahead_block + ahead`
+/// tied to `generation`. If the player seeks elsewhere, `seek_generation` advances and stale
+/// prefetches exit immediately without touching the network.
 fn spawn_read_ahead(
     state: ProxyState,
     session: Arc<ProxySession>,
@@ -607,8 +745,11 @@ fn spawn_read_ahead(
     total_len: u64,
     generation: u64,
 ) {
+    if total_len == 0 || state.config.read_ahead_blocks == 0 {
+        return;
+    }
     let block_size = state.config.block_size.max(1) as u64;
-    let last_file_block = (total_len.saturating_sub(1)) / block_size;
+    let last_file_block = (total_len - 1) / block_size;
     let ahead = state.config.read_ahead_blocks as u64;
     for offset in 0..ahead {
         let target_block = first_ahead_block + offset;
@@ -621,8 +762,7 @@ fn spawn_read_ahead(
             if sess.seek_generation.load(Ordering::SeqCst) != generation {
                 return;
             }
-            let already_cached = sess.cache.lock().await.get(target_block).is_some();
-            if already_cached {
+            if sess.cache.lock().await.has_or_in_flight(target_block) {
                 return;
             }
             if sess.seek_generation.load(Ordering::SeqCst) != generation {
@@ -663,7 +803,8 @@ fn parse_byte_range(raw: &str, total_len: u64) -> Option<(u64, u64)> {
 }
 
 fn guess_mime_from_url(url: &str) -> &'static str {
-    let lower = url.to_ascii_lowercase();
+    let without_query = url.split(['?', '#']).next().unwrap_or(url);
+    let lower = without_query.to_ascii_lowercase();
     if lower.ends_with(".mp4") || lower.ends_with(".m4v") {
         "video/mp4"
     } else if lower.ends_with(".mkv") {
@@ -690,15 +831,13 @@ fn guess_mime_from_url(url: &str) -> &'static str {
         "image/webp"
     } else if lower.ends_with(".gif") {
         "image/gif"
+    } else if lower.ends_with(".pdf") {
+        "application/pdf"
     } else if lower.ends_with(".srt") || lower.ends_with(".ass") || lower.ends_with(".vtt") {
         "text/plain; charset=utf-8"
     } else {
         "application/octet-stream"
     }
-}
-
-fn is_direct_non_http_stream(url: &str) -> bool {
-    !(url.starts_with("http://") || url.starts_with("https://"))
 }
 
 /// `HEAD /stream/{token}/{session_id}` — returns metadata headers without body.
@@ -709,35 +848,9 @@ async fn handle_head(
     if token != state.access_token {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let session = {
-        let sessions = state.sessions.read().await;
-        match sessions.get(&session_id) {
-            Some(s) => Arc::clone(s),
-            None => return StatusCode::NOT_FOUND.into_response(),
-        }
+    let Some(session) = state.find_session(&session_id).await else {
+        return StatusCode::NOT_FOUND.into_response();
     };
-
-    let (resolved, _) = session.current_stream().await;
-    if is_direct_non_http_stream(&resolved.url) {
-        let mut response = Response::new(Body::empty());
-        *response.status_mut() = StatusCode::OK;
-        if let Some(len) = resolved.content_length {
-            if let Ok(v) = HeaderValue::from_str(&len.max(0).to_string()) {
-                response
-                    .headers_mut()
-                    .insert(axum::http::header::CONTENT_LENGTH, v);
-            }
-        }
-        response.headers_mut().insert(
-            axum::http::header::ACCEPT_RANGES,
-            HeaderValue::from_static("bytes"),
-        );
-        response.headers_mut().insert(
-            axum::http::header::CONTENT_TYPE,
-            HeaderValue::from_static(guess_mime_from_url(&resolved.url)),
-        );
-        return response;
-    }
 
     let upstream = match send_with_refresh(&state, &session, reqwest::Method::HEAD, None).await {
         Ok(r) => r,
@@ -751,8 +864,9 @@ async fn handle_head(
     response
 }
 
-/// `GET /stream/{token}/{session_id}` — serves via sliding-window read-ahead cache
-/// for multi-block Range streams, or streams directly with 302/403 protection.
+/// `GET /stream/{token}/{session_id}` — serves Media sessions via sliding-window
+/// concurrent read-ahead cache for multi-block Range streams, or streams directly
+/// with cross-origin-safe redirects and 401/403/410 re-resolution.
 async fn handle_stream(
     State(state): State<ProxyState>,
     Path((token, session_id)): Path<(String, String)>,
@@ -762,12 +876,8 @@ async fn handle_stream(
         return StatusCode::FORBIDDEN.into_response();
     }
 
-    let session = {
-        let sessions = state.sessions.read().await;
-        match sessions.get(&session_id) {
-            Some(s) => Arc::clone(s),
-            None => return StatusCode::NOT_FOUND.into_response(),
-        }
+    let Some(session) = state.find_session(&session_id).await else {
+        return StatusCode::NOT_FOUND.into_response();
     };
 
     let (resolved, _) = session.current_stream().await;
@@ -775,59 +885,25 @@ async fn handle_stream(
         .get(axum::http::header::RANGE)
         .and_then(|v| v.to_str().ok());
 
-    // Direct non-HTTP streams (e.g. SMB 3.1.1) MUST always be served via the
-    // direct-range BlockCache path (never fall through to reqwest HTTP).
-    if is_direct_non_http_stream(&resolved.url) {
-        let total_len = resolved.content_length.unwrap_or(0).max(0) as u64;
-        if total_len == 0 {
-            let mut resp = Response::new(Body::empty());
-            *resp.status_mut() = StatusCode::OK;
-            resp.headers_mut().insert(
-                axum::http::header::CONTENT_LENGTH,
-                HeaderValue::from_static("0"),
-            );
-            resp.headers_mut().insert(
-                axum::http::header::CONTENT_TYPE,
-                HeaderValue::from_static(guess_mime_from_url(&resolved.url)),
-            );
-            return resp;
-        }
-        let block_size = state.config.block_size.max(1) as u64;
-        if let Some(raw_range) = range_str {
-            if let Some((req_start, req_end)) = parse_byte_range(raw_range, total_len) {
-                return serve_from_window_cache(
-                    state, session, req_start, req_end, total_len, block_size,
-                )
-                .await;
+    // Activate sliding-window RingBuffer cache for Media sessions spanning multiple blocks.
+    if session.kind == StreamKind::Media {
+        if let (Some(raw_range), Some(total_i64)) = (range_str, resolved.content_length) {
+            let total_len = total_i64.max(0) as u64;
+            let block_size = state.config.block_size.max(1) as u64;
+            if resolved.accept_ranges && total_len > block_size {
+                if let Some((req_start, req_end)) = parse_byte_range(raw_range, total_len) {
+                    return serve_from_window_cache(
+                        state, session, req_start, req_end, total_len, block_size,
+                    )
+                    .await;
+                }
+                return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
             }
-            return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
-        }
-        let mut resp =
-            serve_from_window_cache(state, session, 0, total_len - 1, total_len, block_size).await;
-        // Full-body GET without Range header should return 200 OK instead of 206.
-        if resp.status() == StatusCode::PARTIAL_CONTENT {
-            *resp.status_mut() = StatusCode::OK;
-            resp.headers_mut().remove(axum::http::header::CONTENT_RANGE);
-        }
-        return resp;
-    }
-
-    // Activate sliding-window RingBuffer cache when file spans multiple blocks and Range is requested.
-    if let (Some(raw_range), Some(total_i64)) = (range_str, resolved.content_length) {
-        let total_len = total_i64.max(0) as u64;
-        let block_size = state.config.block_size.max(1) as u64;
-        if resolved.accept_ranges && total_len > block_size {
-            if let Some((req_start, req_end)) = parse_byte_range(raw_range, total_len) {
-                return serve_from_window_cache(
-                    state, session, req_start, req_end, total_len, block_size,
-                )
-                .await;
-            }
-            return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
         }
     }
 
-    // Pass-through path (full-body GET or sub-block Range) with manual redirect & 401/403/410 refresh.
+    // Pass-through path (Passthrough sessions, full-body GET, or sub-block files)
+    // with manual cross-origin-safe redirects & 401/403/410 refresh.
     let upstream = match send_with_refresh(&state, &session, reqwest::Method::GET, range_str).await
     {
         Ok(response) => response,
@@ -868,11 +944,12 @@ async fn serve_from_window_cache(
         session.seek_generation.load(Ordering::SeqCst)
     };
 
-    // Prefetch upcoming blocks asynchronously.
+    // Kick off concurrent read-ahead right after `start_block` — NOT `end_block + 1`!
+    // Video players send open-ended `Range: bytes=0-` where `end_block == last_file_block`.
     spawn_read_ahead(
         state.clone(),
         Arc::clone(&session),
-        end_block + 1,
+        start_block + 1,
         total_len,
         generation,
     );
@@ -896,10 +973,21 @@ async fn serve_from_window_cache(
 
     let response_len = req_end - req_start + 1;
     let stream = futures_util::stream::unfold(
-        (start_block, Some(first_block), state, session),
-        move |(cur_block, preloaded, st, sess)| async move {
+        (start_block, Some(first_block), state, session, generation),
+        move |(cur_block, preloaded, st, sess, gen_id)| async move {
             if cur_block > end_block {
                 return None;
+            }
+            // Continuously pipeline read-ahead blocks as the player consumes the stream.
+            if cur_block < end_block {
+                sess.last_block.store(cur_block, Ordering::Relaxed);
+                spawn_read_ahead(
+                    st.clone(),
+                    Arc::clone(&sess),
+                    cur_block + 1,
+                    total_len,
+                    gen_id,
+                );
             }
             let block_data = match preloaded {
                 Some(b) => b,
@@ -908,7 +996,7 @@ async fn serve_from_window_cache(
                     Err(err) => {
                         return Some((
                             Err(std::io::Error::other(err)),
-                            (end_block + 1, None, st, sess),
+                            (end_block + 1, None, st, sess, gen_id),
                         ));
                     }
                 },
@@ -921,7 +1009,7 @@ async fn serve_from_window_cache(
             } else {
                 Bytes::new()
             };
-            Some((Ok(chunk), (cur_block + 1, None, st, sess)))
+            Some((Ok(chunk), (cur_block + 1, None, st, sess, gen_id)))
         },
     );
 
@@ -985,5 +1073,16 @@ mod tests {
         assert_eq!(parse_byte_range("bytes=50-500", 100), Some((50, 99)));
         assert_eq!(parse_byte_range("bytes=-10", 100), Some((90, 99)));
         assert_eq!(parse_byte_range("bytes=100-110", 100), None);
+    }
+
+    #[test]
+    fn sensitive_auth_headers_identified_case_insensitively() {
+        assert!(is_sensitive_auth_header("Authorization"));
+        assert!(is_sensitive_auth_header("authorization"));
+        assert!(is_sensitive_auth_header("Cookie"));
+        assert!(is_sensitive_auth_header("Proxy-Authorization"));
+        assert!(!is_sensitive_auth_header("Referer"));
+        assert!(!is_sensitive_auth_header("User-Agent"));
+        assert!(!is_sensitive_auth_header("X-Referer-Guard"));
     }
 }

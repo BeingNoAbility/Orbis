@@ -1351,52 +1351,91 @@ async fn transfer_manager_pause_preserves_part_and_speed_limit_throttles() {
     assert_eq!(std::fs::read(&target).unwrap(), payload);
 }
 
-#[tokio::test]
-async fn proxy_streams_direct_range_provider_like_smb() {
-    use async_trait::async_trait;
-    use bytes::Bytes;
-    use rust_lib_orbis::error::CoreResult;
-    use rust_lib_orbis::models::ResolvedStream;
-    use rust_lib_orbis::proxy::{LocalProxyServer, ProxyConfig, StreamResolver};
+// ---------------------------------------------------------------- Sprint H1 Hardening Tests
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn proxy_open_ended_range_triggers_concurrent_read_ahead() {
+    use axum::extract::State;
+    use axum::http::{HeaderMap, HeaderValue, StatusCode};
+    use axum::response::{IntoResponse, Response};
+    use axum::routing::get;
+    use axum::Router;
+    use rust_lib_orbis::proxy::ProxyConfig;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
 
-    struct FakeSmbRangeResolver {
-        payload: Vec<u8>,
-        read_calls: Arc<AtomicUsize>,
+    // 6 blocks of 32 KiB = 192 KiB.
+    let payload: Arc<Vec<u8>> = Arc::new(
+        (0..(6 * 32 * 1024))
+            .map(|i| ((i * 19 + 7) % 251) as u8)
+            .collect(),
+    );
+    let max_concurrent = Arc::new(AtomicUsize::new(0));
+    let active_now = Arc::new(AtomicUsize::new(0));
+    let total_calls = Arc::new(AtomicUsize::new(0));
+
+    #[derive(Clone)]
+    struct UpstreamState {
+        payload: Arc<Vec<u8>>,
+        active: Arc<AtomicUsize>,
+        max_concurrent: Arc<AtomicUsize>,
+        total_calls: Arc<AtomicUsize>,
     }
 
-    #[async_trait]
-    impl StreamResolver for FakeSmbRangeResolver {
-        async fn resolve(&self) -> CoreResult<ResolvedStream> {
-            Ok(ResolvedStream {
-                url: "smb://192.168.1.10/Movies/sample.mkv".to_string(),
-                headers: vec![],
-                content_length: Some(self.payload.len() as i64),
-                accept_ranges: true,
-                expires_at: None,
-            })
-        }
+    async fn serve_remux(State(st): State<UpstreamState>, headers: HeaderMap) -> Response {
+        st.total_calls.fetch_add(1, Ordering::SeqCst);
+        let cur = st.active.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = st.max_concurrent.fetch_max(cur, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        st.active.fetch_sub(1, Ordering::SeqCst);
 
-        async fn read_range(&self, offset: u64, length: usize) -> CoreResult<Option<Bytes>> {
-            self.read_calls.fetch_add(1, Ordering::SeqCst);
-            let start = (offset as usize).min(self.payload.len());
-            let end = (start + length).min(self.payload.len());
-            Ok(Some(Bytes::copy_from_slice(&self.payload[start..end])))
-        }
+        let range = headers
+            .get(axum::http::header::RANGE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("bytes=0-");
+        let spec = range.trim_start_matches("bytes=");
+        let (s, e) = spec.split_once('-').unwrap();
+        let start: usize = s.parse().unwrap();
+        let end: usize = if e.is_empty() {
+            st.payload.len() - 1
+        } else {
+            e.parse::<usize>().unwrap().min(st.payload.len() - 1)
+        };
+        let slice = st.payload[start..=end].to_vec();
+        let mut resp = Response::new(axum::body::Body::from(slice));
+        *resp.status_mut() = StatusCode::PARTIAL_CONTENT;
+        resp.headers_mut().insert(
+            axum::http::header::ACCEPT_RANGES,
+            HeaderValue::from_static("bytes"),
+        );
+        resp.headers_mut().insert(
+            axum::http::header::CONTENT_RANGE,
+            HeaderValue::from_str(&format!("bytes {start}-{end}/{}", st.payload.len())).unwrap(),
+        );
+        resp.headers_mut().insert(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static("video/x-matroska"),
+        );
+        resp.into_response()
     }
 
-    let payload: Vec<u8> = (0..(128 * 1024)).map(|i| (i % 251) as u8).collect();
-    let read_calls = Arc::new(AtomicUsize::new(0));
-    let resolver = Arc::new(FakeSmbRangeResolver {
-        payload: payload.clone(),
-        read_calls: Arc::clone(&read_calls),
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_port = listener.local_addr().unwrap().port();
+    let app = Router::new()
+        .route("/remux.mkv", get(serve_remux))
+        .with_state(UpstreamState {
+            payload: Arc::clone(&payload),
+            active: Arc::clone(&active_now),
+            max_concurrent: Arc::clone(&max_concurrent),
+            total_calls: Arc::clone(&total_calls),
+        });
+    let server_task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
     });
 
     let cfg = ProxyConfig {
         block_size: 32 * 1024,
         max_cache_bytes: 256 * 1024,
-        read_ahead_blocks: 2,
+        read_ahead_blocks: 3,
         max_redirects: 3,
     };
     let proxy = LocalProxyServer::start_with_client_and_config(
@@ -1406,53 +1445,298 @@ async fn proxy_streams_direct_range_provider_like_smb() {
     )
     .await
     .unwrap();
-    let resolved = resolver.resolve().await.unwrap();
-    let url = proxy.register_resolvable_stream(resolved, resolver).await;
+    let url = proxy
+        .register_stream(ResolvedStream {
+            url: format!("http://127.0.0.1:{upstream_port}/remux.mkv"),
+            headers: vec![],
+            content_length: Some(payload.len() as i64),
+            accept_ranges: true,
+            expires_at: None,
+        })
+        .await;
 
-    let client = reqwest::Client::new();
-    // 1. Seek into middle of SMB file via HTTP Range
-    let resp = client
+    // Real video players send open-ended `Range: bytes=0-`!
+    let resp = http_client()
         .get(&url)
-        .header(reqwest::header::RANGE, "bytes=40000-49999")
+        .header(reqwest::header::RANGE, "bytes=0-")
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status(), 206);
+    assert_eq!(resp.status().as_u16(), 206);
     let body = resp.bytes().await.unwrap();
-    assert_eq!(body.len(), 10_000);
-    assert_eq!(&body[..], &payload[40_000..50_000]);
-    assert!(read_calls.load(Ordering::SeqCst) >= 1);
+    server_task.abort();
 
-    // 2. Second request for the same cached range must hit BlockCache cleanly
-    let resp2 = client
-        .get(&url)
-        .header(reqwest::header::RANGE, "bytes=40000-49999")
-        .send()
+    assert_eq!(body.as_ref(), payload.as_slice());
+    assert!(
+        max_concurrent.load(Ordering::SeqCst) >= 3,
+        "expected open-ended Range: bytes=0- to trigger concurrent read-ahead (max_concurrent={})",
+        max_concurrent.load(Ordering::SeqCst)
+    );
+    assert_eq!(total_calls.load(Ordering::SeqCst), 6);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn proxy_strips_authorization_on_cross_origin_302_but_keeps_referer() {
+    let origin_a = MockServer::start().await;
+    let origin_b = MockServer::start().await;
+    let payload = b"cdn-stream-payload-ok".to_vec();
+
+    // Origin A redirects to Origin B (different port = different origin).
+    Mock::given(method("GET"))
+        .and(path("/dav/video.mp4"))
+        .and(header("Authorization", "Basic c2VjcmV0OnBhc3M="))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("Location", format!("{}/signed/video.mp4", origin_b.uri())),
+        )
+        .mount(&origin_a)
+        .await;
+
+    // Origin B asserts Authorization was STRIPPED while Referer survived!
+    struct CrossOriginCheck {
+        payload: Vec<u8>,
+    }
+    impl wiremock::Respond for CrossOriginCheck {
+        fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+            if request.headers.get("authorization").is_some() {
+                return ResponseTemplate::new(400)
+                    .set_body_string("LEAKED Authorization across origin!");
+            }
+            let referer = request
+                .headers
+                .get("referer")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            if referer != "https://pan.example.com/" {
+                return ResponseTemplate::new(403).set_body_string("missing Referer");
+            }
+            ResponseTemplate::new(200)
+                .insert_header("Content-Type", "video/mp4")
+                .set_body_bytes(self.payload.clone())
+        }
+    }
+
+    Mock::given(method("GET"))
+        .and(path("/signed/video.mp4"))
+        .respond_with(CrossOriginCheck {
+            payload: payload.clone(),
+        })
+        .mount(&origin_b)
+        .await;
+
+    let proxy = LocalProxyServer::start(&tokio::runtime::Handle::current())
         .await
         .unwrap();
-    assert_eq!(resp2.status(), 206);
-    assert_eq!(&resp2.bytes().await.unwrap()[..], &payload[40_000..50_000]);
+    let url = proxy
+        .register_stream(ResolvedStream {
+            url: format!("{}/dav/video.mp4", origin_a.uri()),
+            headers: vec![
+                HeaderPair {
+                    name: "Authorization".to_string(),
+                    value: "Basic c2VjcmV0OnBhc3M=".to_string(),
+                },
+                HeaderPair {
+                    name: "Referer".to_string(),
+                    value: "https://pan.example.com/".to_string(),
+                },
+            ],
+            content_length: Some(payload.len() as i64),
+            accept_ranges: true,
+            expires_at: None,
+        })
+        .await;
 
-    // 3. HEAD request (what libmpv sends on Windows before opening!) must return 200 OK
-    let head_resp = client.head(&url).send().await.unwrap();
-    assert_eq!(head_resp.status(), 200);
-    assert_eq!(
-        head_resp
-            .headers()
-            .get(reqwest::header::CONTENT_LENGTH)
-            .unwrap(),
-        &payload.len().to_string()
-    );
-    assert_eq!(
-        head_resp
-            .headers()
-            .get(reqwest::header::ACCEPT_RANGES)
-            .unwrap(),
-        "bytes"
-    );
+    let resp = http_client().get(&url).send().await.unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(resp.bytes().await.unwrap().as_ref(), payload.as_slice());
+}
 
-    // 4. Full-body GET without Range header must return 200 OK with full payload
-    let full_resp = client.get(&url).send().await.unwrap();
-    assert_eq!(full_resp.status(), 200);
-    assert_eq!(full_resp.bytes().await.unwrap().len(), payload.len());
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn proxy_passthrough_artwork_does_not_evict_active_media_session() {
+    let upstream = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/movie.mkv"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"movie-alive".to_vec()))
+        .mount(&upstream)
+        .await;
+
+    let proxy = LocalProxyServer::start(&tokio::runtime::Handle::current())
+        .await
+        .unwrap();
+    let media_url = proxy
+        .register_stream(ResolvedStream {
+            url: format!("{}/movie.mkv", upstream.uri()),
+            headers: vec![],
+            content_length: Some(11),
+            accept_ranges: true,
+            expires_at: None,
+        })
+        .await;
+
+    // Register 300 passthrough image/thumbnail sessions (> MAX_PASSTHROUGH_SESSIONS=256).
+    for i in 0..300 {
+        let _ = proxy
+            .register_passthrough_stream(
+                ResolvedStream {
+                    url: format!("{}/img_{i}.jpg", upstream.uri()),
+                    headers: vec![],
+                    content_length: Some(1024),
+                    accept_ranges: true,
+                    expires_at: None,
+                },
+                None,
+                false,
+            )
+            .await;
+    }
+
+    assert_eq!(proxy.media_session_count().await, 1);
+    let resp = http_client().get(&media_url).send().await.unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(resp.bytes().await.unwrap().as_ref(), b"movie-alive");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn proxy_concurrent_same_block_no_deadlock_on_cancel() {
+    use rust_lib_orbis::proxy::ProxyConfig;
+
+    let upstream = MockServer::start().await;
+    let payload: Vec<u8> = (0..(96 * 1024)).map(|i| (i % 251) as u8).collect();
+    Mock::given(method("GET"))
+        .and(path("/shared.mkv"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .set_delay(Duration::from_millis(60))
+                .insert_header("Accept-Ranges", "bytes")
+                .insert_header("Content-Range", format!("bytes 0-32767/{}", payload.len()))
+                .set_body_bytes(payload[0..32768].to_vec()),
+        )
+        .mount(&upstream)
+        .await;
+
+    let cfg = ProxyConfig {
+        block_size: 32 * 1024,
+        max_cache_bytes: 128 * 1024,
+        read_ahead_blocks: 0,
+        max_redirects: 2,
+    };
+    let proxy = LocalProxyServer::start_with_client_and_config(
+        &tokio::runtime::Handle::current(),
+        reqwest::Client::new(),
+        cfg,
+    )
+    .await
+    .unwrap();
+    let url = proxy
+        .register_stream(ResolvedStream {
+            url: format!("{}/shared.mkv", upstream.uri()),
+            headers: vec![],
+            content_length: Some(payload.len() as i64),
+            accept_ranges: true,
+            expires_at: None,
+        })
+        .await;
+
+    // Launch 6 concurrent requests for block 0; abort the first one mid-flight.
+    let first_url = url.clone();
+    let victim = tokio::spawn(async move {
+        let _ = http_client()
+            .get(&first_url)
+            .header(reqwest::header::RANGE, "bytes=0-1023")
+            .send()
+            .await;
+    });
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    victim.abort();
+
+    let mut handles = Vec::new();
+    for _ in 0..5 {
+        let u = url.clone();
+        handles.push(tokio::spawn(async move {
+            let r = http_client()
+                .get(&u)
+                .header(reqwest::header::RANGE, "bytes=0-1023")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status().as_u16(), 206);
+            r.bytes().await.unwrap()
+        }));
+    }
+
+    let joined = tokio::time::timeout(Duration::from_secs(5), async {
+        for h in handles {
+            let bytes = h.await.unwrap();
+            assert_eq!(bytes.as_ref(), &payload[0..1024]);
+        }
+    })
+    .await;
+    assert!(
+        joined.is_ok(),
+        "concurrent waiters must never deadlock on cancel"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resume_task_on_upload_reuploads_instead_of_downloading() {
+    use rust_lib_orbis::models::{TransferDirection, TransferTask};
+    use rust_lib_orbis::storage::openlist::OpenListProvider;
+
+    let server = MockServer::start().await;
+    let payload = b"resumed-upload-bytes".to_vec();
+    Mock::given(method("PUT"))
+        .and(path("/api/fs/put"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200, "message": "success", "data": {}
+        })))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("up.bin");
+    std::fs::write(&local, &payload).unwrap();
+
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let cfg = stage2_server("s-up-resume", &server.uri());
+    db.upsert_server(&cfg).unwrap();
+
+    let failed_upload = TransferTask {
+        id: "up-1".to_string(),
+        server_id: cfg.id.clone(),
+        direction: TransferDirection::Upload,
+        remote_path: "/up.bin".to_string(),
+        local_path: local.to_string_lossy().to_string(),
+        file_name: "up.bin".to_string(),
+        total_bytes: payload.len() as i64,
+        transferred_bytes: 0,
+        status: TransferStatus::Failed,
+        error_message: Some("timeout".to_string()),
+        etag: None,
+        created_at: 1,
+        updated_at: 1,
+    };
+    db.upsert_transfer_task(&failed_upload).unwrap();
+
+    let manager = TransferManager::new(Arc::clone(&db), reqwest::Client::new());
+    let mut rx = manager.subscribe();
+    let provider: Arc<dyn StorageProvider> = Arc::new(OpenListProvider::new(cfg.clone()).unwrap());
+
+    manager
+        .resume_task(&tokio::runtime::Handle::current(), &cfg, provider, "up-1")
+        .unwrap();
+
+    let mut done = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(250), rx.recv()).await {
+            if ev.task_id == "up-1" && ev.status == TransferStatus::Completed {
+                done = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        done,
+        "resumed upload task must complete via PUT, not fail trying to download"
+    );
 }

@@ -83,18 +83,6 @@ pub trait StorageProvider: Send + Sync {
         ))
     }
 
-    /// Optional direct byte-range reader for non-HTTP protocols (e.g., SMB 3.1.1).
-    async fn read_range(
-        &self,
-        _path: &str,
-        _offset: u64,
-        _length: usize,
-    ) -> CoreResult<bytes::Bytes> {
-        Err(CoreError::Unsupported(
-            "direct byte-range read not implemented for this provider".to_string(),
-        ))
-    }
-
     /// Zero-copy streaming upload to `remote_path`.
     async fn upload_stream(
         &self,

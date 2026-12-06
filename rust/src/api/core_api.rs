@@ -14,7 +14,7 @@ use crate::frb_generated::StreamSink;
 use crate::models::*;
 use crate::proxy::pairing::PairingServer;
 use crate::proxy::StreamResolver;
-use crate::state::AppCore;
+use crate::state::{AppCore, CachedArchive};
 use crate::storage::provider::StorageProvider;
 use crate::transfer::manager::now_ms;
 
@@ -36,14 +36,6 @@ impl StreamResolver for ProviderStreamResolver {
         self.provider
             .resolve_stream(&self.path, self.password.as_deref())
             .await
-    }
-
-    async fn read_range(&self, offset: u64, length: usize) -> CoreResult<Option<bytes::Bytes>> {
-        match self.provider.read_range(&self.path, offset, length).await {
-            Ok(data) => Ok(Some(data)),
-            Err(CoreError::Unsupported(_)) => Ok(None),
-            Err(err) => Err(err),
-        }
     }
 }
 
@@ -128,8 +120,30 @@ pub async fn delete_server(server_id: String) -> Result<(), String> {
     ffi_async(async move {
         require_id(&server_id, "server_id")?;
         let core = core()?;
-        core.invalidate_provider(&server_id).await;
+        core.clear_server_secret(&server_id).await;
         core.db.delete_server(&server_id)
+    })
+    .await
+}
+
+/// Hydrates a site's password into Rust's in-memory secret vault (never stored in SQLite).
+pub async fn set_server_secret(server_id: String, password: String) -> Result<(), String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        let core = core()?;
+        core.set_server_secret(&server_id, password).await;
+        Ok(())
+    })
+    .await
+}
+
+/// Removes a site's password from Rust's in-memory secret vault.
+pub async fn clear_server_secret(server_id: String) -> Result<(), String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        let core = core()?;
+        core.clear_server_secret(&server_id).await;
+        Ok(())
     })
     .await
 }
@@ -452,26 +466,18 @@ pub async fn resolve_playback_url(
     .await
 }
 
-/// Configures the local proxy's per-session RingBuffer memory cap (e.g. 16 MiB on TV).
-pub async fn set_proxy_memory_cap(max_cache_bytes: i64) -> Result<(), String> {
-    let core = core_or_ffi()?;
-    core.proxy
-        .set_max_cache_bytes(max_cache_bytes.max(1024 * 1024) as usize);
-    Ok(())
-}
-
-// ---------------------------------------------------------------- archive peeking
-
-/// Peeks a remote ZIP/CBZ archive's Central Directory over HTTP Range without downloading the file.
-pub async fn peek_archive(
+/// Resolves a lightweight zero-cache loopback URL for thumbnails, inline gallery
+/// previews, or sidecar subtitles. Uses the isolated Passthrough session pool so
+/// browsing images can never evict an active video/audio Media playback session.
+pub async fn resolve_passthrough_url(
     server_id: String,
-    remote_path: String,
+    path: String,
     password: Option<String>,
-) -> Result<Vec<ArchiveEntryInfo>, String> {
+) -> Result<String, String> {
     ffi_async(async move {
         require_id(&server_id, "server_id")?;
         let core = core()?;
-        let normalized = normalize_virtual_path(&remote_path);
+        let normalized = normalize_virtual_path(&path);
         let effective_password = match password.filter(|p| !p.is_empty()) {
             Some(pwd) => Some(pwd),
             None => core
@@ -487,25 +493,93 @@ pub async fn peek_archive(
         let resolved = provider
             .resolve_stream(&normalized, effective_password.as_deref())
             .await?;
-        let content_length = resolved.content_length;
         let resolver = Arc::new(ProviderStreamResolver {
             provider,
             path: normalized,
             password: effective_password,
         });
-        let proxy_url = core
+        Ok(core
             .proxy
-            .register_resolvable_stream_with_tls(resolved, resolver, allow_insecure_tls)
-            .await;
-        let proxied_stream = ResolvedStream {
-            url: proxy_url,
-            headers: Vec::new(),
-            content_length,
-            accept_ranges: true,
-            expires_at: None,
-        };
-        let entries = peek_zip_entries(&core.http, &proxied_stream).await?;
-        Ok(entries
+            .register_passthrough_stream(resolved, Some(resolver), allow_insecure_tls)
+            .await)
+    })
+    .await
+}
+
+/// Configures the local proxy's per-session RingBuffer memory cap (e.g. 16 MiB on TV).
+pub async fn set_proxy_memory_cap(max_cache_bytes: i64) -> Result<(), String> {
+    let core = core_or_ffi()?;
+    core.proxy
+        .set_max_cache_bytes(max_cache_bytes.max(1024 * 1024) as usize);
+    Ok(())
+}
+
+// ---------------------------------------------------------------- archive peeking
+
+async fn get_or_peek_archive(
+    core: &Arc<AppCore>,
+    server_id: &str,
+    normalized: &str,
+    password: Option<String>,
+) -> CoreResult<CachedArchive> {
+    if let Some(cached) = core.get_cached_archive(server_id, normalized).await {
+        return Ok(cached);
+    }
+    let effective_password = match password.filter(|p| !p.is_empty()) {
+        Some(pwd) => Some(pwd),
+        None => core
+            .db
+            .get_folder_password_for_path(server_id, normalized)?,
+    };
+    let allow_insecure_tls = core
+        .db
+        .get_server(server_id)?
+        .map(|s| s.allow_insecure_tls)
+        .unwrap_or(false);
+    let provider = core.provider_for(server_id).await?;
+    let resolved = provider
+        .resolve_stream(normalized, effective_password.as_deref())
+        .await?;
+    let content_length = resolved.content_length;
+    let resolver = Arc::new(ProviderStreamResolver {
+        provider,
+        path: normalized.to_string(),
+        password: effective_password,
+    });
+    let proxy_url = core
+        .proxy
+        .register_passthrough_stream(resolved, Some(resolver), allow_insecure_tls)
+        .await;
+    let proxied_stream = ResolvedStream {
+        url: proxy_url,
+        headers: Vec::new(),
+        content_length,
+        accept_ranges: true,
+        expires_at: None,
+    };
+    let entries = peek_zip_entries(&core.http, &proxied_stream).await?;
+    let cached = CachedArchive {
+        proxied_stream,
+        entries,
+    };
+    core.put_cached_archive(server_id, normalized, cached.clone())
+        .await;
+    Ok(cached)
+}
+
+/// Peeks a remote ZIP/CBZ archive's Central Directory over HTTP Range without downloading the file.
+pub async fn peek_archive(
+    server_id: String,
+    remote_path: String,
+    password: Option<String>,
+) -> Result<Vec<ArchiveEntryInfo>, String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        let core = core()?;
+        let normalized = normalize_virtual_path(&remote_path);
+        let cached = get_or_peek_archive(&core, &server_id, &normalized, password).await?;
+        Ok(cached
+            .entries
             .into_iter()
             .map(|e| ArchiveEntryInfo {
                 name: e.name,
@@ -520,7 +594,8 @@ pub async fn peek_archive(
     .await
 }
 
-/// Extracts one file from a remote ZIP/CBZ archive via a targeted HTTP Range request.
+/// Extracts one file from a remote ZIP/CBZ archive via a targeted HTTP Range request,
+/// reusing the cached Central Directory and passthrough proxy session across comic pages.
 pub async fn extract_archive_entry(
     server_id: String,
     remote_path: String,
@@ -531,44 +606,13 @@ pub async fn extract_archive_entry(
         require_id(&server_id, "server_id")?;
         let core = core()?;
         let normalized = normalize_virtual_path(&remote_path);
-        let effective_password = match password.filter(|p| !p.is_empty()) {
-            Some(pwd) => Some(pwd),
-            None => core
-                .db
-                .get_folder_password_for_path(&server_id, &normalized)?,
-        };
-        let allow_insecure_tls = core
-            .db
-            .get_server(&server_id)?
-            .map(|s| s.allow_insecure_tls)
-            .unwrap_or(false);
-        let provider = core.provider_for(&server_id).await?;
-        let resolved = provider
-            .resolve_stream(&normalized, effective_password.as_deref())
-            .await?;
-        let content_length = resolved.content_length;
-        let resolver = Arc::new(ProviderStreamResolver {
-            provider,
-            path: normalized,
-            password: effective_password,
-        });
-        let proxy_url = core
-            .proxy
-            .register_resolvable_stream_with_tls(resolved, resolver, allow_insecure_tls)
-            .await;
-        let proxied_stream = ResolvedStream {
-            url: proxy_url,
-            headers: Vec::new(),
-            content_length,
-            accept_ranges: true,
-            expires_at: None,
-        };
-        let entries = peek_zip_entries(&core.http, &proxied_stream).await?;
-        let target: ArchiveEntry = entries
+        let cached = get_or_peek_archive(&core, &server_id, &normalized, password).await?;
+        let target: ArchiveEntry = cached
+            .entries
             .into_iter()
             .find(|e| e.name == entry_name)
             .ok_or_else(|| CoreError::NotFound(format!("archive entry {entry_name}")))?;
-        extract_zip_entry(&core.http, &proxied_stream, &target).await
+        extract_zip_entry(&core.http, &cached.proxied_stream, &target).await
     })
     .await
 }
@@ -669,7 +713,7 @@ pub async fn pause_transfer(task_id: String) -> Result<(), String> {
     to_ffi(core_or_ffi()?.transfers.pause_task(&task_id))
 }
 
-/// Resumes a paused or failed download from its verified ETag + SQLite chunk checkpoints.
+/// Resumes a paused or failed transfer respecting its direction (download or upload).
 pub async fn resume_transfer(task_id: String) -> Result<TransferTask, String> {
     ffi_async(async move {
         require_id(&task_id, "task_id")?;
@@ -684,7 +728,7 @@ pub async fn resume_transfer(task_id: String) -> Result<TransferTask, String> {
             .ok_or_else(|| CoreError::NotFound(format!("server {}", task.server_id)))?;
         let provider = core.provider_for(&task.server_id).await?;
         core.transfers
-            .resume_download(&core.runtime, &config, provider, &task_id)
+            .resume_task(&core.runtime, &config, provider, &task_id)
     })
     .await
 }
@@ -825,6 +869,11 @@ pub async fn resolve_folder_cover(
         if let Some(thumb) = cover.thumb_url.as_ref().filter(|u| !u.is_empty()) {
             return Ok(Some(thumb.clone()));
         }
+        let allow_insecure_tls = core
+            .db
+            .get_server(&server_id)?
+            .map(|s| s.allow_insecure_tls)
+            .unwrap_or(false);
         let provider = core.provider_for(&server_id).await?;
         let folder_pw = core
             .db
@@ -832,7 +881,15 @@ pub async fn resolve_folder_cover(
         let resolved = provider
             .resolve_stream(&cover.path, folder_pw.as_deref())
             .await?;
-        let url = core.proxy.register_stream(resolved).await;
+        let resolver = Arc::new(ProviderStreamResolver {
+            provider,
+            path: cover.path.clone(),
+            password: folder_pw,
+        });
+        let url = core
+            .proxy
+            .register_passthrough_stream(resolved, Some(resolver), allow_insecure_tls)
+            .await;
         Ok(Some(url))
     })
     .await

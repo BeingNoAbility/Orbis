@@ -9,8 +9,9 @@
 //!   on any replay).
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -48,10 +49,15 @@ fn default_root() -> String {
     "/".to_string()
 }
 
+const MAX_FAILED_PIN_ATTEMPTS: usize = 5;
+const PAIRING_TTL: Duration = Duration::from_secs(300);
+
 #[derive(Clone)]
 struct PairingState {
     token: String,
     pin: String,
+    created_at: Instant,
+    failed_attempts: Arc<AtomicUsize>,
     consumed: Arc<AtomicBool>,
     received: Arc<Mutex<Option<ServerConfig>>>,
     notify: Arc<Notify>,
@@ -84,9 +90,9 @@ impl PairingServer {
             .map_err(|e| CoreError::Io(format!("failed to read pairing addr: {e}")))?;
 
         let token = Uuid::new_v4().simple().to_string();
-        let pin_num =
-            u32::from_le_bytes(*Uuid::new_v4().as_bytes()[0..4].first_chunk::<4>().unwrap())
-                % 1_000_000;
+        let pin_bytes = Uuid::new_v4();
+        let raw = pin_bytes.as_bytes();
+        let pin_num = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) % 1_000_000;
         let pin = format!("{pin_num:06}");
 
         let received = Arc::new(Mutex::new(None));
@@ -94,6 +100,8 @@ impl PairingServer {
         let state = PairingState {
             token: token.clone(),
             pin: pin.clone(),
+            created_at: Instant::now(),
+            failed_attempts: Arc::new(AtomicUsize::new(0)),
             consumed: Arc::new(AtomicBool::new(false)),
             received: Arc::clone(&received),
             notify: Arc::clone(&notify),
@@ -152,6 +160,9 @@ async fn handle_form(State(state): State<PairingState>, Path(token): Path<String
     if token != state.token {
         return StatusCode::FORBIDDEN.into_response();
     }
+    if state.created_at.elapsed() > PAIRING_TTL {
+        return (StatusCode::GONE, "Pairing session expired.").into_response();
+    }
     if state.consumed.load(Ordering::SeqCst) {
         return (StatusCode::GONE, "Pairing session already completed.").into_response();
     }
@@ -166,11 +177,26 @@ async fn handle_submit(
     if token != state.token {
         return StatusCode::FORBIDDEN.into_response();
     }
+    if state.created_at.elapsed() > PAIRING_TTL {
+        return (StatusCode::GONE, "Pairing session expired").into_response();
+    }
+    if state.consumed.load(Ordering::SeqCst) {
+        return (StatusCode::GONE, "Pairing session already completed").into_response();
+    }
     let payload: PairingPayload = match serde_json::from_slice(&body) {
         Ok(p) => p,
         Err(e) => return (StatusCode::BAD_REQUEST, format!("invalid json: {e}")).into_response(),
     };
     if payload.pin.trim() != state.pin {
+        let fails = state.failed_attempts.fetch_add(1, Ordering::SeqCst) + 1;
+        if fails >= MAX_FAILED_PIN_ATTEMPTS {
+            state.consumed.store(true, Ordering::SeqCst);
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many invalid PIN attempts — start a new pairing session on TV",
+            )
+                .into_response();
+        }
         return (StatusCode::UNAUTHORIZED, "Invalid pairing PIN").into_response();
     }
     if payload.base_url.trim().is_empty() {
@@ -238,13 +264,17 @@ const PAIRING_HTML: &str = r#"<!DOCTYPE html>
     <label>Server URL<input name="base_url" placeholder="http://192.168.1.10:5244" required /></label>
     <label>Username<input name="username" /></label>
     <label>Password<input name="password" type="password" /></label>
+    <label>Root Path<input name="root_path" value="/" /></label>
+    <label style="display:flex;align-items:center;gap:8px;margin-top:14px;"><input name="allow_insecure_tls" type="checkbox" style="width:auto;margin:0;" />Allow self-signed HTTPS</label>
     <button type="submit">Send to TV</button>
   </form>
   <p id="msg"></p>
   <script>
     document.getElementById('f').onsubmit = async (e) => {
       e.preventDefault();
-      const data = Object.fromEntries(new FormData(e.target).entries());
+      const fd = new FormData(e.target);
+      const data = Object.fromEntries(fd.entries());
+      data.allow_insecure_tls = fd.get('allow_insecure_tls') === 'on';
       const res = await fetch(location.href, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(data) });
       document.getElementById('msg').textContent = res.ok ? 'Paired! Check your TV.' : ('Error: ' + await res.text());
     };

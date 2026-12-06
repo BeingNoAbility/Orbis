@@ -707,13 +707,14 @@ async fn capabilities_match_protocol_features() {
     assert!(openlist.supports_server_search);
     assert!(openlist.supports_thumbnails);
     assert!(openlist.supports_direct_link);
-    assert!(openlist.supports_offline_dl);
+    assert!(!openlist.supports_offline_dl);
 
     let webdav = dav("http://127.0.0.1:9").capabilities();
     assert!(!webdav.supports_pagination);
     assert!(!webdav.supports_server_search);
     assert!(!webdav.supports_thumbnails);
     assert!(webdav.supports_direct_link);
+    assert!(!webdav.supports_offline_dl);
 }
 
 #[tokio::test]
@@ -831,4 +832,150 @@ async fn openlist_singleflight_coalesces_concurrent_401_refreshes() {
         2,
         "20 concurrent cold+401 requests must coalesce into exactly 1 initial login + 1 refresh login"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Sprint H1 Hardening Regression Tests
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn webdav_weak_etag_streams_without_if_match_and_ignores_404_propstat() {
+    let server = MockServer::start().await;
+
+    // Apache/Nextcloud style multistatus where a trailing 404 propstat has empty <D:displayname/>.
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/dav/Videos/</D:href>
+    <D:propstat>
+      <D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/Videos/Movie.mkv</D:href>
+    <D:propstat>
+      <D:prop>
+        <D:displayname>Movie.mkv</D:displayname>
+        <D:getcontentlength>8192</D:getcontentlength>
+        <D:getetag>W/"weak-etag-123"</D:getetag>
+        <D:resourcetype/>
+      </D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+    <D:propstat>
+      <D:prop>
+        <D:displayname/>
+        <D:getetag/>
+      </D:prop>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>"#;
+
+    Mock::given(method("PROPFIND"))
+        .and(path("/dav/Videos/"))
+        .respond_with(ResponseTemplate::new(207).set_body_string(xml))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("HEAD"))
+        .and(path("/dav/Videos/Movie.mkv"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Content-Length", "8192")
+                .insert_header("Accept-Ranges", "bytes")
+                .insert_header("ETag", r#"W/"weak-etag-123""#),
+        )
+        .mount(&server)
+        .await;
+
+    let cfg = ServerConfig {
+        base_url: format!("{}/dav", server.uri()),
+        ..webdav_config(&server.uri())
+    };
+    let driver = WebDavProvider::new(cfg).expect("webdav");
+    let page = driver
+        .list_dir("/Videos", 1, 100, false, None)
+        .await
+        .expect("list");
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].name, "Movie.mkv");
+    assert_eq!(
+        page.entries[0].etag.as_deref(),
+        Some(r#"W/"weak-etag-123""#)
+    );
+
+    // resolve_stream must NEVER inject If-Match (which triggers 412 on weak ETags!).
+    let resolved = driver
+        .resolve_stream("/Videos/Movie.mkv", None)
+        .await
+        .expect("resolve");
+    assert!(
+        !resolved
+            .headers
+            .iter()
+            .any(|h| h.name.eq_ignore_ascii_case("if-match")),
+        "WebDAV resolve_stream must not inject If-Match header: {:?}",
+        resolved.headers
+    );
+}
+
+#[tokio::test]
+async fn webdav_copy_and_move_send_destination_header() {
+    let server = MockServer::start().await;
+    let dst_copy = format!("{}/Dst/a.mkv", server.uri());
+    let dst_move = format!("{}/Dst/b.mkv", server.uri());
+
+    Mock::given(method("COPY"))
+        .and(path("/Src/a.mkv"))
+        .and(header("Destination", dst_copy.as_str()))
+        .and(header("Overwrite", "F"))
+        .respond_with(ResponseTemplate::new(201))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("MOVE"))
+        .and(path("/Src/b.mkv"))
+        .and(header("Destination", dst_move.as_str()))
+        .and(header("Overwrite", "F"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+
+    let driver = dav(&server.uri());
+    driver
+        .copy_items("/Src", "/Dst", &["a.mkv".to_string()])
+        .await
+        .expect("copy_items");
+    driver
+        .move_items("/Src", "/Dst", &["b.mkv".to_string()])
+        .await
+        .expect("move_items");
+}
+
+#[tokio::test]
+async fn openlist_non_json_502_maps_to_upstream_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/auth/login"))
+        .respond_with(
+            ResponseTemplate::new(502)
+                .insert_header("Content-Type", "text/html")
+                .set_body_string("<html><body>502 Bad Gateway (nginx)</body></html>"),
+        )
+        .mount(&server)
+        .await;
+
+    let err = provider(&server.uri())
+        .test_connection()
+        .await
+        .expect_err("must fail with upstream 502");
+    match err {
+        CoreError::Upstream { status, message } => {
+            assert_eq!(status, 502);
+            assert!(message.contains("502"), "got {message}");
+        }
+        other => panic!("expected CoreError::Upstream(502), got {other:?}"),
+    }
 }

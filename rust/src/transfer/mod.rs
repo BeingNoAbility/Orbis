@@ -1,7 +1,9 @@
-//! Transfer engine.
+//! High-throughput transfer subsystem: chunk planning, AIMD 429 concurrency control,
+//! shared token-bucket rate limiting, concurrent Range downloader, and streaming uploader.
 
+pub mod aimd;
+pub mod downloader;
+pub mod limiter;
 pub mod manager;
 pub mod planner;
-
-pub use manager::{now_ms, part_path_for, TransferManager};
-pub use planner::{plan_chunks, ChunkPlan};
+pub mod uploader;

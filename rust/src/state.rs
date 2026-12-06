@@ -5,15 +5,16 @@
 //! FFI entry points (`subscribe_transfer_progress`, `subscribe_dir_updates`) can
 //! `spawn` onto a live reactor without `"no reactor running"` panics.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use tokio::sync::{broadcast, Mutex, RwLock};
 
+use crate::archive::ArchiveEntry;
 use crate::db::Database;
 use crate::error::{CoreError, CoreResult};
-use crate::models::{DirUpdatedEvent, ServerConfig, ServerType};
+use crate::models::{DirUpdatedEvent, ResolvedStream, ServerConfig, ServerType};
 use crate::proxy::pairing::PairingServer;
 use crate::proxy::LocalProxyServer;
 use crate::storage::openlist::OpenListProvider;
@@ -22,6 +23,16 @@ use crate::storage::webdav::WebDavProvider;
 use crate::transfer::manager::TransferManager;
 
 static APP_CORE: OnceLock<Arc<AppCore>> = OnceLock::new();
+
+/// Maximum number of remote ZIP/CBZ archives cached in RAM (central directory + proxy URL).
+const MAX_CACHED_ARCHIVES: usize = 8;
+
+/// Cached Central Directory + reusable loopback stream for one remote archive.
+#[derive(Debug, Clone)]
+pub struct CachedArchive {
+    pub proxied_stream: ResolvedStream,
+    pub entries: Vec<ArchiveEntry>,
+}
 
 /// Everything the FFI layer needs, created once per process.
 pub struct AppCore {
@@ -32,6 +43,10 @@ pub struct AppCore {
     pub proxy: Arc<LocalProxyServer>,
     /// Cached providers keyed by `server_id` so JWT tokens and singleflight locks persist.
     providers: RwLock<HashMap<String, Arc<dyn StorageProvider>>>,
+    /// In-memory-only server passwords hydrated from OS Keychain (never written to SQLite).
+    server_secrets: RwLock<HashMap<String, String>>,
+    /// Bounded LRU cache of peeked ZIP/CBZ Central Directories keyed by `(server_id, path)`.
+    archive_cache: Mutex<VecDeque<((String, String), CachedArchive)>>,
     /// Tracks active Stale-While-Revalidate background refreshes `(server_id, dir_path)`.
     swr_in_flight: Mutex<HashSet<(String, String)>>,
     /// Broadcast channel notifying Flutter when SWR background refreshes update SQLite.
@@ -68,6 +83,8 @@ impl AppCore {
             transfers,
             proxy,
             providers: RwLock::new(HashMap::new()),
+            server_secrets: RwLock::new(HashMap::new()),
+            archive_cache: Mutex::new(VecDeque::new()),
             swr_in_flight: Mutex::new(HashSet::new()),
             dir_updates,
             pairing_server: Mutex::new(None),
@@ -84,15 +101,41 @@ impl AppCore {
             .ok_or_else(|| CoreError::InvalidArgument("AppCore is not initialized".to_string()))
     }
 
-    /// Returns a cached driver for `server_id`, building and caching it on first access.
+    /// Stores a site's password in RAM only (hydrated from OS Keychain) and
+    /// evicts any cached provider so subsequent requests use the fresh secret.
+    pub async fn set_server_secret(&self, server_id: &str, password: String) {
+        {
+            let mut secrets = self.server_secrets.write().await;
+            if password.is_empty() {
+                secrets.remove(server_id);
+            } else {
+                secrets.insert(server_id.to_string(), password);
+            }
+        }
+        self.invalidate_provider(server_id).await;
+    }
+
+    /// Removes a site's password from RAM and evicts its cached provider.
+    pub async fn clear_server_secret(&self, server_id: &str) {
+        self.server_secrets.write().await.remove(server_id);
+        self.invalidate_provider(server_id).await;
+    }
+
+    /// Returns a cached driver for `server_id`, building and caching it on first access
+    /// while overlaying any in-memory secret hydrated from the OS Keychain.
     pub async fn provider_for(&self, server_id: &str) -> CoreResult<Arc<dyn StorageProvider>> {
         if let Some(cached) = self.providers.read().await.get(server_id).cloned() {
             return Ok(cached);
         }
-        let config = self
+        let mut config = self
             .db
             .get_server(server_id)?
             .ok_or_else(|| CoreError::NotFound(format!("server {server_id}")))?;
+        if let Some(secret) = self.server_secrets.read().await.get(server_id) {
+            if !secret.is_empty() {
+                config.password = secret.clone();
+            }
+        }
         let built = Self::build_provider(&config)?;
         let mut cache = self.providers.write().await;
         let entry = cache
@@ -101,9 +144,38 @@ impl AppCore {
         Ok(Arc::clone(entry))
     }
 
+    /// Looks up a previously peeked archive's Central Directory + proxy stream.
+    pub async fn get_cached_archive(&self, server_id: &str, path: &str) -> Option<CachedArchive> {
+        let mut guard = self.archive_cache.lock().await;
+        let pos = guard
+            .iter()
+            .position(|((sid, p), _)| sid == server_id && p == path)?;
+        let item = guard.remove(pos)?;
+        let cloned = item.1.clone();
+        guard.push_back(item);
+        Some(cloned)
+    }
+
+    /// Stores a peeked archive in the bounded LRU cache.
+    pub async fn put_cached_archive(&self, server_id: &str, path: &str, archive: CachedArchive) {
+        let mut guard = self.archive_cache.lock().await;
+        if let Some(pos) = guard
+            .iter()
+            .position(|((sid, p), _)| sid == server_id && p == path)
+        {
+            guard.remove(pos);
+        }
+        guard.push_back(((server_id.to_string(), path.to_string()), archive));
+        while guard.len() > MAX_CACHED_ARCHIVES {
+            guard.pop_front();
+        }
+    }
+
     /// Evicts a cached provider after its configuration or credentials change.
     pub async fn invalidate_provider(&self, server_id: &str) {
         self.providers.write().await.remove(server_id);
+        let mut archives = self.archive_cache.lock().await;
+        archives.retain(|((sid, _), _)| sid != server_id);
     }
 
     /// Marks `(server_id, dir_path)` as having a background SWR refresh in flight.

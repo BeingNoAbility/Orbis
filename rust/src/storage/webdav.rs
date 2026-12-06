@@ -239,7 +239,7 @@ impl StorageProvider for WebDavProvider {
             supports_server_search: false,
             supports_thumbnails: false,
             supports_direct_link: true,
-            supports_offline_dl: true,
+            supports_offline_dl: false,
         }
     }
 
@@ -365,11 +365,6 @@ impl StorageProvider for WebDavProvider {
             .and_then(|v| v.to_str().ok())
             .map(|v| v.to_ascii_lowercase().contains("bytes"))
             .unwrap_or(true);
-        let etag = head
-            .headers()
-            .get(reqwest::header::ETAG)
-            .and_then(|v| v.to_str().ok())
-            .map(|v| v.to_string());
         let mut headers = Vec::new();
         if let Some(value) = &self.authorization {
             headers.push(HeaderPair {
@@ -377,12 +372,9 @@ impl StorageProvider for WebDavProvider {
                 value: value.clone(),
             });
         }
-        if let Some(etag) = etag {
-            headers.push(HeaderPair {
-                name: "If-Match".to_string(),
-                value: etag,
-            });
-        }
+        // NOTE: Never inject `If-Match: <ETag>` into GET headers — RFC 9110 §13.1.1
+        // requires strong comparison, which returns 412 Precondition Failed on every
+        // WebDAV server emitting weak ETags (`W/"..."`, e.g. Apache/Nextcloud/Caddy).
         Ok(ResolvedStream {
             url,
             headers,
@@ -424,6 +416,42 @@ impl StorageProvider for WebDavProvider {
             let url = self.url_for(&target);
             self.send_checked(self.authorize(self.http.delete(&url)), &target, &[200, 204])
                 .await?;
+        }
+        Ok(())
+    }
+
+    async fn copy_items(&self, src_dir: &str, dst_dir: &str, names: &[String]) -> CoreResult<()> {
+        let src_parent = normalize_virtual_path(src_dir);
+        let dst_parent = normalize_virtual_path(dst_dir);
+        let method = custom_method("COPY")?;
+        for name in names {
+            let src = join_virtual_path(&src_parent, name);
+            let dst = join_virtual_path(&dst_parent, name);
+            let src_url = self.url_for(&src);
+            let dst_url = self.url_for(&dst);
+            let req = self
+                .authorize(self.http.request(method.clone(), &src_url))
+                .header("Destination", dst_url)
+                .header("Overwrite", "F");
+            self.send_checked(req, &src, &[201, 204]).await?;
+        }
+        Ok(())
+    }
+
+    async fn move_items(&self, src_dir: &str, dst_dir: &str, names: &[String]) -> CoreResult<()> {
+        let src_parent = normalize_virtual_path(src_dir);
+        let dst_parent = normalize_virtual_path(dst_dir);
+        let method = custom_method("MOVE")?;
+        for name in names {
+            let src = join_virtual_path(&src_parent, name);
+            let dst = join_virtual_path(&dst_parent, name);
+            let src_url = self.url_for(&src);
+            let dst_url = self.url_for(&dst);
+            let req = self
+                .authorize(self.http.request(method.clone(), &src_url))
+                .header("Destination", dst_url)
+                .header("Overwrite", "F");
+            self.send_checked(req, &src, &[201, 204]).await?;
         }
         Ok(())
     }
@@ -487,7 +515,48 @@ pub fn local_name(raw: &[u8]) -> String {
     local.to_ascii_lowercase()
 }
 
+/// Properties collected inside one `<propstat>` block until its `<status>` is checked.
+#[derive(Debug, Default)]
+struct PropstatScratch {
+    display_name: Option<String>,
+    content_length: Option<i64>,
+    modified_at: Option<i64>,
+    etag: Option<String>,
+    is_collection: bool,
+    status_line: String,
+}
+
+impl PropstatScratch {
+    fn is_ok(&self) -> bool {
+        let s = self.status_line.trim();
+        // Minimal mocks may omit `<status>`; RFC 4918 responses emit `HTTP/1.1 200 OK`.
+        s.is_empty() || s.contains(" 200 ") || s.ends_with(" 200")
+    }
+
+    fn apply_to(self, entry: &mut DavEntry) {
+        if let Some(name) = self.display_name.filter(|s| !s.is_empty()) {
+            entry.display_name = name;
+        }
+        if let Some(len) = self.content_length {
+            entry.content_length = len;
+        }
+        if let Some(ts) = self.modified_at.filter(|&v| v > 0) {
+            entry.modified_at = ts;
+        }
+        if let Some(et) = self.etag.filter(|s| !s.is_empty()) {
+            entry.etag = Some(et);
+        }
+        if self.is_collection {
+            entry.is_collection = true;
+        }
+    }
+}
+
 /// Parses a WebDAV `multistatus` body with a streaming pull reader.
+///
+/// Only `<propstat>` blocks with a `200 OK` status (or omitted status) merge into
+/// the resulting [`DavEntry`], preventing trailing `404 Not Found` propstats from
+/// wiping valid properties like `displayname` or `getetag`.
 pub fn parse_multistatus(
     xml: &str,
     base_path: &str,
@@ -498,6 +567,7 @@ pub fn parse_multistatus(
 
     let mut entries: Vec<DavEntry> = Vec::new();
     let mut current: Option<DavEntry> = None;
+    let mut propstat: Option<PropstatScratch> = None;
     let mut capture: Option<&'static str> = None;
     let mut buffer = String::new();
     let mut buf = Vec::new();
@@ -509,12 +579,24 @@ pub fn parse_multistatus(
                 match name.as_str() {
                     "response" => {
                         current = Some(DavEntry::default());
+                        propstat = None;
+                    }
+                    "propstat" => {
+                        propstat = Some(PropstatScratch::default());
                     }
                     "href" => capture = Some("href"),
                     "displayname" => capture = Some("displayname"),
                     "getcontentlength" => capture = Some("getcontentlength"),
                     "getlastmodified" => capture = Some("getlastmodified"),
                     "getetag" => capture = Some("getetag"),
+                    "status" => capture = Some("status"),
+                    "collection" => {
+                        if let Some(ps) = propstat.as_mut() {
+                            ps.is_collection = true;
+                        } else if let Some(entry) = current.as_mut() {
+                            entry.is_collection = true;
+                        }
+                    }
                     _ => {}
                 }
                 buffer.clear();
@@ -522,14 +604,15 @@ pub fn parse_multistatus(
             Ok(Event::Empty(event)) => {
                 // `<D:collection/>` marks a directory without any text content.
                 if local_name(event.name().as_ref()) == "collection" {
-                    if let Some(entry) = current.as_mut() {
+                    if let Some(ps) = propstat.as_mut() {
+                        ps.is_collection = true;
+                    } else if let Some(entry) = current.as_mut() {
                         entry.is_collection = true;
                     }
                 }
             }
             Ok(Event::Text(event)) => {
                 if capture.is_some() {
-                    // `decode()` resolves entity references (`&amp;`, `&lt;`, …).
                     let decoded = event.decode().unwrap_or_default();
                     buffer.push_str(decoded.as_ref());
                 }
@@ -542,24 +625,56 @@ pub fn parse_multistatus(
             Ok(Event::End(event)) => {
                 let name = local_name(event.name().as_ref());
                 match name.as_str() {
-                    "href" | "displayname" | "getcontentlength" | "getlastmodified" | "getetag" => {
-                        if let (Some(entry), Some(field)) = (current.as_mut(), capture) {
+                    "href" | "displayname" | "getcontentlength" | "getlastmodified" | "getetag"
+                    | "status" => {
+                        if let Some(field) = capture {
                             let value = buffer.trim().to_string();
                             match field {
-                                "href" => entry.href = value,
+                                "href" => {
+                                    if let Some(entry) = current.as_mut() {
+                                        if entry.href.is_empty() {
+                                            entry.href = value;
+                                        }
+                                    }
+                                }
+                                "status" => {
+                                    if let Some(ps) = propstat.as_mut() {
+                                        ps.status_line = value;
+                                    }
+                                }
                                 "displayname" => {
-                                    // Some servers percent-encode the display name.
-                                    entry.display_name =
+                                    let decoded =
                                         percent_decode_str(&value).decode_utf8_lossy().to_string();
+                                    if let Some(ps) = propstat.as_mut() {
+                                        ps.display_name = Some(decoded);
+                                    } else if let Some(entry) = current.as_mut() {
+                                        entry.display_name = decoded;
+                                    }
                                 }
                                 "getcontentlength" => {
-                                    entry.content_length = value.parse::<i64>().unwrap_or(0)
+                                    if let Ok(len) = value.parse::<i64>() {
+                                        if let Some(ps) = propstat.as_mut() {
+                                            ps.content_length = Some(len);
+                                        } else if let Some(entry) = current.as_mut() {
+                                            entry.content_length = len;
+                                        }
+                                    }
                                 }
                                 "getlastmodified" => {
-                                    entry.modified_at = parse_http_date(&value);
+                                    let ts = parse_http_date(&value);
+                                    if let Some(ps) = propstat.as_mut() {
+                                        ps.modified_at = Some(ts);
+                                    } else if let Some(entry) = current.as_mut() {
+                                        entry.modified_at = ts;
+                                    }
                                 }
                                 "getetag" => {
-                                    entry.etag = if value.is_empty() { None } else { Some(value) }
+                                    let et = if value.is_empty() { None } else { Some(value) };
+                                    if let Some(ps) = propstat.as_mut() {
+                                        ps.etag = et;
+                                    } else if let Some(entry) = current.as_mut() {
+                                        entry.etag = et;
+                                    }
                                 }
                                 _ => {}
                             }
@@ -567,10 +682,16 @@ pub fn parse_multistatus(
                         capture = None;
                         buffer.clear();
                     }
+                    "propstat" => {
+                        if let (Some(ps), Some(entry)) = (propstat.take(), current.as_mut()) {
+                            if ps.is_ok() {
+                                ps.apply_to(entry);
+                            }
+                        }
+                    }
                     "response" => {
                         if let Some(mut entry) = current.take() {
                             entry.path = href_to_virtual_path(&entry.href, base_path);
-                            // Drop the self-referencing entry for the requested dir.
                             if !same_path(&entry.path, request_path) {
                                 entries.push(entry);
                             }

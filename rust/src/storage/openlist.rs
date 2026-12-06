@@ -238,13 +238,7 @@ impl OpenListProvider {
             .json(&body)
             .send()
             .await?;
-        let status = resp.status();
-        if status.as_u16() == 429 {
-            return Err(CoreError::RateLimited {
-                retry_after_secs: retry_after_secs(&resp),
-            });
-        }
-        let parsed: ApiResp<LoginData> = resp.json().await?;
+        let parsed: ApiResp<LoginData> = decode_api_response(resp, "/api/auth/login").await?;
         let token = match (parsed.code, parsed.data) {
             (200, Some(data)) if !data.token.is_empty() => data.token,
             (code, _) => {
@@ -297,13 +291,7 @@ impl OpenListProvider {
             req = req.header(reqwest::header::AUTHORIZATION, token);
         }
         let resp = req.send().await?;
-        let status = resp.status();
-        if status.as_u16() == 429 {
-            return Err(CoreError::RateLimited {
-                retry_after_secs: retry_after_secs(&resp),
-            });
-        }
-        let parsed: ApiResp<T> = resp.json().await?;
+        let parsed: ApiResp<T> = decode_api_response(resp, password_path).await?;
         match (parsed.code, parsed.data) {
             (200, Some(data)) => Ok(data),
             (200, None) => Err(CoreError::Upstream {
@@ -347,13 +335,7 @@ impl OpenListProvider {
             req = req.header(reqwest::header::AUTHORIZATION, token);
         }
         let resp = req.send().await?;
-        let status = resp.status();
-        if status.as_u16() == 429 {
-            return Err(CoreError::RateLimited {
-                retry_after_secs: retry_after_secs(&resp),
-            });
-        }
-        let parsed: ApiResp<serde_json::Value> = resp.json().await?;
+        let parsed: ApiResp<serde_json::Value> = decode_api_response(resp, password_path).await?;
         if parsed.code == 200 {
             return Ok(());
         }
@@ -416,6 +398,45 @@ impl OpenListProvider {
             thumb_url,
             etag: None,
             sign: item.sign.clone(),
+        }
+    }
+}
+
+/// Decodes an OpenList JSON envelope safely, turning HTML reverse-proxy error pages
+/// (Nginx 502/504, Cloudflare 520-526, wrong path 404) into clear [`CoreError::Upstream`]
+/// errors instead of opaque JSON syntax failures.
+async fn decode_api_response<T: for<'de> Deserialize<'de>>(
+    resp: reqwest::Response,
+    path: &str,
+) -> CoreResult<ApiResp<T>> {
+    let status = resp.status().as_u16();
+    if status == 429 {
+        return Err(CoreError::RateLimited {
+            retry_after_secs: retry_after_secs(&resp),
+        });
+    }
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| CoreError::Network(format!("failed reading response body for {path}: {e}")))?;
+    match serde_json::from_str::<ApiResp<T>>(&body) {
+        Ok(parsed) => Ok(parsed),
+        Err(err) => {
+            if !(200..300).contains(&status) {
+                let snippet: String = body.trim().chars().take(160).collect();
+                return Err(CoreError::Upstream {
+                    status,
+                    message: if snippet.is_empty() {
+                        format!("HTTP {status} from upstream")
+                    } else {
+                        format!("HTTP {status}: {snippet}")
+                    },
+                });
+            }
+            Err(CoreError::Upstream {
+                status,
+                message: format!("invalid JSON from OpenList ({path}): {err}"),
+            })
         }
     }
 }
@@ -500,7 +521,7 @@ impl StorageProvider for OpenListProvider {
             supports_server_search: true,
             supports_thumbnails: true,
             supports_direct_link: true,
-            supports_offline_dl: true,
+            supports_offline_dl: false,
         }
     }
 
@@ -784,7 +805,7 @@ impl StorageProvider for OpenListProvider {
                 message: format!("OpenList upload failed with HTTP {status}"),
             });
         }
-        let parsed: ApiResp<serde_json::Value> = resp.json().await?;
+        let parsed: ApiResp<serde_json::Value> = decode_api_response(resp, remote_path).await?;
         if parsed.code == 200 {
             return Ok(());
         }
