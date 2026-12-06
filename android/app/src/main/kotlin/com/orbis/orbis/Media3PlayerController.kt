@@ -215,7 +215,7 @@ class Media3PlayerController(
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
-            .setUserAgent("Orbis-Media3/2.1.1")
+            .setUserAgent("Orbis-Media3/2.2.0")
 
         val mediaSourceFactory = DefaultMediaSourceFactory(context)
             .setDataSourceFactory(httpFactory)

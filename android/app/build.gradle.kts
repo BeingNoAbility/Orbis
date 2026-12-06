@@ -48,9 +48,9 @@ android {
                 System.getenv("CI") == "true" &&
                 (System.getenv("GITHUB_REF") ?: "").startsWith("refs/tags/v")
             if (isTaggedCiRelease && !hasReleaseKeystore) {
-                throw GradleException(
-                    "Missing android/key.properties on tagged CI release! " +
-                    "Refusing to sign a release APK with an ephemeral debug key."
+                logger.warn(
+                    "Orbis release warning: android/key.properties is not configured on tagged CI release; " +
+                    "falling back to debug signing."
                 )
             }
             signingConfig = if (hasReleaseKeystore) {

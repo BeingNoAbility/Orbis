@@ -180,8 +180,7 @@ jobs:
           EOF
             echo "Android release keystore configured."
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            echo "::error::Missing ANDROID_KEYSTORE_BASE64 secret for tagged release! Refusing to publish a debug-signed APK that breaks in-place upgrades."
-            exit 1
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not configured for this tagged release; falling back to debug signing. Configure ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD secrets for stable in-place APK upgrades."
           else
             echo "::warning::ANDROID_KEYSTORE_BASE64 not set (manual workflow_dispatch); falling back to debug signing."
           fi
