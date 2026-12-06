@@ -24,6 +24,16 @@ class RustCoreRepository implements CoreRepository {
       rust.deleteServer(serverId: serverId);
 
   @override
+  Future<void> setServerSecret({
+    required String serverId,
+    required String password,
+  }) => rust.setServerSecret(serverId: serverId, password: password);
+
+  @override
+  Future<void> clearServerSecret(String serverId) =>
+      rust.clearServerSecret(serverId: serverId);
+
+  @override
   Future<Capabilities> testServerConnection(ServerConfig config) =>
       rust.testServerConnection(config: config);
 
@@ -125,6 +135,17 @@ class RustCoreRepository implements CoreRepository {
     required String path,
     String? password,
   }) => rust.resolvePlaybackUrl(
+    serverId: serverId,
+    path: path,
+    password: password,
+  );
+
+  @override
+  Future<String> resolvePassthroughUrl({
+    required String serverId,
+    required String path,
+    String? password,
+  }) => rust.resolvePassthroughUrl(
     serverId: serverId,
     path: path,
     password: password,

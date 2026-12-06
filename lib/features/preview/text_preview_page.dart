@@ -63,7 +63,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
     try {
       final url = await ref
           .read(coreRepositoryProvider)
-          .resolvePlaybackUrl(serverId: serverId, path: widget.remotePath);
+          .resolvePassthroughUrl(serverId: serverId, path: widget.remotePath);
       final response = await readPreviewBytes(url);
       final bytes = response.length > maxTextPreviewBytes
           ? response.sublist(0, maxTextPreviewBytes)

@@ -5,13 +5,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
-import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/shells/mobile/mobile_library_tab.dart';
+import 'package:orbis/features/browser/shells/mobile/mobile_servers_view.dart';
+import 'package:orbis/features/browser/shells/mobile/mobile_sheets.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
@@ -24,7 +27,7 @@ import 'package:path_provider/path_provider.dart';
 /// - `PopScope` edge-swipe back navigation (selection -> search -> parent dir -> Files tab -> double-back exit).
 /// - Prominent onboarding card when no site is configured; auto-selects active site on boot.
 /// - Clean top bar with clickable Site Switcher Pill + Search + List/Grid toggle + Sort.
-/// - Zero text wrapping, 4-tab bottom NavigationBar (`Files`, `Library`, `Transfers`, `Settings`).
+/// - 4-tab bottom NavigationBar (`Files`, `Library`, `Transfers`, `Settings`).
 class MobileShell extends ConsumerStatefulWidget {
   /// Creates the mobile shell.
   const MobileShell({this.onOpenEntry, super.key});
@@ -113,6 +116,10 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     final runningTransfers = transfers
         .where((t) => t.status == TransferStatus.running)
         .toList(growable: false);
+    final clip = ref.watch(remoteClipboardProvider);
+    final selected = state.entries
+        .where((e) => _selectedPaths.contains(e.path))
+        .toList(growable: false);
 
     return PopScope(
       canPop: false,
@@ -146,7 +153,14 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                       borderRadius: BorderRadius.circular(18),
                     ),
                     tooltip: strings.isZh ? '新建或上传' : 'Create or Upload',
-                    onPressed: () => _showQuickCreateSheet(context, strings),
+                    onPressed: () => unawaited(
+                      showMobileQuickCreateSheet(
+                        context: context,
+                        strings: strings,
+                        onNewFolder: () =>
+                            unawaited(_promptNewFolder(context, strings)),
+                      ),
+                    ),
                     child: const Icon(Icons.add_rounded, size: 26),
                   ),
                 ),
@@ -165,28 +179,39 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                     activeServer,
                     servers,
                   ),
-                  1 => _buildLibraryTab(context, strings),
+                  1 => MobileLibraryTab(
+                    strings: strings,
+                    onJumpToFilesTab: () => setState(() => _tabIndex = 0),
+                    onOpenEntry: _openEntry,
+                  ),
                   2 => const TransfersPanel(),
                   _ => const SettingsPage(embedded: true),
                 },
               ),
               if (_selectedPaths.isNotEmpty && _tabIndex == 0)
-                _buildSelectionBar(context, strings, state),
+                MobileSelectionBar(
+                  strings: strings,
+                  state: state,
+                  selected: selected,
+                  onDownloadSelected: (files) async {
+                    for (final item in files) {
+                      await _enqueueDownload(item);
+                    }
+                  },
+                  onClearSelection: () {
+                    if (mounted) setState(_selectedPaths.clear);
+                  },
+                ),
               if (_selectedPaths.isEmpty &&
                   _tabIndex == 0 &&
                   !_showServersOverview &&
-                  ref.watch(remoteClipboardProvider) != null &&
-                  ref.watch(remoteClipboardProvider)!.serverId ==
-                      activeServer?.id)
-                _buildRemotePasteBar(
-                  context,
-                  strings,
-                  ref.watch(remoteClipboardProvider)!,
-                ),
+                  clip != null &&
+                  clip.serverId == activeServer?.id)
+                MobileRemotePasteBar(strings: strings, clip: clip),
               if (_tabIndex == 0 &&
                   runningTransfers.isNotEmpty &&
                   _selectedPaths.isEmpty)
-                _MiniTransferPill(
+                MobileMiniTransferPill(
                   tasks: runningTransfers,
                   onTap: () => setState(() => _tabIndex = 2),
                 ),
@@ -310,7 +335,6 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       );
     }
 
-    // Files tab AppBar: Site Switcher Pill on the left + crisp icon actions on right.
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return AppBar(
@@ -385,7 +409,14 @@ class _MobileShellState extends ConsumerState<MobileShell> {
           ),
           IconButton(
             tooltip: strings.isZh ? '排序方式' : 'Sort',
-            onPressed: () => _showSortSheet(context, strings, state),
+            onPressed: () => unawaited(
+              showMobileSortSheet(
+                context: context,
+                ref: ref,
+                strings: strings,
+                state: state,
+              ),
+            ),
             icon: const Icon(Icons.sort_rounded),
           ),
         ],
@@ -402,15 +433,24 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   ) {
     final notifier = ref.read(browserProvider.notifier);
     if (servers.isEmpty) {
-      return _buildOnboardingEmptyState(context, strings);
+      return MobileOnboardingEmptyState(strings: strings);
     }
     if (_showServersOverview) {
-      return _buildInlineServersView(context, strings, servers, activeServer);
+      return MobileInlineServersView(
+        strings: strings,
+        servers: servers,
+        activeServer: activeServer,
+        onSelectServer: (srv) {
+          ref.read(activeServerIdProvider.notifier).select(srv.id);
+          unawaited(ref.read(browserProvider.notifier).navigateTo('/'));
+          setState(() => _showServersOverview = false);
+        },
+      );
     }
     if (activeServer == null) {
       return Center(
         child: FilledButton.icon(
-          onPressed: () => _showSitesSheet(context, strings),
+          onPressed: () => unawaited(showMobileSitesSheet(context, strings)),
           icon: const Icon(Icons.cloud_outlined),
           label: Text(strings.sitesTooltip),
         ),
@@ -455,161 +495,6 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 ),
         ),
       ],
-    );
-  }
-
-  Widget _buildInlineServersView(
-    BuildContext context,
-    AppStrings strings,
-    List<ServerConfig> servers,
-    ServerConfig? activeServer,
-  ) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 96),
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  strings.isZh ? '已配置站点' : 'Configured Sites',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              FilledButton.icon(
-                onPressed: () => ServerFormDialog.show(context),
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: Text(strings.addSite),
-              ),
-            ],
-          ),
-        ),
-        for (final srv in servers)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: AppTheme.frostedPanel(
-              context,
-              borderRadius: AppTheme.radiusLg,
-              child: ListTile(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 6,
-                ),
-                leading: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color:
-                        (srv.id == activeServer?.id
-                                ? scheme.primary
-                                : scheme.surfaceContainerHighest)
-                            .withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(
-                    srv.serverType == ServerType.openList
-                        ? Icons.cloud_outlined
-                        : Icons.dns_outlined,
-                    color: srv.id == activeServer?.id
-                        ? scheme.primary
-                        : scheme.onSurfaceVariant,
-                  ),
-                ),
-                title: Text(
-                  srv.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 15,
-                  ),
-                ),
-                subtitle: Text(
-                  '${srv.serverType == ServerType.openList ? 'OpenList' : 'WebDAV'} · ${srv.baseUrl}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      tooltip: strings.editSite,
-                      icon: const Icon(Icons.edit_outlined, size: 20),
-                      onPressed: () =>
-                          ServerFormDialog.show(context, existing: srv),
-                    ),
-                    IconButton(
-                      tooltip: strings.delete,
-                      icon: Icon(
-                        Icons.delete_outline_rounded,
-                        size: 20,
-                        color: scheme.error,
-                      ),
-                      onPressed: () =>
-                          ref.read(serverListProvider.notifier).remove(srv.id),
-                    ),
-                  ],
-                ),
-                onTap: () {
-                  ref.read(activeServerIdProvider.notifier).select(srv.id);
-                  setState(() => _showServersOverview = false);
-                },
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildOnboardingEmptyState(BuildContext context, AppStrings strings) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: AppTheme.frostedPanel(
-          context,
-          borderRadius: AppTheme.radiusLg,
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AppTheme.brandLogo(size: 76),
-                const SizedBox(height: 16),
-                Text(
-                  strings.isZh ? '欢迎使用 Orbis' : 'Welcome to Orbis',
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  strings.isZh ? '添加你的 OpenList 或 WebDAV 站点，即可直接浏览与播放媒体文件。' : 'Add your OpenList or WebDAV server to start browsing and streaming.',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 20),
-                FilledButton.icon(
-                  onPressed: () => ServerFormDialog.show(context),
-                  icon: const Icon(Icons.add_rounded),
-                  label: Text(strings.isZh ? '添加第一个站点' : 'Add your first site'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -745,7 +630,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               },
               trailing: IconButton(
                 icon: const Icon(Icons.more_vert_rounded, size: 20),
-                onPressed: () => _showEntryActionSheet(context, strings, entry),
+                onPressed: () => _openEntrySheet(context, strings, entry),
               ),
             ),
           ),
@@ -837,194 +722,24 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     );
   }
 
-  Widget _buildSelectionBar(
+  void _openEntrySheet(
     BuildContext context,
     AppStrings strings,
-    BrowserState state,
+    FileEntry entry,
   ) {
-    final selected = state.entries
-        .where((e) => _selectedPaths.contains(e.path))
-        .toList(growable: false);
-    return SafeArea(
-      top: false,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        color: AppTheme.chromeSurface(context),
-        child: Row(
-          children: [
-            IconButton(
-              tooltip: strings.isZh ? '复制' : 'Copy',
-              onPressed: () {
-                final sid = ref.read(activeServerIdProvider);
-                if (sid != null && selected.isNotEmpty) {
-                  ref
-                      .read(remoteClipboardProvider.notifier)
-                      .setItems(
-                        serverId: sid,
-                        srcDir: state.path,
-                        names: selected.map((e) => e.name).toList(),
-                        isCut: false,
-                      );
-                  setState(_selectedPaths.clear);
-                }
-              },
-              icon: const Icon(Icons.copy_rounded, size: 20),
-            ),
-            IconButton(
-              tooltip: strings.isZh ? '剪切' : 'Cut',
-              onPressed: () {
-                final sid = ref.read(activeServerIdProvider);
-                if (sid != null && selected.isNotEmpty) {
-                  ref
-                      .read(remoteClipboardProvider.notifier)
-                      .setItems(
-                        serverId: sid,
-                        srcDir: state.path,
-                        names: selected.map((e) => e.name).toList(),
-                        isCut: true,
-                      );
-                  setState(_selectedPaths.clear);
-                }
-              },
-              icon: const Icon(Icons.content_cut_rounded, size: 20),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () async {
-                  for (final item in selected.where((e) => !e.isDir)) {
-                    await _enqueueDownload(item);
-                  }
-                  if (mounted) setState(_selectedPaths.clear);
-                },
-                icon: const Icon(Icons.download_outlined, size: 18),
-                label: Text(strings.download),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                ),
-                onPressed: () async {
-                  await ref.read(browserProvider.notifier).delete(selected);
-                  if (mounted) setState(_selectedPaths.clear);
-                },
-                icon: const Icon(Icons.delete_outline, size: 18),
-                label: Text(strings.delete),
-              ),
-            ),
-          ],
-        ),
+    unawaited(
+      showMobileEntryActionSheet(
+        context: context,
+        ref: ref,
+        strings: strings,
+        entry: entry,
+        onOpen: () => _openEntry(context, entry),
+        onMove: () => unawaited(_promptMoveMobile(context, strings, entry)),
+        onRename: () => unawaited(_promptRenameMobile(context, strings, entry)),
+        onOpenExternally: () =>
+            unawaited(_openExternallyMobile(context, strings, entry)),
+        onDownload: () => unawaited(_enqueueDownload(entry)),
       ),
-    );
-  }
-
-  Widget _buildLibraryTab(BuildContext context, AppStrings strings) {
-    final library = ref.watch(libraryProvider);
-    final theme = Theme.of(context);
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
-      children: [
-        Text(
-          strings.favoritesTitle,
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w700,
-            color: theme.colorScheme.primary,
-          ),
-        ),
-        const SizedBox(height: 8),
-        if (library.favorites.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Text(strings.noFavoritesYet),
-          )
-        else
-          for (final fav in library.favorites)
-            ListTile(
-              leading: FileTypeBadge(fileType: fav.fileType, size: 32),
-              title: Text(
-                fav.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: Text(
-                fav.path,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              onTap: () {
-                ref.read(activeServerIdProvider.notifier).select(fav.serverId);
-                setState(() => _tabIndex = 0);
-                if (fav.isDir) {
-                  unawaited(
-                    ref.read(browserProvider.notifier).navigateTo(fav.path),
-                  );
-                } else {
-                  _openEntry(
-                    context,
-                    FileEntry(
-                      name: fav.name,
-                      path: fav.path,
-                      isDir: false,
-                      size: 0,
-                      modifiedAt: 0,
-                      fileType: fav.fileType,
-                    ),
-                  );
-                }
-              },
-            ),
-        const SizedBox(height: 16),
-        Text(
-          strings.recentHistoryTitle,
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w700,
-            color: theme.colorScheme.primary,
-          ),
-        ),
-        const SizedBox(height: 8),
-        if (!library.historyEnabled)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(strings.historyPausedLabel),
-          )
-        else if (library.history.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Text(strings.noRecentFiles),
-          )
-        else
-          for (final item in library.history)
-            ListTile(
-              leading: FileTypeBadge(fileType: item.fileType, size: 32),
-              title: Text(
-                item.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: Text(
-                item.path,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              onTap: () {
-                ref.read(activeServerIdProvider.notifier).select(item.serverId);
-                _openEntry(
-                  context,
-                  FileEntry(
-                    name: item.name,
-                    path: item.path,
-                    isDir: false,
-                    size: item.size,
-                    modifiedAt: 0,
-                    fileType: item.fileType,
-                  ),
-                );
-              },
-            ),
-      ],
     );
   }
 
@@ -1091,205 +806,6 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         );
   }
 
-  Future<void> _showSitesSheet(BuildContext context, AppStrings strings) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => Consumer(
-        builder: (ctx, sheetRef, _) {
-          final servers = sheetRef.watch(serverListProvider).value ?? const [];
-          final activeId = sheetRef.watch(activeServerIdProvider);
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    strings.sitesTooltip,
-                    style: Theme.of(ctx).textTheme.titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 8),
-                  if (servers.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      child: Text(
-                        strings.isZh ? '还没有添加任何站点' : 'No sites added yet',
-                        textAlign: TextAlign.center,
-                      ),
-                    )
-                  else
-                    for (final server in servers)
-                      ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                        ),
-                        leading: Icon(
-                          switch (server.serverType) {
-                            ServerType.openList => Icons.cloud_outlined,
-                            ServerType.webDav => Icons.dns_outlined,
-                          },
-                          color: server.id == activeId
-                              ? Theme.of(ctx).colorScheme.primary
-                              : null,
-                        ),
-                        title: Text(
-                          server.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontWeight: server.id == activeId
-                                ? FontWeight.w700
-                                : FontWeight.w500,
-                          ),
-                        ),
-                        subtitle: Text(
-                          server.baseUrl,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              tooltip: strings.editSite,
-                              icon: const Icon(Icons.edit_outlined, size: 18),
-                              onPressed: () async {
-                                Navigator.of(ctx).pop();
-                                await ServerFormDialog.show(
-                                  context,
-                                  existing: server,
-                                );
-                              },
-                            ),
-                            IconButton(
-                              tooltip: strings.deleteSite,
-                              icon: Icon(
-                                Icons.delete_outline,
-                                size: 18,
-                                color: Theme.of(ctx).colorScheme.error,
-                              ),
-                              onPressed: () async {
-                                await sheetRef
-                                    .read(serverListProvider.notifier)
-                                    .remove(server.id);
-                              },
-                            ),
-                          ],
-                        ),
-                        onTap: () {
-                          sheetRef
-                              .read(activeServerIdProvider.notifier)
-                              .select(server.id);
-                          unawaited(
-                            sheetRef
-                                .read(browserProvider.notifier)
-                                .navigateTo('/'),
-                          );
-                          Navigator.of(ctx).pop();
-                        },
-                      ),
-                  const SizedBox(height: 10),
-                  FilledButton.icon(
-                    onPressed: () async {
-                      Navigator.of(ctx).pop();
-                      await ServerFormDialog.show(context);
-                    },
-                    icon: const Icon(Icons.add_rounded),
-                    label: Text(strings.addSite),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Future<void> _showSortSheet(
-    BuildContext context,
-    AppStrings strings,
-    BrowserState state,
-  ) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final (field, label) in <(SortField, String)>[
-              (SortField.name, strings.sortName),
-              (SortField.size, strings.sortSize),
-              (SortField.modifiedAt, strings.sortModified),
-            ])
-              ListTile(
-                title: Text(label),
-                trailing: state.sortField == field
-                    ? Icon(
-                        state.ascending
-                            ? Icons.arrow_upward_rounded
-                            : Icons.arrow_downward_rounded,
-                        color: Theme.of(ctx).colorScheme.primary,
-                      )
-                    : null,
-                onTap: () {
-                  ref.read(browserProvider.notifier).sortBy(field);
-                  Navigator.of(ctx).pop();
-                },
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _showQuickCreateSheet(
-    BuildContext context,
-    AppStrings strings,
-  ) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.create_new_folder_outlined),
-              title: Text(strings.newFolder),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                unawaited(_promptNewFolder(context, strings));
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.add_circle_outline_rounded),
-              title: Text(strings.addSite),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                unawaited(ServerFormDialog.show(context));
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Future<void> _promptNewFolder(
     BuildContext context,
     AppStrings strings,
@@ -1316,208 +832,6 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     if (name != null && name.isNotEmpty) {
       await ref.read(browserProvider.notifier).createFolder(name);
     }
-  }
-
-  Future<void> _showEntryActionSheet(
-    BuildContext context,
-    AppStrings strings,
-    FileEntry entry,
-  ) async {
-    final serverId = ref.read(activeServerIdProvider);
-    final isFav = ref.read(libraryProvider).isFavorite(serverId, entry.path);
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: FileTypeBadge(fileType: entry.fileType, size: 32),
-              title: Text(
-                entry.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              subtitle: Text(
-                entry.isDir ? strings.folder : formatFileSize(entry.size),
-              ),
-            ),
-            const Divider(height: 1),
-            ListTile(
-              leading: Icon(
-                entry.isDir
-                    ? Icons.folder_open_rounded
-                    : Icons.play_circle_outline_rounded,
-              ),
-              title: Text(entry.isDir ? strings.open : strings.preview),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                _openEntry(context, entry);
-              },
-            ),
-            if (serverId != null) ...[
-              ListTile(
-                leading: const Icon(Icons.copy_rounded),
-                title: Text(strings.isZh ? '复制' : 'Copy'),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  ref
-                      .read(remoteClipboardProvider.notifier)
-                      .setItems(
-                        serverId: serverId,
-                        srcDir: ref.read(browserProvider).path,
-                        names: <String>[entry.name],
-                        isCut: false,
-                      );
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.content_cut_rounded),
-                title: Text(strings.isZh ? '剪切' : 'Cut'),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  ref
-                      .read(remoteClipboardProvider.notifier)
-                      .setItems(
-                        serverId: serverId,
-                        srcDir: ref.read(browserProvider).path,
-                        names: <String>[entry.name],
-                        isCut: true,
-                      );
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.drive_file_move_outlined),
-                title: Text(strings.isZh ? '移动到…' : 'Move to…'),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  unawaited(_promptMoveMobile(context, strings, entry));
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.drive_file_rename_outline),
-                title: Text(strings.rename),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  unawaited(_promptRenameMobile(context, strings, entry));
-                },
-              ),
-              ListTile(
-                leading: Icon(
-                  isFav ? Icons.star_rounded : Icons.star_outline_rounded,
-                ),
-                title: Text(
-                  isFav ? strings.unpinFromSidebar : strings.pinToQuickAccess,
-                ),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  ref
-                      .read(libraryProvider.notifier)
-                      .toggleFavorite(serverId: serverId, entry: entry);
-                },
-              ),
-            ],
-            if (!entry.isDir) ...[
-              ListTile(
-                leading: const Icon(Icons.open_in_new_rounded),
-                title: Text(strings.openExternalApp),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  unawaited(_openExternallyMobile(context, strings, entry));
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.download_outlined),
-                title: Text(strings.download),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  unawaited(_enqueueDownload(entry));
-                },
-              ),
-            ],
-            ListTile(
-              leading: Icon(
-                Icons.delete_outline,
-                color: Theme.of(ctx).colorScheme.error,
-              ),
-              title: Text(
-                strings.delete,
-                style: TextStyle(color: Theme.of(ctx).colorScheme.error),
-              ),
-              onTap: () async {
-                Navigator.of(ctx).pop();
-                await ref.read(browserProvider.notifier).delete(<FileEntry>[
-                  entry,
-                ]);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildRemotePasteBar(
-    BuildContext context,
-    AppStrings strings,
-    RemoteClipboardState clip,
-  ) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      color: scheme.primaryContainer.withValues(alpha: 0.92),
-      child: Row(
-        children: [
-          Icon(
-            clip.isCut ? Icons.content_cut_rounded : Icons.copy_rounded,
-            size: 18,
-            color: scheme.onPrimaryContainer,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              strings.isZh
-                  ? '已${clip.isCut ? '剪切' : '复制'} ${clip.names.length} 项'
-                  : '${clip.isCut ? 'Cut' : 'Copied'} ${clip.names.length} item(s)',
-              style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                color: scheme.onPrimaryContainer,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          TextButton(
-            onPressed: () => ref.read(remoteClipboardProvider.notifier).clear(),
-            child: Text(strings.cancel),
-          ),
-          const SizedBox(width: 4),
-          FilledButton.icon(
-            onPressed: () async {
-              final ok = await ref
-                  .read(browserProvider.notifier)
-                  .pasteFromClipboard();
-              if (ok && context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      strings.isZh
-                          ? '已${clip.isCut ? '移动' : '复制'} ${clip.names.length} 项到此目录'
-                          : '${clip.isCut ? 'Moved' : 'Copied'} ${clip.names.length} item(s) here',
-                    ),
-                  ),
-                );
-              }
-            },
-            icon: const Icon(Icons.content_paste_rounded, size: 16),
-            label: Text(strings.isZh ? '粘贴' : 'Paste'),
-          ),
-        ],
-      ),
-    );
   }
 
   Future<void> _promptRenameMobile(
@@ -1622,67 +936,5 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             .showSnackBar(SnackBar(content: Text(error.toString())));
       }
     }
-  }
-}
-
-class _MiniTransferPill extends ConsumerWidget {
-  const _MiniTransferPill({required this.tasks, required this.onTap});
-
-  final List<TransferTask> tasks;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final strings = ref.watch(appStringsProvider);
-    final scheme = Theme.of(context).colorScheme;
-    final first = tasks.first;
-    final progress = first.totalBytes > 0
-        ? (first.transferredBytes / first.totalBytes).clamp(0.0, 1.0)
-        : 0.0;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-      child: Material(
-        color: scheme.primaryContainer,
-        borderRadius: BorderRadius.circular(14),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.downloading_rounded,
-                  size: 18,
-                  color: scheme.onPrimaryContainer,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    strings.isZh
-                        ? '正在传输 ${tasks.length} 项 · ${first.fileName}'
-                        : '${tasks.length} active · ${first.fileName}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: scheme.onPrimaryContainer,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  '${(progress * 100).round()}%',
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: scheme.onPrimaryContainer,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }

@@ -83,7 +83,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
     try {
       final url = await ref
           .read(coreRepositoryProvider)
-          .resolvePlaybackUrl(serverId: serverId, path: _images[index].path);
+          .resolvePassthroughUrl(serverId: serverId, path: _images[index].path);
       if (!mounted) return;
       setState(() {
         _resolvedUrls[index] = url;

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -34,6 +36,7 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
   late final TextEditingController _password;
   late ServerType _type;
   late bool _allowInsecureTls;
+  bool _passwordEdited = false;
   String? _testResult;
   bool _busy = false;
 
@@ -47,6 +50,15 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
     _password = TextEditingController(text: existing?.password ?? '');
     _type = existing?.serverType ?? ServerType.openList;
     _allowInsecureTls = existing?.allowInsecureTls ?? false;
+    if (existing != null && existing.password.isEmpty) {
+      unawaited(_hydratePasswordFromVault(existing.id));
+    }
+  }
+
+  Future<void> _hydratePasswordFromVault(String serverId) async {
+    final secret = await ref.read(secretStoreProvider).readPassword(serverId);
+    if (!mounted || _passwordEdited || secret == null || secret.isEmpty) return;
+    _password.text = secret;
   }
 
   @override
@@ -58,8 +70,12 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
     super.dispose();
   }
 
-  ServerConfig _buildConfig() {
+  Future<ServerConfig> _buildResolvedConfig() async {
     final existing = widget.existing;
+    var pwd = _password.text;
+    if (existing != null && !_passwordEdited && pwd.isEmpty) {
+      pwd = await ref.read(secretStoreProvider).readPassword(existing.id) ?? '';
+    }
     final now = DateTime.now().millisecondsSinceEpoch;
     return ServerConfig(
       id: existing?.id ?? '',
@@ -67,7 +83,7 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
       serverType: _type,
       baseUrl: _baseUrl.text.trim(),
       username: _username.text.trim(),
-      password: _password.text,
+      password: pwd,
       rootPath: existing?.rootPath ?? '/',
       allowInsecureTls: _allowInsecureTls,
       maxConcurrency: existing?.maxConcurrency ?? 4,
@@ -82,9 +98,10 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
       _testResult = null;
     });
     try {
+      final config = await _buildResolvedConfig();
       final capabilities = await ref
           .read(coreRepositoryProvider)
-          .testServerConnection(_buildConfig());
+          .testServerConnection(config);
       if (!mounted) return;
       setState(() {
         _testResult =
@@ -106,9 +123,8 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
     }
     setState(() => _busy = true);
     try {
-      final stored = await ref
-          .read(serverListProvider.notifier)
-          .save(_buildConfig());
+      final config = await _buildResolvedConfig();
+      final stored = await ref.read(serverListProvider.notifier).save(config);
       if (!mounted) return;
       Navigator.of(context).pop(stored);
     } catch (error) {
@@ -169,6 +185,7 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
               TextField(
                 controller: _password,
                 obscureText: true,
+                onChanged: (_) => _passwordEdited = true,
                 decoration: InputDecoration(labelText: strings.password),
               ),
               const SizedBox(height: 6),

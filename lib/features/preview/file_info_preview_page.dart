@@ -64,7 +64,7 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
     try {
       final url = await ref
           .read(coreRepositoryProvider)
-          .resolvePlaybackUrl(serverId: serverId, path: widget.remotePath);
+          .resolvePassthroughUrl(serverId: serverId, path: widget.remotePath);
       if (mounted) {
         setState(() {
           _proxyUrl = url;

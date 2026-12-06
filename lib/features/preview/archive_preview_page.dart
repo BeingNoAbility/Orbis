@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -7,6 +9,9 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
+
+/// Maximum number of decoded comic pages retained in RAM at once.
+const int kArchiveComicPageCacheLimit = 8;
 
 /// Lightweight UI model for one entry inside a remote ZIP/CBZ archive.
 @immutable
@@ -56,7 +61,7 @@ class ArchiveItemView {
 /// Live Riverpod-backed archive preview page that fetches remote ZIP/CBZ
 /// entries over HTTP Range via [CoreRepository.peekArchive], extracts
 /// individual entries via [CoreRepository.extractArchiveEntry], and offers
-/// an M3 Comic Page-by-Page Reader mode when the archive contains images.
+/// a memory-bounded Comic Page-by-Page Reader mode when the archive contains images.
 class LiveArchivePreviewPage extends ConsumerStatefulWidget {
   /// Creates a live archive preview screen.
   const LiveArchivePreviewPage({
@@ -87,12 +92,37 @@ class _LiveArchivePreviewPageState
   bool _loading = true;
   bool _comicMode = false;
   int _comicPageIndex = 0;
-  final Map<String, Uint8List> _pageCache = <String, Uint8List>{};
+
+  /// Bounded LRU cache of extracted comic page bytes (capped at 8 pages).
+  final LinkedHashMap<String, Uint8List> _pageCache =
+      LinkedHashMap<String, Uint8List>();
+
+  /// Deduplicates concurrent extractions for the same comic page.
+  final Set<String> _inFlightPages = <String>{};
+
+  /// Tracks per-page extraction error messages so failed pages can be retried.
+  final Map<String, String> _pageErrors = <String, String>{};
 
   @override
   void initState() {
     super.initState();
-    _loadEntries();
+    unawaited(_loadEntries());
+  }
+
+  Uint8List? _cacheGet(String entryName) {
+    final existing = _pageCache.remove(entryName);
+    if (existing != null) {
+      _pageCache[entryName] = existing;
+    }
+    return existing;
+  }
+
+  void _cachePut(String entryName, Uint8List bytes) {
+    _pageCache.remove(entryName);
+    _pageCache[entryName] = bytes;
+    while (_pageCache.length > kArchiveComicPageCacheLimit) {
+      _pageCache.remove(_pageCache.keys.first);
+    }
   }
 
   Future<void> _loadEntries() async {
@@ -132,20 +162,45 @@ class _LiveArchivePreviewPageState
   }
 
   Future<Uint8List?> _loadComicPage(String entryName) async {
-    if (_pageCache.containsKey(entryName)) return _pageCache[entryName];
+    final cached = _cacheGet(entryName);
+    if (cached != null) return cached;
+    if (_inFlightPages.contains(entryName)) return null;
     final serverId = ref.read(activeServerIdProvider);
     if (serverId == null) return null;
-    final bytes = await ref
-        .read(coreRepositoryProvider)
-        .extractArchiveEntry(
-          serverId: serverId,
-          remotePath: widget.remotePath,
-          entryName: entryName,
-        );
-    if (mounted) {
-      setState(() => _pageCache[entryName] = bytes);
+
+    _inFlightPages.add(entryName);
+    _pageErrors.remove(entryName);
+    try {
+      final bytes = await ref
+          .read(coreRepositoryProvider)
+          .extractArchiveEntry(
+            serverId: serverId,
+            remotePath: widget.remotePath,
+            entryName: entryName,
+          );
+      if (mounted) {
+        setState(() {
+          _cachePut(entryName, bytes);
+        });
+      }
+      return bytes;
+    } catch (error) {
+      if (mounted) {
+        setState(() => _pageErrors[entryName] = error.toString());
+      }
+      return null;
+    } finally {
+      _inFlightPages.remove(entryName);
     }
-    return bytes;
+  }
+
+  void _ensureComicPageWindow(List<ArchiveItemView> imagePages, int index) {
+    if (imagePages.isEmpty) return;
+    final safeIdx = index.clamp(0, imagePages.length - 1);
+    unawaited(_loadComicPage(imagePages[safeIdx].name));
+    if (safeIdx + 1 < imagePages.length) {
+      unawaited(_loadComicPage(imagePages[safeIdx + 1].name));
+    }
   }
 
   Future<void> _extractAndPreview(ArchiveItemView item) async {
@@ -222,14 +277,9 @@ class _LiveArchivePreviewPageState
       );
     }
     final entries = _entries ?? const <ArchiveItemView>[];
-    final imagePages = entries.where((e) => e.isImage).toList();
+    final imagePages = entries.where((e) => e.isImage).toList(growable: false);
     if (_comicMode && imagePages.isNotEmpty) {
       final safeIdx = _comicPageIndex.clamp(0, imagePages.length - 1);
-      final pageItem = imagePages[safeIdx];
-      final cached = _pageCache[pageItem.name];
-      if (cached == null) {
-        _loadComicPage(pageItem.name);
-      }
       return Scaffold(
         backgroundColor: const Color(0xFF0B0E14),
         appBar: AppBar(
@@ -246,11 +296,31 @@ class _LiveArchivePreviewPageState
           itemCount: imagePages.length,
           onPageChanged: (index) {
             setState(() => _comicPageIndex = index);
-            _loadComicPage(imagePages[index].name);
+            _ensureComicPageWindow(imagePages, index);
           },
           itemBuilder: (context, index) {
             final item = imagePages[index];
             final bytes = _pageCache[item.name];
+            final err = _pageErrors[item.name];
+            if (err != null) {
+              return Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      err,
+                      style: const TextStyle(color: Colors.white70),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () => unawaited(_loadComicPage(item.name)),
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              );
+            }
             if (bytes == null) {
               return const Center(child: CircularProgressIndicator());
             }
@@ -287,7 +357,7 @@ class _LiveArchivePreviewPageState
                 _comicMode = true;
                 _comicPageIndex = 0;
               });
-              _loadComicPage(imagePages.first.name);
+              _ensureComicPageWindow(imagePages, 0);
             }
           : null,
     );

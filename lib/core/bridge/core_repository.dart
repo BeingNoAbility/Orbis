@@ -20,6 +20,15 @@ abstract interface class CoreRepository {
   /// Deletes a site and everything cascading from it.
   Future<void> deleteServer(String serverId);
 
+  /// Hydrates a site's password into Rust's in-memory secret vault (never stored in SQLite).
+  Future<void> setServerSecret({
+    required String serverId,
+    required String password,
+  });
+
+  /// Removes a site's password from Rust's in-memory secret vault.
+  Future<void> clearServerSecret(String serverId);
+
   /// Verifies credentials/connectivity of a candidate configuration.
   Future<Capabilities> testServerConnection(ServerConfig config);
 
@@ -89,6 +98,14 @@ abstract interface class CoreRepository {
 
   /// Resolves a loopback URL that the player can consume.
   Future<String> resolvePlaybackUrl({
+    required String serverId,
+    required String path,
+    String? password,
+  });
+
+  /// Resolves a lightweight zero-cache loopback URL for thumbnails, inline gallery
+  /// previews, PDF Range access, or sidecar subtitles (isolated from Media cache).
+  Future<String> resolvePassthroughUrl({
     required String serverId,
     required String path,
     String? password,

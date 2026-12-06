@@ -144,6 +144,15 @@ class FakeCoreRepository implements CoreRepository {
   /// Number of `listDirectory` calls, for cache/refresh assertions.
   int listDirectoryCalls = 0;
 
+  /// Number of `resolvePlaybackUrl` calls (Media read-ahead pool).
+  int resolvePlaybackCalls = 0;
+
+  /// Number of `resolvePassthroughUrl` calls (zero-cache passthrough pool).
+  int resolvePassthroughCalls = 0;
+
+  /// In-memory Rust secret vault mirror (`serverId -> password`) for tests.
+  final Map<String, String> serverSecrets = <String, String>{};
+
   /// When true every call throws.
   bool failEverything = false;
 
@@ -198,6 +207,26 @@ class FakeCoreRepository implements CoreRepository {
   Future<void> deleteServer(String serverId) async {
     _guard();
     _servers.removeWhere((server) => server.id == serverId);
+    serverSecrets.remove(serverId);
+  }
+
+  @override
+  Future<void> setServerSecret({
+    required String serverId,
+    required String password,
+  }) async {
+    _guard();
+    if (password.isEmpty) {
+      serverSecrets.remove(serverId);
+    } else {
+      serverSecrets[serverId] = password;
+    }
+  }
+
+  @override
+  Future<void> clearServerSecret(String serverId) async {
+    _guard();
+    serverSecrets.remove(serverId);
   }
 
   @override
@@ -208,7 +237,7 @@ class FakeCoreRepository implements CoreRepository {
       supportsServerSearch: true,
       supportsThumbnails: true,
       supportsDirectLink: true,
-      supportsOfflineDl: true,
+      supportsOfflineDl: false,
     );
   }
 
@@ -394,8 +423,9 @@ class FakeCoreRepository implements CoreRepository {
     required String dstDir,
     required List<String> names,
   }) async {
-    final srcList = _tree[srcDir] ?? <FileEntry>[];
-    final dstList = _tree.putIfAbsent(dstDir, () => <FileEntry>[]);
+    _guard();
+    final srcList = _tree[srcDir] ?? const <FileEntry>[];
+    final dstList = List<FileEntry>.of(_tree[dstDir] ?? const <FileEntry>[]);
     for (final name in names) {
       final found = srcList.where((e) => e.name == name).firstOrNull;
       if (found != null) {
@@ -416,6 +446,7 @@ class FakeCoreRepository implements CoreRepository {
         );
       }
     }
+    _tree[dstDir] = dstList;
   }
 
   @override
@@ -456,7 +487,19 @@ class FakeCoreRepository implements CoreRepository {
     String? password,
   }) async {
     _guard();
+    resolvePlaybackCalls += 1;
     return 'http://127.0.0.1:12345/stream/test-token/session-1?path=$path';
+  }
+
+  @override
+  Future<String> resolvePassthroughUrl({
+    required String serverId,
+    required String path,
+    String? password,
+  }) async {
+    _guard();
+    resolvePassthroughCalls += 1;
+    return 'http://127.0.0.1:12345/stream/test-token/passthrough-1?path=$path';
   }
 
   static const List<String> _coverStems = <String>[

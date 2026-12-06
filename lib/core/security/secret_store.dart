@@ -1,7 +1,12 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 /// Abstraction for storing sensitive server credentials in the OS keychain
-/// (Windows Credential Manager, Android Keystore, macOS/iOS Keychain, Linux Secret Service).
+/// (Windows Credential Manager/DPAPI, Android Keystore, macOS/iOS Keychain,
+/// Linux Secret Service / `libsecret`).
 abstract interface class SecretStore {
   /// Stores the password for [serverId].
   Future<void> writePassword(String serverId, String password);
@@ -12,23 +17,41 @@ abstract interface class SecretStore {
   /// Deletes the stored password for [serverId].
   Future<void> deletePassword(String serverId);
 
+  /// Whether secrets written via [writePassword] survive app restarts.
+  ///
+  /// Returns `false` only when running on a headless Linux desktop without an
+  /// active `libsecret` keyring daemon and falling back to session RAM.
+  bool get isPersistent;
+
   /// Human-readable backend status shown in Settings.
   String get backendLabel;
 }
 
-/// Platform-channel backed OS keychain store with a safe in-memory fallback
-/// when running on headless hosts or platforms without a registered native handler.
+/// Real OS keychain vault powered by `flutter_secure_storage` with a safe
+/// session-memory fallback when running on headless hosts without a keyring.
 class PlatformKeychainSecretStore implements SecretStore {
   /// Creates the store.
-  PlatformKeychainSecretStore({
-    MethodChannel channel = const MethodChannel('com.orbis.orbis/keychain'),
-  }) : this._(channel);
+  PlatformKeychainSecretStore({FlutterSecureStorage? storage})
+    : _storage = storage ?? const FlutterSecureStorage(),
+      _nativeAvailable = !_isUnmockedFlutterTest(storage);
 
-  PlatformKeychainSecretStore._(this._channel);
+  static const String _keyPrefix = 'orbis.server.';
+  static const String _keySuffix = '.password';
+  static const Duration _nativeTimeout = Duration(seconds: 4);
 
-  final MethodChannel _channel;
+  final FlutterSecureStorage _storage;
   final Map<String, String> _fallback = <String, String>{};
-  bool _nativeAvailable = true;
+  bool _nativeAvailable;
+
+  static bool _isUnmockedFlutterTest(FlutterSecureStorage? customStorage) {
+    if (customStorage != null || kIsWeb) return false;
+    return Platform.environment.containsKey('FLUTTER_TEST');
+  }
+
+  static String _keyFor(String serverId) => '$_keyPrefix$serverId$_keySuffix';
+
+  @override
+  bool get isPersistent => _nativeAvailable;
 
   @override
   String get backendLabel => _nativeAvailable
@@ -40,13 +63,14 @@ class PlatformKeychainSecretStore implements SecretStore {
     _fallback[serverId] = password;
     if (!_nativeAvailable) return;
     try {
-      await _channel.invokeMethod<void>('write', <String, String>{
-        'key': 'orbis.server.$serverId.password',
-        'value': password,
-      });
+      await _storage
+          .write(key: _keyFor(serverId), value: password)
+          .timeout(_nativeTimeout);
     } on MissingPluginException {
       _nativeAvailable = false;
     } on PlatformException {
+      _nativeAvailable = false;
+    } catch (_) {
       _nativeAvailable = false;
     }
   }
@@ -55,10 +79,9 @@ class PlatformKeychainSecretStore implements SecretStore {
   Future<String?> readPassword(String serverId) async {
     if (_nativeAvailable) {
       try {
-        final value = await _channel.invokeMethod<String>(
-          'read',
-          <String, String>{'key': 'orbis.server.$serverId.password'},
-        );
+        final value = await _storage
+            .read(key: _keyFor(serverId))
+            .timeout(_nativeTimeout);
         if (value != null) {
           _fallback[serverId] = value;
           return value;
@@ -66,6 +89,8 @@ class PlatformKeychainSecretStore implements SecretStore {
       } on MissingPluginException {
         _nativeAvailable = false;
       } on PlatformException {
+        _nativeAvailable = false;
+      } catch (_) {
         _nativeAvailable = false;
       }
     }
@@ -77,12 +102,12 @@ class PlatformKeychainSecretStore implements SecretStore {
     _fallback.remove(serverId);
     if (!_nativeAvailable) return;
     try {
-      await _channel.invokeMethod<void>('delete', <String, String>{
-        'key': 'orbis.server.$serverId.password',
-      });
+      await _storage.delete(key: _keyFor(serverId)).timeout(_nativeTimeout);
     } on MissingPluginException {
       _nativeAvailable = false;
     } on PlatformException {
+      _nativeAvailable = false;
+    } catch (_) {
       _nativeAvailable = false;
     }
   }
@@ -91,6 +116,9 @@ class PlatformKeychainSecretStore implements SecretStore {
 /// Pure in-memory implementation for headless widget and unit tests.
 class MemorySecretStore implements SecretStore {
   final Map<String, String> _secrets = <String, String>{};
+
+  @override
+  bool get isPersistent => true;
 
   @override
   String get backendLabel => 'OS Keychain (Test Vault)';

@@ -66,9 +66,19 @@ class _TvShellState extends ConsumerState<TvShell> {
     );
   }
 
+  void _pruneFocusNodes(int activeCount) {
+    final obsoleteKeys = _cardFocusNodes.keys
+        .where((index) => index >= activeCount)
+        .toList(growable: false);
+    for (final key in obsoleteKeys) {
+      _cardFocusNodes.remove(key)?.dispose();
+    }
+  }
+
   void _syncFocusOnDirectoryChange(BrowserState state) {
     if (state.isLoading || state.path == _lastPath) return;
     _lastPath = state.path;
+    _pruneFocusNodes(state.entries.length);
     if (state.entries.isEmpty) {
       _focusedIndex = 0;
       return;

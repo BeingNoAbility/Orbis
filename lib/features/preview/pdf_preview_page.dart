@@ -1,19 +1,20 @@
 import 'dart:async';
-import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
-import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/src/rust/models.dart';
-import 'package:pdfx/pdfx.dart';
+import 'package:pdfrx/pdfrx.dart';
 
-/// Cross-platform inline PDF reader backed by `pdfx` (native Android
-/// `PdfRenderer`, iOS/macOS `PDFKit`, Windows/Linux PDFium) loading through
-/// Orbis's local loopback proxy (`http://127.0.0.1`).
+/// Cross-platform inline PDF reader backed by `pdfrx` (PDFium) streaming via
+/// HTTP Range requests over Orbis's zero-cache passthrough loopback proxy.
+///
+/// Unlike whole-file buffering, `preferRangeAccess: true` loads only the PDF
+/// cross-reference table and visible pages on demand so 500 MiB+ manuals and
+/// scanned books open near-instantly without OOM.
 class PdfPreviewPage extends ConsumerStatefulWidget {
   /// Creates the page.
   const PdfPreviewPage({
@@ -33,90 +34,54 @@ class PdfPreviewPage extends ConsumerStatefulWidget {
 }
 
 class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
-  PdfControllerPinch? _controller;
+  final PdfViewerController _controller = PdfViewerController();
   String? _proxyUrl;
   String? _error;
-  double? _downloadProgress;
+  bool _resolving = true;
   int _currentPage = 1;
   int _totalPages = 0;
+  int _reloadToken = 0;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_loadPdf());
+    unawaited(_resolvePdfUrl());
   }
 
-  @override
-  void dispose() {
-    _controller?.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadPdf() async {
-    _controller?.dispose();
-    _controller = null;
+  Future<void> _resolvePdfUrl() async {
     setState(() {
+      _resolving = true;
       _error = null;
       _proxyUrl = null;
-      _downloadProgress = null;
       _currentPage = 1;
       _totalPages = 0;
+      _reloadToken += 1;
     });
 
     final serverId = ref.read(activeServerIdProvider);
     if (serverId == null) {
-      setState(() => _error = 'No server selected');
+      setState(() {
+        _error = 'No server selected';
+        _resolving = false;
+      });
       return;
     }
 
-    final client = HttpClient();
     try {
       final url = await ref
           .read(coreRepositoryProvider)
-          .resolvePlaybackUrl(serverId: serverId, path: widget.remotePath);
+          .resolvePassthroughUrl(serverId: serverId, path: widget.remotePath);
       if (!mounted) return;
-      setState(() => _proxyUrl = url);
-
-      final request = await client.getUrl(Uri.parse(url));
-      final response = await request.close();
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw HttpException('HTTP ${response.statusCode}', uri: Uri.parse(url));
-      }
-
-      final total = response.contentLength;
-      final builder = BytesBuilder(copy: false);
-      var received = 0;
-      await for (final chunk in response) {
-        if (!mounted) return;
-        builder.add(chunk);
-        received += chunk.length;
-        if (total > 0) {
-          setState(() {
-            _downloadProgress = (received / total).clamp(0.0, 1.0);
-          });
-        }
-      }
-
-      final bytes = builder.takeBytes();
-      if (bytes.isEmpty) {
-        throw const FormatException('Empty PDF response');
-      }
-
-      final documentFuture = PdfDocument.openData(bytes);
-      final controller = PdfControllerPinch(document: documentFuture);
-      if (!mounted) {
-        controller.dispose();
-        return;
-      }
       setState(() {
-        _controller = controller;
-        _downloadProgress = 1.0;
+        _proxyUrl = url;
+        _resolving = false;
       });
     } catch (error) {
       if (!mounted) return;
-      setState(() => _error = error.toString());
-    } finally {
-      client.close(force: true);
+      setState(() {
+        _error = error.toString();
+        _resolving = false;
+      });
     }
   }
 
@@ -147,7 +112,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
           isDir: false,
           size: 0,
           modifiedAt: 0,
-          fileType: FileType.other,
+          fileType: FileType.pdf,
         ),
       );
       await NativeFileBridge.openWithNativeApp(localPath);
@@ -162,7 +127,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
-    final controller = _controller;
+    final proxyUrl = _proxyUrl;
 
     return Scaffold(
       appBar: AppBar(
@@ -182,14 +147,11 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
                 ),
               ),
             ),
-          if (controller != null && _totalPages > 1) ...[
+          if (proxyUrl != null && _totalPages > 1) ...[
             IconButton(
               onPressed: _currentPage > 1
                   ? () => unawaited(
-                      controller.previousPage(
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOut,
-                      ),
+                      _controller.goToPage(pageNumber: _currentPage - 1),
                     )
                   : null,
               icon: const Icon(Icons.chevron_left_rounded, size: 22),
@@ -197,16 +159,13 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
             IconButton(
               onPressed: _currentPage < _totalPages
                   ? () => unawaited(
-                      controller.nextPage(
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOut,
-                      ),
+                      _controller.goToPage(pageNumber: _currentPage + 1),
                     )
                   : null,
               icon: const Icon(Icons.chevron_right_rounded, size: 22),
             ),
           ],
-          if (_proxyUrl != null)
+          if (proxyUrl != null)
             IconButton(
               tooltip: strings.openExternalApp,
               onPressed: () => unawaited(_openExternally()),
@@ -217,61 +176,76 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
       body: AppTheme.micaBackdrop(
         context,
         child: _error != null
-            ? Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.picture_as_pdf_outlined, size: 44),
-                      const SizedBox(height: 12),
-                      Text(_error!, textAlign: TextAlign.center),
-                      const SizedBox(height: 16),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 8,
-                        alignment: WrapAlignment.center,
-                        children: [
-                          FilledButton.icon(
-                            onPressed: () => unawaited(_loadPdf()),
-                            icon: const Icon(Icons.refresh_rounded, size: 18),
-                            label: Text(strings.refresh),
-                          ),
-                          if (_proxyUrl != null)
-                            OutlinedButton.icon(
-                              onPressed: () => unawaited(_openExternally()),
-                              icon: const Icon(
-                                Icons.open_in_new_rounded,
-                                size: 18,
-                              ),
-                              label: Text(strings.openExternalApp),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
+            ? _buildErrorView(context, _error!)
+            : (_resolving || proxyUrl == null)
+            ? const Center(child: CircularProgressIndicator())
+            : PdfViewer.uri(
+                Uri.parse(proxyUrl),
+                key: ValueKey<String>('$proxyUrl#$_reloadToken'),
+                controller: _controller,
+                preferRangeAccess: true,
+                useProgressiveLoading: true,
+                params: PdfViewerParams(
+                  onViewerReady: (document, controller) {
+                    if (!mounted) return;
+                    setState(() {
+                      _totalPages = document.pages.length;
+                      _currentPage = controller.pageNumber ?? 1;
+                    });
+                  },
+                  onPageChanged: (pageNumber) {
+                    if (!mounted || pageNumber == null) return;
+                    setState(() => _currentPage = pageNumber);
+                  },
+                  loadingBannerBuilder: (context, bytesDownloaded, totalBytes) {
+                    final progress = (totalBytes != null && totalBytes > 0)
+                        ? (bytesDownloaded / totalBytes).clamp(0.0, 1.0)
+                        : null;
+                    return Center(
+                      child: CircularProgressIndicator(value: progress),
+                    );
+                  },
+                  errorBannerBuilder: (context, error, _, _) {
+                    return _buildErrorView(context, error.toString());
+                  },
                 ),
-              )
-            : controller == null
-            ? Center(child: CircularProgressIndicator(value: _downloadProgress))
-            : PdfViewPinch(
-                controller: controller,
-                onDocumentLoaded: (document) {
-                  if (!mounted) return;
-                  setState(() {
-                    _totalPages = document.pagesCount;
-                    _currentPage = controller.page;
-                  });
-                },
-                onPageChanged: (page) {
-                  if (!mounted) return;
-                  setState(() => _currentPage = page);
-                },
-                onDocumentError: (error) {
-                  if (!mounted) return;
-                  setState(() => _error = error.toString());
-                },
               ),
+      ),
+    );
+  }
+
+  Widget _buildErrorView(BuildContext context, String message) {
+    final strings = ref.watch(appStringsProvider);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.picture_as_pdf_outlined, size: 44),
+            const SizedBox(height: 12),
+            Text(message, textAlign: TextAlign.center),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                FilledButton.icon(
+                  onPressed: () => unawaited(_resolvePdfUrl()),
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: Text(strings.refresh),
+                ),
+                if (_proxyUrl != null)
+                  OutlinedButton.icon(
+                    onPressed: () => unawaited(_openExternally()),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                    label: Text(strings.openExternalApp),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -317,6 +317,7 @@ class AppSettingsState {
       subtitleCodepageName: map['subtitleCodepageName'] as String? ?? 'auto',
       subtitleFont: map['subtitleFont'] as String? ?? 'Noto Sans CJK SC',
       lastActiveServerId: map['lastActiveServerId'] as String?,
+      tempCacheDir: map['tempCacheDir'] as String? ?? '',
     );
   }
 }

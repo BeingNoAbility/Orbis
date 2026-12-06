@@ -186,6 +186,7 @@ class BrowserState {
 /// Drives the browser: navigation, pagination, SWR live refresh, sorting, search and mutations.
 class BrowserNotifier extends Notifier<BrowserState> {
   static const int _pageSize = 200;
+  int _loadGeneration = 0;
 
   @override
   BrowserState build() {
@@ -201,8 +202,13 @@ class BrowserNotifier extends Notifier<BrowserState> {
         _silentReloadFromCache();
       }
     });
-    // Kick off the initial load without blocking the synchronous build.
-    Future<void>.microtask(load);
+    // Kick off the initial load without blocking the synchronous build,
+    // unless an explicit load()/search() was already initiated before this microtask.
+    Future<void>.microtask(() {
+      if (ref.mounted && _loadGeneration == 0) {
+        load();
+      }
+    });
     return const BrowserState();
   }
 
@@ -212,6 +218,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
     final serverId = _serverId;
     if (serverId == null) return;
     final targetPath = state.path;
+    final gen = _loadGeneration;
     final repository = ref.read(coreRepositoryProvider);
     try {
       final page = await repository.listDirectory(
@@ -221,7 +228,12 @@ class BrowserNotifier extends Notifier<BrowserState> {
         perPage: _pageSize,
         refresh: false,
       );
-      if (!ref.mounted || state.path != targetPath || state.isSearching) return;
+      if (!ref.mounted ||
+          gen != _loadGeneration ||
+          state.path != targetPath ||
+          state.isSearching) {
+        return;
+      }
       state = state.copyWith(
         entries: _sorted(page.entries),
         page: page.page,
@@ -240,6 +252,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
     bool refresh = false,
     String? password,
   }) async {
+    final gen = ++_loadGeneration;
     final target = path ?? state.path;
     final serverId = _serverId;
     if (serverId == null) {
@@ -273,7 +286,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
         refresh: refresh,
         password: password,
       );
-      if (!ref.mounted) return;
+      if (!ref.mounted || gen != _loadGeneration) return;
       state = state.copyWith(
         path: page.path,
         entries: _sorted(page.entries),
@@ -287,7 +300,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
         clearError: true,
       );
     } catch (error) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || gen != _loadGeneration) return;
       final message = error.toString();
       state = state.copyWith(
         isLoading: false,
@@ -303,6 +316,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
     if (state.isLoading || state.isLoadingMore || !state.hasMore) return;
     final serverId = _serverId;
     if (serverId == null) return;
+    final gen = _loadGeneration;
     final nextPage = state.page + 1;
     final targetPath = state.path;
     state = state.copyWith(isLoadingMore: true);
@@ -323,7 +337,9 @@ class BrowserNotifier extends Notifier<BrowserState> {
               perPage: _pageSize,
               refresh: false,
             );
-      if (!ref.mounted || state.path != targetPath) return;
+      if (!ref.mounted || gen != _loadGeneration || state.path != targetPath) {
+        return;
+      }
       final existingPaths = <String>{for (final e in state.entries) e.path};
       final merged = <FileEntry>[
         ...state.entries,
@@ -338,7 +354,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
         isLoadingMore: false,
       );
     } catch (error) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || gen != _loadGeneration) return;
       state = state.copyWith(
         isLoadingMore: false,
         errorMessage: error.toString(),
@@ -354,6 +370,14 @@ class BrowserNotifier extends Notifier<BrowserState> {
 
   /// Navigates to an absolute path.
   Future<void> navigateTo(String path) => load(path: path);
+
+  /// Restores a previously captured tab [snapshot] immediately without
+  /// triggering a redundant network fetch, invalidating any in-flight load
+  /// from the previous tab.
+  void restoreSnapshot(BrowserState snapshot) {
+    _loadGeneration += 1;
+    state = snapshot.copyWith(isLoading: false, isLoadingMore: false);
+  }
 
   /// Goes one level up (no-op at the root).
   Future<void> goUp() {
@@ -387,6 +411,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
       await load(path: state.path);
       return;
     }
+    final gen = ++_loadGeneration;
     state = state.copyWith(isLoading: true, clearError: true);
     final repository = ref.read(coreRepositoryProvider);
     try {
@@ -397,7 +422,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
         page: 1,
         perPage: _pageSize,
       );
-      if (!ref.mounted) return;
+      if (!ref.mounted || gen != _loadGeneration) return;
       state = state.copyWith(
         entries: _sorted(page.entries),
         page: page.page,
@@ -409,7 +434,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
         clearError: true,
       );
     } catch (error) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || gen != _loadGeneration) return;
       state = state.copyWith(isLoading: false, errorMessage: error.toString());
     }
   }
@@ -459,13 +484,13 @@ class BrowserNotifier extends Notifier<BrowserState> {
   }
 
   /// Copies [names] from [srcDir] into [dstDir] via server-side API and reloads.
-  Future<void> copyItems({
+  Future<bool> copyItems({
     required String srcDir,
     required String dstDir,
     required List<String> names,
   }) async {
     final serverId = ref.read(activeServerIdProvider);
-    if (serverId == null || names.isEmpty) return;
+    if (serverId == null || names.isEmpty) return false;
     try {
       await ref
           .read(coreRepositoryProvider)
@@ -475,22 +500,24 @@ class BrowserNotifier extends Notifier<BrowserState> {
             dstDir: dstDir,
             names: names,
           );
-      if (!ref.mounted) return;
+      if (!ref.mounted) return true;
       await refresh();
+      return true;
     } catch (error) {
-      if (!ref.mounted) return;
+      if (!ref.mounted) return false;
       state = state.copyWith(errorMessage: error.toString());
+      return false;
     }
   }
 
   /// Moves [names] from [srcDir] into [dstDir] via server-side API and reloads.
-  Future<void> moveItems({
+  Future<bool> moveItems({
     required String srcDir,
     required String dstDir,
     required List<String> names,
   }) async {
     final serverId = ref.read(activeServerIdProvider);
-    if (serverId == null || names.isEmpty) return;
+    if (serverId == null || names.isEmpty) return false;
     try {
       await ref
           .read(coreRepositoryProvider)
@@ -500,11 +527,13 @@ class BrowserNotifier extends Notifier<BrowserState> {
             dstDir: dstDir,
             names: names,
           );
-      if (!ref.mounted) return;
+      if (!ref.mounted) return true;
       await refresh();
+      return true;
     } catch (error) {
-      if (!ref.mounted) return;
+      if (!ref.mounted) return false;
       state = state.copyWith(errorMessage: error.toString());
+      return false;
     }
   }
 
@@ -521,14 +550,17 @@ class BrowserNotifier extends Notifier<BrowserState> {
         ref.read(remoteClipboardProvider.notifier).clear();
         return true;
       }
-      await moveItems(srcDir: clip.srcDir, dstDir: dstDir, names: clip.names);
-      if (ref.mounted) {
+      final ok = await moveItems(
+        srcDir: clip.srcDir,
+        dstDir: dstDir,
+        names: clip.names,
+      );
+      if (ok && ref.mounted) {
         ref.read(remoteClipboardProvider.notifier).clear();
       }
-    } else {
-      await copyItems(srcDir: clip.srcDir, dstDir: dstDir, names: clip.names);
+      return ok;
     }
-    return true;
+    return copyItems(srcDir: clip.srcDir, dstDir: dstDir, names: clip.names);
   }
 
   /// Deletes entries from the current directory.

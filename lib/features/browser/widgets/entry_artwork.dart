@@ -10,6 +10,33 @@ import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
 
 const int _maxCoverCacheEntries = 240;
+const int _maxConcurrentArtworkResolves = 4;
+
+/// Lightweight async semaphore bounding concurrent artwork/cover IPC calls
+/// so scrolling a 500-item media directory never floods the proxy or NAS.
+class _ArtworkResolveSemaphore {
+  int _active = 0;
+  final Queue<Completer<void>> _waiters = Queue<Completer<void>>();
+
+  Future<T> run<T>(Future<T> Function() action) async {
+    if (_active >= _maxConcurrentArtworkResolves) {
+      final waiter = Completer<void>();
+      _waiters.addLast(waiter);
+      await waiter.future;
+    }
+    _active += 1;
+    try {
+      return await action();
+    } finally {
+      _active -= 1;
+      if (_waiters.isNotEmpty) {
+        _waiters.removeFirst().complete();
+      }
+    }
+  }
+}
+
+final _ArtworkResolveSemaphore _artworkSemaphore = _ArtworkResolveSemaphore();
 
 /// Bounded LRU session cache for resolved local folder covers & inline image
 /// preview URLs (`serverId:kind:path` -> URL or `null`).
@@ -39,8 +66,9 @@ void clearFolderCoverCache() => _artworkUrlCache.clear();
 /// - For files with `thumbUrl`, renders a memory-capped (`cacheWidth: 360`)
 ///   thumbnail with graceful fallback to a tinted gradient + icon.
 /// - For images without `thumbUrl` when `gridInlinePreview` is enabled,
-///   lazily resolves the local loopback proxy URL (cached in a 240-entry LRU)
-///   and decodes at `cacheWidth: 360`.
+///   lazily resolves a zero-cache passthrough loopback URL (bounded to 4
+///   concurrent resolves and cached in a 240-entry LRU) and decodes at
+///   `cacheWidth: 360`, so browsing galleries never evicts active media streams.
 /// - For directories, lazily resolves lightweight local covers (`folder.jpg`,
 ///   `poster.jpg`, `cover.png`, `backdrop.jpg`, `fanart.jpg`) with zero
 ///   external scraping.
@@ -102,20 +130,37 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
     }
     final serverId = ref.read(activeServerIdProvider);
     if (serverId == null) return;
+    final expectedPath = widget.entry.path;
+    final expectedIsDir = widget.entry.isDir;
 
-    if (widget.entry.isDir) {
-      final key = '$serverId:dir:${widget.entry.path}';
+    if (expectedIsDir) {
+      final key = '$serverId:dir:$expectedPath';
       if (_artworkUrlCache.containsKey(key)) {
         _resolvedUrl = _cacheGet(key);
         return;
       }
+      final repo = ref.read(coreRepositoryProvider);
       unawaited(
-        ref
-            .read(coreRepositoryProvider)
-            .resolveFolderCover(serverId: serverId, dirPath: widget.entry.path)
+        _artworkSemaphore
+            .run(() async {
+              if (!mounted || widget.entry.path != expectedPath) return null;
+              return repo.resolveFolderCover(
+                serverId: serverId,
+                dirPath: expectedPath,
+              );
+            })
             .then((url) {
-              _cachePut(key, url);
-              if (mounted && url != null && url.isNotEmpty) {
+              if (url != null) {
+                _cachePut(key, url);
+              } else if (mounted && widget.entry.path == expectedPath) {
+                _cachePut(key, null);
+              }
+              if (mounted &&
+                  widget.entry.path == expectedPath &&
+                  widget.entry.isDir == expectedIsDir &&
+                  ref.read(activeServerIdProvider) == serverId &&
+                  url != null &&
+                  url.isNotEmpty) {
                 setState(() => _resolvedUrl = url);
               }
             })
@@ -129,18 +174,29 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
     // Inline image preview in Thumbnail Grid (guarded by user's gridInlinePreview toggle).
     final inlinePreview = ref.read(appSettingsProvider).gridInlinePreview;
     if (inlinePreview && widget.entry.fileType == FileType.image) {
-      final key = '$serverId:img:${widget.entry.path}';
+      final key = '$serverId:img:$expectedPath';
       if (_artworkUrlCache.containsKey(key)) {
         _resolvedUrl = _cacheGet(key);
         return;
       }
+      final repo = ref.read(coreRepositoryProvider);
       unawaited(
-        ref
-            .read(coreRepositoryProvider)
-            .resolvePlaybackUrl(serverId: serverId, path: widget.entry.path)
+        _artworkSemaphore
+            .run(() async {
+              if (!mounted || widget.entry.path != expectedPath) return null;
+              return repo.resolvePassthroughUrl(
+                serverId: serverId,
+                path: expectedPath,
+              );
+            })
             .then((url) {
+              if (url == null) return;
               _cachePut(key, url);
-              if (mounted && url.isNotEmpty) {
+              if (mounted &&
+                  widget.entry.path == expectedPath &&
+                  !widget.entry.isDir &&
+                  ref.read(activeServerIdProvider) == serverId &&
+                  url.isNotEmpty) {
                 setState(() => _resolvedUrl = url);
               }
             })
