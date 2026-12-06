@@ -112,6 +112,12 @@ class _TvShellState extends ConsumerState<TvShell> {
           isZh: strings.isZh,
         ),
       );
+      if (!mounted) return;
+      await ref.read(serverListProvider.notifier).reload();
+      final activeId = ref.read(activeServerIdProvider);
+      if (mounted && activeId != null) {
+        await ref.read(browserProvider.notifier).load(path: '/');
+      }
     } catch (error) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -614,6 +620,7 @@ class _TvHeaderPillState extends State<_TvHeaderPill> {
         return KeyEventResult.ignored;
       },
       child: InkWell(
+        canRequestFocus: false,
         onTap: widget.onPressed,
         borderRadius: BorderRadius.circular(999),
         child: AnimatedContainer(

@@ -190,6 +190,18 @@ class BrowserNotifier extends Notifier<BrowserState> {
 
   @override
   BrowserState build() {
+    // Auto-load the root directory when the initial saved site hydrates on
+    // cold boot (`null -> serverId`), so TV/Mobile/Desktop never land on an
+    // empty "No server selected" view after ServerListNotifier finishes.
+    ref.listen<String?>(activeServerIdProvider, (previous, next) {
+      if (previous == null && next != null) {
+        Future<void>.microtask(() {
+          if (ref.mounted && ref.read(activeServerIdProvider) == next) {
+            load(path: '/');
+          }
+        });
+      }
+    });
     ref.listen<AsyncValue<DirUpdatedEvent>>(dirUpdatesStreamProvider, (
       previous,
       next,

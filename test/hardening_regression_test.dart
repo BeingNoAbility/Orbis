@@ -18,6 +18,8 @@ import 'package:orbis/features/preview/archive_preview_page.dart';
 import 'package:orbis/features/preview/media3_backend.dart';
 import 'package:orbis/features/preview/media_player_page.dart';
 import 'package:orbis/features/preview/player_backend.dart';
+import 'package:orbis/features/settings/settings_page.dart';
+import 'package:orbis/features/settings/tv_settings_view.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
@@ -146,6 +148,36 @@ void main() {
     final restored = AppSettingsState.fromJsonString(original.toJsonString());
     expect(restored.tempCacheDir, '/mnt/fast-nvme/orbis_cache');
     expect(restored.playerBufferMb, 256);
+  });
+
+  test('BrowserNotifier auto-loads root directory when activeServerId hydrates after cold boot', () async {
+    final repo = FakeCoreRepository();
+    final vault = MemorySecretStore();
+    final container = ProviderContainer(
+      overrides: [
+        coreRepositoryProvider.overrideWithValue(repo),
+        secretStoreProvider.overrideWithValue(vault),
+      ],
+    );
+    addTearDown(() async {
+      container.dispose();
+      await repo.dispose();
+    });
+
+    // Keep browserProvider mounted before any server is selected (cold boot).
+    final sub = container.listen(browserProvider, (_, _) {});
+    addTearDown(sub.close);
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(browserProvider).entries, isEmpty);
+
+    // Now ServerListNotifier finishes loading and selects the saved site.
+    await container.read(serverListProvider.future);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(container.read(activeServerIdProvider), 'srv-openlist');
+    expect(container.read(browserProvider).path, '/');
+    expect(container.read(browserProvider).entries.length, 3);
+    expect(container.read(browserProvider).errorMessage, isNull);
   });
 
   test(
@@ -675,6 +707,60 @@ void main() {
       expect(container.read(browserProvider).path, '/Movies');
       expect(find.text('1 selected'), findsOneWidget);
       expect(repo.listDirectoryCalls, callsBeforeSwitchBack);
+    },
+  );
+
+  testWidgets(
+    'SettingsPage honors nativeAndroidTvProvider and TvSettingsView traverses with single D-pad press',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final container = ProviderContainer(
+        overrides: [
+          nativeAndroidTvProvider.overrideWithValue(true),
+          settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const SettingsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Must render 10-foot Dark Cinema TvSettingsView even under system light theme.
+      expect(find.byType(TvSettingsView), findsOneWidget);
+      final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+      expect(scaffold.backgroundColor, const Color(0xFF070C16));
+
+      // Single arrowRight from left rail reaches Player Engine card (no double-focus InkWell trap).
+      expect(
+        container.read(playerEnginePreferenceProvider),
+        PlayerEnginePreference.auto,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(playerEnginePreferenceProvider),
+        PlayerEnginePreference.mediaKit,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(playerEnginePreferenceProvider),
+        PlayerEnginePreference.media3,
+      );
     },
   );
 }

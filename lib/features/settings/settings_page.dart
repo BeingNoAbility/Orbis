@@ -22,11 +22,12 @@ class SettingsPage extends ConsumerWidget {
     final strings = ref.watch(appStringsProvider);
     final overrideFormFactor = ref.watch(formFactorOverrideProvider);
     final overrideCaps = ref.watch(platformCapabilitiesOverrideProvider);
+    final nativeTv = ref.watch(nativeAndroidTvProvider);
     final formFactor =
         overrideFormFactor ??
         resolveFormFactor(
           width: MediaQuery.sizeOf(context).width,
-          isTv: const bool.fromEnvironment('ORBIS_FORCE_TV'),
+          isTv: const bool.fromEnvironment('ORBIS_FORCE_TV') || nativeTv,
           platform: Theme.of(context).platform,
         );
     final capabilities =
@@ -44,6 +45,21 @@ class SettingsPage extends ConsumerWidget {
 
     if (embedded) {
       return body;
+    }
+
+    if (capabilities.formFactor == AppFormFactor.tv) {
+      return Theme(
+        data: AppTheme.dark(),
+        child: Scaffold(
+          backgroundColor: const Color(0xFF070C16),
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            foregroundColor: Colors.white,
+            title: Text(strings.settingsTitle),
+          ),
+          body: SafeArea(child: body),
+        ),
+      );
     }
 
     return Scaffold(

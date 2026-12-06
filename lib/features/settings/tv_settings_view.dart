@@ -315,6 +315,7 @@ class _TvCategoryTileState extends State<_TvCategoryTile> {
         return KeyEventResult.ignored;
       },
       child: InkWell(
+        canRequestFocus: false,
         onTap: () {
           _focusNode.requestFocus();
           widget.onSelect();
@@ -405,6 +406,7 @@ class _TvOptionCardState extends State<_TvOptionCard> {
         return KeyEventResult.ignored;
       },
       child: InkWell(
+        canRequestFocus: false,
         onTap: widget.onTap,
         borderRadius: BorderRadius.circular(18),
         child: AnimatedContainer(
