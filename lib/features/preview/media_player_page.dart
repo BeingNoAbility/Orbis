@@ -63,7 +63,11 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   StreamSubscription<PlaybackStatus>? _statusSub;
   Timer? _hudTimer;
   Timer? _autoHideTimer;
+  Timer? _seekCommitTimer;
   final FocusNode _keyboardFocus = FocusNode(debugLabel: 'orbis-player-keys');
+  final FocusNode _playPauseFocus = FocusNode(
+    debugLabel: 'orbis-player-play-pause',
+  );
 
   late String _currentPath;
   late String _currentName;
@@ -73,6 +77,9 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   bool _loading = true;
   bool _controlsVisible = true;
   bool _isFullscreen = false;
+  bool _activeUseMedia3 = false;
+  bool _switchingEngine = false;
+  bool _engineLockedByUser = false;
   PlaybackState? _lastPlaybackState;
   String? _lastCheckedAudioSig;
   bool _autoNextEnabled = true;
@@ -80,6 +87,8 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   int _lastSavedPositionMs = -1;
 
   String? _gestureHud;
+  Duration? _pendingSeekTarget;
+  int _pendingSeekDeltaSec = 0;
   double _dragSeekDeltaSec = 0;
   double _rateBeforeLongPress = 1.0;
 
@@ -88,6 +97,21 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   String? _activeSidecarPath;
   List<FileEntry> _playlist = const <FileEntry>[];
   int _playlistIndex = -1;
+
+  bool get _hasDirectAssSidecar => _sidecarSubtitles.any((c) {
+    if (!c.isDirectMatch) return false;
+    final lower = c.entry.name.toLowerCase();
+    return lower.endsWith('.ass') || lower.endsWith('.ssa');
+  });
+
+  bool get _canHotSwitchEngine {
+    if (ref.read(smartPlayerBackendFactoryProvider) != null) return true;
+    if (kIsWeb || !Platform.isAndroid) return false;
+    return identical(
+      ref.read(playerBackendFactoryProvider),
+      ref.read(defaultPlayerBackendFactoryProvider),
+    );
+  }
 
   bool get _isAudio {
     final dot = _currentName.lastIndexOf('.');
@@ -119,6 +143,7 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   void dispose() {
     _hudTimer?.cancel();
     _autoHideTimer?.cancel();
+    _seekCommitTimer?.cancel();
     if (_isFullscreen) {
       if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
         unawaited(
@@ -133,6 +158,7 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     _statusSub?.cancel();
     _backend?.dispose();
     _keyboardFocus.dispose();
+    _playPauseFocus.dispose();
     super.dispose();
   }
 
@@ -148,15 +174,153 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     _autoHideTimer = Timer(const Duration(milliseconds: 3200), () {
       if (mounted && _backend?.status.state == PlaybackState.playing) {
         setState(() => _controlsVisible = false);
+        _keyboardFocus.requestFocus();
       }
     });
   }
 
-  void _revealControls() {
+  void _revealControls({bool focusDock = false}) {
     if (!_controlsVisible) {
       setState(() => _controlsVisible = true);
     }
     _scheduleAutoHide();
+    if (focusDock) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _controlsVisible) {
+          _playPauseFocus.requestFocus();
+        }
+      });
+    }
+  }
+
+  PlayerBackend _createBackend({required bool useMedia3}) {
+    final smartFactory = ref.read(smartPlayerBackendFactoryProvider);
+    if (smartFactory != null) {
+      return smartFactory(useMedia3);
+    }
+    final factory = ref.read(playerBackendFactoryProvider);
+    final defaultFactory = ref.read(defaultPlayerBackendFactoryProvider);
+    if (!identical(factory, defaultFactory)) {
+      return factory();
+    }
+    final engineConfig = ref.read(appSettingsProvider).playerEngineConfig;
+    if (useMedia3) {
+      return Media3Backend(engineConfig: engineConfig);
+    }
+    final codepage = ref.read(subtitleCodepageProvider);
+    final font = ref.read(subtitleFontProvider);
+    return MediaKitBackend(
+      subtitleCodepage: codepage.mpvValue,
+      subtitleFont: font,
+      engineConfig: engineConfig,
+    );
+  }
+
+  void _attachStatusListener(PlayerBackend backend) {
+    _statusSub?.cancel();
+    _statusSub = backend.statusStream.listen((status) {
+      _persistProgress(status, force: false);
+      _checkProactiveAudioFallback(backend, status);
+      final prevState = _lastPlaybackState;
+      _lastPlaybackState = status.state;
+      if (status.state == PlaybackState.playing &&
+          prevState != PlaybackState.playing &&
+          _controlsVisible) {
+        _scheduleAutoHide();
+      } else if (status.state == PlaybackState.paused &&
+          prevState != PlaybackState.paused) {
+        _autoHideTimer?.cancel();
+        if (mounted && !_controlsVisible) {
+          setState(() => _controlsVisible = true);
+        }
+      }
+      if (status.state == PlaybackState.completed &&
+          _autoNextEnabled &&
+          !_advancingEpisode &&
+          _hasNextEpisode) {
+        _advancingEpisode = true;
+        unawaited(_switchToEpisode(_playlistIndex + 1));
+      }
+    });
+  }
+
+  Future<void> _hotSwitchEngine() async {
+    if (_switchingEngine) return;
+    final oldBackend = _backend;
+    final serverId = _serverId;
+    final repository = _repository;
+    if (oldBackend == null || serverId == null || repository == null) return;
+
+    final savedPos = _pendingSeekTarget ?? oldBackend.status.position;
+    final wasPaused = oldBackend.status.state == PlaybackState.paused;
+    final savedSidecarPath = _activeSidecarPath;
+    _seekCommitTimer?.cancel();
+    setState(() {
+      _switchingEngine = true;
+      _pendingSeekTarget = null;
+      _pendingSeekDeltaSec = 0;
+    });
+
+    unawaited(_statusSub?.cancel());
+    _statusSub = null;
+    await oldBackend.dispose();
+    if (!mounted) return;
+
+    final nextUseMedia3 = !_activeUseMedia3;
+    _activeUseMedia3 = nextUseMedia3;
+    _engineLockedByUser = true;
+    final newBackend = _createBackend(useMedia3: nextUseMedia3);
+    _backend = newBackend;
+    _lastPlaybackState = null;
+    _lastCheckedAudioSig = null;
+    _attachStatusListener(newBackend);
+    setState(() {});
+
+    try {
+      final url =
+          _proxyUrl ??
+          await repository.resolvePlaybackUrl(
+            serverId: serverId,
+            path: _currentPath,
+          );
+      if (!mounted) return;
+      await newBackend.open(url);
+      if (!mounted) return;
+      if (savedPos > Duration.zero) {
+        await newBackend.seek(savedPos);
+      }
+      if (wasPaused) {
+        await newBackend.pause();
+      }
+      if (savedSidecarPath != null) {
+        final match = _sidecarSubtitles
+            .where((c) => c.entry.path == savedSidecarPath)
+            .firstOrNull;
+        if (match != null) {
+          unawaited(_attachSidecarSubtitle(match, silent: true));
+        }
+      }
+      if (!mounted) return;
+      final zh = ref.read(appStringsProvider).isZh;
+      setState(() {
+        _proxyUrl = url;
+        _switchingEngine = false;
+      });
+      _showHud(
+        zh
+            ? (nextUseMedia3 ? '已切换至 Media3 硬解引擎' : '已切换至 libmpv 字幕引擎')
+            : (nextUseMedia3
+                  ? 'Switched to Media3 HW Engine'
+                  : 'Switched to libmpv Subtitle Engine'),
+      );
+      _scheduleAutoHide();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.toString();
+        _switchingEngine = false;
+      });
+    }
   }
 
   Future<void> _toggleFullscreen() async {
@@ -192,37 +356,30 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     _serverId = serverId;
     final repository = ref.read(coreRepositoryProvider);
     _repository = repository;
-    await _statusSub?.cancel();
-    await _backend?.dispose();
-    final backend = ref.read(playerBackendFactoryProvider)();
-    _backend = backend;
 
-    _statusSub = backend.statusStream.listen((status) {
-      _persistProgress(status, force: false);
-      _checkProactiveAudioFallback(backend, status);
-      final prevState = _lastPlaybackState;
-      _lastPlaybackState = status.state;
-      if (status.state == PlaybackState.playing &&
-          prevState != PlaybackState.playing &&
-          _controlsVisible) {
-        _scheduleAutoHide();
-      } else if (status.state == PlaybackState.paused &&
-          prevState != PlaybackState.paused) {
-        _autoHideTimer?.cancel();
-        if (mounted && !_controlsVisible) {
-          setState(() => _controlsVisible = true);
-        }
-      }
-      if (status.state == PlaybackState.completed &&
-          _autoNextEnabled &&
-          !_advancingEpisode &&
-          _hasNextEpisode) {
-        _advancingEpisode = true;
-        unawaited(_switchToEpisode(_playlistIndex + 1));
-      }
-    });
-
+    // Load directory context FIRST (cache hit < 1 ms) so smart engine routing
+    // knows whether a direct-match styled `.ass`/`.ssa` sidecar exists.
     await _loadDirectoryContext(serverId, repository);
+    if (!mounted) return;
+
+    unawaited(_statusSub?.cancel());
+    _statusSub = null;
+    await _backend?.dispose();
+    if (!mounted) return;
+
+    final pref = ref.read(playerEnginePreferenceProvider);
+    final isTv = ref.read(nativeAndroidTvProvider);
+    final useMedia3 = resolveSmartUseMedia3(
+      preference: pref,
+      isAndroidTv: isTv,
+      fileName: _currentName,
+      hasAssSidecar: _hasDirectAssSidecar,
+    );
+    _activeUseMedia3 = useMedia3;
+    final backend = _createBackend(useMedia3: useMedia3);
+    _backend = backend;
+    _attachStatusListener(backend);
+
     await _openCurrentMedia(serverId, repository, backend);
   }
 
@@ -399,17 +556,41 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     if (serverId == null || repository == null || backend == null) return;
 
     _persistProgress(backend.status, force: true);
+    _seekCommitTimer?.cancel();
     final entry = _playlist[nextIndex];
     setState(() {
       _currentPath = entry.path;
       _currentName = entry.name;
       _playlistIndex = nextIndex;
+      _pendingSeekTarget = null;
+      _pendingSeekDeltaSec = 0;
     });
     final browserState = ref.read(browserProvider);
     if (browserState.path == _parentDir) {
       _updateDirectoryDerivedState(browserState.entries);
     }
-    await _openCurrentMedia(serverId, repository, backend);
+    var activeBackend = backend;
+    if (!_engineLockedByUser && _canHotSwitchEngine) {
+      final desiredMedia3 = resolveSmartUseMedia3(
+        preference: ref.read(playerEnginePreferenceProvider),
+        isAndroidTv: ref.read(nativeAndroidTvProvider),
+        fileName: _currentName,
+        hasAssSidecar: _hasDirectAssSidecar,
+      );
+      if (desiredMedia3 != _activeUseMedia3) {
+        unawaited(_statusSub?.cancel());
+        _statusSub = null;
+        await backend.dispose();
+        if (!mounted) return;
+        _activeUseMedia3 = desiredMedia3;
+        activeBackend = _createBackend(useMedia3: desiredMedia3);
+        _backend = activeBackend;
+        _lastPlaybackState = null;
+        _lastCheckedAudioSig = null;
+        _attachStatusListener(activeBackend);
+      }
+    }
+    await _openCurrentMedia(serverId, repository, activeBackend);
   }
 
   void _persistProgress(PlaybackStatus? status, {required bool force}) {
@@ -465,15 +646,35 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     }
   }
 
-  void _seekRelative(int deltaSeconds) {
+  void _seekRelativeDebounced(int deltaSeconds) {
     final backend = _backend;
     if (backend == null) return;
     final status = backend.status;
     final totalMs = status.duration.inMilliseconds;
-    final targetMs = (status.position.inMilliseconds + deltaSeconds * 1000)
-        .clamp(0, totalMs > 0 ? totalMs : 3600000);
-    unawaited(backend.seek(Duration(milliseconds: targetMs)));
-    _showHud(deltaSeconds >= 0 ? '+${deltaSeconds}s' : '${deltaSeconds}s');
+    final maxMs = totalMs > 0 ? totalMs : 3600000;
+    final baseMs = (_pendingSeekTarget ?? status.position).inMilliseconds;
+    final targetMs = (baseMs + deltaSeconds * 1000).clamp(0, maxMs);
+    final target = Duration(milliseconds: targetMs);
+
+    _seekCommitTimer?.cancel();
+    setState(() {
+      _pendingSeekTarget = target;
+      _pendingSeekDeltaSec += deltaSeconds;
+    });
+
+    _seekCommitTimer = Timer(const Duration(milliseconds: 450), () {
+      final commitTarget = _pendingSeekTarget;
+      final activeBackend = _backend;
+      if (commitTarget != null && activeBackend != null) {
+        unawaited(activeBackend.seek(commitTarget));
+      }
+      if (mounted) {
+        setState(() {
+          _pendingSeekTarget = null;
+          _pendingSeekDeltaSec = 0;
+        });
+      }
+    });
   }
 
   void _adjustVolume(double delta) {
@@ -548,48 +749,88 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   @override
   Widget build(BuildContext context) {
     final shortcuts = ref.watch(appSettingsProvider).shortcuts;
+    final isTv = ref.watch(nativeAndroidTvProvider);
+    final tvHudVisible =
+        isTv && _controlsVisible && !_loading && _error == null;
     SingleActivator bind(String id, LogicalKeyboardKey fallback) =>
         ShortcutMatcher.parseActivator(shortcuts[id]) ??
         SingleActivator(fallback);
 
-    return CallbackShortcuts(
-      bindings: <ShortcutActivator, VoidCallback>{
-        bind('playPause', LogicalKeyboardKey.space): _togglePlayPause,
-        bind('fullscreen', LogicalKeyboardKey.keyF): () =>
-            unawaited(_toggleFullscreen()),
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_isFullscreen) {
-            unawaited(_toggleFullscreen());
-          } else {
-            Navigator.of(context).maybePop();
-          }
-        },
-        bind('seekBack', LogicalKeyboardKey.arrowLeft): () =>
-            _seekRelative(-10),
-        bind('seekForward', LogicalKeyboardKey.arrowRight): () =>
-            _seekRelative(10),
-        bind('volumeUp', LogicalKeyboardKey.arrowUp): () => _adjustVolume(5),
-        bind('volumeDown', LogicalKeyboardKey.arrowDown): () =>
-            _adjustVolume(-5),
+    final bindings = <ShortcutActivator, VoidCallback>{
+      bind('playPause', LogicalKeyboardKey.space): _togglePlayPause,
+      const SingleActivator(LogicalKeyboardKey.mediaPlayPause):
+          _togglePlayPause,
+      bind('fullscreen', LogicalKeyboardKey.keyF): () =>
+          unawaited(_toggleFullscreen()),
+      const SingleActivator(LogicalKeyboardKey.escape): () {
+        if (_isFullscreen) {
+          unawaited(_toggleFullscreen());
+        } else if (tvHudVisible) {
+          _autoHideTimer?.cancel();
+          setState(() => _controlsVisible = false);
+          _keyboardFocus.requestFocus();
+        } else {
+          Navigator.of(context).maybePop();
+        }
       },
-      child: Focus(
-        focusNode: _keyboardFocus,
-        autofocus: true,
-        child: Scaffold(
-          backgroundColor: const Color(0xFF060911),
-          body: SafeArea(child: _buildBody(context)),
+      if (!tvHudVisible) ...<ShortcutActivator, VoidCallback>{
+        bind('seekBack', LogicalKeyboardKey.arrowLeft): () =>
+            _seekRelativeDebounced(-10),
+        bind('seekForward', LogicalKeyboardKey.arrowRight): () =>
+            _seekRelativeDebounced(10),
+        if (isTv) ...<ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+              _revealControls(focusDock: true),
+          const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+              _revealControls(focusDock: true),
+          const SingleActivator(LogicalKeyboardKey.select): () {
+            _togglePlayPause();
+            _revealControls(focusDock: true);
+          },
+          const SingleActivator(LogicalKeyboardKey.enter): () {
+            _togglePlayPause();
+            _revealControls(focusDock: true);
+          },
+        } else ...<ShortcutActivator, VoidCallback>{
+          bind('volumeUp', LogicalKeyboardKey.arrowUp): () => _adjustVolume(5),
+          bind('volumeDown', LogicalKeyboardKey.arrowDown): () =>
+              _adjustVolume(-5),
+        },
+      },
+    };
+
+    return PopScope(
+      canPop: !tvHudVisible,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && tvHudVisible) {
+          _autoHideTimer?.cancel();
+          setState(() => _controlsVisible = false);
+          _keyboardFocus.requestFocus();
+        }
+      },
+      child: CallbackShortcuts(
+        bindings: bindings,
+        child: Focus(
+          focusNode: _keyboardFocus,
+          autofocus: true,
+          child: Scaffold(
+            backgroundColor: const Color(0xFF060911),
+            body: SafeArea(child: _buildBody(context)),
+          ),
         ),
       ),
     );
   }
 
   Widget _buildTopBar(PlaybackStatus status) {
+    final showEngine = _canHotSwitchEngine && !_loading && _error == null;
     return PlayerTopBar(
       title: _currentName,
       status: status,
       playlistLength: _playlist.length,
       playlistIndex: _playlistIndex,
       canOpenExternally: _proxyUrl != null,
+      engineLabel: showEngine ? (_activeUseMedia3 ? 'Media3' : 'libmpv') : null,
       onOpenExternally: () => unawaited(_openExternally()),
     );
   }
@@ -719,91 +960,121 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
                     ),
                   ),
                 ),
+              if (_pendingSeekTarget != null)
+                IgnorePointer(
+                  child: Align(
+                    alignment: const Alignment(0, 0.56),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: PlayerSeekPreviewBar(
+                        deltaSeconds: _pendingSeekDeltaSec,
+                        target: _pendingSeekTarget!,
+                        duration: status.duration,
+                      ),
+                    ),
+                  ),
+                ),
               AnimatedOpacity(
                 opacity: _controlsVisible ? 1 : 0,
                 duration: const Duration(milliseconds: 220),
-                child: IgnorePointer(
-                  ignoring: !_controlsVisible,
-                  child: _buildTopBar(status),
+                child: ExcludeFocus(
+                  excluding: !_controlsVisible,
+                  child: IgnorePointer(
+                    ignoring: !_controlsVisible,
+                    child: _buildTopBar(status),
+                  ),
                 ),
               ),
               AnimatedOpacity(
                 opacity: _controlsVisible ? 1 : 0,
                 duration: const Duration(milliseconds: 220),
-                child: IgnorePointer(
-                  ignoring: !_controlsVisible,
-                  child: Align(
-                    alignment: Alignment.bottomCenter,
-                    child: PlayerBottomDock(
-                      backend: backend,
-                      status: status,
-                      isAudio: _isAudio,
-                      isFullscreen: _isFullscreen,
-                      playlistLength: _playlist.length,
-                      hasPrevEpisode: _hasPrevEpisode,
-                      hasNextEpisode: _hasNextEpisode,
-                      onSeek: (target) {
-                        _scheduleAutoHide();
-                        unawaited(backend.seek(target));
-                      },
-                      onTogglePlayPause: _togglePlayPause,
-                      onPrevEpisode: () =>
-                          unawaited(_switchToEpisode(_playlistIndex - 1)),
-                      onNextEpisode: () =>
-                          unawaited(_switchToEpisode(_playlistIndex + 1)),
-                      onOpenPlaylist: () => unawaited(
-                        showPlayerPlaylistSheet(
-                          context: context,
-                          strings: strings,
-                          playlist: _playlist,
-                          playlistIndex: _playlistIndex,
-                          autoNextEnabled: _autoNextEnabled,
-                          onAutoNextChanged: (v) =>
-                              setState(() => _autoNextEnabled = v),
-                          onSelectEpisode: (idx) =>
-                              unawaited(_switchToEpisode(idx)),
+                child: ExcludeFocus(
+                  excluding: !_controlsVisible,
+                  child: IgnorePointer(
+                    ignoring: !_controlsVisible,
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      child: PlayerBottomDock(
+                        backend: backend,
+                        status: status,
+                        isAudio: _isAudio,
+                        isFullscreen: _isFullscreen,
+                        playlistLength: _playlist.length,
+                        hasPrevEpisode: _hasPrevEpisode,
+                        hasNextEpisode: _hasNextEpisode,
+                        activeEngineLabel: _canHotSwitchEngine
+                            ? (_activeUseMedia3 ? 'Media3' : 'libmpv')
+                            : null,
+                        switchingEngine: _switchingEngine,
+                        onHotSwitchEngine: _canHotSwitchEngine
+                            ? () => unawaited(_hotSwitchEngine())
+                            : null,
+                        playPauseFocusNode: _playPauseFocus,
+                        onUserActivity: _scheduleAutoHide,
+                        onSeek: (target) {
+                          _scheduleAutoHide();
+                          unawaited(backend.seek(target));
+                        },
+                        onTogglePlayPause: _togglePlayPause,
+                        onPrevEpisode: () =>
+                            unawaited(_switchToEpisode(_playlistIndex - 1)),
+                        onNextEpisode: () =>
+                            unawaited(_switchToEpisode(_playlistIndex + 1)),
+                        onOpenPlaylist: () => unawaited(
+                          showPlayerPlaylistSheet(
+                            context: context,
+                            strings: strings,
+                            playlist: _playlist,
+                            playlistIndex: _playlistIndex,
+                            autoNextEnabled: _autoNextEnabled,
+                            onAutoNextChanged: (v) =>
+                                setState(() => _autoNextEnabled = v),
+                            onSelectEpisode: (idx) =>
+                                unawaited(_switchToEpisode(idx)),
+                          ),
                         ),
+                        onOpenSubtitles: () async {
+                          await showPlayerSubtitleSheet(
+                            context: context,
+                            strings: strings,
+                            backend: backend,
+                            status: status,
+                            sidecarSubtitles: _sidecarSubtitles,
+                            activeSidecarPath: _activeSidecarPath,
+                            onClearSidecar: () =>
+                                setState(() => _activeSidecarPath = null),
+                            onPickSidecar: (candidate) =>
+                                unawaited(_attachSidecarSubtitle(candidate)),
+                            onShowHud: _showHud,
+                          );
+                          if (mounted) _revealControls();
+                        },
+                        onOpenAudio: () async {
+                          await showPlayerAudioSheet(
+                            context: context,
+                            strings: strings,
+                            backend: backend,
+                            status: status,
+                            onShowHud: _showHud,
+                          );
+                          if (mounted) _revealControls();
+                        },
+                        onOpenSpeed: () async {
+                          await showPlayerSpeedSheet(
+                            context: context,
+                            strings: strings,
+                            backend: backend,
+                            status: status,
+                            onShowHud: _showHud,
+                          );
+                          if (mounted) _revealControls();
+                        },
+                        onCycleFitMode: _cycleFitMode,
+                        onToggleHwdec: (enabled) =>
+                            _showHud(enabled ? 'HW ON' : 'SW ON'),
+                        onToggleFullscreen: () =>
+                            unawaited(_toggleFullscreen()),
                       ),
-                      onOpenSubtitles: () async {
-                        await showPlayerSubtitleSheet(
-                          context: context,
-                          strings: strings,
-                          backend: backend,
-                          status: status,
-                          sidecarSubtitles: _sidecarSubtitles,
-                          activeSidecarPath: _activeSidecarPath,
-                          onClearSidecar: () =>
-                              setState(() => _activeSidecarPath = null),
-                          onPickSidecar: (candidate) =>
-                              unawaited(_attachSidecarSubtitle(candidate)),
-                          onShowHud: _showHud,
-                        );
-                        if (mounted) _revealControls();
-                      },
-                      onOpenAudio: () async {
-                        await showPlayerAudioSheet(
-                          context: context,
-                          strings: strings,
-                          backend: backend,
-                          status: status,
-                          onShowHud: _showHud,
-                        );
-                        if (mounted) _revealControls();
-                      },
-                      onOpenSpeed: () async {
-                        await showPlayerSpeedSheet(
-                          context: context,
-                          strings: strings,
-                          backend: backend,
-                          status: status,
-                          onShowHud: _showHud,
-                        );
-                        if (mounted) _revealControls();
-                      },
-                      onCycleFitMode: _cycleFitMode,
-                      onToggleHwdec: (enabled) =>
-                          _showHud(enabled ? 'HW ON' : 'SW ON'),
-                      onToggleFullscreen: () => unawaited(_toggleFullscreen()),
                     ),
                   ),
                 ),

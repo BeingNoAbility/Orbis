@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:orbis/features/browser/adaptive_browser_page.dart';
 import 'package:orbis/features/onboarding/onboarding_wizard_page.dart';
 import 'package:orbis/features/preview/archive_preview_page.dart';
+import 'package:orbis/features/preview/epub_preview_page.dart';
 import 'package:orbis/features/preview/file_info_preview_page.dart';
 import 'package:orbis/features/preview/image_preview_page.dart';
 import 'package:orbis/features/preview/media_player_page.dart';
@@ -59,6 +60,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/preview/pdf',
         builder: (context, state) => PdfPreviewPage(
+          remotePath: state.uri.queryParameters['path'] ?? '/',
+          displayName: state.uri.queryParameters['name'] ?? '',
+        ),
+      ),
+      GoRoute(
+        path: '/preview/epub',
+        builder: (context, state) => EpubPreviewPage(
           remotePath: state.uri.queryParameters['path'] ?? '/',
           displayName: state.uri.queryParameters['name'] ?? '',
         ),

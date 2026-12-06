@@ -355,6 +355,45 @@ abstract final class NativeFileBridge {
     return null;
   }
 
+  /// Opens a native OS Open-File dialog on Windows/macOS/Linux.
+  static Future<String?> pickOpenFilePath({String title = 'Open File'}) async {
+    if (kIsWeb) return null;
+    try {
+      if (Platform.isWindows) {
+        final out = await _channel.invokeMethod<String>(
+          'pickOpenFile',
+          <String, Object>{'title': title},
+        );
+        return (out == null || out.trim().isEmpty) ? null : out.trim();
+      }
+      if (Platform.isMacOS) {
+        final res = await Process.run('osascript', <String>[
+          '-e',
+          'on run argv',
+          '-e',
+          'POSIX path of (choose file with prompt (item 1 of argv))',
+          '-e',
+          'end run',
+          '--',
+          title,
+        ]);
+        if (res.exitCode != 0) return null;
+        final out = (res.stdout as String).trim();
+        return out.isEmpty ? null : out;
+      }
+      if (Platform.isLinux) {
+        final res = await Process.run('zenity', <String>[
+          '--file-selection',
+          '--title=$title',
+        ]);
+        if (res.exitCode != 0) return null;
+        final out = (res.stdout as String).trim();
+        return out.isEmpty ? null : out;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   /// Opens a native OS Folder-Picker dialog on Windows/macOS/Linux.
   static Future<String?> pickDirectoryPath({
     String title = 'Choose Folder',

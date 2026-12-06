@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -32,6 +33,7 @@ class PlayerTopBar extends ConsumerWidget {
     required this.playlistIndex,
     required this.canOpenExternally,
     required this.onOpenExternally,
+    this.engineLabel,
     super.key,
   });
 
@@ -52,6 +54,9 @@ class PlayerTopBar extends ConsumerWidget {
 
   /// Opens the current item in a native external player.
   final VoidCallback onOpenExternally;
+
+  /// Optional active playback engine badge (`Media3` / `libmpv`) on Android.
+  final String? engineLabel;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -90,6 +95,10 @@ class PlayerTopBar extends ConsumerWidget {
                     ),
                     Row(
                       children: [
+                        if (engineLabel != null) ...[
+                          PlayerTopChip(label: engineLabel!, accent: true),
+                          const SizedBox(width: 6),
+                        ],
                         if (playlistLength > 1 && playlistIndex >= 0)
                           PlayerTopChip(
                             label: '${playlistIndex + 1} / $playlistLength',
@@ -146,6 +155,11 @@ class PlayerBottomDock extends ConsumerWidget {
     required this.onCycleFitMode,
     required this.onToggleHwdec,
     required this.onToggleFullscreen,
+    this.activeEngineLabel,
+    this.switchingEngine = false,
+    this.onHotSwitchEngine,
+    this.playPauseFocusNode,
+    this.onUserActivity,
     super.key,
   });
 
@@ -167,6 +181,11 @@ class PlayerBottomDock extends ConsumerWidget {
   final VoidCallback onCycleFitMode;
   final ValueChanged<bool> onToggleHwdec;
   final VoidCallback onToggleFullscreen;
+  final String? activeEngineLabel;
+  final bool switchingEngine;
+  final VoidCallback? onHotSwitchEngine;
+  final FocusNode? playPauseFocusNode;
+  final VoidCallback? onUserActivity;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -237,31 +256,13 @@ class PlayerBottomDock extends ConsumerWidget {
                       onPressed: hasPrevEpisode ? onPrevEpisode : null,
                       icon: const Icon(Icons.skip_previous_rounded),
                     ),
-                  Material(
-                    color: AppTheme.seed.withValues(alpha: 0.86),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                      side: BorderSide(
-                        color: Colors.white.withValues(alpha: 0.24),
-                      ),
-                    ),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                      onTap: onTogglePlayPause,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
-                        ),
-                        child: Icon(
-                          playing
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded,
-                          color: Colors.white,
-                          size: 24,
-                        ),
-                      ),
-                    ),
+                  _PlayerPlayPauseButton(
+                    playing: playing,
+                    focusNode: playPauseFocusNode,
+                    onTap: onTogglePlayPause,
+                    onFocusChange: (focused) {
+                      if (focused) onUserActivity?.call();
+                    },
                   ),
                   if (playlistLength > 1)
                     IconButton(
@@ -276,6 +277,7 @@ class PlayerBottomDock extends ConsumerWidget {
                       icon: Icons.playlist_play_rounded,
                       label: strings.episodes,
                       onTap: onOpenPlaylist,
+                      onFocusActivity: onUserActivity,
                     ),
                     const SizedBox(width: 8),
                   ],
@@ -285,6 +287,7 @@ class PlayerBottomDock extends ConsumerWidget {
                       label: strings.subtitles,
                       active: status.activeSubtitleTrackId != null,
                       onTap: onOpenSubtitles,
+                      onFocusActivity: onUserActivity,
                     ),
                     const SizedBox(width: 8),
                   ],
@@ -293,6 +296,7 @@ class PlayerBottomDock extends ConsumerWidget {
                     label: strings.audioTrack,
                     active: status.audioTracks.length > 1,
                     onTap: onOpenAudio,
+                    onFocusActivity: onUserActivity,
                   ),
                   const SizedBox(width: 8),
                   PlayerDockPill(
@@ -300,6 +304,7 @@ class PlayerBottomDock extends ConsumerWidget {
                     label: '${formatPlayerRate(status.rate)}x',
                     active: status.rate != 1.0,
                     onTap: onOpenSpeed,
+                    onFocusActivity: onUserActivity,
                   ),
                   if (!isAudio) ...[
                     const SizedBox(width: 8),
@@ -311,6 +316,7 @@ class PlayerBottomDock extends ConsumerWidget {
                         VideoFitMode.fill => strings.fitStretch,
                       },
                       onTap: onCycleFitMode,
+                      onFocusActivity: onUserActivity,
                     ),
                   ],
                   const SizedBox(width: 8),
@@ -326,7 +332,20 @@ class PlayerBottomDock extends ConsumerWidget {
                       unawaited(backend.setHardwareDecode(enabled: next));
                       onToggleHwdec(next);
                     },
+                    onFocusActivity: onUserActivity,
                   ),
+                  if (activeEngineLabel != null &&
+                      onHotSwitchEngine != null) ...[
+                    const SizedBox(width: 8),
+                    PlayerDockPill(
+                      icon: Icons.swap_horiz_rounded,
+                      label: switchingEngine ? '…' : activeEngineLabel!,
+                      active: activeEngineLabel == 'Media3',
+                      tooltip: strings.isZh ? '热切播放引擎（Media3 / libmpv，保留当前进度）' : 'Hot-switch engine (Media3 / libmpv, keeps position)',
+                      onTap: switchingEngine ? () {} : onHotSwitchEngine!,
+                      onFocusActivity: onUserActivity,
+                    ),
+                  ],
                   const SizedBox(width: 8),
                   PlayerDockPill(
                     icon: isFullscreen
@@ -337,6 +356,7 @@ class PlayerBottomDock extends ConsumerWidget {
                         : strings.fullscreen,
                     active: isFullscreen,
                     onTap: onToggleFullscreen,
+                    onFocusActivity: onUserActivity,
                   ),
                 ];
                 if (constraints.maxWidth < 560) {
@@ -473,8 +493,77 @@ class PlayerTopChip extends StatelessWidget {
   }
 }
 
-/// Interactive pill button inside [PlayerBottomDock].
-class PlayerDockPill extends StatelessWidget {
+/// Primary Play/Pause button with TV-friendly D-pad cyan focus ring and zero
+/// double-focus traps (`InkWell(canRequestFocus: false)`).
+class _PlayerPlayPauseButton extends StatefulWidget {
+  const _PlayerPlayPauseButton({
+    required this.playing,
+    required this.onTap,
+    this.focusNode,
+    this.onFocusChange,
+  });
+
+  final bool playing;
+  final VoidCallback onTap;
+  final FocusNode? focusNode;
+  final ValueChanged<bool>? onFocusChange;
+
+  @override
+  State<_PlayerPlayPauseButton> createState() => _PlayerPlayPauseButtonState();
+}
+
+class _PlayerPlayPauseButtonState extends State<_PlayerPlayPauseButton> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      focusNode: widget.focusNode,
+      onFocusChange: (focused) {
+        if (mounted) setState(() => _focused = focused);
+        widget.onFocusChange?.call(focused);
+      },
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            (event.logicalKey == LogicalKeyboardKey.select ||
+                event.logicalKey == LogicalKeyboardKey.enter)) {
+          widget.onTap();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: Material(
+        color: _focused ? AppTheme.seed : AppTheme.seed.withValues(alpha: 0.86),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          side: BorderSide(
+            color: _focused
+                ? AppTheme.focusRing
+                : Colors.white.withValues(alpha: 0.24),
+            width: _focused ? 2.2 : 1,
+          ),
+        ),
+        child: InkWell(
+          canRequestFocus: false,
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          onTap: widget.onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Icon(
+              widget.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              color: Colors.white,
+              size: 24,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Interactive pill button inside [PlayerBottomDock] with explicit TV D-pad
+/// focus ring and zero double-focus traps (`InkWell(canRequestFocus: false)`).
+class PlayerDockPill extends StatefulWidget {
   /// Creates a dock pill button.
   const PlayerDockPill({
     required this.icon,
@@ -482,6 +571,7 @@ class PlayerDockPill extends StatelessWidget {
     required this.onTap,
     this.active = false,
     this.tooltip,
+    this.onFocusActivity,
     super.key,
   });
 
@@ -490,49 +580,175 @@ class PlayerDockPill extends StatelessWidget {
   final VoidCallback onTap;
   final bool active;
   final String? tooltip;
+  final VoidCallback? onFocusActivity;
+
+  @override
+  State<PlayerDockPill> createState() => _PlayerDockPillState();
+}
+
+class _PlayerDockPillState extends State<PlayerDockPill> {
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
-    final pill = Material(
-      color: active
-          ? AppTheme.focusRing.withValues(alpha: 0.22)
-          : Colors.white.withValues(alpha: 0.08),
-      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-      child: InkWell(
+    final highlighted = _focused || widget.active;
+    final pill = Focus(
+      onFocusChange: (focused) {
+        if (mounted) setState(() => _focused = focused);
+        if (focused) widget.onFocusActivity?.call();
+      },
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            (event.logicalKey == LogicalKeyboardKey.select ||
+                event.logicalKey == LogicalKeyboardKey.enter)) {
+          widget.onTap();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: Material(
+        color: _focused
+            ? AppTheme.focusRing.withValues(alpha: 0.30)
+            : widget.active
+            ? AppTheme.focusRing.withValues(alpha: 0.22)
+            : Colors.white.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            border: Border.all(
-              color: active
-                  ? AppTheme.focusRing.withValues(alpha: 0.55)
-                  : Colors.white.withValues(alpha: 0.12),
+        child: InkWell(
+          canRequestFocus: false,
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 110),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              border: Border.all(
+                color: _focused
+                    ? AppTheme.focusRing
+                    : widget.active
+                    ? AppTheme.focusRing.withValues(alpha: 0.55)
+                    : Colors.white.withValues(alpha: 0.12),
+                width: _focused ? 2.0 : 1.0,
+              ),
+              boxShadow: _focused
+                  ? <BoxShadow>[
+                      BoxShadow(
+                        color: AppTheme.focusRing.withValues(alpha: 0.35),
+                        blurRadius: 10,
+                      ),
+                    ]
+                  : null,
             ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                icon,
-                size: 16,
-                color: active ? AppTheme.focusRing : Colors.white70,
-              ),
-              const SizedBox(width: 5),
-              Text(
-                label,
-                style: TextStyle(
-                  color: active ? Colors.white : Colors.white70,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  widget.icon,
+                  size: 16,
+                  color: highlighted ? AppTheme.focusRing : Colors.white70,
                 ),
-              ),
-            ],
+                const SizedBox(width: 5),
+                Text(
+                  widget.label,
+                  style: TextStyle(
+                    color: highlighted ? Colors.white : Colors.white70,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
-    return tooltip != null ? Tooltip(message: tooltip!, child: pill) : pill;
+    return widget.tooltip != null
+        ? Tooltip(message: widget.tooltip!, child: pill)
+        : pill;
+  }
+}
+
+/// Floating debounced seek preview overlay shown when stepping ±10s via remote
+/// or keyboard arrows before the batched seek commits.
+class PlayerSeekPreviewBar extends StatelessWidget {
+  /// Creates the seek preview overlay card.
+  const PlayerSeekPreviewBar({
+    required this.deltaSeconds,
+    required this.target,
+    required this.duration,
+    super.key,
+  });
+
+  /// Accumulated relative offset in seconds (e.g. `+30`, `-20`).
+  final int deltaSeconds;
+
+  /// Proposed target playback timestamp.
+  final Duration target;
+
+  /// Total media duration.
+  final Duration duration;
+
+  @override
+  Widget build(BuildContext context) {
+    final totalMs = duration.inMilliseconds;
+    final progress = totalMs > 0
+        ? (target.inMilliseconds / totalMs).clamp(0.0, 1.0)
+        : 0.0;
+    final sign = deltaSeconds >= 0 ? '+' : '';
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 420),
+      child: AppTheme.cinemaGlass(
+        borderRadius: AppTheme.radiusLg,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  deltaSeconds >= 0
+                      ? Icons.fast_forward_rounded
+                      : Icons.fast_rewind_rounded,
+                  color: AppTheme.focusRing,
+                  size: 22,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '$sign${deltaSeconds}s',
+                  style: const TextStyle(
+                    color: AppTheme.focusRing,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  '${formatPlayerDuration(target)} / ${formatPlayerDuration(duration)}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 5,
+                backgroundColor: Colors.white.withValues(alpha: 0.18),
+                valueColor: const AlwaysStoppedAnimation<Color>(
+                  AppTheme.focusRing,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

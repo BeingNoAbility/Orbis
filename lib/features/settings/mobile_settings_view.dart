@@ -6,6 +6,7 @@ import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/features/preview/player_backend.dart';
+import 'package:orbis/features/servers/config_sync_dialog.dart';
 import 'package:orbis/features/settings/settings_shared.dart';
 
 /// Mobile-dedicated Settings view (Android / iOS):
@@ -340,6 +341,15 @@ class MobileSettingsView extends ConsumerWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.sync_alt_rounded),
+              title: Text(
+                strings.isZh ? '跨设备配置同步（导入 / 导出）' : 'Cross-Device Config Sync',
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => showConfigSyncDialog(context),
             ),
             const Divider(height: 1),
             ListTile(

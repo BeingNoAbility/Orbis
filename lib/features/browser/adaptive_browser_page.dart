@@ -56,7 +56,8 @@ class _AdaptiveBrowserPageState extends ConsumerState<AdaptiveBrowserPage> {
       FileType.archive => _isSupportedArchive(entry.name) ? 'archive' : 'info',
       FileType.text => 'text',
       FileType.pdf => 'pdf',
-      FileType.epub || FileType.other => 'info',
+      FileType.epub => 'epub',
+      FileType.other => 'info',
       FileType.directory => 'info',
     };
   }

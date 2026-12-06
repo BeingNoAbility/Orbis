@@ -71,6 +71,10 @@ Future<void> showPlayerSubtitleSheet({
               const SizedBox(height: 10),
               ListTile(
                 dense: true,
+                autofocus:
+                    status.activeSubtitleTrackId == null &&
+                    activeSidecarPath == null,
+                focusColor: AppTheme.focusRing.withValues(alpha: 0.24),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                 ),
@@ -96,6 +100,10 @@ Future<void> showPlayerSubtitleSheet({
                 for (final track in embedded)
                   ListTile(
                     dense: true,
+                    autofocus:
+                        activeSidecarPath == null &&
+                        status.activeSubtitleTrackId == track.id,
+                    focusColor: AppTheme.focusRing.withValues(alpha: 0.24),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                     ),
@@ -122,6 +130,8 @@ Future<void> showPlayerSubtitleSheet({
                 for (final candidate in sidecarSubtitles)
                   ListTile(
                     dense: true,
+                    autofocus: activeSidecarPath == candidate.entry.path,
+                    focusColor: AppTheme.focusRing.withValues(alpha: 0.24),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                     ),
@@ -195,6 +205,11 @@ Future<void> showPlayerAudioSheet({
                 for (final track in status.audioTracks)
                   ListTile(
                     dense: true,
+                    autofocus:
+                        status.activeAudioTrackId == track.id ||
+                        (status.activeAudioTrackId == null &&
+                            track == status.audioTracks.first),
+                    focusColor: AppTheme.focusRing.withValues(alpha: 0.24),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                     ),
@@ -259,6 +274,7 @@ Future<void> showPlayerSpeedSheet({
                 children: [
                   for (final speed in kPlayerSpeedPresets)
                     ChoiceChip(
+                      autofocus: (status.rate - speed).abs() < 0.01,
                       label: Text('${formatPlayerRate(speed)}x'),
                       selected: (status.rate - speed).abs() < 0.01,
                       selectedColor: AppTheme.seed,
@@ -352,6 +368,8 @@ Future<void> showPlayerPlaylistSheet({
                       ),
                       child: ListTile(
                         dense: true,
+                        autofocus: active,
+                        focusColor: AppTheme.focusRing.withValues(alpha: 0.24),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(
                             AppTheme.radiusMd,

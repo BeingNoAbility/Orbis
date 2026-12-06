@@ -6,6 +6,7 @@ import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/preview/player_backend.dart';
+import 'package:orbis/features/servers/config_sync_dialog.dart';
 import 'package:orbis/features/settings/settings_shared.dart';
 
 /// 10-foot Android TV Settings view: classic living-room split-pane layout
@@ -256,6 +257,18 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
                               order.length];
                       settingsNotifier.setThemeMode(next);
                     },
+                  ),
+                  const SizedBox(height: 12),
+                  _TvOptionCard(
+                    icon: Icons.sync_alt_rounded,
+                    title: strings.isZh
+                        ? '跨设备配置同步（导入 / 导出）'
+                        : 'Cross-Device Config Sync',
+                    subtitle: strings.isZh
+                        ? '生成同步二维码或导入其他设备的站点配置（默认不含密码）'
+                        : 'Generate sync QR or import site config bundle',
+                    valueLabel: strings.isZh ? '同步配置' : 'Sync',
+                    onTap: () => showConfigSyncDialog(context),
                   ),
                   const SizedBox(height: 12),
                   _TvOptionCard(

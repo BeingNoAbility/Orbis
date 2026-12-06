@@ -156,6 +156,11 @@ final subtitleFontProvider = NotifierProvider<SubtitleFontNotifier, String>(
   SubtitleFontNotifier.new,
 );
 
+final RegExp _highBitrateOrHdrHint = RegExp(
+  r'(?:^|[\s._\-\[\(])(2160p|4k|uhd|hdr|hdr10|hdr10\+|dovi|dolby[\s._-]?vision|dv|10bit|10-bit|hi10p|remux|hevc|x265|h\.?265|av1|bluray|bdremux)(?:$|[\s._\-\]\)])',
+  caseSensitive: false,
+);
+
 /// Resolves whether the player should instantiate AndroidX Media3 rather than `libmpv`.
 bool shouldUseMedia3Backend({
   required PlayerEnginePreference preference,
@@ -164,9 +169,37 @@ bool shouldUseMedia3Backend({
     preference == PlayerEnginePreference.media3 ||
     (preference == PlayerEnginePreference.auto && isAndroidTv);
 
-/// Creates the media player backend according to [playerEnginePreferenceProvider]
-/// and the persisted [PlayerEngineConfig] tunables in [appSettingsProvider].
-final playerBackendFactoryProvider = Provider<PlayerBackendFactory>((ref) {
+/// Decides whether to select AndroidX Media3 or `libmpv` for a given media file.
+///
+/// Under [PlayerEnginePreference.auto] on Android TV:
+/// - 4K / 2160p / HDR / 10-bit / Remux / HEVC streams always prefer Media3 HW decode
+///   to prevent green-screen corruption & OOM on 32-bit TV SoCs.
+/// - Standard non-4K / non-HDR anime with a matching external `.ass`/`.ssa` subtitle
+///   routes to `libmpv` (`libass`) so styled anime subtitles render accurately.
+bool resolveSmartUseMedia3({
+  required PlayerEnginePreference preference,
+  required bool isAndroidTv,
+  String fileName = '',
+  bool hasAssSidecar = false,
+}) {
+  if (preference == PlayerEnginePreference.media3) return true;
+  if (preference == PlayerEnginePreference.mediaKit) return false;
+  if (!isAndroidTv) return false;
+  if (_highBitrateOrHdrHint.hasMatch(fileName)) return true;
+  if (hasAssSidecar) return false;
+  return true;
+}
+
+/// Optional smart engine factory override (`useMedia3 -> PlayerBackend`) for
+/// deterministic engine routing & live HUD hot-switch tests.
+final smartPlayerBackendFactoryProvider =
+    Provider<PlayerBackend Function(bool useMedia3)?>((ref) => null);
+
+/// Internal default factory provider used to detect whether a test overrode
+/// [playerBackendFactoryProvider].
+final defaultPlayerBackendFactoryProvider = Provider<PlayerBackendFactory>((
+  ref,
+) {
   final pref = ref.watch(playerEnginePreferenceProvider);
   final isAndroidTv = ref.watch(nativeAndroidTvProvider);
   final codepage = ref.watch(subtitleCodepageProvider);
@@ -181,3 +214,9 @@ final playerBackendFactoryProvider = Provider<PlayerBackendFactory>((ref) {
     engineConfig: engineConfig,
   );
 });
+
+/// Creates the media player backend according to [playerEnginePreferenceProvider]
+/// and the persisted [PlayerEngineConfig] tunables in [appSettingsProvider].
+final playerBackendFactoryProvider = Provider<PlayerBackendFactory>(
+  (ref) => ref.watch(defaultPlayerBackendFactoryProvider),
+);

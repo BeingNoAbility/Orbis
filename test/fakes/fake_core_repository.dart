@@ -160,6 +160,10 @@ class FakeCoreRepository implements CoreRepository {
   final Map<String, List<ArchiveEntryInfo>> archiveEntries =
       <String, List<ArchiveEntryInfo>>{};
 
+  /// Optional seeded raw bytes for [extractArchiveEntry] keyed by
+  /// `'$remotePath::$entryName'` or `entryName`.
+  final Map<String, Uint8List> archiveEntryContents = <String, Uint8List>{};
+
   /// Injects a progress event as if the Rust engine emitted it.
   void emitProgress(TransferProgressEvent event) => _progressEvents.add(event);
 
@@ -582,6 +586,10 @@ class FakeCoreRepository implements CoreRepository {
     String? password,
   }) async {
     _guard();
+    final seeded =
+        archiveEntryContents['$remotePath::$entryName'] ??
+        archiveEntryContents[entryName];
+    if (seeded != null) return seeded;
     return Uint8List.fromList(utf8.encode('Extracted content of $entryName'));
   }
 

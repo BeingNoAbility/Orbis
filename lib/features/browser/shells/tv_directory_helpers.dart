@@ -56,15 +56,26 @@ int resolveTvInitialFocusIndex(List<FileEntry> entries) {
   return bestIdx >= 0 ? bestIdx : 0;
 }
 
-/// Strips leading decorative brackets, quotes, and punctuation (e.g. `「`, `『`,
-/// `【`, `+`, `[`) before classifying a title's index bucket.
+/// Strips leading fansub/release tags (`[ANi] `, `【字幕组】`, `(2024) `) and
+/// decorative brackets/punctuation before classifying a title's index bucket.
 String stripLeadingDecorations(String raw) {
+  var s = raw.trim();
+  final tagPrefix = RegExp(
+    r'^(?:\[[^\]]+\]|【[^】]+】|「[^」]+」|『[^』]+』|\([^)]+\))\s*',
+  );
+  while (true) {
+    final match = tagPrefix.firstMatch(s);
+    if (match == null) break;
+    final remainder = s.substring(match.end).trim();
+    if (remainder.isEmpty) break;
+    s = remainder;
+  }
   var i = 0;
   const ignored = ' \t\r\n「」『』【】[]()《》〈〉"\'·•-+_~!@#\$%^&*.,:;';
-  while (i < raw.length && ignored.contains(raw[i])) {
+  while (i < s.length && ignored.contains(s[i])) {
     i += 1;
   }
-  return i < raw.length ? raw.substring(i) : raw.trim();
+  return i < s.length ? s.substring(i) : s;
 }
 
 /// Classifies an entry name into a quick-index bucket:
