@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbis/core/platform/android_platform_bridge.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -11,6 +14,10 @@ final transferProgressStreamProvider = StreamProvider<TransferProgressEvent>((
 
 /// The transfer queue, kept in sync with the engine's progress stream.
 class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
+  bool _fgsActive = false;
+  DateTime _lastFgsUpdate = DateTime.fromMillisecondsSinceEpoch(0);
+  int _lastFgsActiveCount = 0;
+
   @override
   Future<List<TransferTask>> build() async {
     final repository = ref.read(coreRepositoryProvider);
@@ -21,7 +28,9 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
         if (event != null) _applyEvent(event);
       },
     );
-    return repository.listTransfers();
+    final tasks = await repository.listTransfers();
+    _syncForegroundService(tasks);
+    return tasks;
   }
 
   /// Re-reads the queue.
@@ -30,6 +39,8 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
     final tasks = await AsyncValue.guard(repository.listTransfers);
     if (!ref.mounted) return;
     state = tasks;
+    final list = tasks.value;
+    if (list != null) _syncForegroundService(list);
   }
 
   /// Queues a download and prepends it to the list.
@@ -80,10 +91,12 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
     final updated = await repository.resumeTransfer(taskId);
     if (!ref.mounted) return updated;
     final current = state.value ?? const <TransferTask>[];
-    state = AsyncValue<List<TransferTask>>.data(<TransferTask>[
+    final next = <TransferTask>[
       for (final task in current)
         if (task.id == taskId) updated else task,
-    ]);
+    ];
+    state = AsyncValue<List<TransferTask>>.data(next);
+    _syncForegroundService(next);
     return updated;
   }
 
@@ -106,9 +119,9 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
     await repository.removeTransfer(taskId);
     if (!ref.mounted) return;
     final current = state.value ?? const <TransferTask>[];
-    state = AsyncValue<List<TransferTask>>.data(
-      current.where((t) => t.id != taskId).toList(growable: false),
-    );
+    final next = current.where((t) => t.id != taskId).toList(growable: false);
+    state = AsyncValue<List<TransferTask>>.data(next);
+    _syncForegroundService(next);
   }
 
   /// Clears all completed, failed, and cancelled transfer records.
@@ -117,22 +130,26 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
     await repository.clearTransfers();
     if (!ref.mounted) return;
     final current = state.value ?? const <TransferTask>[];
-    state = AsyncValue<List<TransferTask>>.data(
-      current.where((t) => !t.status.isTerminal).toList(growable: false),
-    );
+    final next = current
+        .where((t) => !t.status.isTerminal)
+        .toList(growable: false);
+    state = AsyncValue<List<TransferTask>>.data(next);
+    _syncForegroundService(next);
   }
 
   void _prependTask(TransferTask task) {
     final current = state.value ?? const <TransferTask>[];
-    state = AsyncValue<List<TransferTask>>.data(<TransferTask>[
+    final next = <TransferTask>[
       task,
       ...current.where((existing) => existing.id != task.id),
-    ]);
+    ];
+    state = AsyncValue<List<TransferTask>>.data(next);
+    _syncForegroundService(next);
   }
 
   void _replaceStatus(String taskId, TransferStatus status) {
     final current = state.value ?? const <TransferTask>[];
-    state = AsyncValue<List<TransferTask>>.data(<TransferTask>[
+    final next = <TransferTask>[
       for (final task in current)
         if (task.id == taskId)
           TransferTask(
@@ -152,7 +169,9 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
           )
         else
           task,
-    ]);
+    ];
+    state = AsyncValue<List<TransferTask>>.data(next);
+    _syncForegroundService(next);
   }
 
   void _applyEvent(TransferProgressEvent event) {
@@ -187,6 +206,58 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
     ];
     if (!matched) return;
     state = AsyncValue<List<TransferTask>>.data(next);
+    _syncForegroundService(next);
+  }
+
+  void _syncForegroundService(List<TransferTask> tasks) {
+    final active = tasks
+        .where(
+          (t) =>
+              t.status == TransferStatus.running ||
+              t.status == TransferStatus.pending,
+        )
+        .toList(growable: false);
+    if (active.isEmpty) {
+      if (_fgsActive) {
+        _fgsActive = false;
+        _lastFgsActiveCount = 0;
+        unawaited(AndroidPlatformBridge.stopTransferNotification());
+      }
+      return;
+    }
+
+    final now = DateTime.now();
+    if (_fgsActive &&
+        active.length == _lastFgsActiveCount &&
+        now.difference(_lastFgsUpdate).inMilliseconds < 500) {
+      return;
+    }
+
+    var totalBytes = 0;
+    var transferredBytes = 0;
+    for (final task in active) {
+      if (task.totalBytes > 0) {
+        totalBytes += task.totalBytes;
+        transferredBytes += task.transferredBytes.clamp(0, task.totalBytes);
+      }
+    }
+    final progress = totalBytes > 0
+        ? ((transferredBytes * 100) ~/ totalBytes).clamp(0, 100)
+        : -1;
+    final title = active.length == 1
+        ? active.first.fileName
+        : 'Orbis · ${active.length} active transfers';
+
+    _fgsActive = true;
+    _lastFgsActiveCount = active.length;
+    _lastFgsUpdate = now;
+    unawaited(
+      AndroidPlatformBridge.updateTransferNotification(
+        title: title,
+        activeCount: active.length,
+        progress: progress,
+      ),
+    );
   }
 }
 

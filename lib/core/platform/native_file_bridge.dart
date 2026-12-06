@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -13,15 +14,19 @@ import 'package:url_launcher/url_launcher.dart';
 /// Native OS integration for File Explorer workflows:
 /// - Caches remote files to a configurable local temp directory **through TransferManager**
 ///   so live progress is always visible in the Downloads / Transfers queue.
-/// - Opens cached files using the OS's real registered application (never
-///   opening a `127.0.0.1` URL in a web browser).
-/// - Reveals downloaded/cached files inside the OS file manager (`explorer /select`,
-///   `open -R`, `xdg-open`).
-/// - Copies cached files into the OS native file clipboard (`CF_HDROP` on
-///   Windows, Finder POSIX file on macOS, `text/uri-list` on Linux) so users
-///   can press Ctrl+V / Cmd+V directly into their OS File Explorer (creating a
-///   local copy from the cached file).
+/// - Opens cached files using native Win32 `ShellExecuteW` (zero `cmd.exe` injection),
+///   macOS `open`, Linux `xdg-open`, or OS URI launcher on Mobile.
+/// - Reveals downloaded/cached files inside the OS file manager (`SHOpenFolderAndSelectItems`
+///   on Windows, `open -R` on macOS, `xdg-open` on Linux).
+/// - Copies cached files into the OS native file clipboard (`CF_HDROP` via Win32 on Windows,
+///   parameterized AppleScript on macOS, `text/uri-list` via `xclip` on Linux).
+/// - Opens native Save-File / Directory-Picker dialogs (COM `IFileSaveDialog`/`IFileOpenDialog`
+///   on Windows, parameterized AppleScript on macOS, `zenity` on Linux).
 abstract final class NativeFileBridge {
+  static const MethodChannel _channel = MethodChannel(
+    'com.orbis.orbis/window_control',
+  );
+
   /// Resolves the active local temp cache directory (user-configured or system temp).
   static Directory effectiveCacheDir([String? customCacheDir]) {
     final trimmed = (customCacheDir ?? '').trim();
@@ -66,6 +71,9 @@ abstract final class NativeFileBridge {
 
   /// Downloads [entry] into the local temp cache **tracked inside the visible
   /// Transfer Queue**, returning the ready local file path on completion.
+  ///
+  /// Buffers early progress events emitted before [enqueueDownload] returns so
+  /// tiny fast-completing files never hang waiting for an already-fired event.
   static Future<String> cacheViaTransferQueue({
     required WidgetRef ref,
     required String serverId,
@@ -88,10 +96,15 @@ abstract final class NativeFileBridge {
     final repo = ref.read(coreRepositoryProvider);
     final completer = Completer<String>();
     String? taskId;
+    final earlyEvents = <TransferProgressEvent>[];
 
-    final sub = repo.subscribeTransferProgress().listen((event) {
-      if (taskId == null || event.taskId != taskId) return;
+    void handleEvent(TransferProgressEvent event) {
       if (completer.isCompleted) return;
+      if (taskId == null) {
+        earlyEvents.add(event);
+        return;
+      }
+      if (event.taskId != taskId) return;
       switch (event.status) {
         case TransferStatus.completed:
           completer.complete(localPath);
@@ -106,7 +119,9 @@ abstract final class NativeFileBridge {
         case TransferStatus.paused:
           break;
       }
-    });
+    }
+
+    final sub = repo.subscribeTransferProgress().listen(handleEvent);
 
     try {
       final task = await ref
@@ -117,13 +132,37 @@ abstract final class NativeFileBridge {
             localPath: localPath,
           );
       taskId = task.id;
-      if (task.status == TransferStatus.completed && !completer.isCompleted) {
-        completer.complete(localPath);
-      } else if (task.status == TransferStatus.failed &&
-          !completer.isCompleted) {
-        completer.completeError(
-          StateError(task.errorMessage ?? 'Download failed'),
-        );
+      for (final buffered in earlyEvents) {
+        handleEvent(buffered);
+      }
+      earlyEvents.clear();
+
+      if (!completer.isCompleted) {
+        if (task.status == TransferStatus.completed) {
+          completer.complete(localPath);
+        } else if (task.status == TransferStatus.failed) {
+          completer.completeError(
+            StateError(task.errorMessage ?? 'Download failed'),
+          );
+        } else if (task.status == TransferStatus.cancelled) {
+          completer.completeError(StateError('Download cancelled'));
+        } else {
+          // Double-check persisted task state in case completion landed between
+          // Rust spawn and broadcast subscription delivery.
+          final latest = await repo.listTransfers();
+          final match = latest.where((t) => t.id == task.id).firstOrNull;
+          if (match != null && !completer.isCompleted) {
+            if (match.status == TransferStatus.completed) {
+              completer.complete(localPath);
+            } else if (match.status == TransferStatus.failed) {
+              completer.completeError(
+                StateError(match.errorMessage ?? 'Download failed'),
+              );
+            } else if (match.status == TransferStatus.cancelled) {
+              completer.completeError(StateError('Download cancelled'));
+            }
+          }
+        }
       }
       return await completer.future;
     } finally {
@@ -136,13 +175,20 @@ abstract final class NativeFileBridge {
     if (kIsWeb || localPath.trim().isEmpty) return false;
     try {
       if (Platform.isWindows) {
-        await Process.start(
-          'cmd',
-          <String>['/c', 'start', '', localPath],
-          runInShell: false,
-          mode: ProcessStartMode.detached,
-        );
-        return true;
+        try {
+          final ok = await _channel.invokeMethod<bool>(
+            'openWithNativeApp',
+            <String, Object>{'path': localPath},
+          );
+          if (ok == true) return true;
+        } on MissingPluginException {
+          // Fallback without invoking cmd.exe shell parsing: explorer.exe takes a literal arg.
+          await Process.start('explorer.exe', <String>[
+            localPath,
+          ], mode: ProcessStartMode.detached);
+          return true;
+        }
+        return false;
       }
       if (Platform.isMacOS) {
         await Process.start('open', <String>[
@@ -172,17 +218,24 @@ abstract final class NativeFileBridge {
     try {
       final parentDir = p.dirname(localPath);
       if (Platform.isWindows) {
-        if (File(localPath).existsSync()) {
-          await Process.start('explorer.exe', <String>[
-            '/select,',
-            localPath,
-          ], mode: ProcessStartMode.detached);
-        } else {
-          await Process.start('explorer.exe', <String>[
-            parentDir,
-          ], mode: ProcessStartMode.detached);
+        final target = File(localPath).existsSync() ? localPath : parentDir;
+        try {
+          final ok = await _channel.invokeMethod<bool>(
+            'revealInFileManager',
+            <String, Object>{'path': target},
+          );
+          if (ok == true) return true;
+        } on MissingPluginException {
+          await Process.start(
+            'explorer.exe',
+            File(localPath).existsSync()
+                ? <String>['/select,', localPath]
+                : <String>[parentDir],
+            mode: ProcessStartMode.detached,
+          );
+          return true;
         }
-        return true;
+        return false;
       }
       if (Platform.isMacOS) {
         await Process.start(
@@ -216,28 +269,23 @@ abstract final class NativeFileBridge {
     if (kIsWeb || localPaths.isEmpty) return false;
     try {
       if (Platform.isWindows) {
-        final escaped = localPaths
-            .map((path) => "'${path.replaceAll("'", "''")}'")
-            .join(',');
-        final script =
-            'Add-Type -AssemblyName System.Windows.Forms; '
-            r'$c = New-Object System.Collections.Specialized.StringCollection; '
-            'foreach (\$p in @($escaped)) { [void]\$c.Add(\$p) }; '
-            '[System.Windows.Forms.Clipboard]::SetFileDropList(\$c)';
-        final res = await Process.run('powershell', <String>[
-          '-NoProfile',
-          '-NonInteractive',
-          '-STA',
-          '-Command',
-          script,
-        ]);
-        return res.exitCode == 0;
+        final ok = await _channel.invokeMethod<bool>(
+          'copyFilesToClipboard',
+          <String, Object>{'paths': localPaths},
+        );
+        return ok == true;
       }
       if (Platform.isMacOS) {
-        final first = localPaths.first.replaceAll('"', r'"');
+        // Parameterized `on run argv` prevents any quote/AppleScript injection.
         final res = await Process.run('osascript', <String>[
           '-e',
-          'set the clipboard to POSIX file "$first"',
+          'on run argv',
+          '-e',
+          'set the clipboard to POSIX file (item 1 of argv)',
+          '-e',
+          'end run',
+          '--',
+          localPaths.first,
         ]);
         return res.exitCode == 0;
       }
@@ -269,30 +317,23 @@ abstract final class NativeFileBridge {
     if (kIsWeb) return null;
     try {
       if (Platform.isWindows) {
-        final safeName = suggestedName.replaceAll("'", "''");
-        final safeTitle = title.replaceAll("'", "''");
-        final script =
-            'Add-Type -AssemblyName System.Windows.Forms; '
-            r'$d = New-Object System.Windows.Forms.SaveFileDialog; '
-            "\$d.Title = '$safeTitle'; "
-            "\$d.FileName = '$safeName'; "
-            'if (\$d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output \$d.FileName }';
-        final res = await Process.run('powershell', <String>[
-          '-NoProfile',
-          '-NonInteractive',
-          '-STA',
-          '-Command',
-          script,
-        ]);
-        final out = (res.stdout as String).trim();
-        return out.isEmpty ? null : out;
+        final out = await _channel.invokeMethod<String>(
+          'pickSaveFile',
+          <String, Object>{'suggestedName': suggestedName, 'title': title},
+        );
+        return (out == null || out.trim().isEmpty) ? null : out.trim();
       }
       if (Platform.isMacOS) {
-        final safeName = suggestedName.replaceAll('"', r'"');
-        final safeTitle = title.replaceAll('"', r'"');
         final res = await Process.run('osascript', <String>[
           '-e',
-          'POSIX path of (choose file name with prompt "$safeTitle" default name "$safeName")',
+          'on run argv',
+          '-e',
+          'POSIX path of (choose file name with prompt (item 1 of argv) default name (item 2 of argv))',
+          '-e',
+          'end run',
+          '--',
+          title,
+          suggestedName,
         ]);
         if (res.exitCode != 0) return null;
         final out = (res.stdout as String).trim();
@@ -321,27 +362,22 @@ abstract final class NativeFileBridge {
     if (kIsWeb) return null;
     try {
       if (Platform.isWindows) {
-        final safeTitle = title.replaceAll("'", "''");
-        final script =
-            'Add-Type -AssemblyName System.Windows.Forms; '
-            r'$d = New-Object System.Windows.Forms.FolderBrowserDialog; '
-            "\$d.Description = '$safeTitle'; "
-            'if (\$d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output \$d.SelectedPath }';
-        final res = await Process.run('powershell', <String>[
-          '-NoProfile',
-          '-NonInteractive',
-          '-STA',
-          '-Command',
-          script,
-        ]);
-        final out = (res.stdout as String).trim();
-        return out.isEmpty ? null : out;
+        final out = await _channel.invokeMethod<String>(
+          'pickDirectory',
+          <String, Object>{'title': title},
+        );
+        return (out == null || out.trim().isEmpty) ? null : out.trim();
       }
       if (Platform.isMacOS) {
-        final safeTitle = title.replaceAll('"', r'"');
         final res = await Process.run('osascript', <String>[
           '-e',
-          'POSIX path of (choose folder with prompt "$safeTitle")',
+          'on run argv',
+          '-e',
+          'POSIX path of (choose folder with prompt (item 1 of argv))',
+          '-e',
+          'end run',
+          '--',
+          title,
         ]);
         if (res.exitCode != 0) return null;
         final out = (res.stdout as String).trim();

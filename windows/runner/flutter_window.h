@@ -9,6 +9,9 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 
 #include "win32_window.h"
 
@@ -36,6 +39,12 @@ class FlutterWindow : public Win32Window {
   void SetFullscreen(bool enabled);
   void SetTitleBarAppearance(bool is_dark, uint32_t caption_rgb,
                              uint32_t text_rgb);
+  bool OpenWithNativeApp(const std::string& path);
+  bool RevealInFileManager(const std::string& path);
+  bool CopyFilesToClipboard(const std::vector<std::string>& paths);
+  std::optional<std::string> PickSaveFile(const std::string& suggested_name,
+                                          const std::string& title);
+  std::optional<std::string> PickDirectory(const std::string& title);
 
   // The project to run.
   flutter::DartProject project_;

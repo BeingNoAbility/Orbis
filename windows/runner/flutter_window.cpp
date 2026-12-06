@@ -1,8 +1,14 @@
 #include "flutter_window.h"
 
 #include <dwmapi.h>
+#include <objbase.h>
+#include <shlobj.h>
+#include <shobjidl.h>
 
+#include <cstring>
 #include <optional>
+#include <string>
+#include <vector>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "resource.h"
@@ -54,6 +60,55 @@ bool ReadBoolArg(const flutter::EncodableMap* args, const char* key,
     return *b;
   }
   return fallback;
+}
+std::string ReadStringArg(const flutter::EncodableMap* args, const char* key) {
+  if (!args) return "";
+  auto it = args->find(flutter::EncodableValue(key));
+  if (it == args->end()) return "";
+  if (const auto* s = std::get_if<std::string>(&it->second)) {
+    return *s;
+  }
+  return "";
+}
+
+std::vector<std::string> ReadStringListArg(const flutter::EncodableMap* args,
+                                           const char* key) {
+  std::vector<std::string> out;
+  if (!args) return out;
+  auto it = args->find(flutter::EncodableValue(key));
+  if (it == args->end()) return out;
+  if (const auto* list = std::get_if<flutter::EncodableList>(&it->second)) {
+    out.reserve(list->size());
+    for (const auto& item : *list) {
+      if (const auto* s = std::get_if<std::string>(&item)) {
+        if (!s->empty()) out.push_back(*s);
+      }
+    }
+  }
+  return out;
+}
+
+std::wstring Utf8ToWide(const std::string& utf8) {
+  if (utf8.empty()) return L"";
+  const int needed = MultiByteToWideChar(
+      CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+  if (needed <= 0) return L"";
+  std::wstring wide(static_cast<size_t>(needed), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
+                      wide.data(), needed);
+  return wide;
+}
+
+std::string WideToUtf8(const std::wstring& wide) {
+  if (wide.empty()) return "";
+  const int needed = WideCharToMultiByte(
+      CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0,
+      nullptr, nullptr);
+  if (needed <= 0) return "";
+  std::string utf8(static_cast<size_t>(needed), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
+                      utf8.data(), needed, nullptr, nullptr);
+  return utf8;
 }
 }  // namespace
 
@@ -122,6 +177,32 @@ void FlutterWindow::SetupWindowChannel() {
               ReadIntArg(args, "textColorRgb", is_dark ? 0xF0F4FA : 0x161E2E));
           SetTitleBarAppearance(is_dark, caption_rgb, text_rgb);
           result->Success();
+        } else if (call.method_name() == "openWithNativeApp") {
+          const std::string path = ReadStringArg(args, "path");
+          result->Success(flutter::EncodableValue(OpenWithNativeApp(path)));
+        } else if (call.method_name() == "revealInFileManager") {
+          const std::string path = ReadStringArg(args, "path");
+          result->Success(flutter::EncodableValue(RevealInFileManager(path)));
+        } else if (call.method_name() == "copyFilesToClipboard") {
+          const auto paths = ReadStringListArg(args, "paths");
+          result->Success(flutter::EncodableValue(CopyFilesToClipboard(paths)));
+        } else if (call.method_name() == "pickSaveFile") {
+          const std::string name = ReadStringArg(args, "suggestedName");
+          const std::string title = ReadStringArg(args, "title");
+          auto chosen = PickSaveFile(name, title);
+          if (chosen.has_value()) {
+            result->Success(flutter::EncodableValue(*chosen));
+          } else {
+            result->Success();
+          }
+        } else if (call.method_name() == "pickDirectory") {
+          const std::string title = ReadStringArg(args, "title");
+          auto chosen = PickDirectory(title);
+          if (chosen.has_value()) {
+            result->Success(flutter::EncodableValue(*chosen));
+          } else {
+            result->Success();
+          }
         } else {
           result->NotImplemented();
         }
@@ -188,7 +269,146 @@ void FlutterWindow::ShowTrayContextMenu() {
   SetForegroundWindow(hwnd);
   TrackPopupMenu(menu, TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, hwnd,
                  nullptr);
+  PostMessage(hwnd, WM_NULL, 0, 0);
   DestroyMenu(menu);
+}
+
+bool FlutterWindow::OpenWithNativeApp(const std::string& path) {
+  if (path.empty()) return false;
+  const std::wstring wpath = Utf8ToWide(path);
+  if (wpath.empty()) return false;
+  const HINSTANCE res = ShellExecuteW(GetHandle(), L"open", wpath.c_str(),
+                                      nullptr, nullptr, SW_SHOWNORMAL);
+  return reinterpret_cast<INT_PTR>(res) > 32;
+}
+
+bool FlutterWindow::RevealInFileManager(const std::string& path) {
+  if (path.empty()) return false;
+  const std::wstring wpath = Utf8ToWide(path);
+  if (wpath.empty()) return false;
+  PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(wpath.c_str());
+  if (pidl != nullptr) {
+    const HRESULT hr = SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
+    ILFree(pidl);
+    if (SUCCEEDED(hr)) return true;
+  }
+  const HINSTANCE res = ShellExecuteW(GetHandle(), L"open", wpath.c_str(),
+                                      nullptr, nullptr, SW_SHOWNORMAL);
+  return reinterpret_cast<INT_PTR>(res) > 32;
+}
+
+bool FlutterWindow::CopyFilesToClipboard(
+    const std::vector<std::string>& paths) {
+  if (paths.empty()) return false;
+  std::vector<std::wstring> wide_paths;
+  wide_paths.reserve(paths.size());
+  size_t total_wchars = 1;  // Double-null terminator.
+  for (const auto& p : paths) {
+    std::wstring wp = Utf8ToWide(p);
+    if (wp.empty()) continue;
+    total_wchars += wp.size() + 1;
+    wide_paths.push_back(std::move(wp));
+  }
+  if (wide_paths.empty()) return false;
+
+  const size_t total_bytes = sizeof(DROPFILES) + total_wchars * sizeof(wchar_t);
+  HGLOBAL hglobal = GlobalAlloc(GHND | GMEM_SHARE, total_bytes);
+  if (!hglobal) return false;
+
+  void* mem = GlobalLock(hglobal);
+  if (!mem) {
+    GlobalFree(hglobal);
+    return false;
+  }
+  auto* df = static_cast<DROPFILES*>(mem);
+  df->pFiles = sizeof(DROPFILES);
+  df->fWide = TRUE;
+
+  auto* cursor = reinterpret_cast<wchar_t*>(static_cast<BYTE*>(mem) +
+                                            sizeof(DROPFILES));
+  for (const auto& wp : wide_paths) {
+    std::memcpy(cursor, wp.c_str(), (wp.size() + 1) * sizeof(wchar_t));
+    cursor += wp.size() + 1;
+  }
+  *cursor = L'\0';
+  GlobalUnlock(hglobal);
+
+  if (!OpenClipboard(GetHandle())) {
+    GlobalFree(hglobal);
+    return false;
+  }
+  EmptyClipboard();
+  if (!SetClipboardData(CF_HDROP, hglobal)) {
+    CloseClipboard();
+    GlobalFree(hglobal);
+    return false;
+  }
+  CloseClipboard();
+  return true;
+}
+
+std::optional<std::string> FlutterWindow::PickSaveFile(
+    const std::string& suggested_name, const std::string& title) {
+  IFileSaveDialog* dialog = nullptr;
+  HRESULT hr = CoCreateInstance(CLSID_FileSaveDialog, nullptr,
+                                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
+  if (FAILED(hr) || !dialog) return std::nullopt;
+
+  if (!title.empty()) {
+    const std::wstring wtitle = Utf8ToWide(title);
+    dialog->SetTitle(wtitle.c_str());
+  }
+  if (!suggested_name.empty()) {
+    const std::wstring wname = Utf8ToWide(suggested_name);
+    dialog->SetFileName(wname.c_str());
+  }
+  std::optional<std::string> result;
+  if (SUCCEEDED(dialog->Show(GetHandle()))) {
+    IShellItem* item = nullptr;
+    if (SUCCEEDED(dialog->GetResult(&item)) && item) {
+      PWSTR file_path = nullptr;
+      if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &file_path)) &&
+          file_path) {
+        result = WideToUtf8(std::wstring(file_path));
+        CoTaskMemFree(file_path);
+      }
+      item->Release();
+    }
+  }
+  dialog->Release();
+  return result;
+}
+
+std::optional<std::string> FlutterWindow::PickDirectory(
+    const std::string& title) {
+  IFileOpenDialog* dialog = nullptr;
+  HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr,
+                                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
+  if (FAILED(hr) || !dialog) return std::nullopt;
+
+  DWORD options = 0;
+  if (SUCCEEDED(dialog->GetOptions(&options))) {
+    dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+  }
+  if (!title.empty()) {
+    const std::wstring wtitle = Utf8ToWide(title);
+    dialog->SetTitle(wtitle.c_str());
+  }
+  std::optional<std::string> result;
+  if (SUCCEEDED(dialog->Show(GetHandle()))) {
+    IShellItem* item = nullptr;
+    if (SUCCEEDED(dialog->GetResult(&item)) && item) {
+      PWSTR folder_path = nullptr;
+      if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &folder_path)) &&
+          folder_path) {
+        result = WideToUtf8(std::wstring(folder_path));
+        CoTaskMemFree(folder_path);
+      }
+      item->Release();
+    }
+  }
+  dialog->Release();
+  return result;
 }
 
 void FlutterWindow::SetFullscreen(bool enabled) {
@@ -243,7 +463,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      if (flutter_controller_) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
     case WM_CLOSE:
       if (close_to_tray_) {

@@ -49,6 +49,9 @@ final secretStoreProvider = Provider<SecretStore>(
 /// Forces a specific shell regardless of the real window size.
 final formFactorOverrideProvider = Provider<AppFormFactor?>((ref) => null);
 
+/// Native Android TV / Leanback detection resolved once at startup.
+final nativeAndroidTvProvider = Provider<bool>((ref) => false);
+
 /// Persisted theme mode proxy (delegates to [appSettingsProvider]).
 class ThemeModeNotifier extends Notifier<ThemeMode> {
   @override
@@ -161,7 +164,9 @@ final playerBackendFactoryProvider = Provider<PlayerBackendFactory>((ref) {
   final font = ref.watch(subtitleFontProvider);
   final engineConfig = ref.watch(appSettingsProvider).playerEngineConfig;
   return switch (pref) {
-    PlayerEnginePreference.media3 => createMedia3Backend,
+    PlayerEnginePreference.media3 => () => Media3Backend(
+      engineConfig: engineConfig,
+    ),
     PlayerEnginePreference.auto ||
     PlayerEnginePreference.mediaKit => () => MediaKitBackend(
       subtitleCodepage: codepage.mpvValue,

@@ -83,10 +83,10 @@
 | 平台 | 推荐安装包 | 说明 |
 | :--- | :--- | :--- |
 | **Windows** | `orbis-windows-x64.zip` | 解压后双击 `orbis.exe` 即可运行 |
-| **macOS** | `orbis-macos-universal.dmg` | 拖入「应用程序」即可使用（支持 Apple Silicon 与 Intel） |
-| **Linux** | `orbis-linux-x64.tar.gz` | 解压后运行 `orbis` |
-| **Android 手机 / 平板** | `orbis-android-arm64.apk` | 手机与平板专用触控版本 |
-| **Android TV / 电视盒子** | `orbis-android-tv-arm64.apk` | 电视专用安装包，启动直接进入遥控器大屏模式 |
+| **macOS** | `orbis-macos-unsigned.zip` | 社区构建未签名版，解压拖入「应用程序」后如遇系统拦截请执行 `xattr -cr /Applications/orbis.app` |
+| **Linux** | `orbis-linux-x64.tar.gz` / `.AppImage` | 基于 Ubuntu 22.04 构建，解压运行 `orbis` 或直接赋予 AppImage 可执行权限 |
+| **Android 手机 / 平板** | `orbis-android-arm64.apk` / `armv7.apk` | 手机与平板专用触控版本（主流设备选 `arm64`） |
+| **Android TV / 电视盒子** | `orbis-android-tv-arm64.apk` / `armv7.apk` | 电视专用安装包，启动直接进入遥控器大屏模式（32 位老电视/雷鸟 MTK 等请选 `armv7`） |
 
 ---
 

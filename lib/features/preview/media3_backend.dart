@@ -1,27 +1,59 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 
-/// AndroidX Media3 (ExoPlayer) hardware-decode fallback backend for Android TV.
+/// Production AndroidX Media3 (ExoPlayer) playback backend bridged to Flutter's
+/// GPU `TextureRegistry.SurfaceProducer`.
 ///
-/// Communicates with the Android native Media3 bridge over a dedicated
-/// [MethodChannel] while preserving the exact [PlayerBackend] contract used by
-/// [MediaPlayerPage].
+/// Commands are dispatched over `com.orbis.orbis/media3_player` and real-time
+/// playback state, timestamps, dimensions, audio/subtitle tracks, and subtitle
+/// cues stream back over `com.orbis.orbis/media3_events`.
 class Media3Backend implements PlayerBackend {
   /// Creates the Media3 backend.
   Media3Backend({
     MethodChannel channel = const MethodChannel(
       'com.orbis.orbis/media3_player',
     ),
-  }) : this._(channel);
+    EventChannel eventChannel = const EventChannel(
+      'com.orbis.orbis/media3_events',
+    ),
+    PlayerEngineConfig engineConfig = const PlayerEngineConfig(),
+  }) : this._(channel, eventChannel, engineConfig);
 
-  Media3Backend._(this._channel);
+  Media3Backend._(this._channel, this._eventChannel, this._engineConfig)
+    : _status = PlaybackStatus(
+        hardwareDecode: _engineConfig.hwdecMode != HwdecMode.disabled,
+      );
 
   final MethodChannel _channel;
+  final EventChannel _eventChannel;
+  final PlayerEngineConfig _engineConfig;
   final StreamController<PlaybackStatus> _controller =
       StreamController<PlaybackStatus>.broadcast();
-  PlaybackStatus _status = const PlaybackStatus();
+  final ValueNotifier<int?> _textureId = ValueNotifier<int?>(null);
+  final ValueNotifier<Size> _videoSize = ValueNotifier<Size>(
+    const Size(1280, 720),
+  );
+  final ValueNotifier<String> _subtitleCue = ValueNotifier<String>('');
+
+  StreamSubscription<dynamic>? _eventSub;
+  PlaybackStatus _status;
+  bool _disposed = false;
+
+  /// Active engine configuration applied when opening streams.
+  PlayerEngineConfig get engineConfig => _engineConfig;
+
+  /// Native Flutter GPU texture ID produced by `TextureRegistry.SurfaceProducer`.
+  ValueListenable<int?> get textureIdListenable => _textureId;
+
+  /// Latest video frame dimensions reported by ExoPlayer.
+  ValueListenable<Size> get videoSizeListenable => _videoSize;
+
+  /// Latest rendered subtitle cue text reported by ExoPlayer.
+  ValueListenable<String> get subtitleCueListenable => _subtitleCue;
 
   @override
   Stream<PlaybackStatus> get statusStream => _controller.stream;
@@ -36,29 +68,150 @@ class Media3Backend implements PlayerBackend {
     }
   }
 
+  void _ensureEventSubscription() {
+    if (_eventSub != null || _disposed) return;
+    try {
+      _eventSub = _eventChannel.receiveBroadcastStream().listen(
+        handleNativeEvent,
+        onError: (Object error, StackTrace _) {
+          if (error is MissingPluginException) {
+            return;
+          }
+          _emit(
+            _status.copyWith(
+              state: PlaybackState.error,
+              errorMessage: error.toString(),
+            ),
+          );
+        },
+      );
+    } on MissingPluginException {
+      // Non-Android host or unit test without an EventChannel mock.
+    } catch (_) {
+      // Ignore if ServicesBinding is not initialized in pure Dart unit tests.
+    }
+  }
+
+  /// Processes a single event map emitted by `Media3PlayerController.kt`.
+  @visibleForTesting
+  void handleNativeEvent(dynamic raw) {
+    if (_disposed || raw is! Map<Object?, Object?>) return;
+    final type = raw['type'] as String?;
+    switch (type) {
+      case 'position':
+        final posMs = (raw['positionMs'] as num?)?.toInt() ?? 0;
+        final durMs = (raw['durationMs'] as num?)?.toInt() ?? 0;
+        _emit(
+          _status.copyWith(
+            position: Duration(milliseconds: posMs < 0 ? 0 : posMs),
+            duration: durMs > 0
+                ? Duration(milliseconds: durMs)
+                : _status.duration,
+          ),
+        );
+      case 'videoSize':
+        final width = (raw['width'] as num?)?.toDouble() ?? 0;
+        final height = (raw['height'] as num?)?.toDouble() ?? 0;
+        if (width > 0 && height > 0) {
+          _videoSize.value = Size(width, height);
+        }
+      case 'state':
+        final stateName = raw['state'] as String?;
+        final nextState = switch (stateName) {
+          'opening' => PlaybackState.opening,
+          'playing' => PlaybackState.playing,
+          'paused' => PlaybackState.paused,
+          'completed' => PlaybackState.completed,
+          'idle' => PlaybackState.idle,
+          _ => null,
+        };
+        if (nextState != null) {
+          _emit(_status.copyWith(state: nextState, clearError: true));
+        }
+      case 'tracks':
+        final audio = _parseTracks(raw['audioTracks']);
+        final subs = _parseTracks(raw['subtitleTracks']);
+        final activeAudio = raw['activeAudioTrackId'] as String?;
+        final activeSub = raw['activeSubtitleTrackId'] as String?;
+        _emit(
+          _status.copyWith(
+            audioTracks: audio,
+            subtitleTracks: subs,
+            activeAudioTrackId: activeAudio,
+            clearAudioTrack: activeAudio == null,
+            activeSubtitleTrackId: activeSub,
+            clearSubtitleTrack: activeSub == null,
+          ),
+        );
+      case 'subtitleCue':
+        _subtitleCue.value = (raw['text'] as String?) ?? '';
+      case 'error':
+        final message = (raw['message'] as String?) ?? 'Media3 playback error';
+        _emit(
+          _status.copyWith(state: PlaybackState.error, errorMessage: message),
+        );
+    }
+  }
+
+  static List<MediaTrackInfo> _parseTracks(Object? rawList) {
+    if (rawList is! List<Object?>) return const <MediaTrackInfo>[];
+    final parsed = <MediaTrackInfo>[];
+    for (final item in rawList) {
+      if (item is! Map<Object?, Object?>) continue;
+      final id = item['id']?.toString();
+      if (id == null || id.isEmpty) continue;
+      parsed.add(
+        MediaTrackInfo(
+          id: id,
+          title: item['title'] as String?,
+          language: item['language'] as String?,
+          codec: item['codec'] as String?,
+          isExternal: item['isExternal'] as bool? ?? false,
+          uri: item['uri'] as String?,
+        ),
+      );
+    }
+    return List<MediaTrackInfo>.unmodifiable(parsed);
+  }
+
   @override
   Future<void> open(String url, {bool autoPlay = true}) async {
+    _ensureEventSubscription();
+    _subtitleCue.value = '';
     _emit(
       _status.copyWith(
         state: PlaybackState.opening,
         position: Duration.zero,
         duration: Duration.zero,
         subtitleDelay: Duration.zero,
-        clearError: true,
+        audioTracks: const <MediaTrackInfo>[],
+        subtitleTracks: const <MediaTrackInfo>[],
+        clearAudioTrack: true,
         clearSubtitleTrack: true,
+        clearError: true,
+        clearWarning: true,
       ),
     );
     try {
-      await _channel.invokeMethod<void>('open', <String, Object>{
+      final res = await _channel.invokeMethod<dynamic>('open', <String, Object>{
         'url': url,
         'autoPlay': autoPlay,
         'hardwareDecode': _status.hardwareDecode,
+        'bufferMb': _engineConfig.bufferMb,
       });
-      _emit(
-        _status.copyWith(
-          state: autoPlay ? PlaybackState.playing : PlaybackState.paused,
-        ),
-      );
+      if (res is Map<Object?, Object?>) {
+        final texId = (res['textureId'] as num?)?.toInt();
+        if (texId != null && !_disposed) {
+          _textureId.value = texId;
+        }
+      }
+      if (!_disposed && _status.state == PlaybackState.opening) {
+        _emit(
+          _status.copyWith(
+            state: autoPlay ? PlaybackState.playing : PlaybackState.paused,
+          ),
+        );
+      }
     } on MissingPluginException {
       _emit(
         _status.copyWith(
@@ -112,9 +265,16 @@ class Media3Backend implements PlayerBackend {
   Future<void> setHardwareDecode({required bool enabled}) async {
     _emit(_status.copyWith(hardwareDecode: enabled));
     try {
-      await _channel.invokeMethod<void>('setHardwareDecode', <String, Object>{
-        'enabled': enabled,
-      });
+      final res = await _channel.invokeMethod<dynamic>(
+        'setHardwareDecode',
+        <String, Object>{'enabled': enabled},
+      );
+      if (res is Map<Object?, Object?> && !_disposed) {
+        final texId = (res['textureId'] as num?)?.toInt();
+        if (texId != null) {
+          _textureId.value = texId;
+        }
+      }
     } on MissingPluginException {
       // Ignored on non-Android hosts.
     }
@@ -160,10 +320,14 @@ class Media3Backend implements PlayerBackend {
 
   @override
   Future<void> setSubtitleTrack(String? trackId) async {
+    final disable = trackId == null || trackId == 'no';
+    if (disable) {
+      _subtitleCue.value = '';
+    }
     _emit(
       _status.copyWith(
-        activeSubtitleTrackId: trackId,
-        clearSubtitleTrack: trackId == null || trackId == 'no',
+        activeSubtitleTrackId: disable ? null : trackId,
+        clearSubtitleTrack: disable,
       ),
     );
     try {
@@ -226,12 +390,154 @@ class Media3Backend implements PlayerBackend {
 
   @override
   Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    final sub = _eventSub;
+    _eventSub = null;
+    if (sub != null) {
+      unawaited(sub.cancel().catchError((_) {}));
+    }
     try {
       await _channel.invokeMethod<void>('dispose');
     } on MissingPluginException {
       // Ignored on non-Android hosts.
+    } catch (_) {
+      // Ignore shutdown races when binding is torn down.
     }
+    _textureId.value = null;
+    _textureId.dispose();
+    _videoSize.dispose();
+    _subtitleCue.dispose();
     await _controller.close();
+  }
+}
+
+/// Renders the native AndroidX Media3 GPU [Texture] along with crisp subtitle cues.
+class Media3VideoSurface extends StatelessWidget {
+  /// Creates the Media3 video surface.
+  const Media3VideoSurface({
+    required this.backend,
+    this.fitMode = VideoFitMode.contain,
+    this.subtitleScale = 1.0,
+    this.subtitlePos = 95,
+    this.subtitleFont = '',
+    super.key,
+  });
+
+  /// Media3 backend providing the GPU texture ID, video dimensions, and cues.
+  final Media3Backend backend;
+
+  /// Scaling mode applied to the rendered frame.
+  final VideoFitMode fitMode;
+
+  /// User subtitle font scale multiplier (`0.7`..`1.6`).
+  final double subtitleScale;
+
+  /// User subtitle vertical position percentage (`80`..`100`).
+  final int subtitlePos;
+
+  /// Optional preferred subtitle font family.
+  final String subtitleFont;
+
+  @override
+  Widget build(BuildContext context) {
+    final boxFit = switch (fitMode) {
+      VideoFitMode.contain => BoxFit.contain,
+      VideoFitMode.cover => BoxFit.cover,
+      VideoFitMode.fill => BoxFit.fill,
+    };
+    final bottomFraction = ((100 - subtitlePos).clamp(0, 25)) / 100.0;
+
+    return ColoredBox(
+      color: Colors.black,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ValueListenableBuilder<int?>(
+            valueListenable: backend.textureIdListenable,
+            builder: (context, textureId, _) {
+              if (textureId == null) {
+                return const Center(
+                  child: CircularProgressIndicator(color: Colors.white54),
+                );
+              }
+              return ValueListenableBuilder<Size>(
+                valueListenable: backend.videoSizeListenable,
+                builder: (context, size, _) {
+                  final safeWidth = size.width > 0 ? size.width : 1280.0;
+                  final safeHeight = size.height > 0 ? size.height : 720.0;
+                  return FittedBox(
+                    fit: boxFit,
+                    clipBehavior: Clip.hardEdge,
+                    child: SizedBox(
+                      width: safeWidth,
+                      height: safeHeight,
+                      child: Texture(
+                        textureId: textureId,
+                        filterQuality: FilterQuality.medium,
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+          ValueListenableBuilder<String>(
+            valueListenable: backend.subtitleCueListenable,
+            builder: (context, cue, _) {
+              if (cue.trim().isEmpty) return const SizedBox.shrink();
+              return IgnorePointer(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final bottomPadding =
+                        24.0 + constraints.maxHeight * bottomFraction;
+                    return Align(
+                      alignment: Alignment.bottomCenter,
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(24, 0, 24, bottomPadding),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.62),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            cue,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: (18.0 * subtitleScale).clamp(
+                                12.0,
+                                36.0,
+                              ),
+                              fontFamily: subtitleFont.trim().isEmpty
+                                  ? null
+                                  : subtitleFont.trim(),
+                              fontWeight: FontWeight.w500,
+                              height: 1.35,
+                              shadows: const <Shadow>[
+                                Shadow(
+                                  color: Colors.black,
+                                  blurRadius: 4,
+                                  offset: Offset(0, 1),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
   }
 }
 

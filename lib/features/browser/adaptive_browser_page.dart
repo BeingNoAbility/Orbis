@@ -59,6 +59,7 @@ class AdaptiveBrowserPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final override = ref.watch(formFactorOverrideProvider);
+    final nativeTv = ref.watch(nativeAndroidTvProvider);
     final width = MediaQuery.sizeOf(context).width;
     final formFactor =
         override ??
@@ -66,6 +67,7 @@ class AdaptiveBrowserPage extends ConsumerWidget {
           width: width,
           isTv:
               const bool.fromEnvironment('ORBIS_FORCE_TV') ||
+              nativeTv ||
               (defaultTargetPlatform == TargetPlatform.android &&
                   _looksLikeTv(context)),
           platform: defaultTargetPlatform,
