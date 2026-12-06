@@ -30,10 +30,10 @@ void main() {
       }
     });
 
-    test('mobile platforms switch to desktop at 900 logical pixels', () {
+    test('mobile platforms switch to desktop at 1080 logical pixels', () {
       expect(
         resolveFormFactor(
-          width: 899.9,
+          width: 960,
           isTv: false,
           platform: TargetPlatform.android,
         ),
@@ -41,7 +41,7 @@ void main() {
       );
       expect(
         resolveFormFactor(
-          width: 900,
+          width: 1080,
           isTv: false,
           platform: TargetPlatform.android,
         ),

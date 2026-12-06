@@ -16,8 +16,9 @@ enum AppFormFactor {
 ///
 /// Pure function so it can be unit-tested without a widget tree:
 /// * an explicit `isTv` flag always wins;
-/// * desktop platforms (or any viewport at least 900 logical pixels wide) get
-///   the desktop shell;
+/// * desktop operating systems always get the desktop shell;
+/// * touch-primary tablets/windows only switch to the desktop shell at 1080dp+
+///   so standard ~900dp Android tablets stay in touch-comfortable layouts;
 /// * everything else is mobile.
 AppFormFactor resolveFormFactor({
   required double width,
@@ -31,6 +32,6 @@ AppFormFactor resolveFormFactor({
     TargetPlatform.macOS,
   };
   if (desktopPlatforms.contains(platform)) return AppFormFactor.desktop;
-  if (width >= 900) return AppFormFactor.desktop;
+  if (width >= 1080) return AppFormFactor.desktop;
   return AppFormFactor.mobile;
 }

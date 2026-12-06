@@ -13,12 +13,23 @@ PlayerBackend createMediaKitBackend() => MediaKitBackend();
 
 /// [PlayerBackend] implemented on top of `media_kit` (`libmpv`).
 class MediaKitBackend implements PlayerBackend {
-  /// Creates the backend. `MediaKit.ensureInitialized()` must already have run.
+  static bool _mediaKitInitialized = false;
+
+  /// Lazily initializes `media_kit` (`libmpv`) once on first actual playback so
+  /// pure file browsing avoids loading native libmpv threads and saves desktop RAM.
+  static void ensureInitialized() {
+    if (_mediaKitInitialized) return;
+    MediaKit.ensureInitialized();
+    _mediaKitInitialized = true;
+  }
+
+  /// Creates the backend, initializing `media_kit` lazily if needed.
   MediaKitBackend({
     String subtitleCodepage = 'uchardet',
     String subtitleFont = 'Noto Sans CJK SC',
     PlayerEngineConfig engineConfig = const PlayerEngineConfig(),
   }) : _engineConfig = engineConfig {
+    ensureInitialized();
     _player = Player(
       configuration: PlayerConfiguration(
         bufferSize: engineConfig.bufferMb * 1024 * 1024,

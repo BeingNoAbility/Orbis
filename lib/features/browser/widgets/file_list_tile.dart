@@ -97,6 +97,7 @@ class FileListTile extends ConsumerWidget {
     this.trailing,
     this.selected = false,
     this.tabular = false,
+    this.touchFriendly = false,
     super.key,
   });
 
@@ -121,6 +122,9 @@ class FileListTile extends ConsumerWidget {
   /// When true, renders Name / Size / Modified aligned under desktop column headers.
   final bool tabular;
 
+  /// Relaxes row height to 48dp for wide touch-primary Android/iOS tablets.
+  final bool touchFriendly;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
@@ -142,7 +146,7 @@ class FileListTile extends ConsumerWidget {
             borderRadius: BorderRadius.circular(AppTheme.radiusMd),
             hoverColor: scheme.primary.withValues(alpha: 0.06),
             child: Container(
-              height: 44,
+              height: touchFriendly ? 48 : 44,
               padding: const EdgeInsets.symmetric(horizontal: 10),
               decoration: selected
                   ? BoxDecoration(
@@ -190,20 +194,20 @@ class FileListTile extends ConsumerWidget {
                   ),
                   Expanded(
                     flex: 2,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            formatModifiedAt(entry.modifiedAt),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                        ?menu,
-                      ],
+                    child: Text(
+                      formatModifiedAt(entry.modifiedAt),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 40,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: menu ?? const SizedBox.shrink(),
                     ),
                   ),
                 ],

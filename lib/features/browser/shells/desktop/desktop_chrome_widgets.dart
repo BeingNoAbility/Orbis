@@ -169,14 +169,22 @@ class DesktopSortHeader extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final strings = ref.watch(appStringsProvider);
-    Widget cell(String label, SortField target, {int flex = 1}) {
+    Widget cell(
+      String label,
+      SortField target, {
+      int flex = 1,
+      double horizontalPadding = 0,
+    }) {
       final active = field == target;
       return Expanded(
         flex: flex,
         child: InkWell(
           onTap: () => onSort(target),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            padding: EdgeInsets.symmetric(
+              horizontal: horizontalPadding,
+              vertical: 8,
+            ),
             child: Row(
               children: [
                 Text(
@@ -203,14 +211,17 @@ class DesktopSortHeader extends ConsumerWidget {
       );
     }
 
+    // Matches FileListTile(tabular: true): outer 8 + inner 10 = 18px inset,
+    // Name(flex:3), Size(flex:1, hPad:8), Modified(flex:2) + 40px trailing slot.
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 18),
       color: AppTheme.chromeSurface(context),
       child: Row(
         children: [
           cell(strings.colName, SortField.name, flex: 3),
-          cell(strings.colSize, SortField.size),
+          cell(strings.colSize, SortField.size, flex: 1, horizontalPadding: 8),
           cell(strings.colModified, SortField.modifiedAt, flex: 2),
+          const SizedBox(width: 40),
         ],
       ),
     );
@@ -460,8 +471,12 @@ class DesktopStatusBar extends ConsumerWidget {
         children: [
           Text(
             strings.isZh
-                ? '共 ${state.entries.length} 项${state.total > state.entries.length ? ' / ${state.total}' : ''}'
-                : '${state.entries.length} items${state.total > state.entries.length ? ' of ${state.total}' : ''}',
+                ? (state.total > state.entries.length
+                      ? '已加载 ${state.entries.length} / 共 ${state.total} 项'
+                      : '共 ${state.entries.length} 项')
+                : (state.total > state.entries.length
+                      ? '${state.entries.length} loaded of ${state.total}'
+                      : '${state.entries.length} items'),
             style: theme.textTheme.labelSmall?.copyWith(
               color: scheme.onSurfaceVariant,
             ),

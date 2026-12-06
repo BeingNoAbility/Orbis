@@ -9,6 +9,7 @@ import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/shells/tv_directory_helpers.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/scannable_qr_code.dart';
@@ -41,6 +42,7 @@ class _TvShellState extends ConsumerState<TvShell> {
   int _focusedIndex = 0;
   String _lastPath = '';
   int _lastEntryCount = 0;
+  String _selectedBucket = 'ALL';
   DateTime? _lastBackAttempt;
 
   @override
@@ -88,13 +90,18 @@ class _TvShellState extends ConsumerState<TvShell> {
     }
     _lastPath = state.path;
     _lastEntryCount = state.entries.length;
-    _pruneFocusNodes(state.entries.length);
-    if (state.entries.isEmpty) {
+    if (pathChanged) {
+      _selectedBucket = 'ALL';
+    }
+    final visible = _visibleEntries(state);
+    _pruneFocusNodes(visible.length);
+    if (visible.isEmpty) {
       _focusedIndex = 0;
       return;
     }
-    final remembered = _focusMemory[state.path] ?? 0;
-    final targetIndex = remembered.clamp(0, state.entries.length - 1);
+    final remembered =
+        _focusMemory[state.path] ?? resolveTvInitialFocusIndex(visible);
+    final targetIndex = remembered.clamp(0, visible.length - 1);
     _focusedIndex = targetIndex;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -102,8 +109,102 @@ class _TvShellState extends ConsumerState<TvShell> {
     });
   }
 
+  List<FileEntry> _visibleEntries(BrowserState state) {
+    if (_selectedBucket == 'ALL' || state.isSearching) {
+      return state.entries;
+    }
+    return filterEntriesByBucket(state.entries, _selectedBucket);
+  }
+
+  void _selectBucket(String bucket) {
+    if (_selectedBucket == bucket) return;
+    setState(() {
+      _selectedBucket = bucket;
+      _focusedIndex = 0;
+    });
+  }
+
+  Future<void> _openSearchDialog(
+    BuildContext context,
+    AppStrings strings,
+    BrowserState state,
+  ) async {
+    final controller = TextEditingController(text: state.searchKeyword);
+    final keyword = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: const Color(0xFF141B29),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+        ),
+        title: Row(
+          children: [
+            const Icon(Icons.search_rounded, color: AppTheme.focusRing),
+            const SizedBox(width: 10),
+            Text(
+              strings.isZh ? '搜索媒体库' : 'Search Media Library',
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 440,
+          child: TextField(
+            controller: controller,
+            autofocus: true,
+            style: const TextStyle(color: Colors.white),
+            decoration: InputDecoration(
+              hintText: strings.isZh
+                  ? '输入片名 / 番剧关键字，按确认键搜索'
+                  : 'Type movie or anime title and press Enter',
+              hintStyle: const TextStyle(color: Colors.white38),
+              prefixIcon: const Icon(Icons.search, color: Colors.white54),
+            ),
+            onSubmitted: (val) => Navigator.of(dialogCtx).pop(val.trim()),
+          ),
+        ),
+        actions: [
+          if (state.isSearching)
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(''),
+              child: Text(strings.isZh ? '清除搜索' : 'Clear'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(),
+            child: Text(strings.cancel),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogCtx).pop(controller.text.trim()),
+            child: Text(strings.isZh ? '搜索' : 'Search'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (!mounted || keyword == null) return;
+    if (keyword.isEmpty) {
+      await ref.read(browserProvider.notifier).clearSearch();
+    } else {
+      setState(() => _selectedBucket = 'ALL');
+      await ref.read(browserProvider.notifier).search(keyword);
+    }
+  }
+
   void _handleTvBack(bool didPop, BrowserState state, AppStrings strings) {
     if (didPop) return;
+    if (state.isSearching) {
+      unawaited(ref.read(browserProvider.notifier).clearSearch());
+      return;
+    }
+    if (_selectedBucket != 'ALL') {
+      _selectBucket('ALL');
+      return;
+    }
     if (!state.isAtRoot) {
       unawaited(ref.read(browserProvider.notifier).goUp());
       return;
@@ -273,12 +374,16 @@ class _TvShellState extends ConsumerState<TvShell> {
         .firstOrNull;
 
     _syncFocusOnDirectoryChange(state);
+    final visibleEntries = _visibleEntries(state);
     final focusedEntry =
-        state.entries.isNotEmpty &&
+        visibleEntries.isNotEmpty &&
             _focusedIndex >= 0 &&
-            _focusedIndex < state.entries.length
-        ? state.entries[_focusedIndex]
+            _focusedIndex < visibleEntries.length
+        ? visibleEntries[_focusedIndex]
         : null;
+    final isWideTv = MediaQuery.sizeOf(context).width >= 940;
+    final showIndexStrip =
+        activeServer != null && !state.isSearching && state.total >= 50;
 
     return PopScope(
       canPop: false,
@@ -336,6 +441,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                               activeServer?.name ??
                               (strings.isZh ? '未连接站点' : 'No Server'),
                           highlighted: activeServer != null,
+                          maxLabelWidth: isWideTv ? 176 : 112,
                           onPressed: () => unawaited(
                             _openSitePicker(
                               context,
@@ -348,34 +454,68 @@ class _TvShellState extends ConsumerState<TvShell> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            state.path == '/'
+                            state.isSearching
+                                ? (strings.isZh
+                                      ? '搜索：${state.searchKeyword}'
+                                      : 'Search: ${state.searchKeyword}')
+                                : state.path == '/'
                                 ? (strings.isZh ? '根目录' : 'Home')
                                 : state.path,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodyMedium?.copyWith(
-                              color: Colors.white54,
+                              color: state.isSearching
+                                  ? AppTheme.focusRing
+                                  : Colors.white54,
                               fontSize: 14,
                             ),
                           ),
                         ),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 8),
+                        if (activeServer != null) ...[
+                          _TvHeaderPill(
+                            icon: state.isSearching
+                                ? Icons.search_off_rounded
+                                : Icons.search_rounded,
+                            label: isWideTv
+                                ? (state.isSearching
+                                      ? (strings.isZh ? '退出搜索' : 'Clear')
+                                      : (strings.isZh ? '搜索' : 'Search'))
+                                : '',
+                            tooltip: strings.isZh ? '搜索媒体库' : 'Search',
+                            highlighted: state.isSearching,
+                            onPressed: () {
+                              if (state.isSearching) {
+                                unawaited(
+                                  ref
+                                      .read(browserProvider.notifier)
+                                      .clearSearch(),
+                                );
+                              } else {
+                                unawaited(
+                                  _openSearchDialog(context, strings, state),
+                                );
+                              }
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                        ],
                         _TvHeaderPill(
                           icon: Icons.qr_code_2_rounded,
                           label: strings.isZh ? '扫码配对' : 'Scan to pair',
                           onPressed: () =>
                               unawaited(_openPairingDialog(context, strings)),
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 8),
                         _TvHeaderPill(
                           icon: Icons.settings_outlined,
-                          label: strings.settingsTitle,
+                          label: isWideTv ? strings.settingsTitle : '',
                           tooltip: 'Settings',
                           onPressed: () => context.push('/settings'),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     if (focusedEntry != null)
                       RepaintBoundary(
                         child: _TvHeroBanner(
@@ -383,11 +523,19 @@ class _TvShellState extends ConsumerState<TvShell> {
                           isZh: strings.isZh,
                         ),
                       ),
-                    if (focusedEntry != null) const SizedBox(height: 18),
+                    if (focusedEntry != null) const SizedBox(height: 12),
+                    if (showIndexStrip) ...[
+                      _TvAlphabetStrip(
+                        selectedBucket: _selectedBucket,
+                        isZh: strings.isZh,
+                        onSelect: _selectBucket,
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                     Expanded(
                       child: state.isLoading
                           ? const Center(child: CircularProgressIndicator())
-                          : state.entries.isEmpty
+                          : visibleEntries.isEmpty
                           ? Center(
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
@@ -405,6 +553,10 @@ class _TvShellState extends ConsumerState<TvShell> {
                                         ? (strings.isZh
                                               ? '使用右上角「扫码配对」添加 OpenList / WebDAV 站点'
                                               : 'Use "Scan to pair" above to add an OpenList / WebDAV site')
+                                        : _selectedBucket != 'ALL'
+                                        ? (strings.isZh
+                                              ? '当前已加载页中暂无 "$_selectedBucket" 开头项（可使用顶栏搜索）'
+                                              : 'No "$_selectedBucket" items in loaded pages (use Search above)')
                                         : (strings.isZh
                                               ? '此目录暂无内容'
                                               : 'This folder is empty'),
@@ -432,7 +584,8 @@ class _TvShellState extends ConsumerState<TvShell> {
                             )
                           : NotificationListener<ScrollNotification>(
                               onNotification: (notification) {
-                                if (state.hasMore &&
+                                if (_selectedBucket == 'ALL' &&
+                                    state.hasMore &&
                                     !state.isLoadingMore &&
                                     notification.metrics.extentAfter < 600) {
                                   unawaited(
@@ -453,15 +606,17 @@ class _TvShellState extends ConsumerState<TvShell> {
                                       childAspectRatio: 0.84,
                                     ),
                                 itemCount:
-                                    state.entries.length +
-                                    (state.hasMore ? 1 : 0),
+                                    visibleEntries.length +
+                                    (_selectedBucket == 'ALL' && state.hasMore
+                                        ? 1
+                                        : 0),
                                 itemBuilder: (context, index) {
-                                  if (index >= state.entries.length) {
+                                  if (index >= visibleEntries.length) {
                                     return const Center(
                                       child: CircularProgressIndicator(),
                                     );
                                   }
-                                  final entry = state.entries[index];
+                                  final entry = visibleEntries[index];
                                   return RepaintBoundary(
                                     child: _TvCard(
                                       entry: entry,
@@ -469,12 +624,15 @@ class _TvShellState extends ConsumerState<TvShell> {
                                       autofocus: index == _focusedIndex,
                                       focusNode: _nodeForIndex(index),
                                       onFocused: () {
-                                        _focusMemory[state.path] = index;
+                                        if (_selectedBucket == 'ALL') {
+                                          _focusMemory[state.path] = index;
+                                        }
                                         setState(() => _focusedIndex = index);
-                                        if (state.hasMore &&
+                                        if (_selectedBucket == 'ALL' &&
+                                            state.hasMore &&
                                             !state.isLoadingMore &&
                                             index >=
-                                                state.entries.length - 10) {
+                                                visibleEntries.length - 10) {
                                           unawaited(
                                             ref
                                                 .read(browserProvider.notifier)
@@ -499,8 +657,8 @@ class _TvShellState extends ConsumerState<TvShell> {
                     Row(
                       children: [
                         Text(
-                          '${state.entries.isEmpty ? 0 : _focusedIndex + 1} / '
-                          '${state.total > state.entries.length ? state.total : state.entries.length}',
+                          '${visibleEntries.isEmpty ? 0 : _focusedIndex + 1} / '
+                          '${_selectedBucket == 'ALL' && state.total > visibleEntries.length ? state.total : visibleEntries.length}',
                           style: theme.textTheme.labelMedium?.copyWith(
                             color: AppTheme.focusRing,
                             fontWeight: FontWeight.w700,
@@ -681,6 +839,7 @@ class _TvHeaderPill extends StatefulWidget {
     this.tooltip,
     this.highlighted = false,
     this.autofocus = false,
+    this.maxLabelWidth = 120,
   });
 
   final IconData icon;
@@ -689,6 +848,7 @@ class _TvHeaderPill extends StatefulWidget {
   final String? tooltip;
   final bool highlighted;
   final bool autofocus;
+  final double maxLabelWidth;
 
   @override
   State<_TvHeaderPill> createState() => _TvHeaderPillState();
@@ -740,20 +900,22 @@ class _TvHeaderPillState extends State<_TvHeaderPill> {
                 size: 17,
                 color: _focused ? AppTheme.focusRing : Colors.white70,
               ),
-              const SizedBox(width: 7),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 120),
-                child: Text(
-                  widget.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: _focused ? Colors.white : Colors.white70,
+              if (widget.label.isNotEmpty) ...[
+                const SizedBox(width: 7),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: widget.maxLabelWidth),
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: _focused ? Colors.white : Colors.white70,
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
@@ -996,6 +1158,121 @@ class TvQrPairingDialog extends StatelessWidget {
           child: Text(isZh ? '关闭' : 'Close'),
         ),
       ],
+    );
+  }
+}
+
+/// Horizontal D-pad focusable quick-index strip (`ALL`, `#`, `A`..`Z`, `CJK`)
+/// shown in large TV media libraries (50+ entries) for fast remote navigation.
+class _TvAlphabetStrip extends StatelessWidget {
+  const _TvAlphabetStrip({
+    required this.selectedBucket,
+    required this.isZh,
+    required this.onSelect,
+  });
+
+  final String selectedBucket;
+  final bool isZh;
+  final ValueChanged<String> onSelect;
+
+  String _labelFor(String bucket) {
+    if (bucket == 'ALL') return isZh ? '全部' : 'All';
+    if (bucket == 'CJK') return isZh ? '中文/日文' : 'CJK';
+    return bucket;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 36,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: kTvJumpBuckets.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 6),
+        itemBuilder: (context, index) {
+          final bucket = kTvJumpBuckets[index];
+          return _TvBucketChip(
+            label: _labelFor(bucket),
+            selected: selectedBucket == bucket,
+            onPressed: () => onSelect(bucket),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _TvBucketChip extends StatefulWidget {
+  const _TvBucketChip({
+    required this.label,
+    required this.selected,
+    required this.onPressed,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onPressed;
+
+  @override
+  State<_TvBucketChip> createState() => _TvBucketChipState();
+}
+
+class _TvBucketChipState extends State<_TvBucketChip> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      onFocusChange: (focused) => setState(() => _focused = focused),
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            (event.logicalKey == LogicalKeyboardKey.select ||
+                event.logicalKey == LogicalKeyboardKey.enter ||
+                event.logicalKey == LogicalKeyboardKey.gameButtonA)) {
+          widget.onPressed();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: InkWell(
+        canRequestFocus: false,
+        onTap: widget.onPressed,
+        borderRadius: BorderRadius.circular(10),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 100),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? AppTheme.focusRing
+                : _focused
+                ? AppTheme.focusRing.withValues(alpha: 0.24)
+                : Colors.white.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: _focused
+                  ? Colors.white
+                  : widget.selected
+                  ? AppTheme.focusRing
+                  : Colors.white.withValues(alpha: 0.12),
+              width: _focused ? 2 : 1,
+            ),
+          ),
+          child: Center(
+            child: Text(
+              widget.label,
+              style: TextStyle(
+                color: widget.selected
+                    ? const Color(0xFF07111F)
+                    : (_focused ? Colors.white : Colors.white70),
+                fontSize: 12,
+                fontWeight: widget.selected || _focused
+                    ? FontWeight.w800
+                    : FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

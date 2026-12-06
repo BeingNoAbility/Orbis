@@ -19,6 +19,7 @@ class PlatformCapabilities {
     required this.supportsTouchPlayerGestures,
     required this.supportsMultiTab,
     required this.defaultBufferMb,
+    this.isTouchPrimary = false,
   });
 
   /// Active resolved form factor (`desktop` / `mobile` / `tv`).
@@ -48,6 +49,10 @@ class PlatformCapabilities {
   /// Recommended default demuxer cache size in MiB.
   final int defaultBufferMb;
 
+  /// True on touch-primary OSes (Android / iOS tablets & phones) so wide
+  /// tablet layouts relax compact mouse hit targets to >= 44dp touch targets.
+  final bool isTouchPrimary;
+
   /// Resolves capabilities for the given [formFactor] and [platform].
   factory PlatformCapabilities.resolve({
     required AppFormFactor formFactor,
@@ -55,20 +60,25 @@ class PlatformCapabilities {
   }) {
     final os = platform ?? defaultTargetPlatform;
     final isDesktop = formFactor == AppFormFactor.desktop;
-    final isMobile = formFactor == AppFormFactor.mobile;
     final isTv = formFactor == AppFormFactor.tv;
     final isAndroid = os == TargetPlatform.android;
+    final isIos = os == TargetPlatform.iOS;
+    final isDesktopOs =
+        os == TargetPlatform.windows ||
+        os == TargetPlatform.linux ||
+        os == TargetPlatform.macOS;
 
     return PlatformCapabilities(
       formFactor: formFactor,
       platform: os,
-      supportsSystemTray: isDesktop,
-      supportsDesktopShortcuts: isDesktop,
-      supportsMedia3Engine: isTv || (isMobile && isAndroid),
+      supportsSystemTray: isDesktop && isDesktopOs,
+      supportsDesktopShortcuts: isDesktop && isDesktopOs,
+      supportsMedia3Engine: isAndroid,
       supportsTvQrPairing: isTv,
-      supportsTouchPlayerGestures: isMobile,
+      supportsTouchPlayerGestures: !isTv && (isAndroid || isIos),
       supportsMultiTab: isDesktop,
       defaultBufferMb: isTv ? 32 : 128,
+      isTouchPrimary: !isTv && (isAndroid || isIos),
     );
   }
 }

@@ -6,7 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
+import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/platform/shortcut_matcher.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
@@ -672,17 +674,25 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final state = ref.watch(browserProvider);
     final notifier = ref.read(browserProvider.notifier);
     final strings = ref.watch(appStringsProvider);
+    final caps = PlatformCapabilities.resolve(
+      formFactor: AppFormFactor.desktop,
+      platform: Theme.of(context).platform,
+    );
+    final density = caps.isTouchPrimary
+        ? VisualDensity.standard
+        : VisualDensity.compact;
+    final iconSize = caps.isTouchPrimary ? 21.0 : 18.0;
     return Container(
-      height: 54,
+      height: caps.isTouchPrimary ? 60 : 54,
       padding: const EdgeInsets.symmetric(horizontal: 12),
       color: AppTheme.chromeSurface(context),
       child: Row(
         children: [
           IconButton(
             tooltip: strings.backToParent,
-            visualDensity: VisualDensity.compact,
+            visualDensity: density,
             onPressed: state.isAtRoot ? null : notifier.goUp,
-            icon: const Icon(Icons.arrow_upward, size: 18),
+            icon: Icon(Icons.arrow_upward, size: iconSize),
           ),
           const SizedBox(width: 4),
           Expanded(
@@ -695,28 +705,55 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           ),
           const SizedBox(width: 10),
           SizedBox(
-            width: 206,
-            height: 34,
+            width: 248,
+            height: caps.isTouchPrimary ? 40 : 34,
             child: TextField(
               controller: _search,
               focusNode: _searchFocus,
               decoration: InputDecoration(
-                hintText: strings.searchThisFolder,
-                prefixIcon: const Icon(Icons.search, size: 16),
+                hintText: strings.isZh
+                    ? '过滤本页，回车全库搜索…'
+                    : 'Filter page · Enter to search all',
+                prefixIcon: Icon(
+                  state.isSearching ? Icons.travel_explore : Icons.search,
+                  size: 16,
+                  color: state.isSearching
+                      ? Theme.of(context).colorScheme.primary
+                      : null,
+                ),
                 contentPadding: const EdgeInsets.symmetric(vertical: 4),
                 suffixIcon:
                     (state.isSearching || _activeTab.localFilter.isNotEmpty)
-                    ? IconButton(
-                        iconSize: 16,
-                        onPressed: () {
-                          _search.clear();
-                          setState(() {
-                            _activeTab.localFilter = '';
-                            _activeTab.searchText = '';
-                          });
-                          notifier.clearSearch();
-                        },
-                        icon: const Icon(Icons.close),
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_activeTab.localFilter.isNotEmpty &&
+                              !state.isSearching)
+                            IconButton(
+                              tooltip: strings.isZh
+                                  ? '回车执行服务端全库搜索'
+                                  : 'Search entire server (Enter)',
+                              iconSize: 16,
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () =>
+                                  notifier.search(_search.text.trim()),
+                              icon: const Icon(Icons.keyboard_return_rounded),
+                            ),
+                          IconButton(
+                            tooltip: strings.isZh ? '清除搜索' : 'Clear search',
+                            iconSize: 16,
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              _search.clear();
+                              setState(() {
+                                _activeTab.localFilter = '';
+                                _activeTab.searchText = '';
+                              });
+                              notifier.clearSearch();
+                            },
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
                       )
                     : null,
               ),
@@ -732,7 +769,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             tooltip: _viewMode == DesktopViewMode.details
                 ? strings.switchToGrid
                 : strings.switchToList,
-            visualDensity: VisualDensity.compact,
+            visualDensity: density,
             onPressed: () {
               setState(() {
                 _viewMode = _viewMode == DesktopViewMode.details
@@ -744,16 +781,16 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
               _viewMode == DesktopViewMode.details
                   ? Icons.grid_view_outlined
                   : Icons.view_list_outlined,
-              size: 18,
+              size: iconSize,
             ),
           ),
           IconButton(
             tooltip: strings.inspectorPane,
-            visualDensity: VisualDensity.compact,
+            visualDensity: density,
             onPressed: () => setState(() => _inspectorOpen = !_inspectorOpen),
             icon: Icon(
               _inspectorOpen ? Icons.info : Icons.info_outline,
-              size: 18,
+              size: iconSize,
               color: _inspectorOpen
                   ? Theme.of(context).colorScheme.primary
                   : null,
@@ -761,23 +798,23 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           ),
           IconButton(
             tooltip: strings.uploadFile,
-            visualDensity: VisualDensity.compact,
+            visualDensity: density,
             onPressed: () => _promptUpload(context, ref, state.path),
-            icon: const Icon(Icons.upload_file_outlined, size: 18),
+            icon: Icon(Icons.upload_file_outlined, size: iconSize),
           ),
           IconButton(
             tooltip: strings.newFolder,
-            visualDensity: VisualDensity.compact,
+            visualDensity: density,
             onPressed: () => _promptNewFolder(context, ref),
-            icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+            icon: Icon(Icons.create_new_folder_outlined, size: iconSize),
           ),
           IconButton(
             tooltip: strings.transfers,
-            visualDensity: VisualDensity.compact,
+            visualDensity: density,
             onPressed: () => ref.read(transferDrawerProvider.notifier).toggle(),
             icon: Icon(
               drawerOpenIcon(ref.watch(transferDrawerProvider)),
-              size: 18,
+              size: iconSize,
               color: ref.watch(transferDrawerProvider)
                   ? Theme.of(context).colorScheme.primary
                   : null,
@@ -905,12 +942,17 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         }
         final entry = entries[index];
         final isSelected = _selectedPaths.contains(entry.path);
+        final isTouchTablet = PlatformCapabilities.resolve(
+          formFactor: AppFormFactor.desktop,
+          platform: Theme.of(context).platform,
+        ).isTouchPrimary;
         return GestureDetector(
           onSecondaryTapDown: (details) =>
               _showContextMenu(context, details.globalPosition, entry),
           child: FileListTile(
             entry: entry,
             tabular: true,
+            touchFriendly: isTouchTablet,
             selected: isSelected,
             onTap: () => _handleRowTap(state, index, entry),
             onAction: (action) => _handleAction(context, ref, entry, action),
