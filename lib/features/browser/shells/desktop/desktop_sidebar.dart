@@ -6,6 +6,7 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -35,7 +36,37 @@ class DesktopSiteSidebar extends ConsumerWidget {
     final scheme = theme.colorScheme;
     final servers = ref.watch(serverListProvider);
     final activeId = ref.watch(activeServerIdProvider);
+    final currentPath = ref.watch(browserProvider).path;
+    final localRoots = ref.watch(localRootsProvider);
     final strings = ref.watch(appStringsProvider);
+
+    IconData localIcon(String kind) => switch (kind) {
+      'home' => Icons.home_outlined,
+      'desktop' => Icons.desktop_windows_outlined,
+      'downloads' => Icons.download_outlined,
+      'documents' => Icons.description_outlined,
+      'dcim' => Icons.photo_library_outlined,
+      'drive' || 'volume' => Icons.storage_rounded,
+      _ => Icons.folder_outlined,
+    };
+
+    String localLabel(LocalRootEntry root) {
+      if (!strings.isZh) {
+        return root.name == 'Home' ? 'Home Folder' : root.name;
+      }
+      return switch (root.name) {
+        'Home' => '主目录',
+        'Desktop' => '桌面',
+        'Downloads' || 'Download' => '下载',
+        'Documents' => '文档',
+        'Internal Storage' => '本机内部存储',
+        'DCIM' => '相册 (DCIM)',
+        'Movies' => '视频',
+        '/' => '根目录 (/)',
+        _ => root.name,
+      };
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -56,129 +87,241 @@ class DesktopSiteSidebar extends ConsumerWidget {
         ),
         const Divider(height: 1),
         Expanded(
-          child: servers.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (error, _) => Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(error.toString(), style: theme.textTheme.bodySmall),
-            ),
-            data: (list) {
-              if (list.isEmpty) {
-                return Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Text(strings.isZh ? '暂无站点' : 'No sites yet'),
-                );
-              }
-              return ListView.builder(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                itemCount: list.length,
-                itemBuilder: (context, index) {
-                  final server = list[index];
-                  final selected = server.id == activeId;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: GestureDetector(
-                      onSecondaryTapDown: (details) => _showSiteContextMenu(
-                        context,
-                        ref,
-                        details.globalPosition,
-                        server,
+          child: ListView(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            children: [
+              // 1. Remote Cloud Sites section
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+                child: Text(
+                  strings.isZh ? '云端站点' : 'Cloud Sites',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.primary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              servers.when(
+                loading: () => const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Center(
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+                error: (error, _) => Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Text(
+                    error.toString(),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+                data: (list) {
+                  if (list.isEmpty) {
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+                      child: Text(
+                        strings.isZh ? '暂无云端站点' : 'No cloud sites yet',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
                       ),
-                      child: Material(
-                        color: selected
-                            ? scheme.primary.withValues(alpha: 0.14)
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(
-                            AppTheme.radiusMd,
-                          ),
-                          onTap: () {
-                            ref
-                                .read(activeServerIdProvider.notifier)
-                                .select(server.id);
-                            ref.read(browserProvider.notifier).navigateTo('/');
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 8,
-                            ),
-                            decoration: selected
-                                ? BoxDecoration(
-                                    borderRadius: BorderRadius.circular(
-                                      AppTheme.radiusMd,
-                                    ),
-                                    border: Border.all(
-                                      color: scheme.primary.withValues(
-                                        alpha: 0.28,
-                                      ),
-                                    ),
-                                  )
-                                : null,
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 3,
-                                  height: 20,
-                                  decoration: BoxDecoration(
-                                    color: selected
-                                        ? scheme.primary
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(2),
+                    );
+                  }
+                  return Column(
+                    children: [
+                      for (final server in list)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: GestureDetector(
+                            onSecondaryTapDown: (details) =>
+                                _showSiteContextMenu(
+                                  context,
+                                  ref,
+                                  details.globalPosition,
+                                  server,
+                                ),
+                            child: Material(
+                              color: server.id == activeId
+                                  ? scheme.primary.withValues(alpha: 0.14)
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(
+                                AppTheme.radiusMd,
+                              ),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(
+                                  AppTheme.radiusMd,
+                                ),
+                                onTap: () {
+                                  ref
+                                      .read(activeServerIdProvider.notifier)
+                                      .select(server.id);
+                                  ref
+                                      .read(browserProvider.notifier)
+                                      .navigateTo('/');
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                Icon(
-                                  switch (server.serverType) {
-                                    ServerType.openList => Icons.cloud_outlined,
-                                    ServerType.webDav => Icons.dns_outlined,
-                                  },
-                                  size: 18,
-                                  color: selected
-                                      ? scheme.primary
-                                      : scheme.onSurfaceVariant,
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+                                  decoration: server.id == activeId
+                                      ? BoxDecoration(
+                                          borderRadius: BorderRadius.circular(
+                                            AppTheme.radiusMd,
+                                          ),
+                                          border: Border.all(
+                                            color: scheme.primary.withValues(
+                                              alpha: 0.28,
+                                            ),
+                                          ),
+                                        )
+                                      : null,
+                                  child: Row(
                                     children: [
-                                      Text(
-                                        server.name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.bodySmall
-                                            ?.copyWith(
-                                              fontWeight: selected
-                                                  ? FontWeight.w600
-                                                  : FontWeight.w500,
-                                            ),
+                                      Container(
+                                        width: 3,
+                                        height: 20,
+                                        decoration: BoxDecoration(
+                                          color: server.id == activeId
+                                              ? scheme.primary
+                                              : Colors.transparent,
+                                          borderRadius: BorderRadius.circular(
+                                            2,
+                                          ),
+                                        ),
                                       ),
-                                      Text(
+                                      const SizedBox(width: 8),
+                                      Icon(
                                         switch (server.serverType) {
-                                          ServerType.openList => 'OpenList',
-                                          ServerType.webDav => 'WebDAV',
+                                          ServerType.openList =>
+                                            Icons.cloud_outlined,
+                                          ServerType.webDav =>
+                                            Icons.dns_outlined,
                                         },
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                              color: scheme.onSurfaceVariant,
+                                        size: 18,
+                                        color: server.id == activeId
+                                            ? scheme.primary
+                                            : scheme.onSurfaceVariant,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              server.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: theme.textTheme.bodySmall
+                                                  ?.copyWith(
+                                                    fontWeight:
+                                                        server.id == activeId
+                                                        ? FontWeight.w600
+                                                        : FontWeight.w500,
+                                                  ),
                                             ),
+                                            Text(
+                                              switch (server.serverType) {
+                                                ServerType.openList =>
+                                                  'OpenList',
+                                                ServerType.webDav => 'WebDAV',
+                                              },
+                                              style: theme.textTheme.labelSmall
+                                                  ?.copyWith(
+                                                    color:
+                                                        scheme.onSurfaceVariant,
+                                                  ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ],
                                   ),
                                 ),
-                              ],
+                              ),
                             ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+
+              // 2. First-class Local Drives & Folders section
+              if (localRoots.isNotEmpty) ...[
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 6),
+                  child: Divider(height: 1),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+                  child: Text(
+                    strings.isZh ? '本机位置' : 'Local Drives',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                for (final root in localRoots)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Material(
+                      color:
+                          activeId == kLocalServerId && currentPath == root.path
+                          ? scheme.primary.withValues(alpha: 0.14)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                        onTap: () {
+                          ref
+                              .read(activeServerIdProvider.notifier)
+                              .select(kLocalServerId);
+                          ref
+                              .read(browserProvider.notifier)
+                              .navigateTo(root.path);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                localIcon(root.kind),
+                                size: 17,
+                                color:
+                                    activeId == kLocalServerId &&
+                                        currentPath == root.path
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  localLabel(root),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontWeight:
+                                        activeId == kLocalServerId &&
+                                            currentPath == root.path
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
                     ),
-                  );
-                },
-              );
-            },
+                  ),
+              ],
+            ],
           ),
         ),
         if (pinnedFolders.isNotEmpty) ...[
@@ -251,44 +394,29 @@ class DesktopSiteSidebar extends ConsumerWidget {
     ServerConfig server,
   ) async {
     final strings = ref.read(appStringsProvider);
-    final overlay =
-        Overlay.of(context).context.findRenderObject() as RenderBox?;
-    if (overlay == null) return;
-    final action = await showMenu<String>(
+    final action = await showOrbisFrostedMenu(
       context: context,
-      position: RelativeRect.fromRect(
-        Rect.fromLTWH(position.dx, position.dy, 1, 1),
-        Offset.zero & overlay.size,
-      ),
-      items: <PopupMenuEntry<String>>[
-        PopupMenuItem<String>(
-          value: 'edit',
-          child: Row(
-            children: [
-              const Icon(Icons.edit_outlined, size: 17),
-              const SizedBox(width: 10),
-              Text(strings.editSite),
-            ],
+      anchorPosition: position,
+      entries: <OrbisMenuEntry>[
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'edit',
+            label: strings.editSite,
+            icon: Icons.edit_outlined,
           ),
         ),
-        PopupMenuItem<String>(
-          value: 'delete',
-          child: Row(
-            children: [
-              Icon(
-                Icons.delete_outline,
-                size: 17,
-                color: Theme.of(context).colorScheme.error,
-              ),
-              const SizedBox(width: 10),
-              Text(
-                strings.deleteSite,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ],
+        const OrbisMenuDivider(),
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'delete',
+            label: strings.deleteSite,
+            icon: Icons.delete_outline,
+            destructive: true,
           ),
         ),
       ],
+      minWidth: 168,
+      maxWidth: 210,
     );
     if (!context.mounted || action == null) return;
     if (action == 'edit') {

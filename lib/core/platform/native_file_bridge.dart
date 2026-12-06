@@ -11,6 +11,36 @@ import 'package:orbis/src/rust/models.dart';
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 
+/// Distinguishes a picked path, an explicit user cancel, and an unavailable OS dialog.
+enum NativePickerStatus {
+  /// User picked one or more paths.
+  picked,
+
+  /// Native dialog opened and the user cancelled it.
+  cancelled,
+
+  /// No native dialog utility was available on this host (safe to fall back).
+  unavailable,
+}
+
+/// Outcome returned by native file/save pickers.
+class NativePickerOutcome {
+  /// Creates an outcome.
+  const NativePickerOutcome({
+    required this.status,
+    this.paths = const <String>[],
+  });
+
+  /// Picked paths (1 for save, >= 1 for multi-select open).
+  final List<String> paths;
+
+  /// Resolution status.
+  final NativePickerStatus status;
+
+  /// Convenience accessor for single-file pickers.
+  String? get singlePath => paths.isEmpty ? null : paths.first;
+}
+
 /// Native OS integration for File Explorer workflows:
 /// - Caches remote files to a configurable local temp directory **through TransferManager**
 ///   so live progress is always visible in the Downloads / Transfers queue.
@@ -18,13 +48,14 @@ import 'package:url_launcher/url_launcher.dart';
 ///   macOS `open`, Linux `xdg-open`, or OS URI launcher on Mobile.
 /// - Reveals downloaded/cached files inside the OS file manager (`SHOpenFolderAndSelectItems`
 ///   on Windows, `open -R` on macOS, `xdg-open` on Linux).
-/// - Copies cached files into the OS native file clipboard (`CF_HDROP` via Win32 on Windows,
-///   parameterized AppleScript on macOS, `text/uri-list` via `xclip` on Linux).
-/// - Opens native Save-File / Directory-Picker dialogs (COM `IFileSaveDialog`/`IFileOpenDialog`
-///   on Windows, parameterized AppleScript on macOS, `zenity` on Linux).
+/// - Opens native Open/Save/Directory-Picker dialogs (COM on Windows, AppleScript on macOS,
+///   `zenity` on Linux, and Android SAF via `MainActivity`).
 abstract final class NativeFileBridge {
   static const MethodChannel _channel = MethodChannel(
     'com.orbis.orbis/window_control',
+  );
+  static const MethodChannel _androidFileChannel = MethodChannel(
+    'com.orbis.orbis/native_file',
   );
 
   /// Resolves the active local temp cache directory (user-configured or system temp).
@@ -96,21 +127,17 @@ abstract final class NativeFileBridge {
     final repo = ref.read(coreRepositoryProvider);
     final completer = Completer<String>();
     String? taskId;
-    final earlyEvents = <TransferProgressEvent>[];
 
-    void handleEvent(TransferProgressEvent event) {
-      if (completer.isCompleted) return;
-      if (taskId == null) {
-        earlyEvents.add(event);
-        return;
-      }
-      if (event.taskId != taskId) return;
-      switch (event.status) {
+    void inspectTasks(List<TransferTask> tasks) {
+      if (completer.isCompleted || taskId == null) return;
+      final match = tasks.where((t) => t.id == taskId).firstOrNull;
+      if (match == null) return;
+      switch (match.status) {
         case TransferStatus.completed:
           completer.complete(localPath);
         case TransferStatus.failed:
           completer.completeError(
-            StateError(event.errorMessage ?? 'Download failed'),
+            StateError(match.errorMessage ?? 'Download failed'),
           );
         case TransferStatus.cancelled:
           completer.completeError(StateError('Download cancelled'));
@@ -121,7 +148,15 @@ abstract final class NativeFileBridge {
       }
     }
 
-    final sub = repo.subscribeTransferProgress().listen(handleEvent);
+    // Reuse the existing global transfer queue provider instead of opening an
+    // ad-hoc FRB StreamSink subscription whose cancel() can block on idle streams.
+    final subscription = ref.listenManual<AsyncValue<List<TransferTask>>>(
+      transferListProvider,
+      (_, next) {
+        final tasks = next.value;
+        if (tasks != null) inspectTasks(tasks);
+      },
+    );
 
     try {
       final task = await ref
@@ -132,41 +167,18 @@ abstract final class NativeFileBridge {
             localPath: localPath,
           );
       taskId = task.id;
-      for (final buffered in earlyEvents) {
-        handleEvent(buffered);
-      }
-      earlyEvents.clear();
-
+      inspectTasks(<TransferTask>[task]);
       if (!completer.isCompleted) {
-        if (task.status == TransferStatus.completed) {
-          completer.complete(localPath);
-        } else if (task.status == TransferStatus.failed) {
-          completer.completeError(
-            StateError(task.errorMessage ?? 'Download failed'),
-          );
-        } else if (task.status == TransferStatus.cancelled) {
-          completer.completeError(StateError('Download cancelled'));
-        } else {
-          // Double-check persisted task state in case completion landed between
-          // Rust spawn and broadcast subscription delivery.
-          final latest = await repo.listTransfers();
-          final match = latest.where((t) => t.id == task.id).firstOrNull;
-          if (match != null && !completer.isCompleted) {
-            if (match.status == TransferStatus.completed) {
-              completer.complete(localPath);
-            } else if (match.status == TransferStatus.failed) {
-              completer.completeError(
-                StateError(match.errorMessage ?? 'Download failed'),
-              );
-            } else if (match.status == TransferStatus.cancelled) {
-              completer.completeError(StateError('Download cancelled'));
-            }
-          }
-        }
+        final current = ref.read(transferListProvider).value;
+        if (current != null) inspectTasks(current);
+      }
+      if (!completer.isCompleted) {
+        final latest = await repo.listTransfers();
+        inspectTasks(latest);
       }
       return await completer.future;
     } finally {
-      await sub.cancel();
+      subscription.close();
     }
   }
 
@@ -262,66 +274,30 @@ abstract final class NativeFileBridge {
     }
   }
 
-  /// Places [localPaths] onto the OS native file clipboard so Ctrl+V / Cmd+V
-  /// in Windows Explorer / macOS Finder / Linux file managers pastes copies of
-  /// the cached files into the target folder.
-  static Future<bool> copyFilesToOsClipboard(List<String> localPaths) async {
-    if (kIsWeb || localPaths.isEmpty) return false;
-    try {
-      if (Platform.isWindows) {
-        final ok = await _channel.invokeMethod<bool>(
-          'copyFilesToClipboard',
-          <String, Object>{'paths': localPaths},
-        );
-        return ok == true;
-      }
-      if (Platform.isMacOS) {
-        // Parameterized `on run argv` prevents any quote/AppleScript injection.
-        final res = await Process.run('osascript', <String>[
-          '-e',
-          'on run argv',
-          '-e',
-          'set the clipboard to POSIX file (item 1 of argv)',
-          '-e',
-          'end run',
-          '--',
-          localPaths.first,
-        ]);
-        return res.exitCode == 0;
-      }
-      if (Platform.isLinux) {
-        final uriList = localPaths
-            .map((path) => Uri.file(path).toString())
-            .join('\n');
-        final proc = await Process.start('xclip', <String>[
-          '-selection',
-          'clipboard',
-          '-t',
-          'text/uri-list',
-        ]);
-        proc.stdin.write(uriList);
-        await proc.stdin.close();
-        return await proc.exitCode == 0;
-      }
-    } catch (_) {
-      return false;
-    }
-    return false;
-  }
-
-  /// Opens a native OS Save-File dialog on Windows/macOS/Linux.
-  static Future<String?> pickSaveFilePath({
+  /// Opens a native OS Save-File dialog distinguishing user cancel from
+  /// missing OS dialog support so cancelling never triggers a redundant prompt.
+  static Future<NativePickerOutcome> pickSaveFileOutcome({
     required String suggestedName,
     String title = 'Save File As',
   }) async {
-    if (kIsWeb) return null;
+    if (kIsWeb) {
+      return const NativePickerOutcome(status: NativePickerStatus.unavailable);
+    }
     try {
       if (Platform.isWindows) {
         final out = await _channel.invokeMethod<String>(
           'pickSaveFile',
           <String, Object>{'suggestedName': suggestedName, 'title': title},
         );
-        return (out == null || out.trim().isEmpty) ? null : out.trim();
+        if (out == null || out.trim().isEmpty) {
+          return const NativePickerOutcome(
+            status: NativePickerStatus.cancelled,
+          );
+        }
+        return NativePickerOutcome(
+          status: NativePickerStatus.picked,
+          paths: <String>[out.trim()],
+        );
       }
       if (Platform.isMacOS) {
         final res = await Process.run('osascript', <String>[
@@ -335,9 +311,18 @@ abstract final class NativeFileBridge {
           title,
           suggestedName,
         ]);
-        if (res.exitCode != 0) return null;
+        if (res.exitCode != 0) {
+          return const NativePickerOutcome(
+            status: NativePickerStatus.cancelled,
+          );
+        }
         final out = (res.stdout as String).trim();
-        return out.isEmpty ? null : out;
+        return out.isEmpty
+            ? const NativePickerOutcome(status: NativePickerStatus.cancelled)
+            : NativePickerOutcome(
+                status: NativePickerStatus.picked,
+                paths: <String>[out],
+              );
       }
       if (Platform.isLinux) {
         final res = await Process.run('zenity', <String>[
@@ -347,51 +332,180 @@ abstract final class NativeFileBridge {
           '--title=$title',
           '--filename=$suggestedName',
         ]);
-        if (res.exitCode != 0) return null;
+        if (res.exitCode != 0) {
+          return const NativePickerOutcome(
+            status: NativePickerStatus.cancelled,
+          );
+        }
         final out = (res.stdout as String).trim();
-        return out.isEmpty ? null : out;
+        return out.isEmpty
+            ? const NativePickerOutcome(status: NativePickerStatus.cancelled)
+            : NativePickerOutcome(
+                status: NativePickerStatus.picked,
+                paths: <String>[out],
+              );
       }
-    } catch (_) {}
-    return null;
+    } catch (_) {
+      return const NativePickerOutcome(status: NativePickerStatus.unavailable);
+    }
+    return const NativePickerOutcome(status: NativePickerStatus.unavailable);
   }
 
-  /// Opens a native OS Open-File dialog on Windows/macOS/Linux.
-  static Future<String?> pickOpenFilePath({String title = 'Open File'}) async {
-    if (kIsWeb) return null;
+  /// Opens a native OS Save-File dialog on Windows/macOS/Linux.
+  static Future<String?> pickSaveFilePath({
+    required String suggestedName,
+    String title = 'Save File As',
+  }) async {
+    final outcome = await pickSaveFileOutcome(
+      suggestedName: suggestedName,
+      title: title,
+    );
+    return outcome.singlePath;
+  }
+
+  /// Opens a native multi-file Open-File dialog on Desktop & Android.
+  static Future<NativePickerOutcome> pickOpenFilePaths({
+    String title = 'Select Files to Upload',
+  }) async {
+    if (kIsWeb) {
+      return const NativePickerOutcome(status: NativePickerStatus.unavailable);
+    }
     try {
+      if (Platform.isAndroid) {
+        final picked = await _androidFileChannel.invokeListMethod<String>(
+          'pickFiles',
+          <String, Object>{'title': title, 'allowMultiple': true},
+        );
+        if (picked == null || picked.isEmpty) {
+          return const NativePickerOutcome(
+            status: NativePickerStatus.cancelled,
+          );
+        }
+        return NativePickerOutcome(
+          status: NativePickerStatus.picked,
+          paths: picked
+              .where((e) => e.trim().isNotEmpty)
+              .toList(growable: false),
+        );
+      }
       if (Platform.isWindows) {
         final out = await _channel.invokeMethod<String>(
           'pickOpenFile',
           <String, Object>{'title': title},
         );
-        return (out == null || out.trim().isEmpty) ? null : out.trim();
+        if (out == null || out.trim().isEmpty) {
+          return const NativePickerOutcome(
+            status: NativePickerStatus.cancelled,
+          );
+        }
+        return NativePickerOutcome(
+          status: NativePickerStatus.picked,
+          paths: <String>[out.trim()],
+        );
       }
       if (Platform.isMacOS) {
         final res = await Process.run('osascript', <String>[
           '-e',
           'on run argv',
           '-e',
-          'POSIX path of (choose file with prompt (item 1 of argv))',
+          'set picked to choose file with prompt (item 1 of argv) with multiple selections allowed',
+          '-e',
+          'set out to ""',
+          '-e',
+          'repeat with f in picked',
+          '-e',
+          'set out to out & (POSIX path of f) & linefeed',
+          '-e',
+          'end repeat',
+          '-e',
+          'return out',
           '-e',
           'end run',
           '--',
           title,
         ]);
-        if (res.exitCode != 0) return null;
-        final out = (res.stdout as String).trim();
-        return out.isEmpty ? null : out;
+        if (res.exitCode != 0) {
+          return const NativePickerOutcome(
+            status: NativePickerStatus.cancelled,
+          );
+        }
+        final lines = (res.stdout as String)
+            .split('\n')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList(growable: false);
+        return lines.isEmpty
+            ? const NativePickerOutcome(status: NativePickerStatus.cancelled)
+            : NativePickerOutcome(
+                status: NativePickerStatus.picked,
+                paths: lines,
+              );
       }
       if (Platform.isLinux) {
         final res = await Process.run('zenity', <String>[
           '--file-selection',
+          '--multiple',
+          '--separator=\n',
           '--title=$title',
         ]);
-        if (res.exitCode != 0) return null;
-        final out = (res.stdout as String).trim();
-        return out.isEmpty ? null : out;
+        if (res.exitCode != 0) {
+          return const NativePickerOutcome(
+            status: NativePickerStatus.cancelled,
+          );
+        }
+        final lines = (res.stdout as String)
+            .split('\n')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList(growable: false);
+        return lines.isEmpty
+            ? const NativePickerOutcome(status: NativePickerStatus.cancelled)
+            : NativePickerOutcome(
+                status: NativePickerStatus.picked,
+                paths: lines,
+              );
       }
-    } catch (_) {}
-    return null;
+    } catch (_) {
+      return const NativePickerOutcome(status: NativePickerStatus.unavailable);
+    }
+    return const NativePickerOutcome(status: NativePickerStatus.unavailable);
+  }
+
+  /// Shares a plain text link through Android's native Share Sheet (`ACTION_SEND`).
+  static Future<bool> shareText({required String text, String? subject}) async {
+    if (kIsWeb || !Platform.isAndroid || text.trim().isEmpty) return false;
+    try {
+      final ok = await _androidFileChannel.invokeMethod<bool>(
+        'shareText',
+        <String, Object>{'text': text, 'subject': ?subject},
+      );
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Shares a local file via Android's `FileProvider` + native `ACTION_SEND` chooser.
+  static Future<bool> shareFile({
+    required String localPath,
+    String? mimeType,
+  }) async {
+    if (kIsWeb || !Platform.isAndroid || localPath.trim().isEmpty) return false;
+    try {
+      final ok = await _androidFileChannel.invokeMethod<bool>(
+        'shareFile',
+        <String, Object>{'path': localPath, 'mimeType': ?mimeType},
+      );
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Opens a native OS Open-File dialog on Windows/macOS/Linux.
+  static Future<String?> pickOpenFilePath({String title = 'Open File'}) async {
+    final outcome = await pickOpenFilePaths(title: title);
+    return outcome.singlePath;
   }
 
   /// Opens a native OS Folder-Picker dialog on Windows/macOS/Linux.

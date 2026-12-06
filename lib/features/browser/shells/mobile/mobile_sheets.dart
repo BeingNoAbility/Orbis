@@ -8,92 +8,133 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
-import 'package:orbis/features/browser/widgets/file_list_tile.dart';
+import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
+import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
 
-/// Sort-field picker bottom sheet for Mobile shell.
+/// Option A unified anchored frosted-glass sort popover for Mobile shell.
 Future<void> showMobileSortSheet({
   required BuildContext context,
   required WidgetRef ref,
   required AppStrings strings,
   required BrowserState state,
-}) {
-  return showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (ctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final (field, label) in <(SortField, String)>[
-            (SortField.name, strings.sortName),
-            (SortField.size, strings.sortSize),
-            (SortField.modifiedAt, strings.sortModified),
-          ])
-            ListTile(
-              title: Text(label),
-              trailing: state.sortField == field
-                  ? Icon(
-                      state.ascending
-                          ? Icons.arrow_upward_rounded
-                          : Icons.arrow_downward_rounded,
-                      color: Theme.of(ctx).colorScheme.primary,
-                    )
-                  : null,
-              onTap: () {
-                ref.read(browserProvider.notifier).sortBy(field);
-                Navigator.of(ctx).pop();
-              },
-            ),
-        ],
+  Offset? anchorPosition,
+}) async {
+  final size = MediaQuery.sizeOf(context);
+  final anchor = anchorPosition ?? Offset(size.width - 14, 62);
+  final entries = <OrbisMenuEntry>[
+    for (final (field, label, icon) in <(SortField, String, IconData)>[
+      (SortField.name, strings.sortName, Icons.sort_by_alpha_rounded),
+      (SortField.size, strings.sortSize, Icons.data_usage_rounded),
+      (SortField.modifiedAt, strings.sortModified, Icons.schedule_rounded),
+    ])
+      OrbisMenuAction(
+        OrbisMenuItem(
+          id: field.name,
+          label: label,
+          icon: icon,
+          checked: state.sortField == field,
+          trailingHint: state.sortField == field
+              ? (state.ascending ? '↑' : '↓')
+              : null,
+        ),
       ),
-    ),
+  ];
+
+  final picked = await showOrbisFrostedMenu(
+    context: context,
+    anchorPosition: anchor,
+    entries: entries,
+    minWidth: 196,
+    maxWidth: 236,
+    alignRight: true,
   );
+  if (picked == null) return;
+  for (final field in SortField.values) {
+    if (field.name == picked) {
+      ref.read(browserProvider.notifier).sortBy(field);
+      break;
+    }
+  }
 }
 
-/// Quick-create bottom sheet (New Folder / Add Site) triggered by the Mobile FAB.
+/// Option A unified anchored frosted-glass quick-create popover triggered right
+/// above the Mobile `+` FAB (Upload / Offline Download / New Folder / Add Site).
 Future<void> showMobileQuickCreateSheet({
   required BuildContext context,
   required AppStrings strings,
   required VoidCallback onNewFolder,
-}) {
-  return showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (ctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            leading: const Icon(Icons.create_new_folder_outlined),
-            title: Text(strings.newFolder),
-            onTap: () {
-              Navigator.of(ctx).pop();
-              onNewFolder();
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.add_circle_outline_rounded),
-            title: Text(strings.addSite),
-            onTap: () {
-              Navigator.of(ctx).pop();
-              unawaited(ServerFormDialog.show(context));
-            },
-          ),
-        ],
+  VoidCallback? onUpload,
+  VoidCallback? onOfflineDownload,
+  bool canWrite = true,
+  bool canOfflineDownload = false,
+  Offset? anchorPosition,
+}) async {
+  final size = MediaQuery.sizeOf(context);
+  final anchor = anchorPosition ?? Offset(size.width - 18, size.height - 140);
+  final entries = <OrbisMenuEntry>[
+    if (onUpload != null && canWrite)
+      OrbisMenuAction(
+        OrbisMenuItem(
+          id: 'upload',
+          label: strings.uploadFile,
+          icon: Icons.upload_file_rounded,
+        ),
+      ),
+    if (onOfflineDownload != null && canOfflineDownload)
+      OrbisMenuAction(
+        OrbisMenuItem(
+          id: 'offline_download',
+          label: strings.isZh ? '云端离线下载' : 'Cloud Offline Download',
+          icon: Icons.cloud_download_outlined,
+        ),
+      ),
+    if (canWrite)
+      OrbisMenuAction(
+        OrbisMenuItem(
+          id: 'new_folder',
+          label: strings.newFolder,
+          icon: Icons.create_new_folder_outlined,
+        ),
+      ),
+    if (canWrite || onUpload != null) const OrbisMenuDivider(),
+    OrbisMenuAction(
+      OrbisMenuItem(
+        id: 'add_site',
+        label: strings.addSite,
+        icon: Icons.add_circle_outline_rounded,
       ),
     ),
+  ];
+
+  final picked = await showOrbisFrostedMenu(
+    context: context,
+    anchorPosition: anchor,
+    entries: entries,
+    minWidth: 212,
+    maxWidth: 256,
+    preferAbove: true,
+    alignRight: true,
   );
+  if (picked == null || !context.mounted) return;
+  switch (picked) {
+    case 'upload':
+      onUpload?.call();
+    case 'offline_download':
+      onOfflineDownload?.call();
+    case 'new_folder':
+      onNewFolder();
+    case 'add_site':
+      unawaited(ServerFormDialog.show(context));
+  }
 }
 
-/// Per-entry action sheet (Open, Copy, Cut, Move, Rename, Favorite, External, Download, Delete).
+/// Option A unified anchored frosted-glass entry popover for Mobile (`⋮` & long-press).
+///
+/// Features a 4-icon quick strip (Open/Download/Share/External), grouped
+/// secondary actions, header favorite toggle, and a physically isolated red
+/// Delete capsule protected by [confirmDeleteEntries].
 Future<void> showMobileEntryActionSheet({
   required BuildContext context,
   required WidgetRef ref,
@@ -104,144 +145,152 @@ Future<void> showMobileEntryActionSheet({
   required VoidCallback onRename,
   required VoidCallback onOpenExternally,
   required VoidCallback onDownload,
-}) {
+  VoidCallback? onCopyTo,
+  VoidCallback? onShare,
+  Offset? anchorPosition,
+}) async {
   final serverId = ref.read(activeServerIdProvider);
+  final perms = ref.read(activeDirectoryPermissionsProvider);
   final isFav = ref.read(libraryProvider).isFavorite(serverId, entry.path);
-  return showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+  final size = MediaQuery.sizeOf(context);
+  final anchor = anchorPosition ?? Offset(size.width - 18, size.height * 0.45);
+
+  final primaryTiles = <OrbisQuickTile>[
+    OrbisQuickTile(
+      id: 'open',
+      icon: entry.isDir
+          ? Icons.folder_open_rounded
+          : Icons.play_circle_outline_rounded,
+      label: entry.isDir ? strings.open : strings.preview,
     ),
-    builder: (ctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            leading: FileTypeBadge(fileType: entry.fileType, size: 32),
-            title: Text(
-              entry.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            subtitle: Text(
-              entry.isDir ? strings.folder : formatFileSize(entry.size),
-            ),
-          ),
-          const Divider(height: 1),
-          ListTile(
-            leading: Icon(
-              entry.isDir
-                  ? Icons.folder_open_rounded
-                  : Icons.play_circle_outline_rounded,
-            ),
-            title: Text(entry.isDir ? strings.open : strings.preview),
-            onTap: () {
-              Navigator.of(ctx).pop();
-              onOpen();
-            },
-          ),
-          if (serverId != null) ...[
-            ListTile(
-              leading: const Icon(Icons.copy_rounded),
-              title: Text(strings.isZh ? '复制' : 'Copy'),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                ref
-                    .read(remoteClipboardProvider.notifier)
-                    .setItems(
-                      serverId: serverId,
-                      srcDir: ref.read(browserProvider).path,
-                      names: <String>[entry.name],
-                      isCut: false,
-                    );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.content_cut_rounded),
-              title: Text(strings.isZh ? '剪切' : 'Cut'),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                ref
-                    .read(remoteClipboardProvider.notifier)
-                    .setItems(
-                      serverId: serverId,
-                      srcDir: ref.read(browserProvider).path,
-                      names: <String>[entry.name],
-                      isCut: true,
-                    );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.drive_file_move_outlined),
-              title: Text(strings.isZh ? '移动到…' : 'Move to…'),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                onMove();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.drive_file_rename_outline),
-              title: Text(strings.rename),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                onRename();
-              },
-            ),
-            ListTile(
-              leading: Icon(
-                isFav ? Icons.star_rounded : Icons.star_outline_rounded,
-              ),
-              title: Text(
-                isFav ? strings.unpinFromSidebar : strings.pinToQuickAccess,
-              ),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                ref
-                    .read(libraryProvider.notifier)
-                    .toggleFavorite(serverId: serverId, entry: entry);
-              },
-            ),
-          ],
-          if (!entry.isDir) ...[
-            ListTile(
-              leading: const Icon(Icons.open_in_new_rounded),
-              title: Text(strings.openExternalApp),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                onOpenExternally();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.download_outlined),
-              title: Text(strings.download),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                onDownload();
-              },
-            ),
-          ],
-          ListTile(
-            leading: Icon(
-              Icons.delete_outline,
-              color: Theme.of(ctx).colorScheme.error,
-            ),
-            title: Text(
-              strings.delete,
-              style: TextStyle(color: Theme.of(ctx).colorScheme.error),
-            ),
-            onTap: () async {
-              Navigator.of(ctx).pop();
-              await ref.read(browserProvider.notifier).delete(<FileEntry>[
-                entry,
-              ]);
-            },
-          ),
-        ],
+    if (!entry.isDir) ...[
+      OrbisQuickTile(
+        id: 'download',
+        icon: Icons.download_outlined,
+        label: strings.download,
       ),
-    ),
+      if (onShare != null)
+        OrbisQuickTile(
+          id: 'share',
+          icon: Icons.share_outlined,
+          label: strings.isZh ? '分享' : 'Share',
+        ),
+      OrbisQuickTile(
+        id: 'external',
+        icon: Icons.open_in_new_rounded,
+        label: strings.isZh ? '外部打开' : 'External',
+      ),
+    ],
+  ];
+
+  final secondaryItems = <OrbisMenuItem>[
+    if (serverId != null) ...[
+      OrbisMenuItem(
+        id: 'copy',
+        label: strings.isZh ? '复制' : 'Copy',
+        icon: Icons.copy_rounded,
+      ),
+      if (perms.canMove)
+        OrbisMenuItem(
+          id: 'cut',
+          label: strings.isZh ? '剪切' : 'Cut',
+          icon: Icons.content_cut_rounded,
+        ),
+      if (onCopyTo != null)
+        OrbisMenuItem(
+          id: 'copy_to',
+          label: strings.isZh ? '复制到…' : 'Copy to…',
+          icon: Icons.file_copy_outlined,
+        ),
+      if (perms.canMove)
+        OrbisMenuItem(
+          id: 'move',
+          label: strings.isZh ? '移动到…' : 'Move to…',
+          icon: Icons.drive_file_move_outlined,
+        ),
+      if (perms.canRename)
+        OrbisMenuItem(
+          id: 'rename',
+          label: strings.rename,
+          icon: Icons.drive_file_rename_outline,
+        ),
+    ],
+  ];
+
+  final dangerItem = perms.canDelete
+      ? OrbisMenuItem(
+          id: 'delete',
+          label: strings.delete,
+          icon: Icons.delete_outline_rounded,
+          destructive: true,
+        )
+      : null;
+
+  final picked = await showOrbisEntryPopover(
+    context: context,
+    anchorPosition: anchor,
+    entry: entry,
+    strings: strings,
+    primaryTiles: primaryTiles,
+    secondaryItems: secondaryItems,
+    dangerItem: dangerItem,
+    showFavoriteToggle: serverId != null,
+    isFavorite: isFav,
+    onToggleFavorite: serverId == null
+        ? null
+        : () => ref
+              .read(libraryProvider.notifier)
+              .toggleFavorite(serverId: serverId, entry: entry),
   );
+  if (picked == null || !context.mounted) return;
+
+  switch (picked) {
+    case 'open':
+      onOpen();
+    case 'download':
+      onDownload();
+    case 'share':
+      onShare?.call();
+    case 'external':
+      onOpenExternally();
+    case 'copy':
+      if (serverId != null) {
+        ref
+            .read(remoteClipboardProvider.notifier)
+            .setItems(
+              serverId: serverId,
+              srcDir: ref.read(browserProvider).path,
+              names: <String>[entry.name],
+              isCut: false,
+            );
+      }
+    case 'cut':
+      if (serverId != null) {
+        ref
+            .read(remoteClipboardProvider.notifier)
+            .setItems(
+              serverId: serverId,
+              srcDir: ref.read(browserProvider).path,
+              names: <String>[entry.name],
+              isCut: true,
+            );
+      }
+    case 'copy_to':
+      onCopyTo?.call();
+    case 'move':
+      onMove();
+    case 'rename':
+      onRename();
+    case 'delete':
+      final confirmed = await confirmDeleteEntries(
+        context: context,
+        strings: strings,
+        entries: <FileEntry>[entry],
+      );
+      if (confirmed) {
+        await ref.read(browserProvider.notifier).delete(<FileEntry>[entry]);
+      }
+  }
 }
 
 /// Multi-select action bar docked above the bottom NavigationBar on Mobile.
@@ -264,6 +313,9 @@ class MobileSelectionBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final perms = ref.watch(activeDirectoryPermissionsProvider);
+    final files = selected.where((e) => !e.isDir).toList(growable: false);
+
     return SafeArea(
       top: false,
       child: Container(
@@ -289,51 +341,60 @@ class MobileSelectionBar extends ConsumerWidget {
               },
               icon: const Icon(Icons.copy_rounded, size: 20),
             ),
-            IconButton(
-              tooltip: strings.isZh ? '剪切' : 'Cut',
-              onPressed: () {
-                final sid = ref.read(activeServerIdProvider);
-                if (sid != null && selected.isNotEmpty) {
-                  ref
-                      .read(remoteClipboardProvider.notifier)
-                      .setItems(
-                        serverId: sid,
-                        srcDir: state.path,
-                        names: selected.map((e) => e.name).toList(),
-                        isCut: true,
-                      );
-                  onClearSelection();
-                }
-              },
-              icon: const Icon(Icons.content_cut_rounded, size: 20),
-            ),
+            if (perms.canMove)
+              IconButton(
+                tooltip: strings.isZh ? '剪切' : 'Cut',
+                onPressed: () {
+                  final sid = ref.read(activeServerIdProvider);
+                  if (sid != null && selected.isNotEmpty) {
+                    ref
+                        .read(remoteClipboardProvider.notifier)
+                        .setItems(
+                          serverId: sid,
+                          srcDir: state.path,
+                          names: selected.map((e) => e.name).toList(),
+                          isCut: true,
+                        );
+                    onClearSelection();
+                  }
+                },
+                icon: const Icon(Icons.content_cut_rounded, size: 20),
+              ),
             const SizedBox(width: 6),
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: () async {
-                  await onDownloadSelected(
-                    selected.where((e) => !e.isDir).toList(growable: false),
-                  );
-                  onClearSelection();
-                },
+                onPressed: files.isEmpty
+                    ? null
+                    : () async {
+                        await onDownloadSelected(files);
+                        onClearSelection();
+                      },
                 icon: const Icon(Icons.download_outlined, size: 18),
                 label: Text(strings.download),
               ),
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.error,
+            if (perms.canDelete) ...[
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Theme.of(context).colorScheme.error,
+                  ),
+                  onPressed: () async {
+                    final confirmed = await confirmDeleteEntries(
+                      context: context,
+                      strings: strings,
+                      entries: selected,
+                    );
+                    if (!confirmed) return;
+                    await ref.read(browserProvider.notifier).delete(selected);
+                    onClearSelection();
+                  },
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                  label: Text(strings.delete),
                 ),
-                onPressed: () async {
-                  await ref.read(browserProvider.notifier).delete(selected);
-                  onClearSelection();
-                },
-                icon: const Icon(Icons.delete_outline, size: 18),
-                label: Text(strings.delete),
               ),
-            ),
+            ],
           ],
         ),
       ),
@@ -347,11 +408,13 @@ class MobileRemotePasteBar extends ConsumerWidget {
   const MobileRemotePasteBar({
     required this.strings,
     required this.clip,
+    this.onPaste,
     super.key,
   });
 
   final AppStrings strings;
   final RemoteClipboardState clip;
+  final Future<void> Function()? onPaste;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -385,6 +448,10 @@ class MobileRemotePasteBar extends ConsumerWidget {
           const SizedBox(width: 4),
           FilledButton.icon(
             onPressed: () async {
+              if (onPaste != null) {
+                await onPaste!();
+                return;
+              }
               final ok = await ref
                   .read(browserProvider.notifier)
                   .pasteFromClipboard();

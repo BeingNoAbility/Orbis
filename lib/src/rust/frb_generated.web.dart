@@ -40,6 +40,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AccountPermissions dco_decode_account_permissions(dynamic raw);
+
+  @protected
   ArchiveEntryInfo dco_decode_archive_entry_info(dynamic raw);
 
   @protected
@@ -59,6 +62,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DirUpdatedEvent dco_decode_dir_updated_event(dynamic raw);
+
+  @protected
+  double dco_decode_f_64(dynamic raw);
 
   @protected
   FileEntry dco_decode_file_entry(dynamic raw);
@@ -82,6 +88,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FileEntry> dco_decode_list_file_entry(dynamic raw);
 
   @protected
+  List<LocalRootEntry> dco_decode_list_local_root_entry(dynamic raw);
+
+  @protected
+  List<OfflineDownloadTask> dco_decode_list_offline_download_task(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
@@ -89,6 +101,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<TransferTask> dco_decode_list_transfer_task(dynamic raw);
+
+  @protected
+  LocalRootEntry dco_decode_local_root_entry(dynamic raw);
+
+  @protected
+  OfflineDownloadTask dco_decode_offline_download_task(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -107,6 +125,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ServerType dco_decode_server_type(dynamic raw);
+
+  @protected
+  ShareLinkInfo dco_decode_share_link_info(dynamic raw);
 
   @protected
   TransferDirection dco_decode_transfer_direction(dynamic raw);
@@ -144,6 +165,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AccountPermissions sse_decode_account_permissions(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ArchiveEntryInfo sse_decode_archive_entry_info(SseDeserializer deserializer);
 
   @protected
@@ -169,6 +195,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DirUpdatedEvent sse_decode_dir_updated_event(SseDeserializer deserializer);
 
   @protected
+  double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
   FileEntry sse_decode_file_entry(SseDeserializer deserializer);
 
   @protected
@@ -192,6 +221,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FileEntry> sse_decode_list_file_entry(SseDeserializer deserializer);
 
   @protected
+  List<LocalRootEntry> sse_decode_list_local_root_entry(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<OfflineDownloadTask> sse_decode_list_offline_download_task(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
@@ -201,6 +240,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<TransferTask> sse_decode_list_transfer_task(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LocalRootEntry sse_decode_local_root_entry(SseDeserializer deserializer);
+
+  @protected
+  OfflineDownloadTask sse_decode_offline_download_task(
     SseDeserializer deserializer,
   );
 
@@ -225,6 +272,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ServerType sse_decode_server_type(SseDeserializer deserializer);
+
+  @protected
+  ShareLinkInfo sse_decode_share_link_info(SseDeserializer deserializer);
 
   @protected
   TransferDirection sse_decode_transfer_direction(SseDeserializer deserializer);
@@ -268,6 +318,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_account_permissions(
+    AccountPermissions self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_archive_entry_info(
     ArchiveEntryInfo self,
     SseSerializer serializer,
@@ -301,6 +357,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
   void sse_encode_file_entry(FileEntry self, SseSerializer serializer);
 
   @protected
@@ -328,6 +387,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_local_root_entry(
+    List<LocalRootEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_offline_download_task(
+    List<OfflineDownloadTask> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -342,6 +413,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_transfer_task(
     List<TransferTask> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_local_root_entry(
+    LocalRootEntry self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_offline_download_task(
+    OfflineDownloadTask self,
     SseSerializer serializer,
   );
 
@@ -371,6 +454,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_server_type(ServerType self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_share_link_info(ShareLinkInfo self, SseSerializer serializer);
 
   @protected
   void sse_encode_transfer_direction(

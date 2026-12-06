@@ -17,8 +17,8 @@ use super::provider::StorageProvider;
 use crate::error::{CoreError, CoreResult};
 use crate::models::{
     file_name_of, infer_file_type, join_virtual_path, normalize_base_url, normalize_virtual_path,
-    parent_virtual_path, Capabilities, DirPage, FileEntry, HeaderPair, ResolvedStream,
-    ServerConfig,
+    parent_virtual_path, AccountPermissions, Capabilities, DirPage, FileEntry, HeaderPair,
+    OfflineDownloadTask, ResolvedStream, ServerConfig, ShareLinkInfo,
 };
 
 /// OpenList wraps every payload in this envelope.
@@ -104,6 +104,55 @@ struct SearchItem {
     size: i64,
 }
 
+#[derive(Debug, Deserialize)]
+struct MeData {
+    #[serde(default)]
+    role: i32,
+    #[serde(default)]
+    permission: i64,
+}
+
+#[derive(Debug, Deserialize)]
+struct AddOfflineData {
+    #[serde(default)]
+    tasks: Vec<OpenListOfflineTask>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenListOfflineTask {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    state: i32,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    progress: f64,
+    #[serde(default)]
+    error: String,
+    #[serde(default)]
+    total_bytes: i64,
+    #[serde(default)]
+    creator: String,
+}
+
+impl From<OpenListOfflineTask> for OfflineDownloadTask {
+    fn from(t: OpenListOfflineTask) -> Self {
+        Self {
+            id: t.id,
+            name: t.name,
+            state: t.state,
+            status: t.status,
+            progress: t.progress,
+            error: t.error,
+            total_bytes: t.total_bytes,
+            creator: t.creator,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct TokenState {
     token: Option<String>,
@@ -116,6 +165,8 @@ pub struct OpenListProvider {
     base_url: String,
     http: reqwest::Client,
     token: RwLock<TokenState>,
+    /// Cached `/api/me` effective account permissions.
+    cached_permissions: RwLock<Option<AccountPermissions>>,
     /// Singleflight mutex coalescing concurrent login / 401 refresh calls.
     auth_refresh_lock: Mutex<()>,
 }
@@ -144,6 +195,7 @@ impl OpenListProvider {
             base_url,
             http,
             token: RwLock::new(TokenState::default()),
+            cached_permissions: RwLock::new(None),
             auth_refresh_lock: Mutex::new(()),
         })
     }
@@ -162,6 +214,7 @@ impl OpenListProvider {
             base_url,
             http,
             token: RwLock::new(TokenState::default()),
+            cached_permissions: RwLock::new(None),
             auth_refresh_lock: Mutex::new(()),
         })
     }
@@ -256,6 +309,104 @@ impl OpenListProvider {
         let _refresh_guard = self.auth_refresh_lock.lock().await;
         let (token, _) = self.login_locked().await?;
         Ok(token)
+    }
+
+    /// Sends one authenticated HTTP GET and decodes the `data` envelope.
+    pub(crate) async fn get_json<T: for<'de> Deserialize<'de>>(&self, path: &str) -> CoreResult<T> {
+        let (token, epoch) = self.ensure_token().await?;
+        match self.get_json_once::<T>(path, token.as_deref()).await {
+            Err(CoreError::Auth(_)) if !self.anonymous() => {
+                let (fresh, _) = self.refresh_token_singleflight(Some(epoch)).await?;
+                self.get_json_once::<T>(path, fresh.as_deref()).await
+            }
+            other => other,
+        }
+    }
+
+    async fn get_json_once<T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &str,
+        token: Option<&str>,
+    ) -> CoreResult<T> {
+        let mut req = self.http.get(self.endpoint(path));
+        if let Some(token) = token {
+            req = req.header(reqwest::header::AUTHORIZATION, token);
+        }
+        let resp = req.send().await?;
+        let parsed: ApiResp<T> = decode_api_response(resp, path).await?;
+        match (parsed.code, parsed.data) {
+            (200, Some(data)) => Ok(data),
+            (200, None) => Err(CoreError::Upstream {
+                status: 200,
+                message: format!("{path}: empty data payload"),
+            }),
+            (code, _) => Err(map_code(code, &parsed.message, path)),
+        }
+    }
+
+    /// Sends an authenticated HTTP GET whose `data` payload may legitimately be JSON `null`.
+    async fn get_json_opt<T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &str,
+    ) -> CoreResult<Option<T>> {
+        let (token, epoch) = self.ensure_token().await?;
+        match self.get_json_opt_once::<T>(path, token.as_deref()).await {
+            Err(CoreError::Auth(_)) if !self.anonymous() => {
+                let (fresh, _) = self.refresh_token_singleflight(Some(epoch)).await?;
+                self.get_json_opt_once::<T>(path, fresh.as_deref()).await
+            }
+            other => other,
+        }
+    }
+
+    async fn get_json_opt_once<T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &str,
+        token: Option<&str>,
+    ) -> CoreResult<Option<T>> {
+        let mut req = self.http.get(self.endpoint(path));
+        if let Some(token) = token {
+            req = req.header(reqwest::header::AUTHORIZATION, token);
+        }
+        let resp = req.send().await?;
+        let parsed: ApiResp<T> = decode_api_response(resp, path).await?;
+        match parsed.code {
+            200 => Ok(parsed.data),
+            code => Err(map_code(code, &parsed.message, path)),
+        }
+    }
+
+    /// Sends an authenticated POST without body (e.g. task cancel/delete/retry with query params).
+    async fn post_query_mutation(&self, path_and_query: &str) -> CoreResult<()> {
+        let (token, epoch) = self.ensure_token().await?;
+        match self
+            .post_query_mutation_once(path_and_query, token.as_deref())
+            .await
+        {
+            Err(CoreError::Auth(_)) if !self.anonymous() => {
+                let (fresh, _) = self.refresh_token_singleflight(Some(epoch)).await?;
+                self.post_query_mutation_once(path_and_query, fresh.as_deref())
+                    .await
+            }
+            other => other,
+        }
+    }
+
+    async fn post_query_mutation_once(
+        &self,
+        path_and_query: &str,
+        token: Option<&str>,
+    ) -> CoreResult<()> {
+        let mut req = self.http.post(self.endpoint(path_and_query));
+        if let Some(token) = token {
+            req = req.header(reqwest::header::AUTHORIZATION, token);
+        }
+        let resp = req.send().await?;
+        let parsed: ApiResp<serde_json::Value> = decode_api_response(resp, path_and_query).await?;
+        if parsed.code == 200 {
+            return Ok(());
+        }
+        Err(map_code(parsed.code, &parsed.message, path_and_query))
     }
 
     /// Sends one authenticated JSON POST and decodes the `data` envelope.
@@ -451,12 +602,12 @@ fn retry_after_secs(resp: &reqwest::Response) -> Option<i64> {
 
 /// Maps an OpenList business `code` into a [`CoreError`].
 fn map_code(code: i32, message: &str, path: &str) -> CoreError {
+    let lower = message.to_ascii_lowercase();
     match code {
         401 => CoreError::Auth(message.to_string()),
-        403 if message.to_ascii_lowercase().contains("password") => {
-            CoreError::PasswordRequired(path.to_string())
-        }
-        403 => CoreError::Auth(message.to_string()),
+        403 if lower.contains("password") => CoreError::PasswordRequired(path.to_string()),
+        403 if lower.contains("exist") => CoreError::Conflict(message.to_string()),
+        403 => CoreError::PermissionDenied(message.to_string()),
         404 => CoreError::NotFound(path.to_string()),
         other => CoreError::Upstream {
             status: u16::try_from(other).unwrap_or(500),
@@ -521,8 +672,20 @@ impl StorageProvider for OpenListProvider {
             supports_server_search: true,
             supports_thumbnails: true,
             supports_direct_link: true,
-            supports_offline_dl: false,
+            supports_offline_dl: true,
         }
+    }
+
+    async fn permissions(&self) -> CoreResult<AccountPermissions> {
+        if let Some(cached) = self.cached_permissions.read().await.clone() {
+            return Ok(cached);
+        }
+        let resolved = match self.get_json::<MeData>("/api/me").await {
+            Ok(me) => AccountPermissions::from_openlist_mask(me.role, me.permission),
+            Err(_) => AccountPermissions::full_no_offline(),
+        };
+        *self.cached_permissions.write().await = Some(resolved.clone());
+        Ok(resolved)
     }
 
     async fn test_connection(&self) -> CoreResult<()> {
@@ -551,7 +714,7 @@ impl StorageProvider for OpenListProvider {
         });
         let data: FsListData = match self.post("/api/fs/list", body, path).await {
             Ok(data) => data,
-            Err(CoreError::Auth(ref msg))
+            Err(CoreError::PermissionDenied(ref msg) | CoreError::Auth(ref msg))
                 if refresh
                     && (msg.to_ascii_lowercase().contains("refresh")
                         || msg.to_ascii_lowercase().contains("permission")) =>
@@ -810,6 +973,106 @@ impl StorageProvider for OpenListProvider {
             return Ok(());
         }
         Err(map_code(parsed.code, &parsed.message, remote_path))
+    }
+
+    async fn resolve_share_link(
+        &self,
+        path: &str,
+        password: Option<&str>,
+    ) -> CoreResult<ShareLinkInfo> {
+        let stream = self.resolve_stream(path, password).await?;
+        Ok(ShareLinkInfo {
+            url: stream.url,
+            is_direct: true,
+            requires_auth: false,
+            provider_label: "OpenList".to_string(),
+            warning: None,
+        })
+    }
+
+    async fn list_offline_download_tools(&self) -> CoreResult<Vec<String>> {
+        let tools = self
+            .get_json_opt::<Vec<String>>("/api/public/offline_download_tools")
+            .await?;
+        Ok(tools.unwrap_or_default())
+    }
+
+    async fn add_offline_download(
+        &self,
+        path: &str,
+        urls: &[String],
+        tool: &str,
+        delete_policy: &str,
+    ) -> CoreResult<Vec<OfflineDownloadTask>> {
+        if urls.is_empty() {
+            return Err(CoreError::InvalidArgument(
+                "at least one URL is required".to_string(),
+            ));
+        }
+        let remote = self.remote_path(path);
+        let policy = if delete_policy.trim().is_empty() {
+            "delete_on_upload_succeed"
+        } else {
+            delete_policy.trim()
+        };
+        let body = serde_json::json!({
+            "path": remote,
+            "urls": urls,
+            "tool": tool,
+            "delete_policy": policy,
+        });
+        let data: AddOfflineData = self
+            .post("/api/fs/add_offline_download", body, path)
+            .await?;
+        Ok(data
+            .tasks
+            .into_iter()
+            .map(OfflineDownloadTask::from)
+            .collect())
+    }
+
+    async fn list_offline_tasks(&self) -> CoreResult<Vec<OfflineDownloadTask>> {
+        let (undone, done) = tokio::try_join!(
+            self.get_json_opt::<Vec<OpenListOfflineTask>>("/api/task/offline_download/undone"),
+            self.get_json_opt::<Vec<OpenListOfflineTask>>("/api/task/offline_download/done"),
+        )?;
+        let mut all: Vec<OfflineDownloadTask> = undone
+            .unwrap_or_default()
+            .into_iter()
+            .map(OfflineDownloadTask::from)
+            .collect();
+        all.extend(
+            done.unwrap_or_default()
+                .into_iter()
+                .map(OfflineDownloadTask::from),
+        );
+        Ok(all)
+    }
+
+    async fn cancel_offline_task(&self, tid: &str) -> CoreResult<()> {
+        let encoded =
+            percent_encoding::utf8_percent_encode(tid, percent_encoding::NON_ALPHANUMERIC);
+        self.post_query_mutation(&format!("/api/task/offline_download/cancel?tid={encoded}"))
+            .await
+    }
+
+    async fn delete_offline_task(&self, tid: &str) -> CoreResult<()> {
+        let encoded =
+            percent_encoding::utf8_percent_encode(tid, percent_encoding::NON_ALPHANUMERIC);
+        self.post_query_mutation(&format!("/api/task/offline_download/delete?tid={encoded}"))
+            .await
+    }
+
+    async fn retry_offline_task(&self, tid: &str) -> CoreResult<()> {
+        let encoded =
+            percent_encoding::utf8_percent_encode(tid, percent_encoding::NON_ALPHANUMERIC);
+        self.post_query_mutation(&format!("/api/task/offline_download/retry?tid={encoded}"))
+            .await
+    }
+
+    async fn clear_done_offline_tasks(&self) -> CoreResult<()> {
+        self.post_query_mutation("/api/task/offline_download/clear_done")
+            .await
     }
 }
 

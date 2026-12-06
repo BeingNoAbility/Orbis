@@ -851,6 +851,10 @@ async fn handle_head(
     let Some(session) = state.find_session(&session_id).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let (resolved, _) = session.current_stream().await;
+    if let Some(local_path) = resolved.url.strip_prefix("local://") {
+        return serve_local_file(local_path, None, true).await;
+    }
 
     let upstream = match send_with_refresh(&state, &session, reqwest::Method::HEAD, None).await {
         Ok(r) => r,
@@ -884,6 +888,10 @@ async fn handle_stream(
     let range_str = headers
         .get(axum::http::header::RANGE)
         .and_then(|v| v.to_str().ok());
+
+    if let Some(local_path) = resolved.url.strip_prefix("local://") {
+        return serve_local_file(local_path, range_str, false).await;
+    }
 
     // Activate sliding-window RingBuffer cache for Media sessions spanning multiple blocks.
     if session.kind == StreamKind::Media {
@@ -919,6 +927,77 @@ async fn handle_stream(
     let mut response = Response::new(Body::from_stream(upstream.bytes_stream()));
     *response.status_mut() = status;
     copy_forwarded_headers(&upstream_headers, response.headers_mut());
+    response
+}
+
+/// Streams a local OS file with full HTTP 206 byte-range support so every Orbis
+/// previewer/player (Media3, libmpv, PDF, EPUB, Image, Archive) works seamlessly
+/// on `LocalStorageProvider` files with zero RAM caching overhead.
+async fn serve_local_file(fs_path: &str, range_str: Option<&str>, head_only: bool) -> Response {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+    let Ok(mut file) = tokio::fs::File::open(fs_path).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(meta) = file.metadata().await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let total_len = meta.len();
+    let mime = guess_mime_from_url(fs_path);
+
+    let (status, start, length, content_range) = match range_str {
+        Some(raw) if total_len > 0 => match parse_byte_range(raw, total_len) {
+            Some((s, e)) => (
+                StatusCode::PARTIAL_CONTENT,
+                s,
+                e - s + 1,
+                Some(format!("bytes {s}-{e}/{total_len}")),
+            ),
+            None => return StatusCode::RANGE_NOT_SATISFIABLE.into_response(),
+        },
+        _ => (StatusCode::OK, 0, total_len, None),
+    };
+
+    let mut response = if head_only {
+        Response::new(Body::empty())
+    } else {
+        if start > 0 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        let stream =
+            futures_util::stream::try_unfold((file, length), |(mut f, remaining)| async move {
+                if remaining == 0 {
+                    return Ok::<_, std::io::Error>(None);
+                }
+                let to_read = remaining.min(64 * 1024) as usize;
+                let mut buf = vec![0u8; to_read];
+                let n = f.read(&mut buf).await?;
+                if n == 0 {
+                    return Ok(None);
+                }
+                buf.truncate(n);
+                Ok(Some((Bytes::from(buf), (f, remaining - n as u64))))
+            });
+        Response::new(Body::from_stream(stream))
+    };
+
+    *response.status_mut() = status;
+    let resp_headers = response.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(mime) {
+        resp_headers.insert(axum::http::header::CONTENT_TYPE, v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&length.to_string()) {
+        resp_headers.insert(axum::http::header::CONTENT_LENGTH, v);
+    }
+    resp_headers.insert(
+        axum::http::header::ACCEPT_RANGES,
+        HeaderValue::from_static("bytes"),
+    );
+    if let Some(cr) = content_range {
+        if let Ok(v) = HeaderValue::from_str(&cr) {
+            resp_headers.insert(axum::http::header::CONTENT_RANGE, v);
+        }
+    }
     response
 }
 

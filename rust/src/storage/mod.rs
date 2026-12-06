@@ -4,6 +4,7 @@
 //! `CoreError` mapping so the Flutter layer never has to know which protocol is
 //! behind a site.
 
+pub mod local;
 pub mod openlist;
 pub mod provider;
 pub mod webdav;

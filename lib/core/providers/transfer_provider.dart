@@ -12,6 +12,31 @@ final transferProgressStreamProvider = StreamProvider<TransferProgressEvent>((
   return ref.watch(coreRepositoryProvider).subscribeTransferProgress();
 });
 
+/// Live per-task transfer speed (bytes/sec) populated from [TransferProgressEvent].
+class TransferSpeedsNotifier extends Notifier<Map<String, int>> {
+  @override
+  Map<String, int> build() => const <String, int>{};
+
+  /// Updates the live speed for [taskId], clearing it when inactive/terminal.
+  void update(String taskId, int speedBps, TransferStatus status) {
+    if (status != TransferStatus.running || speedBps <= 0) {
+      if (!state.containsKey(taskId)) return;
+      final next = Map<String, int>.from(state)..remove(taskId);
+      state = Map<String, int>.unmodifiable(next);
+      return;
+    }
+    if (state[taskId] == speedBps) return;
+    final next = Map<String, int>.from(state)..[taskId] = speedBps;
+    state = Map<String, int>.unmodifiable(next);
+  }
+}
+
+/// Live speed map (`taskId -> bytesPerSec`).
+final transferSpeedsProvider =
+    NotifierProvider<TransferSpeedsNotifier, Map<String, int>>(
+      TransferSpeedsNotifier.new,
+    );
+
 /// The transfer queue, kept in sync with the engine's progress stream.
 class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
   bool _fgsActive = false;
@@ -205,6 +230,9 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
           task,
     ];
     if (!matched) return;
+    ref
+        .read(transferSpeedsProvider.notifier)
+        .update(event.taskId, event.speedBytesPerSec, event.status);
     state = AsyncValue<List<TransferTask>>.data(next);
     _syncForegroundService(next);
   }

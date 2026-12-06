@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// How the file list is ordered.
@@ -549,30 +550,73 @@ class BrowserNotifier extends Notifier<BrowserState> {
     }
   }
 
-  /// Pastes items from [remoteClipboardProvider] into the current directory.
+  /// Unified 4-way transfer (Same-site / Local <-> Remote / Cross-site Relay).
+  ///
+  /// Returns the number of background transfer tasks queued (`0` for instant
+  /// same-site copy/move), or `-1` on error.
+  Future<int> transferItemsTo({
+    required String srcServerId,
+    required String srcDir,
+    required String dstServerId,
+    required String dstDir,
+    required List<String> names,
+    required bool isMove,
+  }) async {
+    if (names.isEmpty) return 0;
+    try {
+      final tasks = await ref
+          .read(coreRepositoryProvider)
+          .transferItems(
+            srcServerId: srcServerId,
+            srcDir: srcDir,
+            dstServerId: dstServerId,
+            dstDir: dstDir,
+            names: names,
+            isMove: isMove,
+          );
+      if (!ref.mounted) return tasks.length;
+      if (tasks.isNotEmpty) {
+        await ref.read(transferListProvider.notifier).reload();
+      } else {
+        await refresh();
+      }
+      return tasks.length;
+    } catch (error) {
+      if (!ref.mounted) return -1;
+      state = state.copyWith(errorMessage: error.toString());
+      return -1;
+    }
+  }
+
+  /// Pastes items from [remoteClipboardProvider] into the current directory,
+  /// transparently supporting Same-Site, Local <-> Remote, and Cross-Site Relay.
   Future<bool> pasteFromClipboard() async {
     final clip = ref.read(remoteClipboardProvider);
-    final serverId = ref.read(activeServerIdProvider);
-    if (clip == null || serverId == null || clip.serverId != serverId) {
+    final dstServerId = ref.read(activeServerIdProvider);
+    if (clip == null || dstServerId == null) {
       return false;
     }
     final dstDir = state.path;
-    if (clip.isCut) {
-      if (clip.srcDir == dstDir) {
-        ref.read(remoteClipboardProvider.notifier).clear();
-        return true;
-      }
-      final ok = await moveItems(
-        srcDir: clip.srcDir,
-        dstDir: dstDir,
-        names: clip.names,
-      );
-      if (ok && ref.mounted) {
-        ref.read(remoteClipboardProvider.notifier).clear();
-      }
-      return ok;
+    if (clip.serverId == dstServerId && clip.isCut && clip.srcDir == dstDir) {
+      ref.read(remoteClipboardProvider.notifier).clear();
+      return true;
     }
-    return copyItems(srcDir: clip.srcDir, dstDir: dstDir, names: clip.names);
+    final queued = await transferItemsTo(
+      srcServerId: clip.serverId,
+      srcDir: clip.srcDir,
+      dstServerId: dstServerId,
+      dstDir: dstDir,
+      names: clip.names,
+      isMove: clip.isCut,
+    );
+    if (queued < 0) return false;
+    if (clip.isCut && ref.mounted) {
+      ref.read(remoteClipboardProvider.notifier).clear();
+    }
+    if (queued > 0 && ref.mounted) {
+      ref.read(transferDrawerProvider.notifier).setOpen(true);
+    }
+    return true;
   }
 
   /// Deletes entries from the current directory.
@@ -639,3 +683,41 @@ class BrowserNotifier extends Notifier<BrowserState> {
 final browserProvider = NotifierProvider<BrowserNotifier, BrowserState>(
   BrowserNotifier.new,
 );
+
+/// Synchronous effective permissions for the currently viewed directory.
+///
+/// Mirrors [activeServerPermissionsProvider] for remote sites and reflects real
+/// host filesystem writability when browsing local storage (`kLocalServerId`).
+final activeDirectoryPermissionsProvider = Provider<AccountPermissions>((ref) {
+  final activeId = ref.watch(activeServerIdProvider);
+  if (activeId == null) return defaultAccountPermissions;
+  if (activeId == kLocalServerId) {
+    final currentPath = ref.watch(browserProvider.select((s) => s.path));
+    return ref
+            .watch(
+              pathPermissionsProvider((
+                serverId: kLocalServerId,
+                path: currentPath,
+              )),
+            )
+            .value ??
+        defaultAccountPermissions;
+  }
+  return ref.watch(serverPermissionsProvider(activeId)).value ??
+      defaultAccountPermissions;
+});
+
+/// True if pasting [clip] into [activeServerId] is allowed under [activePerms].
+bool canPasteRemoteClipboard({
+  required RemoteClipboardState? clip,
+  required String? activeServerId,
+  required AccountPermissions activePerms,
+}) {
+  if (clip == null || activeServerId == null) return false;
+  return canAcceptTransferInto(
+    srcServerId: clip.serverId,
+    dstServerId: activeServerId,
+    isMove: clip.isCut,
+    dstPerms: activePerms,
+  );
+}

@@ -11,14 +11,15 @@ use tokio::sync::broadcast;
 use crate::db::Database;
 use crate::error::{CoreError, CoreResult};
 use crate::models::{
-    file_name_of, infer_file_type, ServerConfig, TransferDirection, TransferProgressEvent,
-    TransferStatus, TransferTask,
+    file_name_of, infer_file_type, parent_virtual_path, DirUpdatedEvent, ServerConfig,
+    TransferDirection, TransferProgressEvent, TransferStatus, TransferTask,
 };
 use crate::proxy::build_proxy_client;
 use crate::storage::provider::StorageProvider;
 use crate::transfer::aimd::TaskControl;
 use crate::transfer::downloader::run_download;
 use crate::transfer::limiter::SharedRateLimiter;
+use crate::transfer::relay::run_streaming_relay;
 use crate::transfer::uploader::run_streaming_upload;
 
 /// Milliseconds between two progress flushes to SQLite / Dart.
@@ -57,6 +58,7 @@ pub struct TransferManager {
     controls: Arc<Mutex<HashMap<String, Arc<TaskControl>>>>,
     rate_limiter: Arc<SharedRateLimiter>,
     tx: broadcast::Sender<TransferProgressEvent>,
+    dir_updates: Option<broadcast::Sender<DirUpdatedEvent>>,
 }
 
 impl std::fmt::Debug for TransferManager {
@@ -82,7 +84,15 @@ impl TransferManager {
             controls: Arc::new(Mutex::new(HashMap::new())),
             rate_limiter: Arc::new(SharedRateLimiter::new()),
             tx,
+            dir_updates: None,
         }
+    }
+
+    /// Attaches a directory update broadcast channel so completed uploads/relays
+    /// invalidate SQLite cache and trigger live directory refreshes in Flutter.
+    pub fn with_dir_updates(mut self, dir_updates: broadcast::Sender<DirUpdatedEvent>) -> Self {
+        self.dir_updates = Some(dir_updates);
+        self
     }
 
     /// Configures a global transfer speed cap in bytes/second (`<= 0` disables throttling).
@@ -125,6 +135,27 @@ impl TransferManager {
         remote_path: String,
         local_path: String,
     ) -> CoreResult<TransferTask> {
+        self.enqueue_download_with_options(
+            runtime,
+            server,
+            provider,
+            remote_path,
+            local_path,
+            false,
+        )
+    }
+
+    /// Queues a download that optionally deletes the remote source file after
+    /// verified completion (used by cross-storage Cut + Paste).
+    pub fn enqueue_download_with_options(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        server: &ServerConfig,
+        provider: Arc<dyn StorageProvider>,
+        remote_path: String,
+        local_path: String,
+        delete_source_on_complete: bool,
+    ) -> CoreResult<TransferTask> {
         let now = now_ms();
         let file_name = file_name_of(&remote_path);
         let task = TransferTask {
@@ -143,7 +174,147 @@ impl TransferManager {
             updated_at: now,
         };
         self.db.upsert_transfer_task(&task)?;
-        self.spawn_download(runtime, server, provider, task)
+        self.spawn_download(runtime, server, provider, task, delete_source_on_complete)
+    }
+
+    /// Queues a zero-disk streaming cross-site relay (Remote A -> Remote B).
+    #[allow(clippy::too_many_arguments)]
+    pub fn enqueue_relay(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        src_server: &ServerConfig,
+        dst_server: &ServerConfig,
+        src_provider: Arc<dyn StorageProvider>,
+        dst_provider: Arc<dyn StorageProvider>,
+        src_path: String,
+        dst_path: String,
+        move_source: bool,
+    ) -> CoreResult<TransferTask> {
+        let now = now_ms();
+        let file_name = file_name_of(&dst_path);
+        let encoded_src = format!("relay://{}|{}", src_server.id, src_path);
+        let task = TransferTask {
+            id: uuid::Uuid::new_v4().to_string(),
+            server_id: dst_server.id.clone(),
+            direction: TransferDirection::Relay,
+            remote_path: dst_path,
+            local_path: encoded_src,
+            file_name,
+            total_bytes: 0,
+            transferred_bytes: 0,
+            status: TransferStatus::Pending,
+            error_message: None,
+            etag: None,
+            created_at: now,
+            updated_at: now,
+        };
+        self.db.upsert_transfer_task(&task)?;
+        self.spawn_relay(
+            runtime,
+            src_server,
+            dst_server,
+            src_provider,
+            dst_provider,
+            src_path,
+            task,
+            move_source,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_relay(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        src_server: &ServerConfig,
+        dst_server: &ServerConfig,
+        src_provider: Arc<dyn StorageProvider>,
+        dst_provider: Arc<dyn StorageProvider>,
+        src_path: String,
+        task: TransferTask,
+        move_source: bool,
+    ) -> CoreResult<TransferTask> {
+        let control = Arc::new(TaskControl::default());
+        self.register_control(&task.id, Arc::clone(&control))?;
+
+        let db = Arc::clone(&self.db);
+        let http = if src_server.allow_insecure_tls {
+            self.insecure_http_no_redirect.clone()
+        } else {
+            self.http_no_redirect.clone()
+        };
+        let controls = Arc::clone(&self.controls);
+        let rate_limiter = Arc::clone(&self.rate_limiter);
+        let tx = self.tx.clone();
+        let dir_updates = self.dir_updates.clone();
+        let src_server_id = src_server.id.clone();
+        let dst_server_id = dst_server.id.clone();
+        let task_id = task.id.clone();
+        let dst_path = task.remote_path.clone();
+
+        runtime.spawn(async move {
+            let outcome = run_streaming_relay(
+                &db,
+                &http,
+                src_provider,
+                dst_provider,
+                &task_id,
+                &src_path,
+                &dst_path,
+                move_source,
+                &control,
+                &rate_limiter,
+                &tx,
+            )
+            .await;
+
+            if let Ok(mut map) = controls.lock() {
+                map.remove(&task_id);
+            }
+
+            let (status, message) = match outcome {
+                Ok(()) => (TransferStatus::Completed, None),
+                Err(CoreError::Cancelled) if control.is_paused() => (TransferStatus::Paused, None),
+                Err(CoreError::Cancelled) => (TransferStatus::Cancelled, None),
+                Err(err) => (TransferStatus::Failed, Some(err.to_ffi_string())),
+            };
+            let snapshot = db.get_transfer_task(&task_id).ok().flatten();
+            let transferred = snapshot.as_ref().map(|t| t.transferred_bytes).unwrap_or(0);
+            let total = snapshot.as_ref().map(|t| t.total_bytes).unwrap_or(0);
+            let completed_at = now_ms();
+            let _ = db.update_transfer_status(&task_id, status, message.as_deref(), completed_at);
+            if status == TransferStatus::Completed {
+                let dst_parent = parent_virtual_path(&dst_path);
+                let _ = db.invalidate_dir_cache(&dst_server_id, Some(&dst_parent));
+                if let Some(ref du) = dir_updates {
+                    let _ = du.send(DirUpdatedEvent {
+                        server_id: dst_server_id,
+                        path: dst_parent,
+                        total: -1,
+                        updated_at: completed_at,
+                    });
+                    if move_source {
+                        let src_parent = parent_virtual_path(&src_path);
+                        let _ = db.invalidate_dir_cache(&src_server_id, Some(&src_parent));
+                        let _ = du.send(DirUpdatedEvent {
+                            server_id: src_server_id,
+                            path: src_parent,
+                            total: -1,
+                            updated_at: completed_at,
+                        });
+                    }
+                }
+            }
+            let _ = tx.send(TransferProgressEvent {
+                task_id: task_id.clone(),
+                transferred_bytes: transferred,
+                total_bytes: total,
+                speed_bytes_per_sec: 0,
+                status,
+                error_message: message,
+            });
+        });
+
+        Ok(task)
     }
 
     /// Resumes a paused or failed transfer respecting its original direction
@@ -165,7 +336,7 @@ impl TransferManager {
                 task.error_message = None;
                 task.updated_at = now_ms();
                 self.db.upsert_transfer_task(&task)?;
-                self.spawn_download(runtime, server, provider, task)
+                self.spawn_download(runtime, server, provider, task, false)
             }
             TransferDirection::Upload => {
                 let meta = std::fs::metadata(&task.local_path).map_err(|e| {
@@ -180,8 +351,11 @@ impl TransferManager {
                 task.error_message = None;
                 task.updated_at = now_ms();
                 self.db.upsert_transfer_task(&task)?;
-                self.spawn_upload(runtime, provider, task)
+                self.spawn_upload(runtime, provider, task, false)
             }
+            TransferDirection::Relay => Err(CoreError::Unsupported(
+                "re-submit cross-site relay from file browser".to_string(),
+            )),
         }
     }
 
@@ -204,6 +378,20 @@ impl TransferManager {
         provider: Arc<dyn StorageProvider>,
         local_path: String,
         remote_path: String,
+    ) -> CoreResult<TransferTask> {
+        self.enqueue_upload_with_options(runtime, server, provider, local_path, remote_path, false)
+    }
+
+    /// Queues a streaming upload that optionally deletes the local source file
+    /// after verified remote upload completion (Local -> Remote Cut + Paste).
+    pub fn enqueue_upload_with_options(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        server: &ServerConfig,
+        provider: Arc<dyn StorageProvider>,
+        local_path: String,
+        remote_path: String,
+        delete_source_on_complete: bool,
     ) -> CoreResult<TransferTask> {
         let meta = std::fs::metadata(&local_path).map_err(|e| {
             CoreError::Io(format!(
@@ -229,7 +417,7 @@ impl TransferManager {
             updated_at: now,
         };
         self.db.upsert_transfer_task(&task)?;
-        self.spawn_upload(runtime, provider, task)
+        self.spawn_upload(runtime, provider, task, delete_source_on_complete)
     }
 
     fn spawn_upload(
@@ -237,6 +425,7 @@ impl TransferManager {
         runtime: &tokio::runtime::Handle,
         provider: Arc<dyn StorageProvider>,
         task: TransferTask,
+        delete_source_on_complete: bool,
     ) -> CoreResult<TransferTask> {
         let control = Arc::new(TaskControl::default());
         self.register_control(&task.id, Arc::clone(&control))?;
@@ -245,6 +434,8 @@ impl TransferManager {
         let controls = Arc::clone(&self.controls);
         let rate_limiter = Arc::clone(&self.rate_limiter);
         let tx = self.tx.clone();
+        let dir_updates = self.dir_updates.clone();
+        let server_id = task.server_id.clone();
         let task_id = task.id.clone();
         let local_path = task.local_path.clone();
         let remote_path = task.remote_path.clone();
@@ -276,7 +467,23 @@ impl TransferManager {
             };
             let snapshot = db.get_transfer_task(&task_id).ok().flatten();
             let transferred = snapshot.as_ref().map(|t| t.transferred_bytes).unwrap_or(0);
-            let _ = db.update_transfer_status(&task_id, status, message.as_deref(), now_ms());
+            let completed_at = now_ms();
+            let _ = db.update_transfer_status(&task_id, status, message.as_deref(), completed_at);
+            if status == TransferStatus::Completed {
+                if delete_source_on_complete {
+                    let _ = tokio::fs::remove_file(&local_path).await;
+                }
+                let parent = parent_virtual_path(&remote_path);
+                let _ = db.invalidate_dir_cache(&server_id, Some(&parent));
+                if let Some(ref du) = dir_updates {
+                    let _ = du.send(DirUpdatedEvent {
+                        server_id: server_id.clone(),
+                        path: parent,
+                        total: -1,
+                        updated_at: completed_at,
+                    });
+                }
+            }
             let _ = tx.send(TransferProgressEvent {
                 task_id: task_id.clone(),
                 transferred_bytes: transferred,
@@ -296,6 +503,7 @@ impl TransferManager {
         server: &ServerConfig,
         provider: Arc<dyn StorageProvider>,
         task: TransferTask,
+        delete_source_on_complete: bool,
     ) -> CoreResult<TransferTask> {
         let control = Arc::new(TaskControl::default());
         self.register_control(&task.id, Arc::clone(&control))?;
@@ -309,6 +517,7 @@ impl TransferManager {
         let server_id = server.id.clone();
         let config = self.config.clone();
         let tx = self.tx.clone();
+        let dir_updates = self.dir_updates.clone();
         let controls = Arc::clone(&self.controls);
         let rate_limiter = Arc::clone(&self.rate_limiter);
         let task_id = task.id.clone();
@@ -322,7 +531,7 @@ impl TransferManager {
                 &db,
                 &http,
                 &config,
-                provider,
+                Arc::clone(&provider),
                 &server_id,
                 &task_id,
                 &remote_path,
@@ -344,6 +553,34 @@ impl TransferManager {
                 Err(CoreError::Cancelled) => (TransferStatus::Cancelled, None),
                 Err(err) => (TransferStatus::Failed, Some(err.to_ffi_string())),
             };
+            if status == TransferStatus::Completed && delete_source_on_complete {
+                let parent = parent_virtual_path(&remote_path);
+                let name = file_name_of(&remote_path);
+                let _ = provider.delete(&parent, &[name]).await;
+                let _ = db.invalidate_dir_cache(&server_id, Some(&parent));
+                if let Some(ref du) = dir_updates {
+                    let _ = du.send(DirUpdatedEvent {
+                        server_id: server_id.clone(),
+                        path: parent,
+                        total: -1,
+                        updated_at: now_ms(),
+                    });
+                }
+            }
+            if status == TransferStatus::Completed {
+                if let Some(ref du) = dir_updates {
+                    let local_parent =
+                        parent_virtual_path(&crate::storage::local::fs_path_to_local_virtual(
+                            std::path::Path::new(&local_path),
+                        ));
+                    let _ = du.send(DirUpdatedEvent {
+                        server_id: crate::models::LOCAL_SERVER_ID.to_string(),
+                        path: local_parent,
+                        total: -1,
+                        updated_at: now_ms(),
+                    });
+                }
+            }
             let snapshot = db.get_transfer_task(&task_id).ok().flatten();
             let transferred = snapshot.as_ref().map(|t| t.transferred_bytes).unwrap_or(0);
             let total = snapshot.as_ref().map(|t| t.total_bytes).unwrap_or(0);

@@ -15,8 +15,8 @@ use super::provider::StorageProvider;
 use crate::error::{CoreError, CoreResult};
 use crate::models::{
     file_name_of, infer_file_type, join_virtual_path, normalize_base_url, normalize_virtual_path,
-    parent_virtual_path, Capabilities, DirPage, FileEntry, HeaderPair, ResolvedStream,
-    ServerConfig,
+    parent_virtual_path, AccountPermissions, Capabilities, DirPage, FileEntry, HeaderPair,
+    ResolvedStream, ServerConfig,
 };
 
 /// Characters that stay literal when percent-encoding a path segment.
@@ -36,6 +36,7 @@ pub struct WebDavProvider {
     base_path: String,
     http: reqwest::Client,
     authorization: Option<String>,
+    cached_permissions: tokio::sync::RwLock<Option<AccountPermissions>>,
 }
 
 impl std::fmt::Debug for WebDavProvider {
@@ -78,6 +79,7 @@ impl WebDavProvider {
             base_path,
             http,
             authorization,
+            cached_permissions: tokio::sync::RwLock::new(None),
         })
     }
 
@@ -241,6 +243,33 @@ impl StorageProvider for WebDavProvider {
             supports_direct_link: true,
             supports_offline_dl: false,
         }
+    }
+
+    async fn permissions(&self) -> CoreResult<AccountPermissions> {
+        if let Some(cached) = self.cached_permissions.read().await.clone() {
+            return Ok(cached);
+        }
+        let url = self.url_for_dir("/");
+        let resolved = match self
+            .authorize(self.http.request(reqwest::Method::OPTIONS, &url))
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => {
+                let allow_joined = resp
+                    .headers()
+                    .get_all(reqwest::header::ALLOW)
+                    .iter()
+                    .filter_map(|v| v.to_str().ok())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                AccountPermissions::from_webdav_allow(&allow_joined)
+                    .unwrap_or_else(AccountPermissions::full_no_offline)
+            }
+            _ => AccountPermissions::full_no_offline(),
+        };
+        *self.cached_permissions.write().await = Some(resolved.clone());
+        Ok(resolved)
     }
 
     async fn test_connection(&self) -> CoreResult<()> {

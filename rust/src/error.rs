@@ -11,6 +11,10 @@ pub enum CoreError {
     Network(String),
     #[error("authentication failed: {0}")]
     Auth(String),
+    #[error("permission denied: {0}")]
+    PermissionDenied(String),
+    #[error("resource conflict: {0}")]
+    Conflict(String),
     #[error("password required for path: {0}")]
     PasswordRequired(String),
     #[error("not found: {0}")]
@@ -37,6 +41,8 @@ impl CoreError {
     pub fn to_ffi_string(&self) -> String {
         match self {
             CoreError::Auth(m) => format!("[AUTH] {m}"),
+            CoreError::PermissionDenied(m) => format!("[PERMISSION_DENIED] {m}"),
+            CoreError::Conflict(m) => format!("[CONFLICT] {m}"),
             CoreError::PasswordRequired(p) => format!("[PASSWORD_REQUIRED] {p}"),
             CoreError::NotFound(p) => format!("[NOT_FOUND] {p}"),
             CoreError::RateLimited { retry_after_secs } => {
@@ -88,6 +94,14 @@ mod tests {
     #[test]
     fn ffi_string_carries_structured_prefixes() {
         assert_eq!(CoreError::Auth("bad".into()).to_ffi_string(), "[AUTH] bad");
+        assert_eq!(
+            CoreError::PermissionDenied("read-only".into()).to_ffi_string(),
+            "[PERMISSION_DENIED] read-only"
+        );
+        assert_eq!(
+            CoreError::Conflict("file exists".into()).to_ffi_string(),
+            "[CONFLICT] file exists"
+        );
         assert_eq!(
             CoreError::PasswordRequired("/a".into()).to_ffi_string(),
             "[PASSWORD_REQUIRED] /a"

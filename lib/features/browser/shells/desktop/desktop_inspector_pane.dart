@@ -1,26 +1,37 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// Right-hand Inspector glass pane showing metadata and quick actions for the
-/// currently focused/selected [FileEntry].
+/// currently selected [FileEntry], or a multi-selection summary when 2+ items
+/// are selected (never pointing at an unrelated unselected folder).
 class DesktopInspectorPane extends ConsumerWidget {
   /// Creates the inspector pane.
   const DesktopInspectorPane({
     required this.entry,
     required this.onClose,
+    this.selectedEntries = const <FileEntry>[],
     this.onOpen,
     this.onDownload,
+    this.onShare,
     this.onRename,
     this.onDelete,
+    this.onBatchDownload,
+    this.onBatchDelete,
+    this.canRename = true,
+    this.canDelete = true,
     super.key,
   });
 
-  /// Entry being inspected, or `null` when directory is empty.
+  /// Single entry being inspected, or `null` when empty / multi-select.
   final FileEntry? entry;
+
+  /// All currently selected entries (shows summary card when `length > 1`).
+  final List<FileEntry> selectedEntries;
 
   /// Closes the inspector pane.
   final VoidCallback onClose;
@@ -28,21 +39,65 @@ class DesktopInspectorPane extends ConsumerWidget {
   /// Opens/previews the entry.
   final VoidCallback? onOpen;
 
-  /// Downloads the entry.
+  /// Downloads the single entry.
   final VoidCallback? onDownload;
 
-  /// Renames the entry.
+  /// Shares the single entry.
+  final VoidCallback? onShare;
+
+  /// Renames the single entry.
   final VoidCallback? onRename;
 
-  /// Deletes the entry.
+  /// Deletes the single entry.
   final VoidCallback? onDelete;
+
+  /// Downloads all selected files in multi-select mode.
+  final VoidCallback? onBatchDownload;
+
+  /// Deletes all selected items in multi-select mode.
+  final VoidCallback? onBatchDelete;
+
+  /// Whether rename is allowed on the active site.
+  final bool canRename;
+
+  /// Whether delete is allowed on the active site.
+  final bool canDelete;
+
+  static String _localizedFileType(FileType type, AppStrings strings) {
+    if (!strings.isZh) {
+      return switch (type) {
+        FileType.directory => 'Folder',
+        FileType.video => 'Video',
+        FileType.audio => 'Audio',
+        FileType.image => 'Image',
+        FileType.pdf => 'PDF Document',
+        FileType.epub => 'EPUB eBook',
+        FileType.archive => 'Archive',
+        FileType.text => 'Text',
+        FileType.other => 'File',
+      };
+    }
+    return switch (type) {
+      FileType.directory => '文件夹',
+      FileType.video => '视频',
+      FileType.audio => '音频',
+      FileType.image => '图片',
+      FileType.pdf => 'PDF 文档',
+      FileType.epub => '电子书 (EPUB)',
+      FileType.archive => '压缩包',
+      FileType.text => '文本文档',
+      FileType.other => '其他文件',
+    };
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = ref.watch(appStringsProvider);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final item = entry;
+    final isMulti = selectedEntries.length > 1;
+    final item = isMulti ? null : entry;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -51,14 +106,14 @@ class DesktopInspectorPane extends ConsumerWidget {
           child: Row(
             children: [
               Text(
-                'Inspector',
+                strings.isZh ? '详情' : 'Inspector',
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w600,
                 ),
               ),
               const Spacer(),
               IconButton(
-                tooltip: 'Close inspector',
+                tooltip: strings.isZh ? '关闭详情面板' : 'Close inspector',
                 visualDensity: VisualDensity.compact,
                 onPressed: onClose,
                 icon: const Icon(Icons.close, size: 16),
@@ -68,12 +123,16 @@ class DesktopInspectorPane extends ConsumerWidget {
         ),
         const Divider(height: 1),
         Expanded(
-          child: item == null
+          child: isMulti
+              ? _buildMultiSelectionSummary(context, strings)
+              : item == null
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(20),
                     child: Text(
-                      'Select an item to inspect details.',
+                      strings.isZh
+                          ? '选择文件或文件夹以查看详细信息。'
+                          : 'Select an item to inspect details.',
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
@@ -102,7 +161,7 @@ class DesktopInspectorPane extends ConsumerWidget {
                     const SizedBox(height: 10),
                     _MetaRow(
                       label: strings.isZh ? '类型' : 'Type',
-                      value: item.fileType.name,
+                      value: _localizedFileType(item.fileType, strings),
                     ),
                     _MetaRow(
                       label: strings.colSize,
@@ -141,27 +200,112 @@ class DesktopInspectorPane extends ConsumerWidget {
                         label: Text(strings.download),
                       ),
                     ],
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: onRename,
-                            child: Text(strings.rename),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: onDelete,
-                            child: Text(strings.delete),
-                          ),
-                        ),
-                      ],
-                    ),
+                    if (!item.isDir && onShare != null) ...[
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: onShare,
+                        icon: const Icon(Icons.share_outlined, size: 16),
+                        label: Text(strings.isZh ? '分享直链' : 'Share Link'),
+                      ),
+                    ],
+                    if (canRename || canDelete) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          if (canRename)
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: onRename,
+                                child: Text(strings.rename),
+                              ),
+                            ),
+                          if (canRename && canDelete) const SizedBox(width: 8),
+                          if (canDelete)
+                            Expanded(
+                              child: OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: scheme.error,
+                                ),
+                                onPressed: onDelete,
+                                child: Text(strings.delete),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
         ),
+      ],
+    );
+  }
+
+  Widget _buildMultiSelectionSummary(BuildContext context, AppStrings strings) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dirCount = selectedEntries.where((e) => e.isDir).length;
+    final fileCount = selectedEntries.length - dirCount;
+    final totalBytes = selectedEntries.fold<int>(
+      0,
+      (sum, e) => sum + (e.isDir ? 0 : e.size),
+    );
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Container(
+          height: 108,
+          decoration: BoxDecoration(
+            color: scheme.primary.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.checklist_rounded, size: 36, color: scheme.primary),
+                const SizedBox(height: 6),
+                Text(
+                  strings.isZh
+                      ? '已选 ${selectedEntries.length} 项'
+                      : '${selectedEntries.length} items selected',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: scheme.primary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _MetaRow(label: strings.isZh ? '文件数' : 'Files', value: '$fileCount'),
+        _MetaRow(label: strings.isZh ? '文件夹' : 'Folders', value: '$dirCount'),
+        _MetaRow(
+          label: strings.isZh ? '总大小' : 'Total size',
+          value: formatFileSize(totalBytes),
+        ),
+        const SizedBox(height: 16),
+        if (fileCount > 0 && onBatchDownload != null)
+          FilledButton.icon(
+            onPressed: onBatchDownload,
+            icon: const Icon(Icons.download_outlined, size: 16),
+            label: Text(
+              strings.isZh ? '批量下载 ($fileCount)' : 'Download ($fileCount)',
+            ),
+          ),
+        if (canDelete && onBatchDelete != null) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(foregroundColor: scheme.error),
+            onPressed: onBatchDelete,
+            icon: const Icon(Icons.delete_outline, size: 16),
+            label: Text(
+              strings.isZh
+                  ? '批量删除 (${selectedEntries.length})'
+                  : 'Delete (${selectedEntries.length})',
+            ),
+          ),
+        ],
       ],
     );
   }

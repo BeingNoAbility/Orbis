@@ -32,6 +32,68 @@ abstract interface class CoreRepository {
   /// Verifies credentials/connectivity of a candidate configuration.
   Future<Capabilities> testServerConnection(ServerConfig config);
 
+  /// Resolves effective permissions for a configured site (or local directory [path]).
+  Future<AccountPermissions> getServerPermissions(
+    String serverId, {
+    String? path,
+  });
+
+  /// Resolves a shareable remote link (OpenList signed direct URL or WebDAV URL).
+  Future<ShareLinkInfo> resolveShareLink({
+    required String serverId,
+    required String path,
+    String? password,
+  });
+
+  /// Lists server-side offline download tools available on an OpenList site.
+  Future<List<String>> listOfflineDownloadTools(String serverId);
+
+  /// Submits one or more URLs to server-side OpenList offline download.
+  Future<List<OfflineDownloadTask>> addOfflineDownload({
+    required String serverId,
+    required String path,
+    required List<String> urls,
+    required String tool,
+    required String deletePolicy,
+  });
+
+  /// Lists active and completed OpenList offline download tasks.
+  Future<List<OfflineDownloadTask>> listOfflineTasks(String serverId);
+
+  /// Cancels an active OpenList offline download task.
+  Future<void> cancelOfflineTask({
+    required String serverId,
+    required String tid,
+  });
+
+  /// Deletes a completed/failed OpenList offline download task record.
+  Future<void> deleteOfflineTask({
+    required String serverId,
+    required String tid,
+  });
+
+  /// Retries a failed OpenList offline download task.
+  Future<void> retryOfflineTask({
+    required String serverId,
+    required String tid,
+  });
+
+  /// Clears all completed OpenList offline download task records.
+  Future<void> clearDoneOfflineTasks(String serverId);
+
+  /// Discovers quick-access local folders and mounted drives on the host OS.
+  List<LocalRootEntry> listLocalRoots();
+
+  /// Unified 4-way Copy / Move router across Local, Same-Site, and Cross-Site storage.
+  Future<List<TransferTask>> transferItems({
+    required String srcServerId,
+    required String srcDir,
+    required String dstServerId,
+    required String dstDir,
+    required List<String> names,
+    required bool isMove,
+  });
+
   /// Sorts entries using Windows Explorer-style natural + locale-aware rules
   /// (ICU4X numeric ordering + Chinese Pinyin / native locale collation).
   List<FileEntry> sortFileEntries({

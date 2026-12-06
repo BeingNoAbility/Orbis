@@ -727,6 +727,241 @@ class FakeCoreRepository implements CoreRepository {
   Stream<TransferProgressEvent> subscribeTransferProgress() =>
       _progressEvents.stream;
 
+  /// Optional per-server account permissions used by read-only UI tests.
+  final Map<String, AccountPermissions> permissionsByServer =
+      <String, AccountPermissions>{};
+
+  /// Optional per-path permissions (keyed by `'$serverId:$path'` or `path`) for
+  /// testing read-only local directories.
+  final Map<String, AccountPermissions> permissionsByPath =
+      <String, AccountPermissions>{};
+
+  @override
+  Future<AccountPermissions> getServerPermissions(
+    String serverId, {
+    String? path,
+  }) async {
+    _guard();
+    if (path != null) {
+      final exact =
+          permissionsByPath['$serverId:$path'] ?? permissionsByPath[path];
+      if (exact != null) return exact;
+    }
+    return permissionsByServer[serverId] ??
+        const AccountPermissions(
+          canWrite: true,
+          canRename: true,
+          canMove: true,
+          canCopy: true,
+          canDelete: true,
+          canOfflineDl: true,
+          isReadOnly: false,
+        );
+  }
+
+  /// Seeded server-side OpenList offline download tools for headless tests.
+  List<String> offlineTools = <String>['SimpleHttp'];
+
+  /// Seeded server-side OpenList offline download tasks for headless tests.
+  final List<OfflineDownloadTask> offlineTasks = <OfflineDownloadTask>[];
+
+  @override
+  Future<ShareLinkInfo> resolveShareLink({
+    required String serverId,
+    required String path,
+    String? password,
+  }) async {
+    _guard();
+    final srv = _servers.where((s) => s.id == serverId).firstOrNull;
+    final isWebDav = srv?.serverType == ServerType.webDav;
+    return ShareLinkInfo(
+      url: isWebDav
+          ? 'https://demo.example.invalid/dav$path'
+          : 'https://demo.example.invalid/d$path?sign=fake-signed-token',
+      isDirect: !isWebDav,
+      requiresAuth: isWebDav,
+      providerLabel: isWebDav ? 'WebDAV' : 'OpenList',
+      warning: isWebDav
+          ? 'WebDAV link requires account credentials to open.'
+          : null,
+    );
+  }
+
+  @override
+  Future<List<String>> listOfflineDownloadTools(String serverId) async {
+    _guard();
+    final srv = _servers.where((s) => s.id == serverId).firstOrNull;
+    if (srv?.serverType != ServerType.openList) return const <String>[];
+    return List<String>.from(offlineTools);
+  }
+
+  @override
+  Future<List<OfflineDownloadTask>> addOfflineDownload({
+    required String serverId,
+    required String path,
+    required List<String> urls,
+    required String tool,
+    required String deletePolicy,
+  }) async {
+    _guard();
+    final created = <OfflineDownloadTask>[];
+    for (final url in urls) {
+      final task = OfflineDownloadTask(
+        id: 'off-${offlineTasks.length + 1}',
+        name: 'download $url to ($path)',
+        state: 0,
+        status: 'pending',
+        progress: 0,
+        error: '',
+        totalBytes: -1,
+        creator: 'tester',
+      );
+      offlineTasks.insert(0, task);
+      created.add(task);
+    }
+    return created;
+  }
+
+  @override
+  Future<List<OfflineDownloadTask>> listOfflineTasks(String serverId) async {
+    _guard();
+    return List<OfflineDownloadTask>.from(offlineTasks);
+  }
+
+  @override
+  Future<void> cancelOfflineTask({
+    required String serverId,
+    required String tid,
+  }) async {
+    _guard();
+    for (var i = 0; i < offlineTasks.length; i++) {
+      final t = offlineTasks[i];
+      if (t.id == tid) {
+        offlineTasks[i] = OfflineDownloadTask(
+          id: t.id,
+          name: t.name,
+          state: 4,
+          status: 'canceled',
+          progress: t.progress,
+          error: t.error,
+          totalBytes: t.totalBytes,
+          creator: t.creator,
+        );
+      }
+    }
+  }
+
+  @override
+  Future<void> deleteOfflineTask({
+    required String serverId,
+    required String tid,
+  }) async {
+    _guard();
+    offlineTasks.removeWhere((t) => t.id == tid);
+  }
+
+  @override
+  Future<void> retryOfflineTask({
+    required String serverId,
+    required String tid,
+  }) async {
+    _guard();
+    for (var i = 0; i < offlineTasks.length; i++) {
+      final t = offlineTasks[i];
+      if (t.id == tid) {
+        offlineTasks[i] = OfflineDownloadTask(
+          id: t.id,
+          name: t.name,
+          state: 0,
+          status: 'pending',
+          progress: 0,
+          error: '',
+          totalBytes: t.totalBytes,
+          creator: t.creator,
+        );
+      }
+    }
+  }
+
+  @override
+  Future<void> clearDoneOfflineTasks(String serverId) async {
+    _guard();
+    offlineTasks.removeWhere(
+      (t) => t.state == 2 || t.state == 4 || t.state == 7,
+    );
+  }
+
+  /// Seeded local roots returned by [listLocalRoots] in headless tests.
+  List<LocalRootEntry> localRoots = const <LocalRootEntry>[
+    LocalRootEntry(name: 'Home', path: '/home/demo', kind: 'home'),
+    LocalRootEntry(
+      name: 'Downloads',
+      path: '/home/demo/Downloads',
+      kind: 'downloads',
+    ),
+  ];
+
+  @override
+  List<LocalRootEntry> listLocalRoots() =>
+      List<LocalRootEntry>.from(localRoots);
+
+  @override
+  Future<List<TransferTask>> transferItems({
+    required String srcServerId,
+    required String srcDir,
+    required String dstServerId,
+    required String dstDir,
+    required List<String> names,
+    required bool isMove,
+  }) async {
+    _guard();
+    if (srcServerId == dstServerId) {
+      if (isMove) {
+        await moveItems(
+          serverId: srcServerId,
+          srcDir: srcDir,
+          dstDir: dstDir,
+          names: names,
+        );
+      } else {
+        await copyItems(
+          serverId: srcServerId,
+          srcDir: srcDir,
+          dstDir: dstDir,
+          names: names,
+        );
+      }
+      return const <TransferTask>[];
+    }
+    final tasks = <TransferTask>[];
+    for (final name in names) {
+      final dstPath = dstDir == '/' ? '/$name' : '$dstDir/$name';
+      final direction = dstServerId == '__local__'
+          ? TransferDirection.download
+          : (srcServerId == '__local__'
+                ? TransferDirection.upload
+                : TransferDirection.relay);
+      final task = TransferTask(
+        id: 'tx-${_transfers.length + 1}',
+        serverId: dstServerId == '__local__' ? srcServerId : dstServerId,
+        direction: direction,
+        remotePath: dstPath,
+        localPath: srcServerId == '__local__' ? '$srcDir/$name' : dstPath,
+        fileName: name,
+        totalBytes: 1024,
+        transferredBytes: 1024,
+        status: TransferStatus.completed,
+        errorMessage: null,
+        etag: null,
+        createdAt: DateTime.now().millisecondsSinceEpoch,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      );
+      _transfers.insert(0, task);
+      tasks.add(task);
+    }
+    return tasks;
+  }
+
   @override
   Future<void> savePlaybackProgress(PlaybackProgress progress) async {
     _guard();

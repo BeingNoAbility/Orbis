@@ -158,10 +158,148 @@ pub async fn test_server_connection(config: ServerConfig) -> Result<Capabilities
     .await
 }
 
+/// Returns effective permissions for a configured site (e.g. OpenList `/api/me`,
+/// WebDAV `OPTIONS Allow`), or host directory writability for local storage when
+/// `path` is supplied.
+pub async fn get_server_permissions(
+    server_id: String,
+    path: Option<String>,
+) -> Result<AccountPermissions, String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        let core = core()?;
+        let provider = core.provider_for(&server_id).await?;
+        match path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()) {
+            Some(p) => {
+                let normalized = normalize_virtual_path(&p);
+                provider.path_permissions(&normalized).await
+            }
+            None => provider.permissions().await,
+        }
+    })
+    .await
+}
+
+/// Resolves a shareable remote link (e.g. OpenList signed `raw_url`).
+pub async fn resolve_share_link(
+    server_id: String,
+    path: String,
+    password: Option<String>,
+) -> Result<ShareLinkInfo, String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        let core = core()?;
+        let normalized = normalize_virtual_path(&path);
+        let provider = core.provider_for(&server_id).await?;
+        let pwd = match password.filter(|p| !p.is_empty()) {
+            Some(p) => Some(p),
+            None => core
+                .db
+                .get_folder_password_for_path(&server_id, &normalized)?,
+        };
+        provider
+            .resolve_share_link(&normalized, pwd.as_deref())
+            .await
+    })
+    .await
+}
+
+// ------------------------------------------------------------ offline download
+
+/// Lists server-side offline download tools available on an OpenList site.
+pub async fn list_offline_download_tools(server_id: String) -> Result<Vec<String>, String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        let core = core()?;
+        let provider = core.provider_for(&server_id).await?;
+        provider.list_offline_download_tools().await
+    })
+    .await
+}
+
+/// Submits one or more URLs to server-side OpenList offline download.
+pub async fn add_offline_download(
+    server_id: String,
+    path: String,
+    urls: Vec<String>,
+    tool: String,
+    delete_policy: String,
+) -> Result<Vec<OfflineDownloadTask>, String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        let core = core()?;
+        let normalized = normalize_virtual_path(&path);
+        let provider = core.provider_for(&server_id).await?;
+        provider
+            .add_offline_download(&normalized, &urls, &tool, &delete_policy)
+            .await
+    })
+    .await
+}
+
+/// Lists active (`undone`) and completed (`done`) OpenList offline download tasks.
+pub async fn list_offline_tasks(server_id: String) -> Result<Vec<OfflineDownloadTask>, String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        let core = core()?;
+        let provider = core.provider_for(&server_id).await?;
+        provider.list_offline_tasks().await
+    })
+    .await
+}
+
+/// Cancels an active OpenList offline download task.
+pub async fn cancel_offline_task(server_id: String, tid: String) -> Result<(), String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        require_id(&tid, "tid")?;
+        let core = core()?;
+        let provider = core.provider_for(&server_id).await?;
+        provider.cancel_offline_task(&tid).await
+    })
+    .await
+}
+
+/// Deletes a finished OpenList offline download task record.
+pub async fn delete_offline_task(server_id: String, tid: String) -> Result<(), String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        require_id(&tid, "tid")?;
+        let core = core()?;
+        let provider = core.provider_for(&server_id).await?;
+        provider.delete_offline_task(&tid).await
+    })
+    .await
+}
+
+/// Retries a failed OpenList offline download task.
+pub async fn retry_offline_task(server_id: String, tid: String) -> Result<(), String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        require_id(&tid, "tid")?;
+        let core = core()?;
+        let provider = core.provider_for(&server_id).await?;
+        provider.retry_offline_task(&tid).await
+    })
+    .await
+}
+
+/// Clears all completed OpenList offline download task records.
+pub async fn clear_done_offline_tasks(server_id: String) -> Result<(), String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        let core = core()?;
+        let provider = core.provider_for(&server_id).await?;
+        provider.clear_done_offline_tasks().await
+    })
+    .await
+}
+
 // ----------------------------------------------------------------- browsing
 
 /// Lists a directory page using Stale-While-Revalidate caching and automatic
-/// longest-prefix folder password lookup.
+/// longest-prefix folder password lookup. Local storage (`__local__`) always
+/// reads directly from the host OS filesystem without SQLite dir caching.
 pub async fn list_directory(
     server_id: String,
     path: String,
@@ -175,6 +313,12 @@ pub async fn list_directory(
         let core = core()?;
         let normalized = normalize_virtual_path(&path);
         let page = page.max(1);
+        if server_id == LOCAL_SERVER_ID {
+            let provider = core.provider_for(LOCAL_SERVER_ID).await?;
+            return provider
+                .list_dir(&normalized, page, per_page, true, None)
+                .await;
+        }
         let explicit_password = password.filter(|p| !p.is_empty());
         let effective_password = match &explicit_password {
             Some(pwd) => Some(pwd.clone()),
@@ -277,16 +421,25 @@ pub async fn list_directory(
 pub fn subscribe_dir_updates(sink: StreamSink<DirUpdatedEvent>) -> Result<(), String> {
     let core = core_or_ffi()?;
     let mut receiver = core.subscribe_dir_updates();
+    let mut cancel_rx = core.reset_dir_stream_cancel();
     core.runtime.spawn(async move {
         loop {
-            match receiver.recv().await {
-                Ok(event) => {
-                    if sink.add(event).is_err() {
+            tokio::select! {
+                biased;
+                _ = cancel_rx.changed() => {
+                    if *cancel_rx.borrow() {
                         break;
                     }
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                recv = receiver.recv() => match recv {
+                    Ok(event) => {
+                        if sink.add(event).is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
             }
         }
     });
@@ -767,16 +920,25 @@ pub async fn clear_transfers() -> Result<(), String> {
 pub fn subscribe_transfer_progress(sink: StreamSink<TransferProgressEvent>) -> Result<(), String> {
     let core = core_or_ffi()?;
     let mut receiver = core.transfers.subscribe();
+    let mut cancel_rx = core.reset_transfer_stream_cancel();
     core.runtime.spawn(async move {
         loop {
-            match receiver.recv().await {
-                Ok(event) => {
-                    if sink.add(event).is_err() {
+            tokio::select! {
+                biased;
+                _ = cancel_rx.changed() => {
+                    if *cancel_rx.borrow() {
                         break;
                     }
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                recv = receiver.recv() => match recv {
+                    Ok(event) => {
+                        if sink.add(event).is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
             }
         }
     });
@@ -785,9 +947,190 @@ pub fn subscribe_transfer_progress(sink: StreamSink<TransferProgressEvent>) -> R
 
 // -------------------------------------------------------- playback progress
 
+/// Discovers quick-access local folders and mounted drives/volumes on the host OS.
+#[flutter_rust_bridge::frb(sync)]
+pub fn list_local_roots() -> Vec<LocalRootEntry> {
+    crate::storage::local::list_local_roots()
+}
+
+/// Unified 4-way Copy / Move router across Local, Same-Site, and Cross-Site storage:
+/// - Same-site (`src == dst`): native server/local copy or move (returns empty task list).
+/// - Remote -> Local: enqueues concurrent downloads (expanding folders recursively).
+/// - Local -> Remote: enqueues zero-copy streaming uploads (expanding folders recursively).
+/// - Remote A -> Remote B: enqueues zero-disk streaming relays (expanding folders recursively).
+///
+/// Cross-storage moves (`is_move == true`) strictly preserve source files until
+/// destination writes succeed.
+pub async fn transfer_items(
+    src_server_id: String,
+    src_dir: String,
+    dst_server_id: String,
+    dst_dir: String,
+    names: Vec<String>,
+    is_move: bool,
+) -> Result<Vec<TransferTask>, String> {
+    ffi_async(async move {
+        require_id(&src_server_id, "src_server_id")?;
+        require_id(&dst_server_id, "dst_server_id")?;
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let core = core()?;
+        let src_norm = normalize_virtual_path(&src_dir);
+        let dst_norm = normalize_virtual_path(&dst_dir);
+
+        // 1. Same-site (including Local <-> Local): native copy/move.
+        if src_server_id == dst_server_id {
+            let provider = core.provider_for(&src_server_id).await?;
+            if is_move {
+                if src_norm == dst_norm {
+                    return Ok(Vec::new());
+                }
+                provider.move_items(&src_norm, &dst_norm, &names).await?;
+                if src_server_id != LOCAL_SERVER_ID {
+                    let _ = core
+                        .db
+                        .invalidate_dir_cache(&src_server_id, Some(&src_norm));
+                    let _ = core
+                        .db
+                        .invalidate_dir_cache(&src_server_id, Some(&dst_norm));
+                }
+            } else {
+                provider.copy_items(&src_norm, &dst_norm, &names).await?;
+                if src_server_id != LOCAL_SERVER_ID {
+                    let _ = core
+                        .db
+                        .invalidate_dir_cache(&src_server_id, Some(&dst_norm));
+                }
+            }
+            let updated_at = now_ms();
+            core.notify_dir_updated(DirUpdatedEvent {
+                server_id: dst_server_id,
+                path: dst_norm,
+                total: -1,
+                updated_at,
+            });
+            return Ok(Vec::new());
+        }
+
+        // Collect flattened (src_file_vpath, dst_file_vpath) pairs while creating
+        // any mirrored destination directories first.
+        let src_provider = core.provider_for(&src_server_id).await?;
+        let dst_provider = core.provider_for(&dst_server_id).await?;
+        let mut file_pairs: Vec<(String, String)> = Vec::new();
+        let mut stack: Vec<(String, String)> = names
+            .iter()
+            .map(|n| {
+                (
+                    join_virtual_path(&src_norm, n),
+                    join_virtual_path(&dst_norm, n),
+                )
+            })
+            .collect();
+
+        while let Some((cur_src, cur_dst)) = stack.pop() {
+            let meta = src_provider.stat(&cur_src, None).await?;
+            if meta.is_dir {
+                let _ = dst_provider.mkdir(&cur_dst).await;
+                let mut page = 1;
+                loop {
+                    let listing = src_provider
+                        .list_dir(&cur_src, page, 200, false, None)
+                        .await?;
+                    for child in listing.entries {
+                        stack.push((child.path, join_virtual_path(&cur_dst, &child.name)));
+                    }
+                    if !listing.has_more {
+                        break;
+                    }
+                    page += 1;
+                }
+            } else {
+                file_pairs.push((cur_src, cur_dst));
+            }
+        }
+
+        let mut tasks = Vec::with_capacity(file_pairs.len());
+
+        // 2. Remote -> Local: concurrent downloads.
+        if src_server_id != LOCAL_SERVER_ID && dst_server_id == LOCAL_SERVER_ID {
+            let src_cfg = core
+                .db
+                .get_server(&src_server_id)?
+                .ok_or_else(|| CoreError::NotFound(format!("server {src_server_id}")))?;
+            for (s_vpath, d_vpath) in file_pairs {
+                let local_os = crate::storage::local::local_virtual_to_fs_path(&d_vpath)
+                    .to_string_lossy()
+                    .to_string();
+                let t = core.transfers.enqueue_download_with_options(
+                    &core.runtime,
+                    &src_cfg,
+                    Arc::clone(&src_provider),
+                    s_vpath,
+                    local_os,
+                    is_move,
+                )?;
+                tasks.push(t);
+            }
+            return Ok(tasks);
+        }
+
+        // 3. Local -> Remote: zero-copy streaming uploads.
+        if src_server_id == LOCAL_SERVER_ID && dst_server_id != LOCAL_SERVER_ID {
+            let dst_cfg = core
+                .db
+                .get_server(&dst_server_id)?
+                .ok_or_else(|| CoreError::NotFound(format!("server {dst_server_id}")))?;
+            for (s_vpath, d_vpath) in file_pairs {
+                let local_os = crate::storage::local::local_virtual_to_fs_path(&s_vpath)
+                    .to_string_lossy()
+                    .to_string();
+                let t = core.transfers.enqueue_upload_with_options(
+                    &core.runtime,
+                    &dst_cfg,
+                    Arc::clone(&dst_provider),
+                    local_os,
+                    d_vpath,
+                    is_move,
+                )?;
+                tasks.push(t);
+            }
+            return Ok(tasks);
+        }
+
+        // 4. Remote A -> Remote B: zero-disk streaming cross-site relay.
+        let src_cfg = core
+            .db
+            .get_server(&src_server_id)?
+            .ok_or_else(|| CoreError::NotFound(format!("server {src_server_id}")))?;
+        let dst_cfg = core
+            .db
+            .get_server(&dst_server_id)?
+            .ok_or_else(|| CoreError::NotFound(format!("server {dst_server_id}")))?;
+        for (s_vpath, d_vpath) in file_pairs {
+            let t = core.transfers.enqueue_relay(
+                &core.runtime,
+                &src_cfg,
+                &dst_cfg,
+                Arc::clone(&src_provider),
+                Arc::clone(&dst_provider),
+                s_vpath,
+                d_vpath,
+                is_move,
+            )?;
+            tasks.push(t);
+        }
+        Ok(tasks)
+    })
+    .await
+}
+
 /// Persists the resume position of a file.
 pub async fn save_playback_progress(progress: PlaybackProgress) -> Result<(), String> {
     to_ffi(require_id(&progress.server_id, "server_id"))?;
+    if progress.server_id == LOCAL_SERVER_ID {
+        return Ok(());
+    }
     let mut progress = progress;
     if progress.updated_at <= 0 {
         progress.updated_at = now_ms();
@@ -801,6 +1144,9 @@ pub async fn get_playback_progress(
     remote_path: String,
 ) -> Result<Option<PlaybackProgress>, String> {
     to_ffi(require_id(&server_id, "server_id"))?;
+    if server_id == LOCAL_SERVER_ID {
+        return Ok(None);
+    }
     to_ffi(
         core_or_ffi()?
             .db
@@ -839,27 +1185,35 @@ pub async fn resolve_folder_cover(
         let norm_path = normalize_virtual_path(&dir_path);
         let core = core()?;
 
-        let entries = match core
-            .db
-            .get_dir_cache(&server_id, &norm_path, now_ms(), None)?
-        {
-            Some(cached) => cached.entries,
-            None => {
-                let provider = core.provider_for(&server_id).await?;
-                let folder_pw = core
-                    .db
-                    .get_folder_password_for_path(&server_id, &norm_path)?;
-                let page = provider
-                    .list_dir(&norm_path, 1, 50, false, folder_pw.as_deref())
-                    .await?;
-                let _ = core.db.put_dir_cache(
-                    &server_id,
-                    &norm_path,
-                    &page.entries,
-                    page.total,
-                    now_ms(),
-                );
-                page.entries
+        let entries = if server_id == LOCAL_SERVER_ID {
+            let provider = core.provider_for(LOCAL_SERVER_ID).await?;
+            provider
+                .list_dir(&norm_path, 1, 50, false, None)
+                .await?
+                .entries
+        } else {
+            match core
+                .db
+                .get_dir_cache(&server_id, &norm_path, now_ms(), None)?
+            {
+                Some(cached) => cached.entries,
+                None => {
+                    let provider = core.provider_for(&server_id).await?;
+                    let folder_pw = core
+                        .db
+                        .get_folder_password_for_path(&server_id, &norm_path)?;
+                    let page = provider
+                        .list_dir(&norm_path, 1, 50, false, folder_pw.as_deref())
+                        .await?;
+                    let _ = core.db.put_dir_cache(
+                        &server_id,
+                        &norm_path,
+                        &page.entries,
+                        page.total,
+                        now_ms(),
+                    );
+                    page.entries
+                }
             }
         };
 

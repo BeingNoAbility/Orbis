@@ -9,14 +9,15 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use tokio::sync::{broadcast, Mutex, RwLock};
+use tokio::sync::{broadcast, watch, Mutex, RwLock};
 
 use crate::archive::ArchiveEntry;
 use crate::db::Database;
 use crate::error::{CoreError, CoreResult};
-use crate::models::{DirUpdatedEvent, ResolvedStream, ServerConfig, ServerType};
+use crate::models::{DirUpdatedEvent, ResolvedStream, ServerConfig, ServerType, LOCAL_SERVER_ID};
 use crate::proxy::pairing::PairingServer;
 use crate::proxy::LocalProxyServer;
+use crate::storage::local::LocalStorageProvider;
 use crate::storage::openlist::OpenListProvider;
 use crate::storage::provider::StorageProvider;
 use crate::storage::webdav::WebDavProvider;
@@ -53,6 +54,10 @@ pub struct AppCore {
     dir_updates: broadcast::Sender<DirUpdatedEvent>,
     /// Active Android TV LAN QR pairing server, if any.
     pairing_server: Mutex<Option<Arc<PairingServer>>>,
+    /// Cancellation watch replacing any prior transfer progress FFI forwarder (prevents hot-restart leaks).
+    transfer_stream_cancel: std::sync::Mutex<Option<watch::Sender<bool>>>,
+    /// Cancellation watch replacing any prior dir-update FFI forwarder.
+    dir_stream_cancel: std::sync::Mutex<Option<watch::Sender<bool>>>,
 }
 
 impl std::fmt::Debug for AppCore {
@@ -73,9 +78,12 @@ impl AppCore {
         let db = Arc::new(Database::open(&dir.join("orbis.sqlite3"))?);
         let runtime = tokio::runtime::Handle::current();
         let http = crate::storage::build_http_client(false)?;
-        let transfers = Arc::new(TransferManager::new(Arc::clone(&db), http.clone()));
-        let proxy = Arc::new(LocalProxyServer::start(&runtime).await?);
         let (dir_updates, _) = broadcast::channel(128);
+        let transfers = Arc::new(
+            TransferManager::new(Arc::clone(&db), http.clone())
+                .with_dir_updates(dir_updates.clone()),
+        );
+        let proxy = Arc::new(LocalProxyServer::start(&runtime).await?);
         let core = Arc::new(Self {
             runtime,
             db,
@@ -88,6 +96,8 @@ impl AppCore {
             swr_in_flight: Mutex::new(HashSet::new()),
             dir_updates,
             pairing_server: Mutex::new(None),
+            transfer_stream_cancel: std::sync::Mutex::new(None),
+            dir_stream_cancel: std::sync::Mutex::new(None),
         });
         let _ = APP_CORE.set(core);
         Ok(())
@@ -123,7 +133,19 @@ impl AppCore {
 
     /// Returns a cached driver for `server_id`, building and caching it on first access
     /// while overlaying any in-memory secret hydrated from the OS Keychain.
+    /// Virtual `LOCAL_SERVER_ID` resolves directly to [`LocalStorageProvider`].
     pub async fn provider_for(&self, server_id: &str) -> CoreResult<Arc<dyn StorageProvider>> {
+        if server_id == LOCAL_SERVER_ID {
+            if let Some(cached) = self.providers.read().await.get(LOCAL_SERVER_ID).cloned() {
+                return Ok(cached);
+            }
+            let local: Arc<dyn StorageProvider> = Arc::new(LocalStorageProvider::new());
+            let mut cache = self.providers.write().await;
+            let entry = cache
+                .entry(LOCAL_SERVER_ID.to_string())
+                .or_insert_with(|| Arc::clone(&local));
+            return Ok(Arc::clone(entry));
+        }
         if let Some(cached) = self.providers.read().await.get(server_id).cloned() {
             return Ok(cached);
         }
@@ -207,6 +229,28 @@ impl AppCore {
     /// Replaces the active TV LAN pairing server (dropping any previous one).
     pub async fn set_pairing_server(&self, server: Arc<PairingServer>) {
         *self.pairing_server.lock().await = Some(server);
+    }
+
+    /// Cancels any previous transfer progress FFI stream task and returns a fresh cancellation receiver.
+    pub fn reset_transfer_stream_cancel(&self) -> watch::Receiver<bool> {
+        let (tx, rx) = watch::channel(false);
+        if let Ok(mut guard) = self.transfer_stream_cancel.lock() {
+            if let Some(prev) = guard.replace(tx) {
+                let _ = prev.send(true);
+            }
+        }
+        rx
+    }
+
+    /// Cancels any previous dir-update FFI stream task and returns a fresh cancellation receiver.
+    pub fn reset_dir_stream_cancel(&self) -> watch::Receiver<bool> {
+        let (tx, rx) = watch::channel(false);
+        if let Ok(mut guard) = self.dir_stream_cancel.lock() {
+            if let Some(prev) = guard.replace(tx) {
+                let _ = prev.send(true);
+            }
+        }
+        rx
     }
 
     /// Builds a driver for an ad-hoc configuration (used by "test connection").

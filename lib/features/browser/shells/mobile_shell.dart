@@ -5,10 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
+import 'package:orbis/core/providers/offline_download_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
@@ -17,8 +19,11 @@ import 'package:orbis/features/browser/shells/mobile/mobile_servers_view.dart';
 import 'package:orbis/features/browser/shells/mobile/mobile_sheets.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
-import 'package:orbis/features/servers/server_form_dialog.dart';
+import 'package:orbis/features/browser/widgets/orbis_destination_picker_dialog.dart';
+import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
+import 'package:orbis/features/browser/widgets/orbis_share_dialog.dart';
 import 'package:orbis/features/settings/settings_page.dart';
+import 'package:orbis/features/transfers/offline_download_dialog.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:path_provider/path_provider.dart';
@@ -46,10 +51,42 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   bool _showServersOverview = false;
   final TextEditingController _searchController = TextEditingController();
   final Set<String> _selectedPaths = <String>{};
+  final GlobalKey _fabKey = GlobalKey();
+  final GlobalKey _sortBtnKey = GlobalKey();
+  late final AppLifecycleListener _lifecycleListener;
   DateTime? _lastBackAttempt;
 
   @override
+  void initState() {
+    super.initState();
+    _lifecycleListener = AppLifecycleListener(
+      onResume: () {
+        if (!mounted) return;
+        unawaited(ref.read(allFilesPermissionProvider.notifier).refresh());
+      },
+    );
+  }
+
+  Offset? _anchorOf(
+    GlobalKey key, {
+    bool bottomRight = false,
+    bool topRight = false,
+  }) {
+    final renderObject = key.currentContext?.findRenderObject();
+    if (renderObject is! RenderBox) return null;
+    final topLeft = renderObject.localToGlobal(Offset.zero);
+    if (topRight) return topLeft + Offset(renderObject.size.width, 0);
+    if (bottomRight) {
+      return topLeft +
+          Offset(renderObject.size.width, renderObject.size.height);
+    }
+    return topLeft +
+        Offset(renderObject.size.width / 2, renderObject.size.height);
+  }
+
+  @override
   void dispose() {
+    _lifecycleListener.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -110,7 +147,11 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
     final state = ref.watch(browserProvider);
+    final activeServerId = ref.watch(activeServerIdProvider);
+    final isLocal = activeServerId == kLocalServerId;
     final activeServer = ref.watch(activeServerProvider);
+    final perms = ref.watch(activeDirectoryPermissionsProvider);
+    final offlineTools = ref.watch(activeOfflineToolsProvider);
     final servers = ref.watch(serverListProvider).value ?? const [];
     final transfers = ref.watch(transferListProvider).value ?? const [];
     final runningTransfers = transfers
@@ -120,6 +161,17 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     final selected = state.entries
         .where((e) => _selectedPaths.contains(e.path))
         .toList(growable: false);
+    final hasActiveTarget = isLocal || activeServer != null;
+    final showPasteBar =
+        _selectedPaths.isEmpty &&
+        _tabIndex == 0 &&
+        !_showServersOverview &&
+        hasActiveTarget &&
+        canPasteRemoteClipboard(
+          clip: clip,
+          activeServerId: activeServerId,
+          activePerms: perms,
+        );
 
     return PopScope(
       canPop: false,
@@ -128,12 +180,17 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         extendBodyBehindAppBar: false,
         appBar: _buildAppBar(context, strings, state, activeServer, servers),
         floatingActionButton:
-            _tabIndex == 0 && activeServer != null && _selectedPaths.isEmpty
+            _tabIndex == 0 &&
+                hasActiveTarget &&
+                !_showServersOverview &&
+                _selectedPaths.isEmpty &&
+                !showPasteBar
             ? Padding(
                 padding: EdgeInsets.only(
-                  bottom: runningTransfers.isNotEmpty ? 52 : 0,
+                  bottom: runningTransfers.isNotEmpty ? 56 : 0,
                 ),
                 child: DecoratedBox(
+                  key: _fabKey,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(18),
                     boxShadow: [
@@ -157,6 +214,18 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                       showMobileQuickCreateSheet(
                         context: context,
                         strings: strings,
+                        canWrite: perms.canWrite,
+                        canOfflineDownload:
+                            perms.canOfflineDl && offlineTools.isNotEmpty,
+                        anchorPosition: _anchorOf(_fabKey, topRight: true),
+                        onUpload: () => unawaited(_promptUploadMobile(context)),
+                        onOfflineDownload: () => unawaited(
+                          showOfflineDownloadDialog(
+                            context: context,
+                            ref: ref,
+                            targetPath: state.path,
+                          ),
+                        ),
                         onNewFolder: () =>
                             unawaited(_promptNewFolder(context, strings)),
                       ),
@@ -202,11 +271,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                     if (mounted) setState(_selectedPaths.clear);
                   },
                 ),
-              if (_selectedPaths.isEmpty &&
-                  _tabIndex == 0 &&
-                  !_showServersOverview &&
-                  clip != null &&
-                  clip.serverId == activeServer?.id)
+              if (showPasteBar && clip != null)
                 MobileRemotePasteBar(strings: strings, clip: clip),
               if (_tabIndex == 0 &&
                   runningTransfers.isNotEmpty &&
@@ -337,16 +402,15 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final isLocal = ref.watch(isLocalStorageActiveProvider);
+    final perms = ref.watch(activeDirectoryPermissionsProvider);
+    final hasTarget = isLocal || activeServer != null;
     return AppBar(
       titleSpacing: 12,
       title: InkWell(
         borderRadius: BorderRadius.circular(20),
         onTap: () {
-          if (servers.isEmpty) {
-            ServerFormDialog.show(context);
-          } else {
-            setState(() => _showServersOverview = !_showServersOverview);
-          }
+          setState(() => _showServersOverview = !_showServersOverview);
         },
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
@@ -359,7 +423,9 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                activeServer == null
+                isLocal
+                    ? Icons.smartphone_rounded
+                    : activeServer == null
                     ? Icons.add_circle_outline_rounded
                     : switch (activeServer.serverType) {
                         ServerType.openList => Icons.cloud_outlined,
@@ -371,10 +437,12 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
-                  activeServer?.name ??
-                      (servers.isEmpty
-                          ? strings.addSite
-                          : strings.sitesTooltip),
+                  isLocal
+                      ? (strings.isZh ? '本机存储' : 'Local Storage')
+                      : (activeServer?.name ??
+                            (servers.isEmpty
+                                ? strings.addSite
+                                : strings.sitesTooltip)),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleSmall?.copyWith(
@@ -383,6 +451,27 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                   ),
                 ),
               ),
+              if (hasTarget && perms.isReadOnly) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.secondaryContainer.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                  ),
+                  child: Text(
+                    strings.isZh ? '只读' : 'Read-only',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSecondaryContainer,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 10,
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(width: 2),
               Icon(
                 Icons.keyboard_arrow_down_rounded,
@@ -394,7 +483,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         ),
       ),
       actions: [
-        if (activeServer != null) ...[
+        if (hasTarget) ...[
           IconButton(
             tooltip: strings.searchThisFolder,
             onPressed: () => setState(() => _searching = true),
@@ -408,6 +497,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             ),
           ),
           IconButton(
+            key: _sortBtnKey,
             tooltip: strings.isZh ? '排序方式' : 'Sort',
             onPressed: () => unawaited(
               showMobileSortSheet(
@@ -415,6 +505,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 ref: ref,
                 strings: strings,
                 state: state,
+                anchorPosition: _anchorOf(_sortBtnKey, bottomRight: true),
               ),
             ),
             icon: const Icon(Icons.sort_rounded),
@@ -432,14 +523,22 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     List<ServerConfig> servers,
   ) {
     final notifier = ref.read(browserProvider.notifier);
-    if (servers.isEmpty) {
-      return MobileOnboardingEmptyState(strings: strings);
-    }
+    final isLocal = ref.watch(isLocalStorageActiveProvider);
+    final hasAllFiles = ref.watch(allFilesPermissionProvider).value ?? true;
+    final roots = ref.watch(localRootsProvider);
+
     if (_showServersOverview) {
       return MobileInlineServersView(
         strings: strings,
         servers: servers,
         activeServer: activeServer,
+        isLocalActive: isLocal,
+        onSelectLocal: () {
+          ref.read(activeServerIdProvider.notifier).select(kLocalServerId);
+          final target = roots.isNotEmpty ? roots.first.path : '/';
+          unawaited(ref.read(browserProvider.notifier).navigateTo(target));
+          setState(() => _showServersOverview = false);
+        },
         onSelectServer: (srv) {
           ref.read(activeServerIdProvider.notifier).select(srv.id);
           unawaited(ref.read(browserProvider.notifier).navigateTo('/'));
@@ -447,10 +546,16 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         },
       );
     }
-    if (activeServer == null) {
+    if (isLocal && !hasAllFiles) {
+      return _buildAllFilesPermissionCard(context, strings, roots);
+    }
+    if (!isLocal && servers.isEmpty) {
+      return MobileOnboardingEmptyState(strings: strings);
+    }
+    if (!isLocal && activeServer == null) {
       return Center(
         child: FilledButton.icon(
-          onPressed: () => unawaited(showMobileSitesSheet(context, strings)),
+          onPressed: () => setState(() => _showServersOverview = true),
           icon: const Icon(Icons.cloud_outlined),
           label: Text(strings.sitesTooltip),
         ),
@@ -551,6 +656,12 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     BrowserNotifier notifier,
   ) {
     final scheme = Theme.of(context).colorScheme;
+    final activeServer = ref.watch(activeServerProvider);
+    final friendly = formatCoreError(
+      error,
+      strings,
+      serverType: activeServer?.serverType,
+    );
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -564,7 +675,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              error,
+              friendly,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall
@@ -572,6 +683,16 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             ),
           ),
           TextButton(onPressed: notifier.refresh, child: Text(strings.refresh)),
+          IconButton(
+            tooltip: strings.cancel,
+            visualDensity: VisualDensity.compact,
+            onPressed: notifier.dismissError,
+            icon: Icon(
+              Icons.close_rounded,
+              size: 16,
+              color: scheme.onErrorContainer,
+            ),
+          ),
         ],
       ),
     );
@@ -628,9 +749,25 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                   _openEntry(context, entry);
                 }
               },
-              trailing: IconButton(
-                icon: const Icon(Icons.more_vert_rounded, size: 20),
-                onPressed: () => _openEntrySheet(context, strings, entry),
+              trailing: Builder(
+                builder: (btnCtx) => IconButton(
+                  icon: const Icon(Icons.more_vert_rounded, size: 20),
+                  onPressed: () {
+                    Offset? anchor;
+                    final box = btnCtx.findRenderObject();
+                    if (box is RenderBox) {
+                      anchor = box.localToGlobal(
+                        Offset(box.size.width, box.size.height),
+                      );
+                    }
+                    _openEntrySheet(
+                      context,
+                      strings,
+                      entry,
+                      anchorPosition: anchor,
+                    );
+                  },
+                ),
               ),
             ),
           ),
@@ -746,16 +883,34 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   void _openEntrySheet(
     BuildContext context,
     AppStrings strings,
-    FileEntry entry,
-  ) {
+    FileEntry entry, {
+    Offset? anchorPosition,
+  }) {
     unawaited(
       showMobileEntryActionSheet(
         context: context,
         ref: ref,
         strings: strings,
         entry: entry,
+        anchorPosition: anchorPosition,
         onOpen: () => _openEntry(context, entry),
         onMove: () => unawaited(_promptMoveMobile(context, strings, entry)),
+        onCopyTo: () =>
+            unawaited(_promptMoveMobile(context, strings, entry, isCopy: true)),
+        onShare: entry.isDir
+            ? null
+            : () {
+                final sid = ref.read(activeServerIdProvider);
+                if (sid == null) return;
+                unawaited(
+                  showOrbisShareDialog(
+                    context: context,
+                    ref: ref,
+                    serverId: sid,
+                    entry: entry,
+                  ),
+                );
+              },
         onRename: () => unawaited(_promptRenameMobile(context, strings, entry)),
         onOpenExternally: () =>
             unawaited(_openExternallyMobile(context, strings, entry)),
@@ -794,6 +949,10 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         unawaited(
           context.push('/preview/pdf?path=$encodedPath&name=$encodedName'),
         );
+      case FileType.epub:
+        unawaited(
+          context.push('/preview/epub?path=$encodedPath&name=$encodedName'),
+        );
       case FileType.text:
         unawaited(
           context.push('/preview/text?path=$encodedPath&name=$encodedName'),
@@ -827,29 +986,53 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         );
   }
 
+  Future<void> _promptUploadMobile(BuildContext context) async {
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null) return;
+    final strings = ref.read(appStringsProvider);
+    final currentDir = ref.read(browserProvider).path;
+    final outcome = await NativeFileBridge.pickOpenFilePaths(
+      title: strings.isZh ? '选择要上传的文件' : 'Select Files to Upload',
+    );
+    if (outcome.status == NativePickerStatus.cancelled ||
+        outcome.paths.isEmpty) {
+      return;
+    }
+    for (final raw in outcome.paths) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) continue;
+      final name = trimmed.split(RegExp(r'[/\\]')).last;
+      final remotePath = currentDir == '/' ? '/$name' : '$currentDir/$name';
+      await ref
+          .read(transferListProvider.notifier)
+          .enqueueUpload(
+            serverId: serverId,
+            localPath: trimmed,
+            remotePath: remotePath,
+          );
+    }
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          strings.isZh
+              ? '已将 ${outcome.paths.length} 个文件加入上传队列'
+              : 'Queued ${outcome.paths.length} file(s) for upload',
+        ),
+      ),
+    );
+  }
+
   Future<void> _promptNewFolder(
     BuildContext context,
     AppStrings strings,
   ) async {
-    final controller = TextEditingController();
-    final name = await showDialog<String>(
+    final name = await showOrbisTextDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(strings.newFolder),
-        content: TextField(controller: controller, autofocus: true),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(strings.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-            child: Text(strings.ok),
-          ),
-        ],
-      ),
+      strings: strings,
+      title: strings.newFolder,
+      label: strings.isZh ? '文件夹名称' : 'Folder name',
     );
-    controller.dispose();
     if (name != null && name.isNotEmpty) {
       await ref.read(browserProvider.notifier).createFolder(name);
     }
@@ -860,70 +1043,131 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     AppStrings strings,
     FileEntry entry,
   ) async {
-    final controller = TextEditingController(text: entry.name);
-    final nextName = await showDialog<String>(
+    final nextName = await showOrbisTextDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(strings.rename),
-        content: TextField(controller: controller, autofocus: true),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(strings.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-            child: Text(strings.ok),
-          ),
-        ],
-      ),
+      strings: strings,
+      title: strings.rename,
+      label: strings.isZh ? '新名称' : 'New name',
+      initial: entry.name,
     );
-    controller.dispose();
     if (nextName != null && nextName.isNotEmpty && nextName != entry.name) {
       await ref.read(browserProvider.notifier).rename(entry, nextName);
     }
   }
 
+  Widget _buildAllFilesPermissionCard(
+    BuildContext context,
+    AppStrings strings,
+    List<LocalRootEntry> roots,
+  ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: AppTheme.frostedPanel(
+          context,
+          borderRadius: AppTheme.radiusXl,
+          elevated: true,
+          child: Padding(
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.folder_special_rounded,
+                  size: 48,
+                  color: scheme.primary,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  strings.isZh ? '需要本机全盘文件管理权限' : 'All Files Access Required',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  strings.isZh
+                      ? '授权后即可直接浏览本机全部存储目录，并与 OpenList / WebDAV 站点自由双向复制、移动和上传。'
+                      : 'Grant full local storage access to browse device folders and copy or move files directly with your cloud sites.',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                FilledButton.icon(
+                  onPressed: () async {
+                    final granted = await ref
+                        .read(allFilesPermissionProvider.notifier)
+                        .request();
+                    if (granted && mounted) {
+                      final target = roots.isNotEmpty ? roots.first.path : '/';
+                      unawaited(
+                        ref.read(browserProvider.notifier).navigateTo(target),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.verified_user_outlined, size: 18),
+                  label: Text(
+                    strings.isZh ? '授予全盘文件管理权限' : 'Grant All Files Access',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _promptMoveMobile(
     BuildContext context,
     AppStrings strings,
-    FileEntry entry,
-  ) async {
+    FileEntry entry, {
+    bool isCopy = false,
+  }) async {
+    final srcServerId = ref.read(activeServerIdProvider);
+    if (srcServerId == null) return;
     final currentPath = ref.read(browserProvider).path;
-    final controller = TextEditingController(text: currentPath);
-    final dstDir = await showDialog<String>(
+    final choice = await showOrbisDestinationPickerDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(strings.isZh ? '移动到目标目录' : 'Move to Directory'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: InputDecoration(
-            labelText: strings.isZh ? '目标路径（如 /Movies）' : 'Target path',
-          ),
+      ref: ref,
+      currentServerId: srcServerId,
+      currentPath: currentPath,
+      isMove: !isCopy,
+    );
+    if (choice == null) return;
+    if (choice.serverId == srcServerId &&
+        choice.dirPath == currentPath &&
+        !isCopy) {
+      return;
+    }
+    final queued = await ref
+        .read(browserProvider.notifier)
+        .transferItemsTo(
+          srcServerId: srcServerId,
+          srcDir: currentPath,
+          dstServerId: choice.serverId,
+          dstDir: choice.dirPath,
+          names: <String>[entry.name],
+          isMove: !isCopy,
+        );
+    if (!context.mounted || queued < 0) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          queued > 0
+              ? (strings.isZh
+                    ? '已将 $queued 个任务加入传输队列 -> ${choice.serverName}'
+                    : 'Queued $queued transfer(s) -> ${choice.serverName}')
+              : (strings.isZh
+                    ? '已${isCopy ? '复制' : '移动'}到 ${choice.serverName} · ${choice.dirPath}'
+                    : '${isCopy ? 'Copied' : 'Moved'} to ${choice.serverName}'),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(strings.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-            child: Text(strings.ok),
-          ),
-        ],
       ),
     );
-    controller.dispose();
-    if (dstDir != null && dstDir.isNotEmpty && dstDir != currentPath) {
-      await ref
-          .read(browserProvider.notifier)
-          .moveItems(
-            srcDir: currentPath,
-            dstDir: dstDir,
-            names: <String>[entry.name],
-          );
-    }
   }
 
   Future<void> _openExternallyMobile(

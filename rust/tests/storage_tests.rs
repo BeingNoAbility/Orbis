@@ -707,7 +707,7 @@ async fn capabilities_match_protocol_features() {
     assert!(openlist.supports_server_search);
     assert!(openlist.supports_thumbnails);
     assert!(openlist.supports_direct_link);
-    assert!(!openlist.supports_offline_dl);
+    assert!(openlist.supports_offline_dl);
 
     let webdav = dav("http://127.0.0.1:9").capabilities();
     assert!(!webdav.supports_pagination);
@@ -978,4 +978,211 @@ async fn openlist_non_json_502_maps_to_upstream_error() {
         }
         other => panic!("expected CoreError::Upstream(502), got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn openlist_permissions_and_403_variants_map_accurately() {
+    let ro = rust_lib_orbis::models::AccountPermissions::from_openlist_mask(0, 256);
+    assert!(ro.is_read_only);
+    assert!(!ro.can_write);
+    assert!(!ro.can_offline_dl);
+
+    let rw = rust_lib_orbis::models::AccountPermissions::from_openlist_mask(0, 50173);
+    assert!(!rw.is_read_only);
+    assert!(rw.can_write);
+    assert!(rw.can_rename);
+    assert!(rw.can_move);
+    assert!(rw.can_copy);
+    assert!(rw.can_delete);
+    assert!(rw.can_offline_dl);
+
+    let admin = rust_lib_orbis::models::AccountPermissions::from_openlist_mask(2, 0);
+    assert!(!admin.is_read_only);
+    assert!(admin.can_write && admin.can_offline_dl);
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/auth/login"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200, "message": "success", "data": { "token": "tok-1" }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/fs/copy"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 403, "message": "file [demo.txt] exists", "data": null
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/fs/mkdir"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 403, "message": "permission denied", "data": null
+        })))
+        .mount(&server)
+        .await;
+
+    let driver = provider(&server.uri());
+    let conflict = driver
+        .copy_items("/", "/dst", &["demo.txt".into()])
+        .await
+        .expect_err("copy conflict");
+    assert!(matches!(conflict, CoreError::Conflict(_)));
+
+    let denied = driver.mkdir("/ro").await.expect_err("mkdir denied");
+    assert!(matches!(denied, CoreError::PermissionDenied(_)));
+}
+
+#[tokio::test]
+async fn openlist_offline_download_lifecycle_and_zero_progress_completion() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/auth/login"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200, "message": "success", "data": { "token": "tok-off" }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/public/offline_download_tools"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200, "message": "success", "data": ["SimpleHttp", "aria2"]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/fs/add_offline_download"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200, "message": "success", "data": {
+                "tasks": [{
+                    "id": "tid-1",
+                    "name": "download https://example.com/a.bin to (/sandbox)",
+                    "state": 0,
+                    "status": "pending",
+                    "progress": 0.0,
+                    "error": "",
+                    "total_bytes": -1,
+                    "creator": "agent"
+                }]
+            }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/task/offline_download/undone"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200, "message": "success", "data": null
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/task/offline_download/done"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200, "message": "success", "data": [{
+                "id": "tid-1",
+                "name": "download https://example.com/a.bin to (/sandbox)",
+                "state": 2,
+                "status": "succeeded",
+                "progress": 0.0,
+                "error": "",
+                "total_bytes": -1,
+                "creator": "agent"
+            }]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/task/offline_download/delete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200, "message": "success", "data": null
+        })))
+        .mount(&server)
+        .await;
+
+    let driver = provider(&server.uri());
+    let tools = driver.list_offline_download_tools().await.expect("tools");
+    assert_eq!(tools, vec!["SimpleHttp", "aria2"]);
+
+    let created = driver
+        .add_offline_download(
+            "/sandbox",
+            &["https://example.com/a.bin".into()],
+            "SimpleHttp",
+            "delete_on_upload_succeed",
+        )
+        .await
+        .expect("add offline");
+    assert_eq!(created.len(), 1);
+    assert_eq!(created[0].id, "tid-1");
+
+    let tasks = driver.list_offline_tasks().await.expect("list tasks");
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].state, 2);
+    assert_eq!(tasks[0].progress, 0.0);
+
+    driver
+        .delete_offline_task("tid-1")
+        .await
+        .expect("delete task");
+}
+
+#[tokio::test]
+async fn webdav_permissions_parses_options_allow_read_only_rw_and_fallback() {
+    // 1. Read-only WebDAV (OPTIONS Allow omits PUT/MKCOL/MOVE/COPY/DELETE)
+    let ro_server = MockServer::start().await;
+    Mock::given(method("OPTIONS"))
+        .and(path("/"))
+        .respond_with(
+            ResponseTemplate::new(200).insert_header("Allow", "OPTIONS, GET, HEAD, PROPFIND"),
+        )
+        .expect(1)
+        .mount(&ro_server)
+        .await;
+
+    let ro_dav = WebDavProvider::new(webdav_config(&ro_server.uri())).expect("ro dav");
+    let ro_perms = ro_dav.permissions().await.expect("ro perms");
+    assert!(ro_perms.is_read_only);
+    assert!(!ro_perms.can_write);
+    assert!(!ro_perms.can_rename);
+    assert!(!ro_perms.can_move);
+    assert!(!ro_perms.can_copy);
+    assert!(!ro_perms.can_delete);
+    assert!(!ro_perms.can_offline_dl);
+    // Second call hits in-memory cache (verified by .expect(1)).
+    assert_eq!(ro_dav.permissions().await.expect("cached"), ro_perms);
+
+    // 2. Full RW WebDAV
+    let rw_server = MockServer::start().await;
+    Mock::given(method("OPTIONS"))
+        .and(path("/"))
+        .respond_with(ResponseTemplate::new(200).insert_header(
+            "Allow",
+            "OPTIONS, GET, HEAD, PROPFIND, PUT, MKCOL, MOVE, COPY, DELETE",
+        ))
+        .mount(&rw_server)
+        .await;
+
+    let rw_dav = WebDavProvider::new(webdav_config(&rw_server.uri())).expect("rw dav");
+    let rw_perms = rw_dav.permissions().await.expect("rw perms");
+    assert!(!rw_perms.is_read_only);
+    assert!(rw_perms.can_write);
+    assert!(rw_perms.can_rename);
+    assert!(rw_perms.can_move);
+    assert!(rw_perms.can_copy);
+    assert!(rw_perms.can_delete);
+    assert!(!rw_perms.can_offline_dl);
+
+    // 3. Server without Allow header or rejecting OPTIONS -> safe fallback to full_no_offline
+    let fallback_server = MockServer::start().await;
+    Mock::given(method("OPTIONS"))
+        .and(path("/"))
+        .respond_with(ResponseTemplate::new(405))
+        .mount(&fallback_server)
+        .await;
+    let fb_dav = WebDavProvider::new(webdav_config(&fallback_server.uri())).expect("fb dav");
+    assert_eq!(
+        fb_dav.permissions().await.expect("fb perms"),
+        rust_lib_orbis::models::AccountPermissions::full_no_offline()
+    );
 }

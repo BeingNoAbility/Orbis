@@ -7,6 +7,50 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+/// Effective account-level permissions resolved for a configured site.
+class AccountPermissions {
+  final bool canWrite;
+  final bool canRename;
+  final bool canMove;
+  final bool canCopy;
+  final bool canDelete;
+  final bool canOfflineDl;
+  final bool isReadOnly;
+
+  const AccountPermissions({
+    required this.canWrite,
+    required this.canRename,
+    required this.canMove,
+    required this.canCopy,
+    required this.canDelete,
+    required this.canOfflineDl,
+    required this.isReadOnly,
+  });
+
+  @override
+  int get hashCode =>
+      canWrite.hashCode ^
+      canRename.hashCode ^
+      canMove.hashCode ^
+      canCopy.hashCode ^
+      canDelete.hashCode ^
+      canOfflineDl.hashCode ^
+      isReadOnly.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccountPermissions &&
+          runtimeType == other.runtimeType &&
+          canWrite == other.canWrite &&
+          canRename == other.canRename &&
+          canMove == other.canMove &&
+          canCopy == other.canCopy &&
+          canDelete == other.canDelete &&
+          canOfflineDl == other.canOfflineDl &&
+          isReadOnly == other.isReadOnly;
+}
+
 /// FFI-friendly metadata of a single entry inside a remote ZIP/CBZ archive.
 class ArchiveEntryInfo {
   final String name;
@@ -221,6 +265,86 @@ enum FileType {
   other,
 }
 
+/// Quick-access local folder or mounted disk volume discovered on the host OS.
+class LocalRootEntry {
+  final String name;
+  final String path;
+  final String kind;
+
+  const LocalRootEntry({
+    required this.name,
+    required this.path,
+    required this.kind,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ path.hashCode ^ kind.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LocalRootEntry &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          path == other.path &&
+          kind == other.kind;
+}
+
+/// Server-side OpenList offline download task.
+///
+/// OpenList `state` codes:
+/// `0 = Pending`, `1 = Running`, `2 = Succeeded`, `3 = Canceling`,
+/// `4 = Canceled`, `5 = Errored`, `6 = Failing`, `7 = Failed`,
+/// `8 = WaitingRetry`, `9 = BeforeRetry`.
+/// Note: when `total_bytes == -1` (unknown Content-Length), `state == 2`
+/// can legitimately occur with `progress == 0.0`.
+class OfflineDownloadTask {
+  final String id;
+  final String name;
+  final int state;
+  final String status;
+  final double progress;
+  final String error;
+  final PlatformInt64 totalBytes;
+  final String creator;
+
+  const OfflineDownloadTask({
+    required this.id,
+    required this.name,
+    required this.state,
+    required this.status,
+    required this.progress,
+    required this.error,
+    required this.totalBytes,
+    required this.creator,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      state.hashCode ^
+      status.hashCode ^
+      progress.hashCode ^
+      error.hashCode ^
+      totalBytes.hashCode ^
+      creator.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OfflineDownloadTask &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          state == other.state &&
+          status == other.status &&
+          progress == other.progress &&
+          error == other.error &&
+          totalBytes == other.totalBytes &&
+          creator == other.creator;
+}
+
 /// Active Android TV LAN QR pairing session details.
 class PairingSessionInfo {
   final String url;
@@ -345,7 +469,43 @@ class ServerConfig {
 /// Which storage protocol a configured server speaks.
 enum ServerType { openList, webDav }
 
-enum TransferDirection { download, upload }
+/// Shareable remote link metadata returned by `resolve_share_link`.
+class ShareLinkInfo {
+  final String url;
+  final bool isDirect;
+  final bool requiresAuth;
+  final String providerLabel;
+  final String? warning;
+
+  const ShareLinkInfo({
+    required this.url,
+    required this.isDirect,
+    required this.requiresAuth,
+    required this.providerLabel,
+    this.warning,
+  });
+
+  @override
+  int get hashCode =>
+      url.hashCode ^
+      isDirect.hashCode ^
+      requiresAuth.hashCode ^
+      providerLabel.hashCode ^
+      warning.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ShareLinkInfo &&
+          runtimeType == other.runtimeType &&
+          url == other.url &&
+          isDirect == other.isDirect &&
+          requiresAuth == other.requiresAuth &&
+          providerLabel == other.providerLabel &&
+          warning == other.warning;
+}
+
+enum TransferDirection { download, upload, relay }
 
 /// Progress event broadcast to Flutter through a `StreamSink`.
 class TransferProgressEvent {

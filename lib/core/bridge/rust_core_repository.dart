@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:orbis/core/bridge/core_repository.dart';
@@ -5,9 +6,16 @@ import 'package:orbis/src/rust/api/core_api.dart' as rust;
 import 'package:orbis/src/rust/models.dart';
 
 /// Production implementation: thin delegation to the generated FRB bindings.
+///
+/// Wraps long-lived FRB `StreamSink` streams in process-wide Dart broadcast
+/// controllers so cancelling any Dart listener returns immediately and never
+/// blocks waiting on an idle Tokio `receiver.recv().await`.
 class RustCoreRepository implements CoreRepository {
   /// Creates the repository. Stateless — safe to construct more than once.
   const RustCoreRepository();
+
+  static StreamController<TransferProgressEvent>? _transferController;
+  static StreamController<DirUpdatedEvent>? _dirUpdatesController;
 
   @override
   Future<void> initCore(String dataDir) => rust.initCore(dataDir: dataDir);
@@ -36,6 +44,85 @@ class RustCoreRepository implements CoreRepository {
   @override
   Future<Capabilities> testServerConnection(ServerConfig config) =>
       rust.testServerConnection(config: config);
+
+  @override
+  Future<AccountPermissions> getServerPermissions(
+    String serverId, {
+    String? path,
+  }) => rust.getServerPermissions(serverId: serverId, path: path);
+
+  @override
+  Future<ShareLinkInfo> resolveShareLink({
+    required String serverId,
+    required String path,
+    String? password,
+  }) =>
+      rust.resolveShareLink(serverId: serverId, path: path, password: password);
+
+  @override
+  Future<List<String>> listOfflineDownloadTools(String serverId) =>
+      rust.listOfflineDownloadTools(serverId: serverId);
+
+  @override
+  Future<List<OfflineDownloadTask>> addOfflineDownload({
+    required String serverId,
+    required String path,
+    required List<String> urls,
+    required String tool,
+    required String deletePolicy,
+  }) => rust.addOfflineDownload(
+    serverId: serverId,
+    path: path,
+    urls: urls,
+    tool: tool,
+    deletePolicy: deletePolicy,
+  );
+
+  @override
+  Future<List<OfflineDownloadTask>> listOfflineTasks(String serverId) =>
+      rust.listOfflineTasks(serverId: serverId);
+
+  @override
+  Future<void> cancelOfflineTask({
+    required String serverId,
+    required String tid,
+  }) => rust.cancelOfflineTask(serverId: serverId, tid: tid);
+
+  @override
+  Future<void> deleteOfflineTask({
+    required String serverId,
+    required String tid,
+  }) => rust.deleteOfflineTask(serverId: serverId, tid: tid);
+
+  @override
+  Future<void> retryOfflineTask({
+    required String serverId,
+    required String tid,
+  }) => rust.retryOfflineTask(serverId: serverId, tid: tid);
+
+  @override
+  Future<void> clearDoneOfflineTasks(String serverId) =>
+      rust.clearDoneOfflineTasks(serverId: serverId);
+
+  @override
+  List<LocalRootEntry> listLocalRoots() => rust.listLocalRoots();
+
+  @override
+  Future<List<TransferTask>> transferItems({
+    required String srcServerId,
+    required String srcDir,
+    required String dstServerId,
+    required String dstDir,
+    required List<String> names,
+    required bool isMove,
+  }) => rust.transferItems(
+    srcServerId: srcServerId,
+    srcDir: srcDir,
+    dstServerId: dstServerId,
+    dstDir: dstDir,
+    names: names,
+    isMove: isMove,
+  );
 
   @override
   List<FileEntry> sortFileEntries({
@@ -68,7 +155,18 @@ class RustCoreRepository implements CoreRepository {
   );
 
   @override
-  Stream<DirUpdatedEvent> subscribeDirUpdates() => rust.subscribeDirUpdates();
+  Stream<DirUpdatedEvent> subscribeDirUpdates() {
+    var controller = _dirUpdatesController;
+    if (controller == null || controller.isClosed) {
+      controller = StreamController<DirUpdatedEvent>.broadcast();
+      _dirUpdatesController = controller;
+      rust.subscribeDirUpdates().listen(
+        controller.add,
+        onError: controller.addError,
+      );
+    }
+    return controller.stream;
+  }
 
   @override
   Future<DirPage> searchFiles({
@@ -237,8 +335,18 @@ class RustCoreRepository implements CoreRepository {
   Future<void> clearTransfers() => rust.clearTransfers();
 
   @override
-  Stream<TransferProgressEvent> subscribeTransferProgress() =>
-      rust.subscribeTransferProgress();
+  Stream<TransferProgressEvent> subscribeTransferProgress() {
+    var controller = _transferController;
+    if (controller == null || controller.isClosed) {
+      controller = StreamController<TransferProgressEvent>.broadcast();
+      _transferController = controller;
+      rust.subscribeTransferProgress().listen(
+        controller.add,
+        onError: controller.addError,
+      );
+    }
+    return controller.stream;
+  }
 
   @override
   Future<void> savePlaybackProgress(PlaybackProgress progress) =>

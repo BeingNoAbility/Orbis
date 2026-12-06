@@ -61,4 +61,33 @@ abstract final class AndroidPlatformBridge {
       return false;
     }
   }
+
+  /// Returns `true` if full local storage management (`MANAGE_EXTERNAL_STORAGE`
+  /// on Android 11+, or legacy read/write permissions on Android 10-) is granted.
+  /// Always returns `true` on Desktop platforms.
+  static Future<bool> hasAllFilesPermission() async {
+    if (kIsWeb || !Platform.isAndroid) return true;
+    try {
+      return await _channel.invokeMethod<bool>('hasAllFilesPermission') ??
+          false;
+    } on MissingPluginException {
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Opens Android's "All Files Access" settings page (or requests legacy storage
+  /// permissions on Android 10-) and returns the resulting authorization state.
+  static Future<bool> requestAllFilesPermission() async {
+    if (kIsWeb || !Platform.isAndroid) return true;
+    try {
+      return await _channel.invokeMethod<bool>('requestAllFilesPermission') ??
+          false;
+    } on MissingPluginException {
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 }

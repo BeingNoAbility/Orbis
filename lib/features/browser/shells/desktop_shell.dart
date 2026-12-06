@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
@@ -14,6 +15,7 @@ import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
+import 'package:orbis/core/providers/offline_download_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
@@ -21,10 +23,15 @@ import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dar
 import 'package:orbis/features/browser/shells/desktop/desktop_context_menus.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_inspector_pane.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_sidebar.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_split_pane.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
+import 'package:orbis/features/browser/widgets/orbis_destination_picker_dialog.dart';
+import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
+import 'package:orbis/features/browser/widgets/orbis_share_dialog.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
+import 'package:orbis/features/transfers/offline_download_dialog.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -57,6 +64,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   DesktopViewMode _viewMode = DesktopViewMode.details;
   double _gridTileExtent = 184;
   bool _inspectorOpen = false;
+  bool _splitViewOpen = false;
+  String _splitServerId = kLocalServerId;
+  String _splitPath = '/';
   DateTime? _lastEntryMenuAt;
   String? _lastTappedPath;
   DateTime? _lastTapAt;
@@ -358,11 +368,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       return;
     }
     final settings = ref.read(appSettingsProvider);
+    final supportsOfflineDl = ref.read(activeOfflineToolsProvider).isNotEmpty;
     final action = await showDesktopBlankContextMenu(
       context: context,
       ref: ref,
       globalPosition: globalPosition,
       viewMode: _viewMode,
+      supportsOfflineDl: supportsOfflineDl,
     );
     if (!context.mounted || action == null) return;
     final state = ref.read(browserProvider);
@@ -375,6 +387,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         await _promptNewFolder(context, ref);
       case 'upload':
         await _promptUpload(context, ref, state.path);
+      case 'offline_download':
+        await showOfflineDownloadDialog(
+          context: context,
+          ref: ref,
+          targetPath: state.path,
+        );
       case 'toggle_view':
         setState(() {
           _viewMode = _viewMode == DesktopViewMode.details
@@ -395,13 +413,16 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final drawerOpen = ref.watch(transferDrawerProvider);
     final state = ref.watch(browserProvider);
     final notifier = ref.read(browserProvider.notifier);
+    final perms = ref.watch(activeDirectoryPermissionsProvider);
     _syncSelectionForState(state);
     _syncActiveTab(state);
     _recordNavPath(state.path);
     final selected = _selectedEntries(state);
     final inspectedEntry = selected.length == 1
         ? selected.first
-        : (state.entries.isNotEmpty ? state.entries.first : null);
+        : (selected.isEmpty && state.entries.isNotEmpty
+              ? state.entries.first
+              : null);
 
     final customShortcuts = ref.watch(appSettingsProvider).shortcuts;
     SingleActivator bind(String id, SingleActivator fallback) =>
@@ -477,133 +498,298 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             backgroundColor: Colors.transparent,
             body: AppTheme.micaBackdrop(
               context,
-              child: Padding(
-                padding: const EdgeInsets.all(AppTheme.gutter),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 238,
-                      child: AppTheme.frostedPanel(
-                        context,
-                        child: DesktopSiteSidebar(
-                          onOpenEntry: widget.onOpenEntry,
-                          pinnedFolders: ref
-                              .watch(libraryProvider)
-                              .favoritesFor(ref.watch(activeServerIdProvider))
-                              .where((f) => f.isDir)
-                              .map((f) => f.toFileEntry())
-                              .toList(growable: false),
-                          onOpenPinned: (path) => ref
-                              .read(browserProvider.notifier)
-                              .navigateTo(path),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: AppTheme.gutter),
-                    Expanded(
-                      child: AppTheme.frostedPanel(
-                        context,
-                        elevated: true,
-                        child: Column(
-                          children: [
-                            DesktopTabStrip(
-                              tabs: _tabs,
-                              activeTabIndex: _activeTabIndex,
-                              onSwitchTab: _switchTab,
-                              onCloseTab: _closeTab,
-                              onNewTab: _openNewTab,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // On 1366px-class laptops, avoid squeezing the center file
+                  // pane by rendering Inspector and Transfers mutually
+                  // exclusively when width < 1480px.
+                  final canShowBothSidePanes = constraints.maxWidth >= 1480;
+                  final showSplit =
+                      _splitViewOpen && constraints.maxWidth >= 960;
+                  final activeServerId = ref.watch(activeServerIdProvider);
+                  final secondaryPerms = showSplit
+                      ? (ref
+                                .watch(
+                                  pathPermissionsProvider((
+                                    serverId: _splitServerId,
+                                    path: _splitPath,
+                                  )),
+                                )
+                                .value ??
+                            defaultAccountPermissions)
+                      : defaultAccountPermissions;
+                  final canCopyToSplit =
+                      showSplit &&
+                      activeServerId != null &&
+                      canAcceptTransferInto(
+                        srcServerId: activeServerId,
+                        dstServerId: _splitServerId,
+                        isMove: false,
+                        dstPerms: secondaryPerms,
+                      );
+                  final showTransfers =
+                      drawerOpen &&
+                      (!showSplit || constraints.maxWidth >= 1560);
+                  final showInspector =
+                      _inspectorOpen &&
+                      !showSplit &&
+                      (canShowBothSidePanes || !showTransfers);
+                  return Padding(
+                    padding: const EdgeInsets.all(AppTheme.gutter),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 238,
+                          child: AppTheme.frostedPanel(
+                            context,
+                            child: DesktopSiteSidebar(
+                              onOpenEntry: widget.onOpenEntry,
+                              pinnedFolders: ref
+                                  .watch(libraryProvider)
+                                  .favoritesFor(
+                                    ref.watch(activeServerIdProvider),
+                                  )
+                                  .where((f) => f.isDir)
+                                  .map((f) => f.toFileEntry())
+                                  .toList(growable: false),
+                              onOpenPinned: (path) => ref
+                                  .read(browserProvider.notifier)
+                                  .navigateTo(path),
                             ),
-                            const Divider(height: 1),
-                            _toolbar(context),
-                            const Divider(height: 1),
-                            Expanded(child: _content(context)),
-                            if (_selectedPaths.isNotEmpty) ...[
-                              const Divider(height: 1),
-                              DesktopSelectionBar(
-                                selected: selected,
-                                onRename: (entry) =>
-                                    _promptRename(context, ref, entry),
-                                onDelete: () async {
-                                  await ref
-                                      .read(browserProvider.notifier)
-                                      .delete(selected);
-                                  _clearSelection();
-                                },
-                                onClear: _clearSelection,
-                              ),
-                            ],
-                            const Divider(height: 1),
-                            DesktopStatusBar(
-                              state: state,
-                              selected: selected,
-                              speedLimitBps: _speedLimitBps,
-                              onSelectSpeedLimit: (bps) async {
-                                if (bps < 0) {
-                                  await _promptCustomSpeedLimit(context);
-                                  return;
-                                }
-                                setState(() => _speedLimitBps = bps);
-                                await ref
-                                    .read(transferListProvider.notifier)
-                                    .setSpeedLimit(bps);
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (_inspectorOpen) ...[
-                      const SizedBox(width: AppTheme.gutter),
-                      SizedBox(
-                        width: 284,
-                        child: AppTheme.frostedPanel(
-                          context,
-                          child: DesktopInspectorPane(
-                            entry: inspectedEntry,
-                            onClose: () =>
-                                setState(() => _inspectorOpen = false),
-                            onOpen: inspectedEntry == null
-                                ? null
-                                : () => _open(inspectedEntry),
-                            onDownload:
-                                inspectedEntry == null || inspectedEntry.isDir
-                                ? null
-                                : () => _enqueueDownload(
-                                    context,
-                                    ref,
-                                    inspectedEntry,
-                                  ),
-                            onRename: inspectedEntry == null
-                                ? null
-                                : () => _promptRename(
-                                    context,
-                                    ref,
-                                    inspectedEntry,
-                                  ),
-                            onDelete: inspectedEntry == null
-                                ? null
-                                : () async {
-                                    await ref
-                                        .read(browserProvider.notifier)
-                                        .delete(<FileEntry>[inspectedEntry]);
-                                    _clearSelection();
-                                  },
                           ),
                         ),
-                      ),
-                    ],
-                    if (drawerOpen) ...[
-                      const SizedBox(width: AppTheme.gutter),
-                      SizedBox(
-                        width: 304,
-                        child: AppTheme.frostedPanel(
-                          context,
-                          child: const TransfersPanel(compact: true),
+                        const SizedBox(width: AppTheme.gutter),
+                        Expanded(
+                          child: AppTheme.frostedPanel(
+                            context,
+                            elevated: true,
+                            child: Column(
+                              children: [
+                                DesktopTabStrip(
+                                  tabs: _tabs,
+                                  activeTabIndex: _activeTabIndex,
+                                  onSwitchTab: _switchTab,
+                                  onCloseTab: _closeTab,
+                                  onNewTab: _openNewTab,
+                                  splitViewOpen: _splitViewOpen,
+                                  onToggleSplitView: () {
+                                    setState(() {
+                                      _splitViewOpen = !_splitViewOpen;
+                                      if (_splitViewOpen) {
+                                        _inspectorOpen = false;
+                                      }
+                                    });
+                                  },
+                                ),
+                                const Divider(height: 1),
+                                _toolbar(context),
+                                const Divider(height: 1),
+                                if (state.errorMessage != null)
+                                  _buildErrorBanner(
+                                    context,
+                                    state.errorMessage!,
+                                  ),
+                                Expanded(child: _content(context)),
+                                if (_selectedPaths.isNotEmpty) ...[
+                                  const Divider(height: 1),
+                                  DesktopSelectionBar(
+                                    selected: selected,
+                                    canRename: perms.canRename,
+                                    canMove: perms.canMove,
+                                    canDelete: perms.canDelete,
+                                    onCopy: () => _stageEntriesToClipboard(
+                                      selected,
+                                      isCut: false,
+                                    ),
+                                    onCut: () => _stageEntriesToClipboard(
+                                      selected,
+                                      isCut: true,
+                                    ),
+                                    onMoveTo: selected.isNotEmpty
+                                        ? () => unawaited(
+                                            _promptMoveEntry(
+                                              context,
+                                              selected.first,
+                                            ),
+                                          )
+                                        : null,
+                                    onCopyToSplit:
+                                        canCopyToSplit && selected.isNotEmpty
+                                        ? () => unawaited(
+                                            _transferToSplitPane(
+                                              context,
+                                              selected,
+                                              isMove: false,
+                                            ),
+                                          )
+                                        : null,
+                                    onDownload: () => unawaited(
+                                      _batchDownload(context, ref, selected),
+                                    ),
+                                    onRename: (entry) =>
+                                        _promptRename(context, ref, entry),
+                                    onDelete: () => unawaited(
+                                      _confirmAndDelete(context, selected),
+                                    ),
+                                    onClear: _clearSelection,
+                                  ),
+                                ],
+                                const Divider(height: 1),
+                                DesktopStatusBar(
+                                  state: state,
+                                  selected: selected,
+                                  speedLimitBps: _speedLimitBps,
+                                  onSelectSpeedLimit: (bps) async {
+                                    if (bps < 0) {
+                                      await _promptCustomSpeedLimit(context);
+                                      return;
+                                    }
+                                    setState(() => _speedLimitBps = bps);
+                                    await ref
+                                        .read(transferListProvider.notifier)
+                                        .setSpeedLimit(bps);
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                      ),
-                    ],
-                  ],
-                ),
+                        if (showSplit) ...[
+                          const SizedBox(width: AppTheme.gutter),
+                          Expanded(
+                            child: AppTheme.frostedPanel(
+                              context,
+                              elevated: true,
+                              child: DesktopSecondaryPane(
+                                primaryServerId: ref.watch(
+                                  activeServerIdProvider,
+                                ),
+                                primaryPath: state.path,
+                                onLocationChanged: (sid, path) {
+                                  if (_splitServerId == sid &&
+                                      _splitPath == path) {
+                                    return;
+                                  }
+                                  if (mounted) {
+                                    setState(() {
+                                      _splitServerId = sid;
+                                      _splitPath = path;
+                                    });
+                                  } else {
+                                    _splitServerId = sid;
+                                    _splitPath = path;
+                                  }
+                                },
+                                onTransferToPrimary:
+                                    ({
+                                      required String srcServerId,
+                                      required String srcDir,
+                                      required List<String> names,
+                                      required bool isMove,
+                                    }) async {
+                                      final dstSid = ref.read(
+                                        activeServerIdProvider,
+                                      );
+                                      if (dstSid == null) return;
+                                      final queued = await ref
+                                          .read(browserProvider.notifier)
+                                          .transferItemsTo(
+                                            srcServerId: srcServerId,
+                                            srcDir: srcDir,
+                                            dstServerId: dstSid,
+                                            dstDir: ref
+                                                .read(browserProvider)
+                                                .path,
+                                            names: names,
+                                            isMove: isMove,
+                                          );
+                                      if (queued > 0) {
+                                        ref
+                                            .read(
+                                              transferDrawerProvider.notifier,
+                                            )
+                                            .setOpen(true);
+                                      }
+                                    },
+                                onClose: () =>
+                                    setState(() => _splitViewOpen = false),
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (showInspector) ...[
+                          const SizedBox(width: AppTheme.gutter),
+                          SizedBox(
+                            width: 284,
+                            child: AppTheme.frostedPanel(
+                              context,
+                              child: DesktopInspectorPane(
+                                entry: inspectedEntry,
+                                selectedEntries: selected,
+                                canRename: perms.canRename,
+                                canDelete: perms.canDelete,
+                                onClose: () =>
+                                    setState(() => _inspectorOpen = false),
+                                onOpen: inspectedEntry == null
+                                    ? null
+                                    : () => _open(inspectedEntry),
+                                onDownload:
+                                    inspectedEntry == null ||
+                                        inspectedEntry.isDir
+                                    ? null
+                                    : () => _enqueueDownload(
+                                        context,
+                                        ref,
+                                        inspectedEntry,
+                                      ),
+                                onShare:
+                                    inspectedEntry == null ||
+                                        inspectedEntry.isDir
+                                    ? null
+                                    : () => unawaited(
+                                        _openShareDialog(
+                                          context,
+                                          inspectedEntry,
+                                        ),
+                                      ),
+                                onRename: inspectedEntry == null
+                                    ? null
+                                    : () => _promptRename(
+                                        context,
+                                        ref,
+                                        inspectedEntry,
+                                      ),
+                                onDelete: inspectedEntry == null
+                                    ? null
+                                    : () => unawaited(
+                                        _confirmAndDelete(context, <FileEntry>[
+                                          inspectedEntry,
+                                        ]),
+                                      ),
+                                onBatchDownload: () => unawaited(
+                                  _batchDownload(context, ref, selected),
+                                ),
+                                onBatchDelete: () => unawaited(
+                                  _confirmAndDelete(context, selected),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (showTransfers) ...[
+                          const SizedBox(width: AppTheme.gutter),
+                          SizedBox(
+                            width: 304,
+                            child: AppTheme.frostedPanel(
+                              context,
+                              child: const TransfersPanel(compact: true),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                },
               ),
             ),
           ),
@@ -637,11 +823,34 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       return KeyEventResult.handled;
     }
     if (isCtrl && key == LogicalKeyboardKey.keyC && _selectedPaths.isNotEmpty) {
-      unawaited(_copySelectedFilesToOsClipboard(state));
+      _stageEntriesToClipboard(_selectedEntries(state), isCut: false);
+      return KeyEventResult.handled;
+    }
+    if (isCtrl && key == LogicalKeyboardKey.keyX && _selectedPaths.isNotEmpty) {
+      if (ref.read(activeDirectoryPermissionsProvider).canMove) {
+        _stageEntriesToClipboard(_selectedEntries(state), isCut: true);
+      }
       return KeyEventResult.handled;
     }
     if (isCtrl && key == LogicalKeyboardKey.keyV) {
-      unawaited(_pasteRemoteClipboard(context));
+      final clip = ref.read(remoteClipboardProvider);
+      final activeId = ref.read(activeServerIdProvider);
+      final perms = ref.read(activeDirectoryPermissionsProvider);
+      if (canPasteRemoteClipboard(
+        clip: clip,
+        activeServerId: activeId,
+        activePerms: perms,
+      )) {
+        unawaited(_pasteRemoteClipboard(context));
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.f2) {
+      final picked = _selectedEntries(state);
+      if (picked.length == 1 &&
+          ref.read(activeDirectoryPermissionsProvider).canRename) {
+        unawaited(_promptRename(context, ref, picked.first));
+      }
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.backspace) {
@@ -661,19 +870,70 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     }
     if (key == LogicalKeyboardKey.delete) {
       final picked = _selectedEntries(state);
-      if (picked.isNotEmpty) {
-        notifier.delete(picked);
-        _clearSelection();
+      if (picked.isNotEmpty &&
+          ref.read(activeDirectoryPermissionsProvider).canDelete) {
+        unawaited(_confirmAndDelete(context, picked));
         return KeyEventResult.handled;
       }
     }
     return KeyEventResult.ignored;
   }
 
+  Widget _buildErrorBanner(BuildContext context, String rawError) {
+    final strings = ref.watch(appStringsProvider);
+    final activeServer = ref.watch(activeServerProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final message = formatCoreError(
+      rawError,
+      strings,
+      serverType: activeServer?.serverType,
+    );
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      color: scheme.errorContainer,
+      child: Row(
+        children: [
+          Icon(
+            Icons.error_outline_rounded,
+            size: 18,
+            color: scheme.onErrorContainer,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: scheme.onErrorContainer,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () => ref.read(browserProvider.notifier).refresh(),
+            child: Text(strings.refresh),
+          ),
+          IconButton(
+            tooltip: strings.cancel,
+            visualDensity: VisualDensity.compact,
+            onPressed: () => ref.read(browserProvider.notifier).dismissError(),
+            icon: Icon(
+              Icons.close_rounded,
+              size: 16,
+              color: scheme.onErrorContainer,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _toolbar(BuildContext context) {
     final state = ref.watch(browserProvider);
     final notifier = ref.read(browserProvider.notifier);
     final strings = ref.watch(appStringsProvider);
+    final perms = ref.watch(activeDirectoryPermissionsProvider);
     final caps = PlatformCapabilities.resolve(
       formFactor: AppFormFactor.desktop,
       platform: Theme.of(context).platform,
@@ -696,6 +956,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           ),
           const SizedBox(width: 4),
           Expanded(
+            flex: 3,
             child: BreadcrumbBar(
               path: state.path,
               rootLabel: strings.isZh ? '根目录' : 'Home',
@@ -703,68 +964,92 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
               onRefresh: notifier.refresh,
             ),
           ),
-          const SizedBox(width: 10),
-          SizedBox(
-            width: 248,
-            height: caps.isTouchPrimary ? 40 : 34,
-            child: TextField(
-              controller: _search,
-              focusNode: _searchFocus,
-              decoration: InputDecoration(
-                hintText: strings.isZh
-                    ? '过滤本页，回车全库搜索…'
-                    : 'Filter page · Enter to search all',
-                prefixIcon: Icon(
-                  state.isSearching ? Icons.travel_explore : Icons.search,
-                  size: 16,
-                  color: state.isSearching
-                      ? Theme.of(context).colorScheme.primary
-                      : null,
+          if (perms.isReadOnly) ...[
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.secondaryContainer
+                    .withValues(alpha: 0.72),
+                borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+              ),
+              child: Text(
+                strings.isZh ? '只读' : 'Read-only',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSecondaryContainer,
+                  fontWeight: FontWeight.w600,
                 ),
-                contentPadding: const EdgeInsets.symmetric(vertical: 4),
-                suffixIcon:
-                    (state.isSearching || _activeTab.localFilter.isNotEmpty)
-                    ? Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (_activeTab.localFilter.isNotEmpty &&
-                              !state.isSearching)
+              ),
+            ),
+          ],
+          const SizedBox(width: 8),
+          Flexible(
+            flex: 2,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: 248,
+                minWidth: 120,
+                maxHeight: caps.isTouchPrimary ? 40 : 34,
+              ),
+              child: TextField(
+                controller: _search,
+                focusNode: _searchFocus,
+                decoration: InputDecoration(
+                  hintText: strings.isZh
+                      ? '过滤本页，回车全库搜索…'
+                      : 'Filter page · Enter to search all',
+                  prefixIcon: Icon(
+                    state.isSearching ? Icons.travel_explore : Icons.search,
+                    size: 16,
+                    color: state.isSearching
+                        ? Theme.of(context).colorScheme.primary
+                        : null,
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(vertical: 4),
+                  suffixIcon:
+                      (state.isSearching || _activeTab.localFilter.isNotEmpty)
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (_activeTab.localFilter.isNotEmpty &&
+                                !state.isSearching)
+                              IconButton(
+                                tooltip: strings.isZh
+                                    ? '回车执行服务端全库搜索'
+                                    : 'Search entire server (Enter)',
+                                iconSize: 16,
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () =>
+                                    notifier.search(_search.text.trim()),
+                                icon: const Icon(Icons.keyboard_return_rounded),
+                              ),
                             IconButton(
-                              tooltip: strings.isZh
-                                  ? '回车执行服务端全库搜索'
-                                  : 'Search entire server (Enter)',
+                              tooltip: strings.isZh ? '清除搜索' : 'Clear search',
                               iconSize: 16,
                               visualDensity: VisualDensity.compact,
-                              onPressed: () =>
-                                  notifier.search(_search.text.trim()),
-                              icon: const Icon(Icons.keyboard_return_rounded),
+                              onPressed: () {
+                                _search.clear();
+                                setState(() {
+                                  _activeTab.localFilter = '';
+                                  _activeTab.searchText = '';
+                                });
+                                notifier.clearSearch();
+                              },
+                              icon: const Icon(Icons.close),
                             ),
-                          IconButton(
-                            tooltip: strings.isZh ? '清除搜索' : 'Clear search',
-                            iconSize: 16,
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () {
-                              _search.clear();
-                              setState(() {
-                                _activeTab.localFilter = '';
-                                _activeTab.searchText = '';
-                              });
-                              notifier.clearSearch();
-                            },
-                            icon: const Icon(Icons.close),
-                          ),
-                        ],
-                      )
-                    : null,
+                          ],
+                        )
+                      : null,
+                ),
+                onChanged: (value) => setState(() {
+                  _activeTab.localFilter = value.trim();
+                  _activeTab.searchText = value;
+                }),
+                onSubmitted: notifier.search,
               ),
-              onChanged: (value) => setState(() {
-                _activeTab.localFilter = value.trim();
-                _activeTab.searchText = value;
-              }),
-              onSubmitted: notifier.search,
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
           IconButton(
             tooltip: _viewMode == DesktopViewMode.details
                 ? strings.switchToGrid
@@ -787,7 +1072,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           IconButton(
             tooltip: strings.inspectorPane,
             visualDensity: density,
-            onPressed: () => setState(() => _inspectorOpen = !_inspectorOpen),
+            onPressed: () {
+              final next = !_inspectorOpen;
+              setState(() => _inspectorOpen = next);
+              if (next && MediaQuery.sizeOf(context).width < 1480) {
+                ref.read(transferDrawerProvider.notifier).setOpen(false);
+              }
+            },
             icon: Icon(
               _inspectorOpen ? Icons.info : Icons.info_outline,
               size: iconSize,
@@ -796,22 +1087,48 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                   : null,
             ),
           ),
+          if (ref.watch(activeOfflineToolsProvider).isNotEmpty &&
+              perms.canOfflineDl)
+            IconButton(
+              tooltip: strings.isZh ? '云端离线下载' : 'Cloud Offline Download',
+              visualDensity: density,
+              onPressed: () => showOfflineDownloadDialog(
+                context: context,
+                ref: ref,
+                targetPath: state.path,
+              ),
+              icon: Icon(Icons.cloud_download_outlined, size: iconSize),
+            ),
           IconButton(
-            tooltip: strings.uploadFile,
+            tooltip: perms.canWrite
+                ? strings.uploadFile
+                : (strings.isZh ? '只读账号无法上传' : 'Read-only account'),
             visualDensity: density,
-            onPressed: () => _promptUpload(context, ref, state.path),
+            onPressed: perms.canWrite
+                ? () => _promptUpload(context, ref, state.path)
+                : null,
             icon: Icon(Icons.upload_file_outlined, size: iconSize),
           ),
           IconButton(
-            tooltip: strings.newFolder,
+            tooltip: perms.canWrite
+                ? strings.newFolder
+                : (strings.isZh ? '只读账号无法新建文件夹' : 'Read-only account'),
             visualDensity: density,
-            onPressed: () => _promptNewFolder(context, ref),
+            onPressed: perms.canWrite
+                ? () => _promptNewFolder(context, ref)
+                : null,
             icon: Icon(Icons.create_new_folder_outlined, size: iconSize),
           ),
           IconButton(
             tooltip: strings.transfers,
             visualDensity: density,
-            onPressed: () => ref.read(transferDrawerProvider.notifier).toggle(),
+            onPressed: () {
+              final opening = !ref.read(transferDrawerProvider);
+              ref.read(transferDrawerProvider.notifier).setOpen(opening);
+              if (opening && MediaQuery.sizeOf(context).width < 1480) {
+                setState(() => _inspectorOpen = false);
+              }
+            },
             icon: Icon(
               drawerOpenIcon(ref.watch(transferDrawerProvider)),
               size: iconSize,
@@ -833,8 +1150,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final notifier = ref.read(browserProvider.notifier);
     final servers =
         ref.watch(serverListProvider).value ?? const <ServerConfig>[];
+    final isLocal = ref.watch(isLocalStorageActiveProvider);
     final strings = ref.watch(appStringsProvider);
-    if (servers.isEmpty && !ref.watch(serverListProvider).isLoading) {
+    if (!isLocal &&
+        servers.isEmpty &&
+        !ref.watch(serverListProvider).isLoading) {
       return _buildNoSitesEmptyState(context, strings);
     }
     if (state.isLoading) {
@@ -1065,15 +1385,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         await _pasteRemoteClipboard(context);
       case 'remote_move':
         await _promptMoveEntry(context, entry);
+      case 'remote_copy_to':
+        await _promptMoveEntry(context, entry, isCopy: true);
       case 'open_external':
         await _openExternally(context, ref, entry);
-      case 'copy_file':
-        setState(() {
-          _selectedPaths
-            ..clear()
-            ..add(entry.path);
-        });
-        await _copySelectedFilesToOsClipboard(ref.read(browserProvider));
+      case 'share_link':
+        await _openShareDialog(context, entry);
       case 'copy_link':
         await _copyStreamLink(context, ref, entry);
       case 'download':
@@ -1081,79 +1398,64 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       case 'rename':
         await _promptRename(context, ref, entry);
       case 'delete':
-        final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('Confirm Delete'),
-            content: Text('Delete "${entry.name}"? This cannot be undone.'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(true),
-                child: Text(ref.read(appStringsProvider).delete),
-              ),
-            ],
-          ),
-        );
-        if (confirmed == true) {
-          await ref.read(browserProvider.notifier).delete(<FileEntry>[entry]);
-        }
+        await _confirmAndDelete(context, <FileEntry>[entry]);
     }
   }
 
-  Future<void> _copySelectedFilesToOsClipboard(BrowserState state) async {
+  Future<void> _confirmAndDelete(
+    BuildContext context,
+    List<FileEntry> entries,
+  ) async {
+    if (entries.isEmpty) return;
+    final strings = ref.read(appStringsProvider);
+    final confirmed = await confirmDeleteEntries(
+      context: context,
+      strings: strings,
+      entries: entries,
+    );
+    if (!confirmed) return;
+    await ref.read(browserProvider.notifier).delete(entries);
+    _clearSelection();
+  }
+
+  Future<void> _batchDownload(
+    BuildContext context,
+    WidgetRef ref,
+    List<FileEntry> entries,
+  ) async {
+    final files = entries.where((e) => !e.isDir).toList(growable: false);
+    if (files.isEmpty) return;
+    if (files.length == 1) {
+      await _enqueueDownload(context, ref, files.first);
+      return;
+    }
     final serverId = ref.read(activeServerIdProvider);
     if (serverId == null) return;
-    final files = _selectedEntries(state).where((e) => !e.isDir).toList();
-    if (files.isEmpty) return;
     final strings = ref.read(appStringsProvider);
+    final dirPath = await NativeFileBridge.pickDirectoryPath(
+      title: strings.isZh ? '选择批量下载保存目录' : 'Choose Download Folder',
+    );
+    if (dirPath == null || dirPath.trim().isEmpty) return;
+    for (final file in files) {
+      await ref
+          .read(transferListProvider.notifier)
+          .enqueueDownload(
+            serverId: serverId,
+            remotePath: file.path,
+            localPath: '$dirPath${Platform.pathSeparator}${file.name}',
+          );
+    }
     ref.read(transferDrawerProvider.notifier).setOpen(true);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            strings.isZh
-                ? '正在缓存 ${files.length} 个文件到剪贴板（详见右侧传输进度）…'
-                : 'Caching ${files.length} file(s) to OS clipboard (see Transfers)…',
-          ),
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          strings.isZh
+              ? '已将 ${files.length} 个文件加入下载队列'
+              : 'Queued ${files.length} file(s) for download',
         ),
-      );
-    }
-    try {
-      final paths = <String>[];
-      for (final file in files) {
-        final local = await NativeFileBridge.cacheViaTransferQueue(
-          ref: ref,
-          serverId: serverId,
-          entry: file,
-        );
-        paths.add(local);
-      }
-      final ok = await NativeFileBridge.copyFilesToOsClipboard(paths);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              ok
-                  ? (strings.isZh
-                        ? '已复制 ${paths.length} 个文件，可直接 Ctrl+V 粘贴到电脑文件夹'
-                        : 'Copied ${paths.length} file(s) to OS clipboard — paste anywhere')
-                  : (strings.isZh
-                        ? '文件已缓存，但写入系统剪贴板失败'
-                        : 'Cached locally, but OS clipboard copy failed'),
-            ),
-          ),
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
-      }
-    }
+      ),
+    );
   }
 
   Future<void> _enqueueDownload(
@@ -1166,13 +1468,16 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final strings = ref.read(appStringsProvider);
     final defaultPath =
         '${Directory.systemTemp.path}${Platform.pathSeparator}${entry.name}';
-    var target = await NativeFileBridge.pickSaveFilePath(
+    final outcome = await NativeFileBridge.pickSaveFileOutcome(
       suggestedName: entry.name,
       title: strings.isZh ? '选择保存位置' : 'Save File As',
     );
-    if (target == null && context.mounted) {
-      target = await promptDesktopTextDialog(
-        context,
+    if (outcome.status == NativePickerStatus.cancelled) return;
+    var target = outcome.singlePath;
+    if (outcome.status == NativePickerStatus.unavailable && context.mounted) {
+      target = await showOrbisTextDialog(
+        context: context,
+        strings: strings,
         title: strings.isZh ? '保存到本地路径' : 'Save File To',
         label: strings.isZh ? '完整保存路径' : 'Destination path',
         initial: defaultPath,
@@ -1199,14 +1504,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     );
   }
 
-  void _stageRemoteClipboard(FileEntry entry, {required bool isCut}) {
+  void _stageEntriesToClipboard(
+    List<FileEntry> targets, {
+    required bool isCut,
+  }) {
     final serverId = ref.read(activeServerIdProvider);
-    if (serverId == null) return;
+    if (serverId == null || targets.isEmpty) return;
     final state = ref.read(browserProvider);
-    final selected = _selectedEntries(state);
-    final targets = selected.any((e) => e.path == entry.path)
-        ? selected
-        : <FileEntry>[entry];
     final names = targets.map((e) => e.name).toList(growable: false);
     ref
         .read(remoteClipboardProvider.notifier)
@@ -1222,12 +1526,21 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         SnackBar(
           content: Text(
             strings.isZh
-                ? '已${isCut ? '剪切' : '复制'} ${names.length} 项（进入目标文件夹后右键粘贴即可${isCut ? '移动' : '复制'}）'
-                : '${isCut ? 'Cut' : 'Copied'} ${names.length} item(s) — paste in destination folder',
+                ? '已${isCut ? '剪切' : '复制'} ${names.length} 项（进入目标文件夹后按 Ctrl+V 或右键粘贴）'
+                : '${isCut ? 'Cut' : 'Copied'} ${names.length} item(s) — press Ctrl+V or paste in destination',
           ),
         ),
       );
     }
+  }
+
+  void _stageRemoteClipboard(FileEntry entry, {required bool isCut}) {
+    final state = ref.read(browserProvider);
+    final selected = _selectedEntries(state);
+    final targets = selected.any((e) => e.path == entry.path)
+        ? selected
+        : <FileEntry>[entry];
+    _stageEntriesToClipboard(targets, isCut: isCut);
   }
 
   Future<void> _pasteRemoteClipboard(BuildContext context) async {
@@ -1247,32 +1560,100 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     );
   }
 
-  Future<void> _promptMoveEntry(BuildContext context, FileEntry entry) async {
+  Future<void> _transferToSplitPane(
+    BuildContext context,
+    List<FileEntry> targets, {
+    required bool isMove,
+  }) async {
+    final srcSid = ref.read(activeServerIdProvider);
+    if (srcSid == null || targets.isEmpty) return;
+    final state = ref.read(browserProvider);
+    final strings = ref.read(appStringsProvider);
+    final queued = await ref
+        .read(browserProvider.notifier)
+        .transferItemsTo(
+          srcServerId: srcSid,
+          srcDir: state.path,
+          dstServerId: _splitServerId,
+          dstDir: _splitPath,
+          names: targets.map((e) => e.name).toList(growable: false),
+          isMove: isMove,
+        );
+    _clearSelection();
+    if (queued > 0) {
+      ref.read(transferDrawerProvider.notifier).setOpen(true);
+    }
+    if (!context.mounted || queued < 0) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          queued > 0
+              ? (strings.isZh
+                    ? '已将 $queued 个文件加入传输队列'
+                    : 'Queued $queued file(s) for transfer')
+              : (strings.isZh
+                    ? '已${isMove ? '移动' : '复制'} ${targets.length} 项到右栏'
+                    : '${isMove ? 'Moved' : 'Copied'} ${targets.length} item(s) to right pane'),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _promptMoveEntry(
+    BuildContext context,
+    FileEntry entry, {
+    bool isCopy = false,
+  }) async {
+    final srcServerId = ref.read(activeServerIdProvider);
+    if (srcServerId == null) return;
     final strings = ref.read(appStringsProvider);
     final state = ref.read(browserProvider);
     final selected = _selectedEntries(state);
     final targets = selected.any((e) => e.path == entry.path)
         ? selected
         : <FileEntry>[entry];
-    final dstDir = await promptDesktopTextDialog(
-      context,
-      title: strings.isZh ? '移动到目标目录' : 'Move to Directory',
-      label: strings.isZh ? '目标目录路径（例如 /Movies）' : 'Target path (e.g. /Movies)',
-      initial: state.path,
+    final choice = await showOrbisDestinationPickerDialog(
+      context: context,
+      ref: ref,
+      currentServerId: srcServerId,
+      currentPath: state.path,
+      isMove: !isCopy,
     );
-    if (dstDir == null ||
-        dstDir.trim().isEmpty ||
-        dstDir.trim() == state.path) {
+    if (choice == null) return;
+    if (choice.serverId == srcServerId &&
+        choice.dirPath == state.path &&
+        !isCopy) {
       return;
     }
-    await ref
+    final names = targets.map((e) => e.name).toList(growable: false);
+    final queued = await ref
         .read(browserProvider.notifier)
-        .moveItems(
+        .transferItemsTo(
+          srcServerId: srcServerId,
           srcDir: state.path,
-          dstDir: dstDir.trim(),
-          names: targets.map((e) => e.name).toList(growable: false),
+          dstServerId: choice.serverId,
+          dstDir: choice.dirPath,
+          names: names,
+          isMove: !isCopy,
         );
     _clearSelection();
+    if (queued > 0) {
+      ref.read(transferDrawerProvider.notifier).setOpen(true);
+    }
+    if (!context.mounted || queued < 0) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          queued > 0
+              ? (strings.isZh
+                    ? '已将 $queued 个任务加入传输队列 -> ${choice.serverName}'
+                    : 'Queued $queued transfer(s) -> ${choice.serverName}')
+              : (strings.isZh
+                    ? '已${isCopy ? '复制' : '移动'} ${names.length} 项到 ${choice.serverName} · ${choice.dirPath}'
+                    : '${isCopy ? 'Copied' : 'Moved'} ${names.length} item(s) to ${choice.serverName}'),
+        ),
+      ),
+    );
   }
 
   Future<void> _promptCustomSpeedLimit(BuildContext context) async {
@@ -1280,8 +1661,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final currentMb = _speedLimitBps > 0
         ? (_speedLimitBps / (1024 * 1024)).toStringAsFixed(1)
         : '';
-    final raw = await promptDesktopTextDialog(
-      context,
+    final raw = await showOrbisTextDialog(
+      context: context,
+      strings: strings,
       title: strings.isZh ? '自定义传输限速' : 'Custom Transfer Speed Limit',
       label: strings.isZh
           ? '速率上限（MB/s，0 表示不限速）'
@@ -1296,6 +1678,17 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     await ref.read(transferListProvider.notifier).setSpeedLimit(bps);
   }
 
+  Future<void> _openShareDialog(BuildContext context, FileEntry entry) async {
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null) return;
+    await showOrbisShareDialog(
+      context: context,
+      ref: ref,
+      serverId: serverId,
+      entry: entry,
+    );
+  }
+
   Future<void> _copyStreamLink(
     BuildContext context,
     WidgetRef ref,
@@ -1303,13 +1696,20 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   ) async {
     final serverId = ref.read(activeServerIdProvider);
     if (serverId == null) return;
+    final strings = ref.read(appStringsProvider);
     final url = await ref
         .read(coreRepositoryProvider)
         .resolvePlaybackUrl(serverId: serverId, path: entry.path);
     await Clipboard.setData(ClipboardData(text: url));
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Copied stream link: ${entry.name}')),
+      SnackBar(
+        content: Text(
+          strings.isZh
+              ? '已复制本机代理流地址（仅供本机播放器）：${entry.name}'
+              : 'Copied local proxy stream URL: ${entry.name}',
+        ),
+      ),
     );
   }
 
@@ -1366,32 +1766,56 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   ) async {
     final serverId = ref.read(activeServerIdProvider);
     if (serverId == null) return;
-    final localPath = await promptDesktopTextDialog(
-      context,
-      title: 'Upload local file',
-      label: 'Local file path',
+    final strings = ref.read(appStringsProvider);
+    final outcome = await NativeFileBridge.pickOpenFilePaths(
+      title: strings.isZh ? '选择要上传的文件' : 'Select Files to Upload',
     );
-    if (localPath == null || localPath.trim().isEmpty) return;
-    final trimmed = localPath.trim();
-    final name = trimmed.split(RegExp(r'[/\\]')).last;
-    final remotePath = currentDir == '/' ? '/$name' : '$currentDir/$name';
-    await ref
-        .read(transferListProvider.notifier)
-        .enqueueUpload(
-          serverId: serverId,
-          localPath: trimmed,
-          remotePath: remotePath,
-        );
+    if (outcome.status == NativePickerStatus.cancelled) return;
+    List<String> localPaths = outcome.paths;
+    if (outcome.status == NativePickerStatus.unavailable && context.mounted) {
+      final manual = await showOrbisTextDialog(
+        context: context,
+        strings: strings,
+        title: strings.uploadFile,
+        label: strings.isZh ? '本地文件路径' : 'Local file path',
+      );
+      if (manual == null || manual.trim().isEmpty) return;
+      localPaths = <String>[manual.trim()];
+    }
+    if (localPaths.isEmpty) return;
+    for (final raw in localPaths) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) continue;
+      final name = trimmed.split(RegExp(r'[/\\]')).last;
+      final remotePath = currentDir == '/' ? '/$name' : '$currentDir/$name';
+      await ref
+          .read(transferListProvider.notifier)
+          .enqueueUpload(
+            serverId: serverId,
+            localPath: trimmed,
+            remotePath: remotePath,
+          );
+    }
+    ref.read(transferDrawerProvider.notifier).setOpen(true);
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('Queued upload: $name')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          strings.isZh
+              ? '已将 ${localPaths.length} 个文件加入上传队列'
+              : 'Queued ${localPaths.length} file(s) for upload',
+        ),
+      ),
+    );
   }
 
   Future<void> _promptNewFolder(BuildContext context, WidgetRef ref) async {
-    final name = await promptDesktopTextDialog(
-      context,
-      title: 'New folder',
-      label: 'Name',
+    final strings = ref.read(appStringsProvider);
+    final name = await showOrbisTextDialog(
+      context: context,
+      strings: strings,
+      title: strings.newFolder,
+      label: strings.isZh ? '文件夹名称' : 'Folder name',
     );
     if (name == null || name.isEmpty) return;
     await ref.read(browserProvider.notifier).createFolder(name);
@@ -1402,13 +1826,15 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     WidgetRef ref,
     FileEntry entry,
   ) async {
-    final name = await promptDesktopTextDialog(
-      context,
-      title: 'Rename',
-      label: 'New name',
+    final strings = ref.read(appStringsProvider);
+    final name = await showOrbisTextDialog(
+      context: context,
+      strings: strings,
+      title: strings.rename,
+      label: strings.isZh ? '新名称' : 'New name',
       initial: entry.name,
     );
-    if (name == null || name.isEmpty) return;
+    if (name == null || name.isEmpty || name == entry.name) return;
     await ref.read(browserProvider.notifier).rename(entry, name);
   }
 }

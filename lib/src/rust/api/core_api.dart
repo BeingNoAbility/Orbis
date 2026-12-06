@@ -45,8 +45,90 @@ Future<void> clearServerSecret({required String serverId}) =>
 Future<Capabilities> testServerConnection({required ServerConfig config}) =>
     RustLib.instance.api.crateApiCoreApiTestServerConnection(config: config);
 
+/// Returns effective permissions for a configured site (e.g. OpenList `/api/me`,
+/// WebDAV `OPTIONS Allow`), or host directory writability for local storage when
+/// `path` is supplied.
+Future<AccountPermissions> getServerPermissions({
+  required String serverId,
+  String? path,
+}) => RustLib.instance.api.crateApiCoreApiGetServerPermissions(
+  serverId: serverId,
+  path: path,
+);
+
+/// Resolves a shareable remote link (e.g. OpenList signed `raw_url`).
+Future<ShareLinkInfo> resolveShareLink({
+  required String serverId,
+  required String path,
+  String? password,
+}) => RustLib.instance.api.crateApiCoreApiResolveShareLink(
+  serverId: serverId,
+  path: path,
+  password: password,
+);
+
+/// Lists server-side offline download tools available on an OpenList site.
+Future<List<String>> listOfflineDownloadTools({required String serverId}) =>
+    RustLib.instance.api.crateApiCoreApiListOfflineDownloadTools(
+      serverId: serverId,
+    );
+
+/// Submits one or more URLs to server-side OpenList offline download.
+Future<List<OfflineDownloadTask>> addOfflineDownload({
+  required String serverId,
+  required String path,
+  required List<String> urls,
+  required String tool,
+  required String deletePolicy,
+}) => RustLib.instance.api.crateApiCoreApiAddOfflineDownload(
+  serverId: serverId,
+  path: path,
+  urls: urls,
+  tool: tool,
+  deletePolicy: deletePolicy,
+);
+
+/// Lists active (`undone`) and completed (`done`) OpenList offline download tasks.
+Future<List<OfflineDownloadTask>> listOfflineTasks({
+  required String serverId,
+}) => RustLib.instance.api.crateApiCoreApiListOfflineTasks(serverId: serverId);
+
+/// Cancels an active OpenList offline download task.
+Future<void> cancelOfflineTask({
+  required String serverId,
+  required String tid,
+}) => RustLib.instance.api.crateApiCoreApiCancelOfflineTask(
+  serverId: serverId,
+  tid: tid,
+);
+
+/// Deletes a finished OpenList offline download task record.
+Future<void> deleteOfflineTask({
+  required String serverId,
+  required String tid,
+}) => RustLib.instance.api.crateApiCoreApiDeleteOfflineTask(
+  serverId: serverId,
+  tid: tid,
+);
+
+/// Retries a failed OpenList offline download task.
+Future<void> retryOfflineTask({
+  required String serverId,
+  required String tid,
+}) => RustLib.instance.api.crateApiCoreApiRetryOfflineTask(
+  serverId: serverId,
+  tid: tid,
+);
+
+/// Clears all completed OpenList offline download task records.
+Future<void> clearDoneOfflineTasks({required String serverId}) => RustLib
+    .instance
+    .api
+    .crateApiCoreApiClearDoneOfflineTasks(serverId: serverId);
+
 /// Lists a directory page using Stale-While-Revalidate caching and automatic
-/// longest-prefix folder password lookup.
+/// longest-prefix folder password lookup. Local storage (`__local__`) always
+/// reads directly from the host OS filesystem without SQLite dir caching.
 Future<DirPage> listDirectory({
   required String serverId,
   required String path,
@@ -252,6 +334,34 @@ Future<void> clearTransfers() =>
 /// Streams progress events to Dart.
 Stream<TransferProgressEvent> subscribeTransferProgress() =>
     RustLib.instance.api.crateApiCoreApiSubscribeTransferProgress();
+
+/// Discovers quick-access local folders and mounted drives/volumes on the host OS.
+List<LocalRootEntry> listLocalRoots() =>
+    RustLib.instance.api.crateApiCoreApiListLocalRoots();
+
+/// Unified 4-way Copy / Move router across Local, Same-Site, and Cross-Site storage:
+/// - Same-site (`src == dst`): native server/local copy or move (returns empty task list).
+/// - Remote -> Local: enqueues concurrent downloads (expanding folders recursively).
+/// - Local -> Remote: enqueues zero-copy streaming uploads (expanding folders recursively).
+/// - Remote A -> Remote B: enqueues zero-disk streaming relays (expanding folders recursively).
+///
+/// Cross-storage moves (`is_move == true`) strictly preserve source files until
+/// destination writes succeed.
+Future<List<TransferTask>> transferItems({
+  required String srcServerId,
+  required String srcDir,
+  required String dstServerId,
+  required String dstDir,
+  required List<String> names,
+  required bool isMove,
+}) => RustLib.instance.api.crateApiCoreApiTransferItems(
+  srcServerId: srcServerId,
+  srcDir: srcDir,
+  dstServerId: dstServerId,
+  dstDir: dstDir,
+  names: names,
+  isMove: isMove,
+);
 
 /// Persists the resume position of a file.
 Future<void> savePlaybackProgress({required PlaybackProgress progress}) =>

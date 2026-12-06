@@ -6,4 +6,5 @@ pub mod downloader;
 pub mod limiter;
 pub mod manager;
 pub mod planner;
+pub mod relay;
 pub mod uploader;

@@ -107,7 +107,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.more_vert_rounded).first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Pin to Quick Access'));
+      await tester.tap(find.byTooltip('Pin to Quick Access'));
       await tester.pumpAndSettle();
 
       // Switch to Library tab -> shows Recent History + Favorites.

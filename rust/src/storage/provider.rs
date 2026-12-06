@@ -3,7 +3,10 @@
 use async_trait::async_trait;
 
 use crate::error::{CoreError, CoreResult};
-use crate::models::{Capabilities, DirPage, FileEntry, ResolvedStream};
+use crate::models::{
+    AccountPermissions, Capabilities, DirPage, FileEntry, OfflineDownloadTask, ResolvedStream,
+    ShareLinkInfo,
+};
 
 /// Everything Orbis can do against a remote site.
 ///
@@ -13,6 +16,19 @@ use crate::models::{Capabilities, DirPage, FileEntry, ResolvedStream};
 pub trait StorageProvider: Send + Sync {
     /// Feature matrix of the underlying protocol.
     fn capabilities(&self) -> Capabilities;
+
+    /// Effective account permissions for the authenticated principal.
+    async fn permissions(&self) -> CoreResult<AccountPermissions> {
+        Ok(AccountPermissions::full_no_offline())
+    }
+
+    /// Effective permissions for a specific directory path.
+    ///
+    /// Remote providers inherit account-level [`Self::permissions`] by default;
+    /// local storage inspects host filesystem writability of `path`.
+    async fn path_permissions(&self, _path: &str) -> CoreResult<AccountPermissions> {
+        self.permissions().await
+    }
 
     /// Verifies that credentials and connectivity work.
     async fn test_connection(&self) -> CoreResult<()>;
@@ -92,6 +108,78 @@ pub trait StorageProvider: Send + Sync {
     ) -> CoreResult<()> {
         Err(CoreError::Unsupported(
             "streaming upload not supported by this provider".to_string(),
+        ))
+    }
+
+    /// Resolves a shareable link (e.g. OpenList signed `raw_url` or WebDAV URL with auth warning).
+    async fn resolve_share_link(
+        &self,
+        path: &str,
+        password: Option<&str>,
+    ) -> CoreResult<ShareLinkInfo> {
+        let stream = self.resolve_stream(path, password).await?;
+        let requires_auth = !stream.headers.is_empty();
+        Ok(ShareLinkInfo {
+            url: stream.url,
+            is_direct: !requires_auth,
+            requires_auth,
+            provider_label: "WebDAV".to_string(),
+            warning: if requires_auth {
+                Some("WebDAV link requires account credentials to open.".to_string())
+            } else {
+                None
+            },
+        })
+    }
+
+    /// Lists available server-side offline download tools (OpenList only).
+    async fn list_offline_download_tools(&self) -> CoreResult<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    /// Submits one or more URLs to server-side offline download (OpenList only).
+    async fn add_offline_download(
+        &self,
+        _path: &str,
+        _urls: &[String],
+        _tool: &str,
+        _delete_policy: &str,
+    ) -> CoreResult<Vec<OfflineDownloadTask>> {
+        Err(CoreError::Unsupported(
+            "offline download not supported by this provider".to_string(),
+        ))
+    }
+
+    /// Lists both active (`undone`) and completed (`done`) server-side offline download tasks.
+    async fn list_offline_tasks(&self) -> CoreResult<Vec<OfflineDownloadTask>> {
+        Ok(Vec::new())
+    }
+
+    /// Cancels an active offline download task.
+    async fn cancel_offline_task(&self, _tid: &str) -> CoreResult<()> {
+        Err(CoreError::Unsupported(
+            "offline download not supported by this provider".to_string(),
+        ))
+    }
+
+    /// Deletes a completed/failed offline download task record.
+    async fn delete_offline_task(&self, _tid: &str) -> CoreResult<()> {
+        Err(CoreError::Unsupported(
+            "offline download not supported by this provider".to_string(),
+        ))
+    }
+
+    /// Retries a failed offline download task.
+    async fn retry_offline_task(&self, _tid: &str) -> CoreResult<()> {
+        Err(CoreError::Unsupported(
+            "offline download not supported by this provider".to_string(),
+        ))
+    }
+
+    /// Clears all completed offline download task records.
+    async fn clear_done_offline_tasks(&self) -> CoreResult<()> {
+        Err(CoreError::Unsupported(
+            "offline download not supported by this provider".to_string(),
         ))
     }
 }

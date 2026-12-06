@@ -17,6 +17,8 @@ class MobileInlineServersView extends ConsumerWidget {
     required this.servers,
     required this.activeServer,
     required this.onSelectServer,
+    this.isLocalActive = false,
+    this.onSelectLocal,
     super.key,
   });
 
@@ -24,14 +26,86 @@ class MobileInlineServersView extends ConsumerWidget {
   final List<ServerConfig> servers;
   final ServerConfig? activeServer;
   final ValueChanged<ServerConfig> onSelectServer;
+  final bool isLocalActive;
+  final VoidCallback? onSelectLocal;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final hasAllFiles = ref.watch(allFilesPermissionProvider).value ?? true;
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 96),
       children: [
+        if (onSelectLocal != null) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
+            child: Text(
+              strings.isZh ? '本机设备' : 'This Device',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: scheme.primary,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: AppTheme.frostedPanel(
+              context,
+              borderRadius: AppTheme.radiusLg,
+              child: ListTile(
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 6,
+                ),
+                leading: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color:
+                        (isLocalActive
+                                ? scheme.primary
+                                : scheme.surfaceContainerHighest)
+                            .withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    Icons.smartphone_rounded,
+                    color: isLocalActive
+                        ? scheme.primary
+                        : scheme.onSurfaceVariant,
+                  ),
+                ),
+                title: Text(
+                  strings.isZh ? '本机存储' : 'Local Storage',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15,
+                  ),
+                ),
+                subtitle: Text(
+                  hasAllFiles
+                      ? (strings.isZh
+                            ? '全盘文件管理已就绪 · 支持与云盘双向互传'
+                            : 'Full local storage access · Copy/Move with cloud sites')
+                      : (strings.isZh
+                            ? '点击授予全盘文件管理权限'
+                            : 'Tap to grant full storage access'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                trailing: Icon(
+                  Icons.chevron_right_rounded,
+                  color: scheme.onSurfaceVariant,
+                ),
+                onTap: onSelectLocal,
+              ),
+            ),
+          ),
+        ],
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
           child: Row(

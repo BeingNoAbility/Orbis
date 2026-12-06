@@ -2,6 +2,18 @@ pub mod sorter;
 
 use serde::{Deserialize, Serialize};
 
+/// Virtual in-memory server ID routing directly to the host OS filesystem
+/// (`LocalStorageProvider`), never persisted in SQLite `servers`.
+pub const LOCAL_SERVER_ID: &str = "__local__";
+
+/// Quick-access local folder or mounted disk volume discovered on the host OS.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LocalRootEntry {
+    pub name: String,
+    pub path: String,
+    pub kind: String,
+}
+
 /// Which storage protocol a configured server speaks.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ServerType {
@@ -93,6 +105,110 @@ pub struct Capabilities {
     pub supports_offline_dl: bool,
 }
 
+/// Effective account-level permissions resolved for a configured site.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AccountPermissions {
+    pub can_write: bool,
+    pub can_rename: bool,
+    pub can_move: bool,
+    pub can_copy: bool,
+    pub can_delete: bool,
+    pub can_offline_dl: bool,
+    pub is_read_only: bool,
+}
+
+impl AccountPermissions {
+    /// Full local/WebDAV permissions without OpenList offline download.
+    pub fn full_no_offline() -> Self {
+        Self {
+            can_write: true,
+            can_rename: true,
+            can_move: true,
+            can_copy: true,
+            can_delete: true,
+            can_offline_dl: false,
+            is_read_only: false,
+        }
+    }
+
+    /// Full permissions including OpenList offline download (e.g. admin account).
+    pub fn full_with_offline() -> Self {
+        Self {
+            can_offline_dl: true,
+            ..Self::full_no_offline()
+        }
+    }
+
+    /// Read-only account or directory permissions (browse, preview & copy-out only).
+    pub fn read_only() -> Self {
+        Self {
+            can_write: false,
+            can_rename: false,
+            can_move: false,
+            can_copy: false,
+            can_delete: false,
+            can_offline_dl: false,
+            is_read_only: true,
+        }
+    }
+
+    /// Parses a WebDAV `OPTIONS` `Allow` header (e.g. `OPTIONS, GET, HEAD, PROPFIND, PUT, MKCOL, MOVE, COPY, DELETE`).
+    ///
+    /// Returns `None` if the header contains no HTTP method tokens so callers can
+    /// fall back to [`Self::full_no_offline`] on servers that omit `Allow`.
+    pub fn from_webdav_allow(allow_header: &str) -> Option<Self> {
+        let methods: Vec<String> = allow_header
+            .split(',')
+            .map(|token| token.trim().to_ascii_uppercase())
+            .filter(|token| !token.is_empty())
+            .collect();
+        if methods.is_empty() {
+            return None;
+        }
+        let has = |m: &str| methods.iter().any(|token| token == m);
+        let can_write = has("PUT") || has("MKCOL");
+        let can_move = has("MOVE");
+        let can_rename = can_move;
+        let can_copy = has("COPY");
+        let can_delete = has("DELETE");
+        let is_read_only = !(can_write || can_rename || can_move || can_copy || can_delete);
+        Some(Self {
+            can_write,
+            can_rename,
+            can_move,
+            can_copy,
+            can_delete,
+            can_offline_dl: false,
+            is_read_only,
+        })
+    }
+
+    /// Parses OpenList `/api/me` (`role == 2` is admin; otherwise standard bitmask).
+    pub fn from_openlist_mask(role: i32, permission: i64) -> Self {
+        if role == 2 {
+            return Self::full_with_offline();
+        }
+        let bit = |idx: u32| (permission & (1_i64 << idx)) != 0;
+        let can_offline_dl = bit(2);
+        let can_write = bit(3);
+        let can_rename = bit(4);
+        let can_move = bit(5);
+        let can_copy = bit(6);
+        let can_delete = bit(7);
+        let is_read_only =
+            !(can_write || can_rename || can_move || can_copy || can_delete || can_offline_dl);
+        Self {
+            can_write,
+            can_rename,
+            can_move,
+            can_copy,
+            can_delete,
+            can_offline_dl,
+            is_read_only,
+        }
+    }
+}
+
 /// One page of a directory listing.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DirPage {
@@ -126,6 +242,7 @@ pub struct ResolvedStream {
 pub enum TransferDirection {
     Download,
     Upload,
+    Relay,
 }
 
 impl TransferDirection {
@@ -133,12 +250,14 @@ impl TransferDirection {
         match self {
             TransferDirection::Download => "download",
             TransferDirection::Upload => "upload",
+            TransferDirection::Relay => "relay",
         }
     }
 
     pub fn from_db(value: &str) -> Self {
         match value.to_ascii_lowercase().as_str() {
             "upload" => TransferDirection::Upload,
+            "relay" => TransferDirection::Relay,
             _ => TransferDirection::Download,
         }
     }
@@ -251,6 +370,36 @@ pub struct PairingSessionInfo {
     pub url: String,
     pub pin: String,
     pub port: i32,
+}
+
+/// Shareable remote link metadata returned by `resolve_share_link`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ShareLinkInfo {
+    pub url: String,
+    pub is_direct: bool,
+    pub requires_auth: bool,
+    pub provider_label: String,
+    pub warning: Option<String>,
+}
+
+/// Server-side OpenList offline download task.
+///
+/// OpenList `state` codes:
+/// `0 = Pending`, `1 = Running`, `2 = Succeeded`, `3 = Canceling`,
+/// `4 = Canceled`, `5 = Errored`, `6 = Failing`, `7 = Failed`,
+/// `8 = WaitingRetry`, `9 = BeforeRetry`.
+/// Note: when `total_bytes == -1` (unknown Content-Length), `state == 2`
+/// can legitimately occur with `progress == 0.0`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct OfflineDownloadTask {
+    pub id: String,
+    pub name: String,
+    pub state: i32,
+    pub status: String,
+    pub progress: f64,
+    pub error: String,
+    pub total_bytes: i64,
+    pub creator: String,
 }
 
 /// Collapses `\\`, repeated `/` and trailing slashes into an absolute virtual path.

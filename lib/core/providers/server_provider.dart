@@ -1,9 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
+import 'package:orbis/core/platform/android_platform_bridge.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/security/secret_store.dart';
 import 'package:orbis/src/rust/models.dart';
+
+/// Virtual server ID matching Rust `LOCAL_SERVER_ID` for first-class local storage.
+const String kLocalServerId = '__local__';
 
 /// All configured sites, with passwords transparently migrated to OS Keychain
 /// (`SecretStore`) and hydrated into Rust's in-memory secret map (`setServerSecret`).
@@ -82,17 +86,22 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
   void _ensureActiveServer(List<ServerConfig> servers) {
     if (!ref.mounted || servers.isEmpty) return;
     final currentActive = ref.read(activeServerIdProvider);
-    if (currentActive != null && servers.any((s) => s.id == currentActive)) {
+    if (currentActive == kLocalServerId ||
+        (currentActive != null && servers.any((s) => s.id == currentActive))) {
       return;
     }
     final preferred = ref.read(appSettingsProvider).lastActiveServerId;
-    final match = preferred != null && servers.any((s) => s.id == preferred)
+    final match =
+        preferred != null &&
+            (preferred == kLocalServerId ||
+                servers.any((s) => s.id == preferred))
         ? preferred
         : servers.first.id;
     Future<void>.microtask(() {
       if (!ref.mounted) return;
       final latest = ref.read(activeServerIdProvider);
-      if (latest == null || !servers.any((s) => s.id == latest)) {
+      if (latest == null ||
+          (latest != kLocalServerId && !servers.any((s) => s.id == latest))) {
         ref.read(activeServerIdProvider.notifier).select(match);
       }
     });
@@ -221,3 +230,118 @@ final activeServerProvider = Provider<ServerConfig?>((ref) {
   }
   return null;
 });
+
+/// Default permissive account permissions assumed until `/api/me` resolves.
+const AccountPermissions defaultAccountPermissions = AccountPermissions(
+  canWrite: true,
+  canRename: true,
+  canMove: true,
+  canCopy: true,
+  canDelete: true,
+  canOfflineDl: false,
+  isReadOnly: false,
+);
+
+/// Resolves and caches effective account permissions for [serverId].
+final serverPermissionsProvider =
+    FutureProvider.family<AccountPermissions, String>((ref, serverId) async {
+      try {
+        return await ref
+            .read(coreRepositoryProvider)
+            .getServerPermissions(serverId);
+      } catch (_) {
+        return defaultAccountPermissions;
+      }
+    });
+
+/// Resolves effective permissions for `(serverId, path)`.
+///
+/// For remote sites (`OpenList` / `WebDAV`) this delegates to account-level
+/// [serverPermissionsProvider]; for host local storage (`kLocalServerId`) it
+/// inspects the target host directory's writability.
+final pathPermissionsProvider =
+    FutureProvider.family<AccountPermissions, ({String serverId, String path})>(
+      (ref, target) async {
+        if (target.serverId != kLocalServerId) {
+          return ref.watch(serverPermissionsProvider(target.serverId).future);
+        }
+        try {
+          return await ref
+              .read(coreRepositoryProvider)
+              .getServerPermissions(target.serverId, path: target.path);
+        } catch (_) {
+          return defaultAccountPermissions;
+        }
+      },
+    );
+
+/// Returns true if transferring items from [srcServerId] into [dstServerId]
+/// (with effective permissions [dstPerms]) is permitted.
+///
+/// - Same-site Move requires `dstPerms.canMove`.
+/// - Same-site Copy requires `dstPerms.canCopy` on remote sites, or `dstPerms.canWrite` locally.
+/// - Cross-site / Local ↔ Remote Copy or Move writes into destination, requiring `dstPerms.canWrite`.
+bool canAcceptTransferInto({
+  required String srcServerId,
+  required String dstServerId,
+  required bool isMove,
+  required AccountPermissions dstPerms,
+}) {
+  if (srcServerId == dstServerId) {
+    if (isMove) return dstPerms.canMove;
+    return dstServerId == kLocalServerId ? dstPerms.canWrite : dstPerms.canCopy;
+  }
+  return dstPerms.canWrite;
+}
+
+/// Synchronous effective account-level permissions for the active site.
+final activeServerPermissionsProvider = Provider<AccountPermissions>((ref) {
+  final activeId = ref.watch(activeServerIdProvider);
+  if (activeId == null || activeId == kLocalServerId) {
+    return defaultAccountPermissions;
+  }
+  return ref.watch(serverPermissionsProvider(activeId)).value ??
+      defaultAccountPermissions;
+});
+
+/// True when the user is currently browsing host local storage (`__local__`).
+final isLocalStorageActiveProvider = Provider<bool>(
+  (ref) => ref.watch(activeServerIdProvider) == kLocalServerId,
+);
+
+/// Discovered local folders and mounted drives/volumes on the host OS.
+final localRootsProvider = Provider<List<LocalRootEntry>>((ref) {
+  try {
+    return ref.watch(coreRepositoryProvider).listLocalRoots();
+  } catch (_) {
+    return const <LocalRootEntry>[];
+  }
+});
+
+/// Reactive Android full-storage management permission state (`MANAGE_EXTERNAL_STORAGE`).
+/// Always `true` on Desktop platforms.
+class AllFilesPermissionNotifier extends AsyncNotifier<bool> {
+  @override
+  Future<bool> build() => AndroidPlatformBridge.hasAllFilesPermission();
+
+  /// Re-checks system permission status (called on app resume).
+  Future<void> refresh() async {
+    final granted = await AndroidPlatformBridge.hasAllFilesPermission();
+    if (!ref.mounted) return;
+    state = AsyncValue.data(granted);
+  }
+
+  /// Launches Android's All Files Access settings screen and updates state.
+  Future<bool> request() async {
+    final granted = await AndroidPlatformBridge.requestAllFilesPermission();
+    if (!ref.mounted) return granted;
+    state = AsyncValue.data(granted);
+    return granted;
+  }
+}
+
+/// Global full-storage access permission provider.
+final allFilesPermissionProvider =
+    AsyncNotifierProvider<AllFilesPermissionNotifier, bool>(
+      AllFilesPermissionNotifier.new,
+    );

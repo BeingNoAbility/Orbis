@@ -18,6 +18,8 @@ class DesktopTabStrip extends ConsumerWidget {
     required this.onSwitchTab,
     required this.onCloseTab,
     required this.onNewTab,
+    this.splitViewOpen = false,
+    this.onToggleSplitView,
     super.key,
   });
 
@@ -35,6 +37,12 @@ class DesktopTabStrip extends ConsumerWidget {
 
   /// Called when opening a new tab.
   final VoidCallback onNewTab;
+
+  /// Whether optional side-by-side Split View is active.
+  final bool splitViewOpen;
+
+  /// Toggles Desktop Split View.
+  final VoidCallback? onToggleSplitView;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -133,6 +141,19 @@ class DesktopTabStrip extends ConsumerWidget {
               },
             ),
           ),
+          if (onToggleSplitView != null)
+            IconButton(
+              tooltip: strings.isZh
+                  ? (splitViewOpen ? '关闭双栏分屏' : '开启双栏分屏（跨盘搬运）')
+                  : (splitViewOpen ? 'Close Split View' : 'Toggle Split View'),
+              visualDensity: VisualDensity.compact,
+              iconSize: 16,
+              onPressed: onToggleSplitView,
+              icon: Icon(
+                Icons.vertical_split_outlined,
+                color: splitViewOpen ? scheme.primary : null,
+              ),
+            ),
           IconButton(
             tooltip: '${strings.newTabTooltip} (Ctrl+T)',
             visualDensity: VisualDensity.compact,
@@ -358,13 +379,21 @@ class DesktopLoadMoreRow extends ConsumerWidget {
 }
 
 /// Contextual selection action strip shown above the status bar.
-class DesktopSelectionBar extends StatelessWidget {
+class DesktopSelectionBar extends ConsumerWidget {
   /// Creates the selection strip.
   const DesktopSelectionBar({
     required this.selected,
     required this.onRename,
     required this.onDelete,
     required this.onClear,
+    this.onCopy,
+    this.onCut,
+    this.onMoveTo,
+    this.onCopyToSplit,
+    this.onDownload,
+    this.canRename = true,
+    this.canMove = true,
+    this.canDelete = true,
     super.key,
   });
 
@@ -380,36 +409,117 @@ class DesktopSelectionBar extends StatelessWidget {
   /// Clears selection.
   final VoidCallback onClear;
 
+  /// Copies selected entries to the unified clipboard.
+  final VoidCallback? onCopy;
+
+  /// Cuts selected entries to the unified clipboard.
+  final VoidCallback? onCut;
+
+  /// Moves selected entries to another directory/site.
+  final VoidCallback? onMoveTo;
+
+  /// Copies selected entries directly to the opposite Split View pane.
+  final VoidCallback? onCopyToSplit;
+
+  /// Downloads selected files.
+  final VoidCallback? onDownload;
+
+  /// Whether rename is allowed on the active site.
+  final bool canRename;
+
+  /// Whether cut/move is allowed on the active site.
+  final bool canMove;
+
+  /// Whether delete is allowed on the active site.
+  final bool canDelete;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final strings = ref.watch(appStringsProvider);
+    final hasFiles = selected.any((e) => !e.isDir);
+
     return Container(
-      height: 40,
+      height: 42,
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      color: theme.colorScheme.primary.withValues(alpha: 0.12),
+      color: scheme.primary.withValues(alpha: 0.12),
       child: Row(
         children: [
           Text(
-            '${selected.length} selected',
+            strings.isZh
+                ? '已选 ${selected.length} 项'
+                : '${selected.length} selected',
             style: theme.textTheme.labelMedium?.copyWith(
               fontWeight: FontWeight.w600,
-              color: theme.colorScheme.primary,
+              color: scheme.primary,
             ),
           ),
-          const Spacer(),
-          if (selected.length == 1)
-            TextButton.icon(
-              onPressed: () => onRename(selected.first),
-              icon: const Icon(Icons.drive_file_rename_outline, size: 16),
-              label: const Text('Rename (F2)'),
+          const SizedBox(width: 8),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              reverse: true,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (onCopy != null)
+                    TextButton.icon(
+                      onPressed: onCopy,
+                      icon: const Icon(Icons.copy_rounded, size: 15),
+                      label: Text(strings.isZh ? '复制' : 'Copy'),
+                    ),
+                  if (onCut != null && canMove)
+                    TextButton.icon(
+                      onPressed: onCut,
+                      icon: const Icon(Icons.content_cut_rounded, size: 15),
+                      label: Text(strings.isZh ? '剪切' : 'Cut'),
+                    ),
+                  if (onCopyToSplit != null)
+                    TextButton.icon(
+                      onPressed: onCopyToSplit,
+                      icon: const Icon(Icons.arrow_forward_rounded, size: 15),
+                      label: Text(strings.isZh ? '复制到右栏' : 'Copy Right'),
+                    ),
+                  if (onMoveTo != null && canMove)
+                    TextButton.icon(
+                      onPressed: onMoveTo,
+                      icon: const Icon(
+                        Icons.drive_file_move_outlined,
+                        size: 15,
+                      ),
+                      label: Text(strings.isZh ? '移动到…' : 'Move to…'),
+                    ),
+                  if (onDownload != null && hasFiles)
+                    TextButton.icon(
+                      onPressed: onDownload,
+                      icon: const Icon(Icons.download_outlined, size: 15),
+                      label: Text(strings.download),
+                    ),
+                  if (selected.length == 1 && canRename)
+                    TextButton.icon(
+                      onPressed: () => onRename(selected.first),
+                      icon: const Icon(
+                        Icons.drive_file_rename_outline,
+                        size: 15,
+                      ),
+                      label: Text(strings.isZh ? '重命名 (F2)' : 'Rename (F2)'),
+                    ),
+                  if (canDelete)
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: scheme.error,
+                      ),
+                      onPressed: onDelete,
+                      icon: const Icon(Icons.delete_outline, size: 15),
+                      label: Text(strings.delete),
+                    ),
+                ],
+              ),
             ),
-          TextButton.icon(
-            onPressed: onDelete,
-            icon: const Icon(Icons.delete_outline, size: 16),
-            label: const Text('Delete'),
           ),
           IconButton(
-            tooltip: 'Clear selection (Esc)',
+            tooltip: strings.isZh ? '取消选择 (Esc)' : 'Clear selection (Esc)',
             visualDensity: VisualDensity.compact,
             onPressed: onClear,
             icon: const Icon(Icons.close, size: 16),
