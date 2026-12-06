@@ -25,6 +25,7 @@ dependencies:
   intl: ^0.20.2
   pdfrx: ^3.2.0
   flutter_secure_storage: ^11.2.0
+  qr: ^4.0.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

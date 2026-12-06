@@ -644,81 +644,102 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     AppStrings strings,
     BrowserState state,
   ) {
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 88),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        mainAxisSpacing: 10,
-        crossAxisSpacing: 10,
-        childAspectRatio: 0.86,
-      ),
-      itemCount: state.entries.length,
-      itemBuilder: (context, index) {
-        final entry = state.entries[index];
-        final isSelected = _selectedPaths.contains(entry.path);
-        final scheme = Theme.of(context).colorScheme;
-        return Material(
-          color: isSelected
-              ? scheme.primary.withValues(alpha: 0.14)
-              : AppTheme.panelSurface(context),
-          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-          child: InkWell(
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (state.hasMore &&
+            !state.isLoadingMore &&
+            notification.metrics.extentAfter < 600) {
+          unawaited(ref.read(browserProvider.notifier).loadMore());
+        }
+        return false;
+      },
+      child: GridView.builder(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 88),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: 0.84,
+        ),
+        itemCount: state.entries.length + (state.hasMore ? 1 : 0),
+        itemBuilder: (context, index) {
+          if (index >= state.entries.length) {
+            return Center(
+              child: state.isLoadingMore
+                  ? const CircularProgressIndicator(strokeWidth: 2)
+                  : TextButton(
+                      onPressed: () =>
+                          ref.read(browserProvider.notifier).loadMore(),
+                      child: Text(strings.isZh ? '加载更多' : 'Load more'),
+                    ),
+            );
+          }
+          final entry = state.entries[index];
+          final isSelected = _selectedPaths.contains(entry.path);
+          final scheme = Theme.of(context).colorScheme;
+          return Material(
+            color: isSelected
+                ? scheme.primary.withValues(alpha: 0.14)
+                : AppTheme.panelSurface(context),
             borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            onTap: () {
-              if (_selectedPaths.isNotEmpty) {
-                setState(() {
-                  if (isSelected) {
-                    _selectedPaths.remove(entry.path);
-                  } else {
-                    _selectedPaths.add(entry.path);
-                  }
-                });
-              } else {
-                _openEntry(context, entry);
-              }
-            },
-            onLongPress: () => setState(() => _selectedPaths.add(entry.path)),
-            child: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                border: Border.all(
-                  color: isSelected
-                      ? scheme.primary
-                      : Theme.of(context).colorScheme.outlineVariant
-                            .withValues(alpha: 0.4),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              onTap: () {
+                if (_selectedPaths.isNotEmpty) {
+                  setState(() {
+                    if (isSelected) {
+                      _selectedPaths.remove(entry.path);
+                    } else {
+                      _selectedPaths.add(entry.path);
+                    }
+                  });
+                } else {
+                  _openEntry(context, entry);
+                }
+              },
+              onLongPress: () => setState(() => _selectedPaths.add(entry.path)),
+              child: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  border: Border.all(
+                    color: isSelected
+                        ? scheme.primary
+                        : Theme.of(context).colorScheme.outlineVariant
+                              .withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                        child: EntryArtwork(entry: entry),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      entry.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      entry.isDir ? strings.folder : formatFileSize(entry.size),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ],
                 ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-                      child: EntryArtwork(entry: entry),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    entry.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(fontWeight: FontWeight.w600),
-                  ),
-                  Text(
-                    entry.isDir ? strings.folder : formatFileSize(entry.size),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelSmall
-                        ?.copyWith(color: scheme.onSurfaceVariant),
-                  ),
-                ],
-              ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 

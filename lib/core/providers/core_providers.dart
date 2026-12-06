@@ -156,22 +156,28 @@ final subtitleFontProvider = NotifierProvider<SubtitleFontNotifier, String>(
   SubtitleFontNotifier.new,
 );
 
+/// Resolves whether the player should instantiate AndroidX Media3 rather than `libmpv`.
+bool shouldUseMedia3Backend({
+  required PlayerEnginePreference preference,
+  required bool isAndroidTv,
+}) =>
+    preference == PlayerEnginePreference.media3 ||
+    (preference == PlayerEnginePreference.auto && isAndroidTv);
+
 /// Creates the media player backend according to [playerEnginePreferenceProvider]
 /// and the persisted [PlayerEngineConfig] tunables in [appSettingsProvider].
 final playerBackendFactoryProvider = Provider<PlayerBackendFactory>((ref) {
   final pref = ref.watch(playerEnginePreferenceProvider);
+  final isAndroidTv = ref.watch(nativeAndroidTvProvider);
   final codepage = ref.watch(subtitleCodepageProvider);
   final font = ref.watch(subtitleFontProvider);
   final engineConfig = ref.watch(appSettingsProvider).playerEngineConfig;
-  return switch (pref) {
-    PlayerEnginePreference.media3 => () => Media3Backend(
-      engineConfig: engineConfig,
-    ),
-    PlayerEnginePreference.auto ||
-    PlayerEnginePreference.mediaKit => () => MediaKitBackend(
-      subtitleCodepage: codepage.mpvValue,
-      subtitleFont: font,
-      engineConfig: engineConfig,
-    ),
-  };
+  if (shouldUseMedia3Backend(preference: pref, isAndroidTv: isAndroidTv)) {
+    return () => Media3Backend(engineConfig: engineConfig);
+  }
+  return () => MediaKitBackend(
+    subtitleCodepage: codepage.mpvValue,
+    subtitleFont: font,
+    engineConfig: engineConfig,
+  );
 });

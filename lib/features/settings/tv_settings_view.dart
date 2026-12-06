@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -255,6 +256,18 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
                               order.length];
                       settingsNotifier.setThemeMode(next);
                     },
+                  ),
+                  const SizedBox(height: 12),
+                  _TvOptionCard(
+                    icon: Icons.auto_awesome_outlined,
+                    title: strings.isZh
+                        ? '重新运行首次启动向导'
+                        : 'Run Setup Wizard Again',
+                    subtitle: strings.isZh
+                        ? '重新打开欢迎引导与手机扫码配对流程'
+                        : 'Re-open the welcome guide & phone QR pairing flow',
+                    valueLabel: strings.isZh ? '打开向导' : 'Launch',
+                    onTap: () => context.push('/onboarding'),
                   ),
                 ],
               ],

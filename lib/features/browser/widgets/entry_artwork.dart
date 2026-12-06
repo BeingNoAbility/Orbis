@@ -220,6 +220,7 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
         child: Image.network(
           url,
           fit: BoxFit.cover,
+          alignment: const Alignment(0, -0.25),
           cacheWidth: 360,
           filterQuality: FilterQuality.low,
           errorBuilder: (_, _, _) => _buildFallback(context),

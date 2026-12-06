@@ -11,6 +11,7 @@ import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
+import 'package:orbis/features/browser/widgets/scannable_qr_code.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// Android TV shell: genuine 10-foot Dark Cinema living-room interface
@@ -39,6 +40,8 @@ class _TvShellState extends ConsumerState<TvShell> {
   final Map<int, FocusNode> _cardFocusNodes = <int, FocusNode>{};
   int _focusedIndex = 0;
   String _lastPath = '';
+  int _lastEntryCount = 0;
+  DateTime? _lastBackAttempt;
 
   @override
   void initState() {
@@ -76,8 +79,15 @@ class _TvShellState extends ConsumerState<TvShell> {
   }
 
   void _syncFocusOnDirectoryChange(BrowserState state) {
-    if (state.isLoading || state.path == _lastPath) return;
+    if (state.isLoading) return;
+    final pathChanged = state.path != _lastPath;
+    final becameNonEmpty = _lastEntryCount == 0 && state.entries.isNotEmpty;
+    if (!pathChanged && !becameNonEmpty) {
+      _lastEntryCount = state.entries.length;
+      return;
+    }
     _lastPath = state.path;
+    _lastEntryCount = state.entries.length;
     _pruneFocusNodes(state.entries.length);
     if (state.entries.isEmpty) {
       _focusedIndex = 0;
@@ -90,6 +100,31 @@ class _TvShellState extends ConsumerState<TvShell> {
       if (!mounted) return;
       _nodeForIndex(targetIndex).requestFocus();
     });
+  }
+
+  void _handleTvBack(bool didPop, BrowserState state, AppStrings strings) {
+    if (didPop) return;
+    if (!state.isAtRoot) {
+      unawaited(ref.read(browserProvider.notifier).goUp());
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastBackAttempt != null &&
+        now.difference(_lastBackAttempt!) < const Duration(seconds: 2)) {
+      SystemNavigator.pop();
+      return;
+    }
+    _lastBackAttempt = now;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text(
+            strings.isZh ? '再按一次返回退出 Orbis' : 'Press BACK again to exit Orbis',
+          ),
+        ),
+      );
   }
 
   void _enterDir(BrowserState state, int index, FileEntry entry) {
@@ -245,190 +280,249 @@ class _TvShellState extends ConsumerState<TvShell> {
         ? state.entries[_focusedIndex]
         : null;
 
-    return Focus(
-      onKeyEvent: (node, event) {
-        if (event is KeyDownEvent &&
-            (event.logicalKey == LogicalKeyboardKey.escape ||
-                event.logicalKey == LogicalKeyboardKey.backspace ||
-                event.logicalKey == LogicalKeyboardKey.goBack)) {
-          if (!state.isAtRoot) {
-            ref.read(browserProvider.notifier).goUp();
-            return KeyEventResult.handled;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) =>
+          _handleTvBack(didPop, state, strings),
+      child: Focus(
+        onKeyEvent: (node, event) {
+          if (event is KeyDownEvent &&
+              (event.logicalKey == LogicalKeyboardKey.escape ||
+                  event.logicalKey == LogicalKeyboardKey.backspace ||
+                  event.logicalKey == LogicalKeyboardKey.goBack)) {
+            if (!state.isAtRoot) {
+              ref.read(browserProvider.notifier).goUp();
+              return KeyEventResult.handled;
+            }
           }
-        }
-        return KeyEventResult.ignored;
-      },
-      child: Scaffold(
-        backgroundColor: AppTheme.tvCanvas,
-        body: DecoratedBox(
-          decoration: const BoxDecoration(
-            gradient: RadialGradient(
-              center: Alignment(-0.55, -0.75),
-              radius: 1.45,
-              colors: <Color>[
-                Color(0xFF13223D),
-                Color(0xFF0A101D),
-                Color(0xFF060911),
-              ],
-            ),
-          ),
-          child: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(32, 20, 32, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      AppTheme.brandLogo(size: 38),
-                      const SizedBox(width: 12),
-                      Text(
-                        'Orbis',
-                        style: theme.textTheme.headlineSmall?.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.4,
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      _TvHeaderPill(
-                        icon: Icons.cloud_outlined,
-                        label:
-                            activeServer?.name ??
-                            (strings.isZh ? '未连接站点' : 'No Server'),
-                        highlighted: activeServer != null,
-                        onPressed: () => unawaited(
-                          _openSitePicker(context, servers, activeId, strings),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          state.path == '/'
-                              ? (strings.isZh ? '根目录' : 'Home')
-                              : state.path,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: Colors.white54,
-                            fontSize: 14,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      _TvHeaderPill(
-                        icon: Icons.qr_code_2_rounded,
-                        label: strings.isZh ? '扫码配对' : 'Scan to pair',
-                        onPressed: () =>
-                            unawaited(_openPairingDialog(context, strings)),
-                      ),
-                      const SizedBox(width: 10),
-                      _TvHeaderPill(
-                        icon: Icons.settings_outlined,
-                        label: strings.settingsTitle,
-                        tooltip: 'Settings',
-                        onPressed: () => context.push('/settings'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  if (focusedEntry != null)
-                    RepaintBoundary(
-                      child: _TvHeroBanner(
-                        entry: focusedEntry,
-                        isZh: strings.isZh,
-                      ),
-                    ),
-                  if (focusedEntry != null) const SizedBox(height: 18),
-                  Expanded(
-                    child: state.isLoading
-                        ? const Center(child: CircularProgressIndicator())
-                        : state.entries.isEmpty
-                        ? Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  activeServer == null
-                                      ? Icons.qr_code_scanner_rounded
-                                      : Icons.folder_open_rounded,
-                                  size: 56,
-                                  color: Colors.white38,
-                                ),
-                                const SizedBox(height: 14),
-                                Text(
-                                  activeServer == null
-                                      ? (strings.isZh
-                                            ? '使用右上角「扫码配对」添加 OpenList / WebDAV 站点'
-                                            : 'Use "Scan to pair" above to add an OpenList / WebDAV site')
-                                      : (strings.isZh
-                                            ? '此目录暂无内容'
-                                            : 'This folder is empty'),
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 17,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          )
-                        : GridView.builder(
-                            gridDelegate:
-                                const SliverGridDelegateWithMaxCrossAxisExtent(
-                                  maxCrossAxisExtent: 230,
-                                  mainAxisSpacing: 16,
-                                  crossAxisSpacing: 16,
-                                  childAspectRatio: 0.92,
-                                ),
-                            itemCount: state.entries.length,
-                            itemBuilder: (context, index) {
-                              final entry = state.entries[index];
-                              return RepaintBoundary(
-                                child: _TvCard(
-                                  entry: entry,
-                                  isZh: strings.isZh,
-                                  autofocus: index == _focusedIndex,
-                                  focusNode: _nodeForIndex(index),
-                                  onFocused: () {
-                                    _focusMemory[state.path] = index;
-                                    setState(() => _focusedIndex = index);
-                                  },
-                                  onSelect: () {
-                                    if (entry.isDir) {
-                                      _enterDir(state, index, entry);
-                                    } else {
-                                      widget.onOpenEntry(entry);
-                                    }
-                                  },
-                                ),
-                              );
-                            },
-                          ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Text(
-                        '${state.entries.isEmpty ? 0 : _focusedIndex + 1} / ${state.entries.length}',
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: AppTheme.focusRing,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Text(
-                          strings.isZh ? '方向键移动焦点  ·  确认键播放 / 打开  ·  返回键回到上级' : 'D-pad to move  ·  OK to open  ·  BACK to go up',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: Colors.white38,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+          return KeyEventResult.ignored;
+        },
+        child: Scaffold(
+          backgroundColor: AppTheme.tvCanvas,
+          body: DecoratedBox(
+            decoration: const BoxDecoration(
+              gradient: RadialGradient(
+                center: Alignment(-0.55, -0.75),
+                radius: 1.45,
+                colors: <Color>[
+                  Color(0xFF13223D),
+                  Color(0xFF0A101D),
+                  Color(0xFF060911),
                 ],
+              ),
+            ),
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(32, 20, 32, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        AppTheme.brandLogo(size: 38),
+                        const SizedBox(width: 12),
+                        Text(
+                          'Orbis',
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        _TvHeaderPill(
+                          icon: Icons.cloud_outlined,
+                          label:
+                              activeServer?.name ??
+                              (strings.isZh ? '未连接站点' : 'No Server'),
+                          highlighted: activeServer != null,
+                          onPressed: () => unawaited(
+                            _openSitePicker(
+                              context,
+                              servers,
+                              activeId,
+                              strings,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            state.path == '/'
+                                ? (strings.isZh ? '根目录' : 'Home')
+                                : state.path,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: Colors.white54,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        _TvHeaderPill(
+                          icon: Icons.qr_code_2_rounded,
+                          label: strings.isZh ? '扫码配对' : 'Scan to pair',
+                          onPressed: () =>
+                              unawaited(_openPairingDialog(context, strings)),
+                        ),
+                        const SizedBox(width: 10),
+                        _TvHeaderPill(
+                          icon: Icons.settings_outlined,
+                          label: strings.settingsTitle,
+                          tooltip: 'Settings',
+                          onPressed: () => context.push('/settings'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    if (focusedEntry != null)
+                      RepaintBoundary(
+                        child: _TvHeroBanner(
+                          entry: focusedEntry,
+                          isZh: strings.isZh,
+                        ),
+                      ),
+                    if (focusedEntry != null) const SizedBox(height: 18),
+                    Expanded(
+                      child: state.isLoading
+                          ? const Center(child: CircularProgressIndicator())
+                          : state.entries.isEmpty
+                          ? Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    activeServer == null
+                                        ? Icons.qr_code_scanner_rounded
+                                        : Icons.folder_open_rounded,
+                                    size: 56,
+                                    color: Colors.white38,
+                                  ),
+                                  const SizedBox(height: 14),
+                                  Text(
+                                    activeServer == null
+                                        ? (strings.isZh
+                                              ? '使用右上角「扫码配对」添加 OpenList / WebDAV 站点'
+                                              : 'Use "Scan to pair" above to add an OpenList / WebDAV site')
+                                        : (strings.isZh
+                                              ? '此目录暂无内容'
+                                              : 'This folder is empty'),
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 17,
+                                    ),
+                                  ),
+                                  if (activeServer == null) ...[
+                                    const SizedBox(height: 20),
+                                    _TvHeaderPill(
+                                      icon: Icons.qr_code_2_rounded,
+                                      label: strings.isZh
+                                          ? '扫码配对添加站点'
+                                          : 'Scan QR to Add Site',
+                                      highlighted: true,
+                                      autofocus: true,
+                                      onPressed: () => unawaited(
+                                        _openPairingDialog(context, strings),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            )
+                          : NotificationListener<ScrollNotification>(
+                              onNotification: (notification) {
+                                if (state.hasMore &&
+                                    !state.isLoadingMore &&
+                                    notification.metrics.extentAfter < 600) {
+                                  unawaited(
+                                    ref
+                                        .read(browserProvider.notifier)
+                                        .loadMore(),
+                                  );
+                                }
+                                return false;
+                              },
+                              child: GridView.builder(
+                                padding: const EdgeInsets.fromLTRB(6, 6, 6, 14),
+                                gridDelegate:
+                                    const SliverGridDelegateWithMaxCrossAxisExtent(
+                                      maxCrossAxisExtent: 230,
+                                      mainAxisSpacing: 16,
+                                      crossAxisSpacing: 16,
+                                      childAspectRatio: 0.84,
+                                    ),
+                                itemCount:
+                                    state.entries.length +
+                                    (state.hasMore ? 1 : 0),
+                                itemBuilder: (context, index) {
+                                  if (index >= state.entries.length) {
+                                    return const Center(
+                                      child: CircularProgressIndicator(),
+                                    );
+                                  }
+                                  final entry = state.entries[index];
+                                  return RepaintBoundary(
+                                    child: _TvCard(
+                                      entry: entry,
+                                      isZh: strings.isZh,
+                                      autofocus: index == _focusedIndex,
+                                      focusNode: _nodeForIndex(index),
+                                      onFocused: () {
+                                        _focusMemory[state.path] = index;
+                                        setState(() => _focusedIndex = index);
+                                        if (state.hasMore &&
+                                            !state.isLoadingMore &&
+                                            index >=
+                                                state.entries.length - 10) {
+                                          unawaited(
+                                            ref
+                                                .read(browserProvider.notifier)
+                                                .loadMore(),
+                                          );
+                                        }
+                                      },
+                                      onSelect: () {
+                                        if (entry.isDir) {
+                                          _enterDir(state, index, entry);
+                                        } else {
+                                          widget.onOpenEntry(entry);
+                                        }
+                                      },
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Text(
+                          '${state.entries.isEmpty ? 0 : _focusedIndex + 1} / '
+                          '${state.total > state.entries.length ? state.total : state.entries.length}',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: AppTheme.focusRing,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Text(
+                            strings.isZh
+                                ? '方向键移动焦点  ·  确认键播放 / 打开  ·  返回键回到上级'
+                                : 'D-pad to move  ·  OK to open  ·  BACK to go up',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: Colors.white38,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -475,20 +569,15 @@ class _TvHeroBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Container(
+          SizedBox(
             width: 64,
             height: 64,
-            decoration: BoxDecoration(
-              color: AppTheme.focusRing.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: AppTheme.focusRing.withValues(alpha: 0.35),
-              ),
-            ),
-            child: Icon(
-              iconForFileType(entry.fileType),
-              size: 34,
-              color: AppTheme.focusRing,
+            child: EntryArtwork(
+              entry: entry,
+              borderRadius: 14,
+              iconSize: 32,
+              darkFallback: true,
+              focused: true,
             ),
           ),
           const SizedBox(width: 18),
@@ -591,6 +680,7 @@ class _TvHeaderPill extends StatefulWidget {
     required this.onPressed,
     this.tooltip,
     this.highlighted = false,
+    this.autofocus = false,
   });
 
   final IconData icon;
@@ -598,6 +688,7 @@ class _TvHeaderPill extends StatefulWidget {
   final VoidCallback onPressed;
   final String? tooltip;
   final bool highlighted;
+  final bool autofocus;
 
   @override
   State<_TvHeaderPill> createState() => _TvHeaderPillState();
@@ -609,6 +700,7 @@ class _TvHeaderPillState extends State<_TvHeaderPill> {
   @override
   Widget build(BuildContext context) {
     final pill = Focus(
+      autofocus: widget.autofocus,
       onFocusChange: (focused) => setState(() => _focused = focused),
       onKeyEvent: (node, event) {
         if (event is KeyDownEvent &&
@@ -742,12 +834,23 @@ class _TvCardState extends State<_TvCard> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Expanded(
-                  child: EntryArtwork(
-                    entry: widget.entry,
-                    borderRadius: 12,
-                    iconSize: 48,
-                    darkFallback: true,
-                    focused: _focused,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      EntryArtwork(
+                        entry: widget.entry,
+                        borderRadius: 12,
+                        iconSize: 48,
+                        darkFallback: true,
+                        focused: _focused,
+                      ),
+                      if (!widget.entry.isDir)
+                        Positioned(
+                          right: 6,
+                          bottom: 6,
+                          child: _TvExtensionBadge(name: widget.entry.name),
+                        ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -837,17 +940,7 @@ class TvQrPairingDialog extends StatelessWidget {
         width: 480,
         child: Row(
           children: [
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: CustomPaint(
-                size: const Size(164, 164),
-                painter: _QrMatrixPainter(pairingUrl),
-              ),
-            ),
+            ScannableQrCode(data: pairingUrl, size: 164),
             const SizedBox(width: 22),
             Expanded(
               child: Column(
@@ -907,57 +1000,35 @@ class TvQrPairingDialog extends StatelessWidget {
   }
 }
 
-/// Deterministic 21x21 QR-style matrix painter with standard 3 finder patterns.
-class _QrMatrixPainter extends CustomPainter {
-  _QrMatrixPainter(this.seed);
+/// Compact uppercase extension badge overlaid on TV file cards so long
+/// identical filenames (e.g. `.mkv` vs `.ass`) are unmistakable from 10 feet.
+class _TvExtensionBadge extends StatelessWidget {
+  const _TvExtensionBadge({required this.name});
 
-  final String seed;
+  final String name;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    const n = 21;
-    final cell = size.width / n;
-    final paint = Paint()..color = const Color(0xFF0C0F13);
-
-    void drawFinder(int ox, int oy) {
-      for (var y = 0; y < 7; y++) {
-        for (var x = 0; x < 7; x++) {
-          final border = x == 0 || x == 6 || y == 0 || y == 6;
-          final inner = x >= 2 && x <= 4 && y >= 2 && y <= 4;
-          if (border || inner) {
-            canvas.drawRect(
-              Rect.fromLTWH((ox + x) * cell, (oy + y) * cell, cell, cell),
-              paint,
-            );
-          }
-        }
-      }
-    }
-
-    drawFinder(0, 0);
-    drawFinder(n - 7, 0);
-    drawFinder(0, n - 7);
-
-    var hash = 2166136261;
-    for (final unit in seed.codeUnits) {
-      hash = ((hash ^ unit) * 16777619) & 0xFFFFFFFF;
-    }
-
-    for (var y = 0; y < n; y++) {
-      for (var x = 0; x < n; x++) {
-        final inTopLeft = x < 8 && y < 8;
-        final inTopRight = x >= n - 8 && y < 8;
-        final inBottomLeft = x < 8 && y >= n - 8;
-        if (inTopLeft || inTopRight || inBottomLeft) continue;
-        final bit = ((hash >> ((x * 7 + y * 13) % 29)) ^ (x * 31 + y * 17)) & 1;
-        if (bit == 1) {
-          canvas.drawRect(Rect.fromLTWH(x * cell, y * cell, cell, cell), paint);
-        }
-      }
-    }
+  Widget build(BuildContext context) {
+    final dot = name.lastIndexOf('.');
+    if (dot < 0 || dot >= name.length - 1) return const SizedBox.shrink();
+    final ext = name.substring(dot + 1).toUpperCase();
+    if (ext.length > 5) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: const Color(0xCC070C16),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+      ),
+      child: Text(
+        ext,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.6,
+        ),
+      ),
+    );
   }
-
-  @override
-  bool shouldRepaint(covariant _QrMatrixPainter oldDelegate) =>
-      oldDelegate.seed != seed;
 }

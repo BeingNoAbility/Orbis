@@ -64,6 +64,7 @@ class AppSettingsState {
     this.subtitleFont = 'Noto Sans CJK SC',
     this.lastActiveServerId,
     this.tempCacheDir = '',
+    this.onboardingCompleted = false,
   });
 
   /// Light / Dark / System theme mode.
@@ -132,6 +133,9 @@ class AppSettingsState {
   /// Optional custom local temp cache directory for external-open & OS copy (`''` = system temp).
   final String tempCacheDir;
 
+  /// Whether the first-run onboarding wizard has been completed or dismissed.
+  final bool onboardingCompleted;
+
   /// Projects playback tunables into a [PlayerEngineConfig].
   PlayerEngineConfig get playerEngineConfig => PlayerEngineConfig(
     hwdecMode: hwdecMode,
@@ -186,6 +190,7 @@ class AppSettingsState {
     String? lastActiveServerId,
     bool clearLastActiveServerId = false,
     String? tempCacheDir,
+    bool? onboardingCompleted,
   }) => AppSettingsState(
     themeMode: themeMode ?? this.themeMode,
     languagePreference: languagePreference ?? this.languagePreference,
@@ -212,6 +217,7 @@ class AppSettingsState {
         ? null
         : (lastActiveServerId ?? this.lastActiveServerId),
     tempCacheDir: tempCacheDir ?? this.tempCacheDir,
+    onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
   );
 
   /// Serializes to JSON string.
@@ -238,6 +244,7 @@ class AppSettingsState {
     'subtitleFont': subtitleFont,
     'lastActiveServerId': lastActiveServerId,
     'tempCacheDir': tempCacheDir,
+    'onboardingCompleted': onboardingCompleted,
   });
 
   /// Deserializes from JSON string.
@@ -318,6 +325,7 @@ class AppSettingsState {
       subtitleFont: map['subtitleFont'] as String? ?? 'Noto Sans CJK SC',
       lastActiveServerId: map['lastActiveServerId'] as String?,
       tempCacheDir: map['tempCacheDir'] as String? ?? '',
+      onboardingCompleted: map['onboardingCompleted'] as bool? ?? false,
     );
   }
 }
@@ -380,10 +388,21 @@ final settingsStorageProvider = Provider<SettingsStorage>(
   (ref) => FileSettingsStorage(),
 );
 
+/// Optional pre-loaded settings injected by `main()` before `runApp()` to avoid
+/// a first-frame theme or onboarding flash on cold launch.
+final initialAppSettingsProvider = Provider<AppSettingsState?>((ref) => null);
+
 /// Manages persisted user settings (language, theme, font scale, grid preview, tray, shortcuts, playback).
 class AppSettingsNotifier extends Notifier<AppSettingsState> {
   @override
   AppSettingsState build() {
+    final preloaded = ref.watch(initialAppSettingsProvider);
+    if (preloaded != null) {
+      unawaited(
+        WindowControlBridge.setCloseToTray(enabled: preloaded.closeToTray),
+      );
+      return preloaded;
+    }
     unawaited(_hydrate());
     return const AppSettingsState();
   }
@@ -543,6 +562,13 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
       lastActiveServerId: serverId,
       clearLastActiveServerId: serverId == null,
     );
+    _persist();
+  }
+
+  /// Marks the first-run onboarding wizard as completed or resets it.
+  void setOnboardingCompleted(bool completed) {
+    if (state.onboardingCompleted == completed) return;
+    state = state.copyWith(onboardingCompleted: completed);
     _persist();
   }
 }

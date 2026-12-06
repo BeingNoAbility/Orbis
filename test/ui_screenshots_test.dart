@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/platform/form_factor.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
@@ -15,6 +17,7 @@ import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/shells/desktop_shell.dart';
 import 'package:orbis/features/browser/shells/mobile_shell.dart';
 import 'package:orbis/features/browser/shells/tv_shell.dart';
+import 'package:orbis/features/onboarding/onboarding_wizard_page.dart';
 import 'package:orbis/features/preview/archive_preview_page.dart';
 import 'package:orbis/features/preview/media_player_page.dart';
 import 'package:orbis/features/preview/player_backend.dart';
@@ -131,8 +134,15 @@ class _PreviewFakePlayerBackend implements PlayerBackend {
 }
 
 Future<void> _loadRealFonts() async {
-  final home = Platform.environment['HOME'] ?? '/home/spark';
-  final fontDir = '$home/flutter/bin/cache/artifacts/material_fonts';
+  final home = Platform.environment['HOME'] ?? '/home/agent';
+  final candidates = <String>[
+    '$home/develop/flutter/bin/cache/artifacts/material_fonts',
+    '$home/flutter/bin/cache/artifacts/material_fonts',
+  ];
+  final fontDir = candidates.firstWhere(
+    (dir) => Directory(dir).existsSync(),
+    orElse: () => candidates.first,
+  );
 
   final roboto = FontLoader('Roboto');
   for (final name in <String>[
@@ -147,6 +157,21 @@ Future<void> _loadRealFonts() async {
     }
   }
   await roboto.load();
+
+  for (final cjkPath in <String>[
+    '/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf',
+    '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+    '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
+  ]) {
+    final cjk = File(cjkPath);
+    if (cjk.existsSync()) {
+      final bytes = await cjk.readAsBytes();
+      final loader = FontLoader('OrbisCjkFallback')
+        ..addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));
+      await loader.load();
+      break;
+    }
+  }
 
   final iconsFile = File('$fontDir/MaterialIcons-Regular.otf');
   if (iconsFile.existsSync()) {
@@ -274,11 +299,20 @@ void main() {
             container: container,
             child: MaterialApp(
               debugShowCheckedModeBanner: false,
-              theme: theme,
+              theme: theme.copyWith(
+                textTheme: theme.textTheme.apply(
+                  fontFamilyFallback: const <String>['OrbisCjkFallback'],
+                ),
+              ),
               home: child,
             ),
           ),
         ),
+      );
+      await tester.pumpAndSettle();
+      // Allow bundled PNG brand logo asset to finish async decode before capture.
+      await tester.binding.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );
       await tester.pumpAndSettle();
       if (afterPump != null) {
@@ -288,6 +322,85 @@ void main() {
       await _capturePng(tester, key, outDir, filename);
       container.dispose();
     }
+
+    // 0a. Desktop Onboarding Wizard Step 0 (Light)
+    await renderScreen(
+      filename: '00a_desktop_onboarding_step0_light.png',
+      size: const Size(1280, 768),
+      theme: AppTheme.light(),
+      child: ProviderScope(
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(vault),
+          settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+          formFactorOverrideProvider.overrideWithValue(AppFormFactor.desktop),
+        ],
+        child: const OnboardingWizardPage(),
+      ),
+    );
+
+    // 0b. Desktop Onboarding Wizard Step 1 (Connect Server Form - Dark)
+    await renderScreen(
+      filename: '00b_desktop_onboarding_step1_dark.png',
+      size: const Size(1280, 768),
+      theme: AppTheme.dark(),
+      child: ProviderScope(
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(vault),
+          settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+          formFactorOverrideProvider.overrideWithValue(AppFormFactor.desktop),
+        ],
+        child: const OnboardingWizardPage(),
+      ),
+      afterPump: (_) async {
+        final nextEn = find.text('Next: Connect Server');
+        final nextZh = find.text('下一步：连接站点');
+        await tester.tap(nextEn.evaluate().isNotEmpty ? nextEn : nextZh);
+        await tester.pumpAndSettle();
+        final fields = find.byType(TextField);
+        await tester.enterText(fields.at(1), 'https://nas.example.com/dav');
+        await tester.pumpAndSettle();
+      },
+    );
+
+    // 0c. Mobile Onboarding Wizard Step 0 (Light)
+    await renderScreen(
+      filename: '00c_mobile_onboarding_step0.png',
+      size: const Size(390, 844),
+      theme: AppTheme.light(),
+      child: ProviderScope(
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(vault),
+          settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+          formFactorOverrideProvider.overrideWithValue(AppFormFactor.mobile),
+        ],
+        child: const OnboardingWizardPage(),
+      ),
+    );
+
+    // 0d. Mobile Onboarding Wizard Step 1 (Connect Server Form)
+    await renderScreen(
+      filename: '00d_mobile_onboarding_step1.png',
+      size: const Size(390, 844),
+      theme: AppTheme.light(),
+      child: ProviderScope(
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(vault),
+          settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+          formFactorOverrideProvider.overrideWithValue(AppFormFactor.mobile),
+        ],
+        child: const OnboardingWizardPage(),
+      ),
+      afterPump: (_) async {
+        final nextEn = find.text('Next: Connect Server');
+        final nextZh = find.text('下一步：连接站点');
+        await tester.tap(nextEn.evaluate().isNotEmpty ? nextEn : nextZh);
+        await tester.pumpAndSettle();
+      },
+    );
 
     // 1. Desktop Browser (Light)
     await renderScreen(

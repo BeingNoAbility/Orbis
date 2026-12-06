@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
@@ -430,6 +431,18 @@ class DesktopSettingsView extends ConsumerWidget {
                   leading: const Icon(Icons.speed_outlined),
                   title: Text(strings.localProxyTitle),
                   subtitle: Text(strings.localProxySubtitle),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.auto_awesome_outlined),
+                  title: Text(
+                    strings.isZh ? '重新运行首次启动向导' : 'Run Setup Wizard Again',
+                  ),
+                  subtitle: Text(
+                    strings.isZh ? '快速引导配置外观、站点连接与默认播放策略' : 'Walk through theme, site setup, and playback presets',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push('/onboarding'),
                 ),
                 const Divider(height: 1),
                 ListTile(

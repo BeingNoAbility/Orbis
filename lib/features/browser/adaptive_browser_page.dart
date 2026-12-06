@@ -3,18 +3,28 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/platform/form_factor.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/features/browser/shells/desktop_shell.dart';
 import 'package:orbis/features/browser/shells/mobile_shell.dart';
 import 'package:orbis/features/browser/shells/tv_shell.dart';
+import 'package:orbis/features/onboarding/onboarding_wizard_page.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// Picks the shell matching the current form factor and routes taps to previews.
-class AdaptiveBrowserPage extends ConsumerWidget {
+class AdaptiveBrowserPage extends ConsumerStatefulWidget {
   /// Creates the page.
   const AdaptiveBrowserPage({super.key});
+
+  @override
+  ConsumerState<AdaptiveBrowserPage> createState() =>
+      _AdaptiveBrowserPageState();
+}
+
+class _AdaptiveBrowserPageState extends ConsumerState<AdaptiveBrowserPage> {
+  bool _wizardInProgress = false;
 
   /// Opens the preview route matching [entry]'s [FileType] and records history
   /// when history recording is enabled.
@@ -57,9 +67,13 @@ class AdaptiveBrowserPage extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final override = ref.watch(formFactorOverrideProvider);
     final nativeTv = ref.watch(nativeAndroidTvProvider);
+    final onboardingCompleted = ref.watch(
+      appSettingsProvider.select((s) => s.onboardingCompleted),
+    );
+    final serversAsync = ref.watch(serverListProvider);
     final width = MediaQuery.sizeOf(context).width;
     final formFactor =
         override ??
@@ -72,6 +86,33 @@ class AdaptiveBrowserPage extends ConsumerWidget {
                   _looksLikeTv(context)),
           platform: defaultTargetPlatform,
         );
+
+    if (onboardingCompleted) {
+      _wizardInProgress = false;
+    } else {
+      if (_wizardInProgress) {
+        return const OnboardingWizardPage();
+      }
+      if (serversAsync.isLoading && !serversAsync.hasValue) {
+        return Scaffold(
+          backgroundColor: formFactor == AppFormFactor.tv
+              ? const Color(0xFF070C16)
+              : null,
+          body: const Center(child: CircularProgressIndicator()),
+        );
+      }
+      final servers = serversAsync.value ?? const <ServerConfig>[];
+      if (servers.isEmpty) {
+        _wizardInProgress = true;
+        return const OnboardingWizardPage();
+      }
+      // Legacy upgrade: users who already have saved servers bypass the wizard silently.
+      Future<void>.microtask(() {
+        if (mounted) {
+          ref.read(appSettingsProvider.notifier).setOnboardingCompleted(true);
+        }
+      });
+    }
 
     return switch (formFactor) {
       AppFormFactor.desktop => DesktopShell(

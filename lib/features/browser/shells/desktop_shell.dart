@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/shortcut_matcher.dart';
@@ -21,6 +22,7 @@ import 'package:orbis/features/browser/shells/desktop/desktop_sidebar.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
+import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -792,6 +794,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   Widget _content(BuildContext context) {
     final state = ref.watch(browserProvider);
     final notifier = ref.read(browserProvider.notifier);
+    final servers =
+        ref.watch(serverListProvider).value ?? const <ServerConfig>[];
+    final strings = ref.watch(appStringsProvider);
+    if (servers.isEmpty && !ref.watch(serverListProvider).isLoading) {
+      return _buildNoSitesEmptyState(context, strings);
+    }
     if (state.isLoading) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -809,13 +817,66 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             onSecondaryTapDown: (details) =>
                 _showBlankContextMenu(context, details.globalPosition),
             child: state.entries.isEmpty
-                ? Center(child: Text(ref.watch(appStringsProvider).emptyFolder))
+                ? Center(child: Text(strings.emptyFolder))
                 : _viewMode == DesktopViewMode.details
                 ? _buildDetailsList(context, state)
                 : _buildThumbnailGrid(context, state),
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildNoSitesEmptyState(BuildContext context, dynamic strings) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isZh = strings.isZh as bool;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppTheme.brandLogo(size: 72),
+              const SizedBox(height: 16),
+              Text(
+                isZh ? '还没有连接任何媒体站点' : 'No Media Servers Connected Yet',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                isZh ? '添加 OpenList 或 WebDAV 站点即可开始高速浏览、串流播放与多线程传输。' : 'Connect an OpenList or WebDAV site to browse, stream, and transfer files at full speed.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 22),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    onPressed: () => ServerFormDialog.show(context),
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: Text(isZh ? '添加第一个站点' : 'Add First Site'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => context.push('/onboarding'),
+                    icon: const Icon(Icons.auto_awesome_outlined, size: 17),
+                    label: Text(isZh ? '打开首次启动向导' : 'Open Setup Wizard'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -861,46 +922,76 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   Widget _buildThumbnailGrid(BuildContext context, BrowserState state) {
     final entries = _visibleEntries(state);
-    return Listener(
-      onPointerSignal: (signal) {
-        if (signal is PointerScrollEvent) {
-          final keys = HardwareKeyboard.instance.logicalKeysPressed;
-          final ctrlOrMeta =
-              keys.contains(LogicalKeyboardKey.controlLeft) ||
-              keys.contains(LogicalKeyboardKey.controlRight) ||
-              keys.contains(LogicalKeyboardKey.metaLeft) ||
-              keys.contains(LogicalKeyboardKey.metaRight);
-          if (ctrlOrMeta) {
-            setState(() {
-              _gridTileExtent = (_gridTileExtent - signal.scrollDelta.dy * 0.25)
-                  .clamp(136, 260);
-            });
-          }
+    final showLoadMore = _activeTab.localFilter.isEmpty && state.hasMore;
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (showLoadMore &&
+            !state.isLoadingMore &&
+            notification.metrics.extentAfter < 600) {
+          unawaited(ref.read(browserProvider.notifier).loadMore());
         }
+        return false;
       },
-      child: GridView.builder(
-        controller: _scrollController,
-        padding: const EdgeInsets.all(14),
-        gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-          maxCrossAxisExtent: _gridTileExtent,
-          mainAxisSpacing: 12,
-          crossAxisSpacing: 12,
-          childAspectRatio: 0.90,
-        ),
-        itemCount: entries.length,
-        itemBuilder: (context, index) {
-          final entry = entries[index];
-          final isSelected = _selectedPaths.contains(entry.path);
-          return RepaintBoundary(
-            child: DesktopGridFileCard(
-              entry: entry,
-              selected: isSelected,
-              onTap: () => _handleRowTap(state, index, entry),
-              onSecondaryTapDown: (details) =>
-                  _showContextMenu(context, details.globalPosition, entry),
-            ),
-          );
+      child: Listener(
+        onPointerSignal: (signal) {
+          if (signal is PointerScrollEvent) {
+            final keys = HardwareKeyboard.instance.logicalKeysPressed;
+            final ctrlOrMeta =
+                keys.contains(LogicalKeyboardKey.controlLeft) ||
+                keys.contains(LogicalKeyboardKey.controlRight) ||
+                keys.contains(LogicalKeyboardKey.metaLeft) ||
+                keys.contains(LogicalKeyboardKey.metaRight);
+            if (ctrlOrMeta) {
+              setState(() {
+                _gridTileExtent =
+                    (_gridTileExtent - signal.scrollDelta.dy * 0.25).clamp(
+                      136,
+                      260,
+                    );
+              });
+            }
+          }
         },
+        child: GridView.builder(
+          controller: _scrollController,
+          padding: const EdgeInsets.all(14),
+          gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: _gridTileExtent,
+            mainAxisSpacing: 12,
+            crossAxisSpacing: 12,
+            childAspectRatio: 0.90,
+          ),
+          itemCount: entries.length + (showLoadMore ? 1 : 0),
+          itemBuilder: (context, index) {
+            if (index >= entries.length) {
+              return Center(
+                child: state.isLoadingMore
+                    ? const CircularProgressIndicator(strokeWidth: 2)
+                    : OutlinedButton.icon(
+                        onPressed: () =>
+                            ref.read(browserProvider.notifier).loadMore(),
+                        icon: const Icon(Icons.expand_more_rounded, size: 18),
+                        label: Text(
+                          ref.watch(appStringsProvider).isZh
+                              ? '加载更多'
+                              : 'Load more',
+                        ),
+                      ),
+              );
+            }
+            final entry = entries[index];
+            final isSelected = _selectedPaths.contains(entry.path);
+            return RepaintBoundary(
+              child: DesktopGridFileCard(
+                entry: entry,
+                selected: isSelected,
+                onTap: () => _handleRowTap(state, index, entry),
+                onSecondaryTapDown: (details) =>
+                    _showContextMenu(context, details.globalPosition, entry),
+              ),
+            );
+          },
+        ),
       ),
     );
   }

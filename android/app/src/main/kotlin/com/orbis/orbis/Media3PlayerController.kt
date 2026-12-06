@@ -1,5 +1,6 @@
 package com.orbis.orbis
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
@@ -236,10 +237,18 @@ class Media3PlayerController(
             }
         }
 
+        // Guard the Java/Dalvik heap against 4K UHD BluRay OOMs on 32-bit Android TVs:
+        // ExoPlayer's DefaultAllocator allocates buffers on the Dalvik heap, so cap
+        // targetBufferBytes to at most 1/4 of ActivityManager.memoryClass (16..48 MiB)
+        // and enforce the byte cap strictly (`prioritizeTimeOverSizeThresholds = false`).
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memoryClassMb = activityManager?.memoryClass ?: 128
+        val maxSafeBufferMb = (memoryClassMb / 4).coerceIn(16, 48)
+        val safeBufferMb = bufferMb.coerceIn(16, maxSafeBufferMb)
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
-            .setTargetBufferBytes(bufferMb * 1024 * 1024)
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setBufferDurationsMs(8_000, 25_000, 1_500, 3_000)
+            .setTargetBufferBytes(safeBufferMb * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
         val audioAttributes = AudioAttributes.Builder()
