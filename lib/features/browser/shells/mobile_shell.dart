@@ -21,7 +21,9 @@ import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/orbis_destination_picker_dialog.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
+import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/browser/widgets/orbis_share_dialog.dart';
+import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/features/settings/settings_page.dart';
 import 'package:orbis/features/transfers/offline_download_dialog.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
@@ -253,7 +255,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                     onJumpToFilesTab: () => setState(() => _tabIndex = 0),
                     onOpenEntry: _openEntry,
                   ),
-                  2 => const TransfersPanel(),
+                  2 => const TransfersPanel(showHeader: false),
                   _ => const SettingsPage(embedded: true),
                 },
               ),
@@ -390,97 +392,146 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     }
 
     if (_tabIndex != 0) {
+      final theme = Theme.of(context);
       final title = switch (_tabIndex) {
         1 => strings.libraryTitle,
         2 => strings.transfersTitle,
         _ => strings.settingsTitle,
       };
+      final List<Widget> tabActions;
+      if (_tabIndex == 1) {
+        final library = ref.watch(libraryProvider);
+        tabActions = <Widget>[
+          IconButton(
+            tooltip: library.historyEnabled
+                ? (strings.isZh ? '暂停历史记录' : 'Pause History')
+                : (strings.isZh ? '恢复历史记录' : 'Resume History'),
+            onPressed: () => ref
+                .read(libraryProvider.notifier)
+                .setHistoryEnabled(!library.historyEnabled),
+            icon: Icon(
+              library.historyEnabled
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+              size: 20,
+            ),
+          ),
+          if (library.history.isNotEmpty)
+            IconButton(
+              tooltip: strings.isZh ? '清空历史记录' : 'Clear History',
+              onPressed: () =>
+                  ref.read(libraryProvider.notifier).clearHistory(),
+              icon: const Icon(Icons.delete_sweep_outlined, size: 20),
+            ),
+        ];
+      } else if (_tabIndex == 2) {
+        final activeTab = ref.watch(transfersPanelTabProvider);
+        final isOpenList = activeServer?.serverType == ServerType.openList;
+        final perms = ref.watch(activeServerPermissionsProvider);
+        final offlineTools = ref.watch(activeOfflineToolsProvider);
+        final transfers =
+            ref.watch(transferListProvider).value ?? const <TransferTask>[];
+        final offlineTasks =
+            ref.watch(offlineTasksProvider).value ??
+            const <OfflineDownloadTask>[];
+        final hasClearableLocal = transfers.any((t) => t.status.isTerminal);
+        final hasClearableOffline = offlineTasks.any(
+          (t) => !isOfflineTaskActive(t.state),
+        );
+        tabActions = <Widget>[
+          if (activeTab == 1 &&
+              isOpenList &&
+              offlineTools.isNotEmpty &&
+              perms.canOfflineDl)
+            IconButton(
+              tooltip: strings.isZh ? '添加云端离线下载' : 'Add Cloud Offline Download',
+              onPressed: () => showOfflineDownloadDialog(
+                context: context,
+                ref: ref,
+                targetPath: state.path,
+              ),
+              icon: const Icon(Icons.add_link_rounded, size: 21),
+            ),
+          IconButton(
+            tooltip: strings.isZh ? '清空已完成记录' : 'Clear finished tasks',
+            onPressed: activeTab == 0
+                ? (hasClearableLocal
+                      ? () => ref
+                            .read(transferListProvider.notifier)
+                            .clearCompleted()
+                      : null)
+                : (hasClearableOffline
+                      ? () =>
+                            ref.read(offlineTasksProvider.notifier).clearDone()
+                      : null),
+            icon: const Icon(Icons.delete_sweep_outlined, size: 20),
+          ),
+          IconButton(
+            tooltip: strings.refresh,
+            onPressed: () {
+              if (activeTab == 0) {
+                ref.read(transferListProvider.notifier).reload();
+              } else {
+                ref.read(offlineTasksProvider.notifier).reload();
+              }
+            },
+            icon: const Icon(Icons.refresh_rounded, size: 20),
+          ),
+        ];
+      } else {
+        tabActions = const <Widget>[];
+      }
       return AppBar(
-        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        titleSpacing: 16,
+        title: Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        actions: tabActions,
       );
     }
 
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final activeServerId = ref.watch(activeServerIdProvider);
     final isLocal = ref.watch(isLocalStorageActiveProvider);
     final perms = ref.watch(activeDirectoryPermissionsProvider);
+    final roots = ref.watch(localRootsProvider);
     final hasTarget = isLocal || activeServer != null;
+    if (_showServersOverview) {
+      return AppBar(
+        leading: IconButton(
+          tooltip: strings.cancel,
+          onPressed: () => setState(() => _showServersOverview = false),
+          icon: const Icon(Icons.arrow_back_rounded),
+        ),
+        title: Text(
+          strings.isZh ? '站点与本机存储' : 'Sites & Local Storage',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      );
+    }
     return AppBar(
       titleSpacing: 12,
-      title: InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: () {
-          setState(() => _showServersOverview = !_showServersOverview);
+      title: OrbisStorageSelector(
+        activeServerId: activeServerId,
+        isReadOnly: hasTarget && perms.isReadOnly,
+        pillStyle: true,
+        onSelectServer: (selectedId) {
+          ref.read(activeServerIdProvider.notifier).select(selectedId);
+          final nextPath = selectedId == kLocalServerId && roots.isNotEmpty
+              ? roots.first.path
+              : '/';
+          unawaited(ref.read(browserProvider.notifier).navigateTo(nextPath));
+          if (_showServersOverview) {
+            setState(() => _showServersOverview = false);
+          }
         },
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          decoration: BoxDecoration(
-            color: scheme.primary.withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: scheme.primary.withValues(alpha: 0.22)),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                isLocal
-                    ? Icons.smartphone_rounded
-                    : activeServer == null
-                    ? Icons.add_circle_outline_rounded
-                    : switch (activeServer.serverType) {
-                        ServerType.openList => Icons.cloud_outlined,
-                        ServerType.webDav => Icons.dns_outlined,
-                      },
-                size: 16,
-                color: scheme.primary,
-              ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  isLocal
-                      ? (strings.isZh ? '本机存储' : 'Local Storage')
-                      : (activeServer?.name ??
-                            (servers.isEmpty
-                                ? strings.addSite
-                                : strings.sitesTooltip)),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: scheme.onSurface,
-                  ),
-                ),
-              ),
-              if (hasTarget && perms.isReadOnly) ...[
-                const SizedBox(width: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.secondaryContainer.withValues(alpha: 0.85),
-                    borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-                  ),
-                  child: Text(
-                    strings.isZh ? '只读' : 'Read-only',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: scheme.onSecondaryContainer,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 10,
-                    ),
-                  ),
-                ),
-              ],
-              const SizedBox(width: 2),
-              Icon(
-                Icons.keyboard_arrow_down_rounded,
-                size: 18,
-                color: scheme.primary,
-              ),
-            ],
-          ),
-        ),
+        onManageSites: () => setState(() => _showServersOverview = true),
+        onAddSite: () => unawaited(ServerFormDialog.show(context)),
       ),
       actions: [
         if (hasTarget) ...[
@@ -735,6 +786,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             padding: const EdgeInsets.symmetric(vertical: 3),
             child: FileListTile(
               entry: entry,
+              strings: strings,
               selected: isSelected,
               onTap: () {
                 if (_selectedPaths.isNotEmpty) {

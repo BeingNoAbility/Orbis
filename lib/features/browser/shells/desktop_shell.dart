@@ -21,6 +21,7 @@ import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_context_menus.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_hub_views.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_inspector_pane.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_sidebar.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_split_pane.dart';
@@ -62,7 +63,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   final ScrollController _scrollController = ScrollController();
 
   DesktopViewMode _viewMode = DesktopViewMode.details;
+  DesktopContentSection _section = DesktopContentSection.files;
   double _gridTileExtent = 184;
+  double? _dragSizeColWidth;
+  double? _dragModifiedColWidth;
+  Timer? _colPersistTimer;
   bool _inspectorOpen = false;
   bool _splitViewOpen = false;
   String _splitServerId = kLocalServerId;
@@ -90,11 +95,56 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   @override
   void dispose() {
+    _colPersistTimer?.cancel();
     _search.dispose();
     _searchFocus.dispose();
     _shellFocus.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _resizeDesktopColumns({double? sizeDelta, double? modifiedDelta}) {
+    final settings = ref.read(appSettingsProvider);
+    var sizeW = _dragSizeColWidth ?? settings.desktopSizeColWidth;
+    var modW = _dragModifiedColWidth ?? settings.desktopModifiedColWidth;
+    if (sizeDelta != null) {
+      // Dragging the Name | Size handle left widens Size; right widens Name.
+      sizeW = (sizeW - sizeDelta).clamp(72.0, 220.0);
+    }
+    if (modifiedDelta != null) {
+      // Dragging the Size | Modified handle left widens Modified; right widens Size.
+      modW = (modW - modifiedDelta).clamp(116.0, 280.0);
+    }
+    setState(() {
+      _dragSizeColWidth = sizeW;
+      _dragModifiedColWidth = modW;
+    });
+    _colPersistTimer?.cancel();
+    _colPersistTimer = Timer(const Duration(milliseconds: 220), () {
+      if (!mounted) return;
+      ref
+          .read(appSettingsProvider.notifier)
+          .setDesktopColumnWidths(sizeWidth: sizeW, modifiedWidth: modW);
+    });
+  }
+
+  void _resetDesktopColumns() {
+    _colPersistTimer?.cancel();
+    setState(() {
+      _dragSizeColWidth = 108;
+      _dragModifiedColWidth = 172;
+    });
+    ref
+        .read(appSettingsProvider.notifier)
+        .setDesktopColumnWidths(sizeWidth: 108, modifiedWidth: 172);
+  }
+
+  void _toggleTransferDrawer() {
+    final opening = !ref.read(transferDrawerProvider);
+    ref.read(transferDrawerProvider.notifier).setOpen(opening);
+    if (opening && MediaQuery.sizeOf(context).width < 1480) {
+      setState(() => _inspectorOpen = false);
+    }
   }
 
   void _captureActiveTabState() {
@@ -459,6 +509,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           'focusSearch',
           const SingleActivator(LogicalKeyboardKey.keyF, control: true),
         ): () {
+          if (_section != DesktopContentSection.files) {
+            setState(() => _section = DesktopContentSection.files);
+          }
           _searchFocus.requestFocus();
         },
         const SingleActivator(LogicalKeyboardKey.escape): () {
@@ -474,13 +527,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             _navigateBack,
         const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true):
             _navigateForward,
-        const SingleActivator(LogicalKeyboardKey.f2): () {
-          if (_searchFocus.hasFocus) return;
-          final picked = _selectedEntries(state);
-          if (picked.length == 1) {
-            _promptRename(context, ref, picked.first);
-          }
-        },
       },
       child: Focus(
         focusNode: _shellFocus,
@@ -543,6 +589,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                           child: AppTheme.frostedPanel(
                             context,
                             child: DesktopSiteSidebar(
+                              section: _section,
+                              transfersOpen: drawerOpen,
+                              onSelectSection: (next) =>
+                                  setState(() => _section = next),
+                              onToggleTransfers: _toggleTransferDrawer,
                               onOpenEntry: widget.onOpenEntry,
                               pinnedFolders: ref
                                   .watch(libraryProvider)
@@ -552,9 +603,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                   .where((f) => f.isDir)
                                   .map((f) => f.toFileEntry())
                                   .toList(growable: false),
-                              onOpenPinned: (path) => ref
-                                  .read(browserProvider.notifier)
-                                  .navigateTo(path),
+                              onOpenPinned: (path) {
+                                setState(
+                                  () => _section = DesktopContentSection.files,
+                                );
+                                ref
+                                    .read(browserProvider.notifier)
+                                    .navigateTo(path);
+                              },
                             ),
                           ),
                         ),
@@ -590,7 +646,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                     state.errorMessage!,
                                   ),
                                 Expanded(child: _content(context)),
-                                if (_selectedPaths.isNotEmpty) ...[
+                                if (_section == DesktopContentSection.files &&
+                                    _selectedPaths.isNotEmpty) ...[
                                   const Divider(height: 1),
                                   DesktopSelectionBar(
                                     selected: selected,
@@ -601,6 +658,15 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                       selected,
                                       isCut: false,
                                     ),
+                                    onCopyTo: selected.isNotEmpty
+                                        ? () => unawaited(
+                                            _promptMoveEntry(
+                                              context,
+                                              selected.first,
+                                              isCopy: true,
+                                            ),
+                                          )
+                                        : null,
                                     onCut: () => _stageEntriesToClipboard(
                                       selected,
                                       isCut: true,
@@ -639,6 +705,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                   state: state,
                                   selected: selected,
                                   speedLimitBps: _speedLimitBps,
+                                  onOpenTransfers: () => ref
+                                      .read(transferDrawerProvider.notifier)
+                                      .setOpen(true),
                                   onSelectSpeedLimit: (bps) async {
                                     if (bps < 0) {
                                       await _promptCustomSpeedLimit(context);
@@ -814,25 +883,56 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     if (editingText) return KeyEventResult.ignored;
 
     final notifier = ref.read(browserProvider.notifier);
-    final key = event.logicalKey;
-    final isCtrl =
-        HardwareKeyboard.instance.isControlPressed ||
-        HardwareKeyboard.instance.isMetaPressed;
-    if (isCtrl && key == LogicalKeyboardKey.keyA) {
+    final shortcuts = ref.read(appSettingsProvider).shortcuts;
+    bool hit(String id, String fallback) =>
+        ShortcutMatcher.matchesEvent(event, shortcuts[id] ?? fallback);
+
+    if (hit('toggleTransfers', 'Ctrl+J')) {
+      _toggleTransferDrawer();
+      return KeyEventResult.handled;
+    }
+    if (hit('toggleInspector', 'Ctrl+I')) {
+      final next = !_inspectorOpen;
+      setState(() => _inspectorOpen = next);
+      if (next && MediaQuery.sizeOf(context).width < 1480) {
+        ref.read(transferDrawerProvider.notifier).setOpen(false);
+      }
+      return KeyEventResult.handled;
+    }
+    if (hit('toggleSplitView', 'Ctrl+\\')) {
+      setState(() {
+        _splitViewOpen = !_splitViewOpen;
+        if (_splitViewOpen) _inspectorOpen = false;
+      });
+      return KeyEventResult.handled;
+    }
+    if (hit('toggleViewMode', 'Ctrl+Shift+V')) {
+      setState(() {
+        _viewMode = _viewMode == DesktopViewMode.details
+            ? DesktopViewMode.grid
+            : DesktopViewMode.details;
+      });
+      return KeyEventResult.handled;
+    }
+    if (_section != DesktopContentSection.files) {
+      return KeyEventResult.ignored;
+    }
+
+    if (hit('selectAll', 'Ctrl+A')) {
       _selectAll(state);
       return KeyEventResult.handled;
     }
-    if (isCtrl && key == LogicalKeyboardKey.keyC && _selectedPaths.isNotEmpty) {
+    if (hit('copy', 'Ctrl+C') && _selectedPaths.isNotEmpty) {
       _stageEntriesToClipboard(_selectedEntries(state), isCut: false);
       return KeyEventResult.handled;
     }
-    if (isCtrl && key == LogicalKeyboardKey.keyX && _selectedPaths.isNotEmpty) {
+    if (hit('cut', 'Ctrl+X') && _selectedPaths.isNotEmpty) {
       if (ref.read(activeDirectoryPermissionsProvider).canMove) {
         _stageEntriesToClipboard(_selectedEntries(state), isCut: true);
       }
       return KeyEventResult.handled;
     }
-    if (isCtrl && key == LogicalKeyboardKey.keyV) {
+    if (hit('paste', 'Ctrl+V')) {
       final clip = ref.read(remoteClipboardProvider);
       final activeId = ref.read(activeServerIdProvider);
       final perms = ref.read(activeDirectoryPermissionsProvider);
@@ -845,7 +945,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       }
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.f2) {
+    if (hit('newFolder', 'Ctrl+Shift+N')) {
+      if (ref.read(activeDirectoryPermissionsProvider).canWrite) {
+        unawaited(_promptNewFolder(context, ref));
+      }
+      return KeyEventResult.handled;
+    }
+    if (hit('rename', 'F2')) {
       final picked = _selectedEntries(state);
       if (picked.length == 1 &&
           ref.read(activeDirectoryPermissionsProvider).canRename) {
@@ -853,22 +959,24 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       }
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.backspace) {
+    if (hit('goUp', 'Backspace')) {
       _clearFilterState();
       if (!state.isAtRoot) {
         notifier.goUp();
+      } else {
+        setState(() => _section = DesktopContentSection.hub);
       }
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter) {
+    if (event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter) {
       final picked = _selectedEntries(state);
       if (picked.length == 1) {
         _open(picked.first);
         return KeyEventResult.handled;
       }
     }
-    if (key == LogicalKeyboardKey.delete) {
+    if (hit('delete', 'Delete')) {
       final picked = _selectedEntries(state);
       if (picked.isNotEmpty &&
           ref.read(activeDirectoryPermissionsProvider).canDelete) {
@@ -934,6 +1042,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final notifier = ref.read(browserProvider.notifier);
     final strings = ref.watch(appStringsProvider);
     final perms = ref.watch(activeDirectoryPermissionsProvider);
+    final activeServer = ref.watch(activeServerProvider);
+    final isLocal = ref.watch(isLocalStorageActiveProvider);
+    final drawerOpen = ref.watch(transferDrawerProvider);
+    final transfers = ref.watch(transferListProvider).value ?? const [];
+    final runningTransfers = transfers
+        .where((t) => t.status == TransferStatus.running)
+        .length;
+    final scheme = Theme.of(context).colorScheme;
     final caps = PlatformCapabilities.resolve(
       formFactor: AppFormFactor.desktop,
       platform: Theme.of(context).platform,
@@ -942,6 +1058,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         ? VisualDensity.standard
         : VisualDensity.compact;
     final iconSize = caps.isTouchPrimary ? 21.0 : 18.0;
+    final rootCrumbLabel = isLocal
+        ? (strings.isZh ? '本机存储' : 'Local')
+        : (activeServer?.name ?? (strings.isZh ? '根目录' : 'Home'));
+    final inFiles = _section == DesktopContentSection.files;
+
     return Container(
       height: caps.isTouchPrimary ? 60 : 54,
       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -949,34 +1070,75 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       child: Row(
         children: [
           IconButton(
-            tooltip: strings.backToParent,
+            tooltip: inFiles && state.isAtRoot
+                ? (strings.isZh ? '返回全部位置' : 'All Locations')
+                : strings.backToParent,
             visualDensity: density,
-            onPressed: state.isAtRoot ? null : notifier.goUp,
-            icon: Icon(Icons.arrow_upward, size: iconSize),
+            onPressed: !inFiles
+                ? () => setState(() => _section = DesktopContentSection.files)
+                : state.isAtRoot
+                ? () => setState(() => _section = DesktopContentSection.hub)
+                : notifier.goUp,
+            icon: Icon(
+              inFiles ? Icons.arrow_upward : Icons.arrow_back_rounded,
+              size: iconSize,
+            ),
           ),
           const SizedBox(width: 4),
           Expanded(
             flex: 3,
-            child: BreadcrumbBar(
-              path: state.path,
-              rootLabel: strings.isZh ? '根目录' : 'Home',
-              onNavigate: notifier.navigateTo,
-              onRefresh: notifier.refresh,
-            ),
+            child: inFiles
+                ? BreadcrumbBar(
+                    path: state.path,
+                    hubLabel: strings.isZh ? '全部位置' : 'All',
+                    onOpenHub: () =>
+                        setState(() => _section = DesktopContentSection.hub),
+                    rootLabel: rootCrumbLabel,
+                    onNavigate: notifier.navigateTo,
+                    onRefresh: notifier.refresh,
+                  )
+                : Row(
+                    children: [
+                      Icon(
+                        switch (_section) {
+                          DesktopContentSection.hub => Icons.apps_rounded,
+                          DesktopContentSection.favorites => Icons.star_rounded,
+                          DesktopContentSection.history =>
+                            Icons.history_rounded,
+                          DesktopContentSection.files => Icons.folder_outlined,
+                        },
+                        size: 17,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        switch (_section) {
+                          DesktopContentSection.hub =>
+                            strings.isZh ? '全部位置' : 'All Locations',
+                          DesktopContentSection.favorites =>
+                            strings.isZh ? '收藏夹' : 'Favorites',
+                          DesktopContentSection.history =>
+                            strings.isZh ? '最近访问' : 'Recent History',
+                          DesktopContentSection.files => rootCrumbLabel,
+                        },
+                        style: Theme.of(context).textTheme.titleSmall
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                    ],
+                  ),
           ),
-          if (perms.isReadOnly) ...[
+          if (inFiles && perms.isReadOnly) ...[
             const SizedBox(width: 6),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
               decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.secondaryContainer
-                    .withValues(alpha: 0.72),
+                color: scheme.secondaryContainer.withValues(alpha: 0.72),
                 borderRadius: BorderRadius.circular(AppTheme.radiusSm),
               ),
               child: Text(
                 strings.isZh ? '只读' : 'Read-only',
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSecondaryContainer,
+                  color: scheme.onSecondaryContainer,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -1001,9 +1163,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                   prefixIcon: Icon(
                     state.isSearching ? Icons.travel_explore : Icons.search,
                     size: 16,
-                    color: state.isSearching
-                        ? Theme.of(context).colorScheme.primary
-                        : null,
+                    color: state.isSearching ? scheme.primary : null,
                   ),
                   contentPadding: const EdgeInsets.symmetric(vertical: 4),
                   suffixIcon:
@@ -1042,10 +1202,18 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                       : null,
                 ),
                 onChanged: (value) => setState(() {
+                  if (_section != DesktopContentSection.files) {
+                    _section = DesktopContentSection.files;
+                  }
                   _activeTab.localFilter = value.trim();
                   _activeTab.searchText = value;
                 }),
-                onSubmitted: notifier.search,
+                onSubmitted: (query) {
+                  if (_section != DesktopContentSection.files) {
+                    setState(() => _section = DesktopContentSection.files);
+                  }
+                  notifier.search(query);
+                },
               ),
             ),
           ),
@@ -1082,9 +1250,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             icon: Icon(
               _inspectorOpen ? Icons.info : Icons.info_outline,
               size: iconSize,
-              color: _inspectorOpen
-                  ? Theme.of(context).colorScheme.primary
-                  : null,
+              color: _inspectorOpen ? scheme.primary : null,
             ),
           ),
           if (ref.watch(activeOfflineToolsProvider).isNotEmpty &&
@@ -1119,22 +1285,78 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                 : null,
             icon: Icon(Icons.create_new_folder_outlined, size: iconSize),
           ),
-          IconButton(
-            tooltip: strings.transfers,
-            visualDensity: density,
-            onPressed: () {
-              final opening = !ref.read(transferDrawerProvider);
-              ref.read(transferDrawerProvider.notifier).setOpen(opening);
-              if (opening && MediaQuery.sizeOf(context).width < 1480) {
-                setState(() => _inspectorOpen = false);
-              }
-            },
-            icon: Icon(
-              drawerOpenIcon(ref.watch(transferDrawerProvider)),
-              size: iconSize,
-              color: ref.watch(transferDrawerProvider)
-                  ? Theme.of(context).colorScheme.primary
-                  : null,
+          const SizedBox(width: 4),
+          // Unambiguous frosted pill for the Transfer Queue drawer (replaces
+          // the easily-confused bare download arrow icon).
+          Tooltip(
+            message: strings.transfers,
+            child: Material(
+              color: drawerOpen
+                  ? scheme.primary.withValues(alpha: 0.16)
+                  : AppTheme.panelSurface(context).withValues(alpha: 0.72),
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                onTap: _toggleTransferDrawer,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                    border: Border.all(
+                      color: drawerOpen
+                          ? scheme.primary.withValues(alpha: 0.42)
+                          : AppTheme.hairline(context),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        drawerOpenIcon(drawerOpen),
+                        size: 16,
+                        color: drawerOpen
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        strings.isZh ? '传输' : 'Queue',
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: drawerOpen
+                                  ? scheme.primary
+                                  : scheme.onSurface,
+                            ),
+                      ),
+                      if (runningTransfers > 0) ...[
+                        const SizedBox(width: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.accent,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '$runningTransfers',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
         ],
@@ -1142,16 +1364,52 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     );
   }
 
-  static IconData drawerOpenIcon(bool open) =>
-      open ? Icons.download_done : Icons.download_outlined;
+  static IconData drawerOpenIcon(bool open) => Icons.swap_vert_rounded;
 
   Widget _content(BuildContext context) {
     final state = ref.watch(browserProvider);
     final notifier = ref.read(browserProvider.notifier);
+    final settings = ref.watch(appSettingsProvider);
     final servers =
         ref.watch(serverListProvider).value ?? const <ServerConfig>[];
     final isLocal = ref.watch(isLocalStorageActiveProvider);
     final strings = ref.watch(appStringsProvider);
+
+    if (_section == DesktopContentSection.hub) {
+      return DesktopAllLocationsHubView(
+        onOpenSite: (server) {
+          setState(() => _section = DesktopContentSection.files);
+          ref.read(activeServerIdProvider.notifier).select(server.id);
+          notifier.navigateTo('/');
+        },
+        onOpenLocalRoot: (root) {
+          setState(() => _section = DesktopContentSection.files);
+          ref.read(activeServerIdProvider.notifier).select(kLocalServerId);
+          notifier.navigateTo(root.path);
+        },
+      );
+    }
+    if (_section == DesktopContentSection.favorites ||
+        _section == DesktopContentSection.history) {
+      return DesktopLibraryView(
+        activeTab: _section == DesktopContentSection.favorites ? 0 : 1,
+        onChangeTab: (tab) => setState(
+          () => _section = tab == 0
+              ? DesktopContentSection.favorites
+              : DesktopContentSection.history,
+        ),
+        onOpenFolder: (serverId, path) {
+          setState(() => _section = DesktopContentSection.files);
+          ref.read(activeServerIdProvider.notifier).select(serverId);
+          notifier.navigateTo(path);
+        },
+        onOpenFile: (serverId, entry) {
+          ref.read(activeServerIdProvider.notifier).select(serverId);
+          widget.onOpenEntry(entry);
+        },
+      );
+    }
+
     if (!isLocal &&
         servers.isEmpty &&
         !ref.watch(serverListProvider).isLoading) {
@@ -1160,27 +1418,53 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     if (state.isLoading) {
       return const Center(child: CircularProgressIndicator());
     }
-    return Column(
-      children: [
-        DesktopSortHeader(
-          field: state.sortField,
-          ascending: state.ascending,
-          onSort: notifier.sortBy,
-        ),
-        const Divider(height: 1),
-        Expanded(
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onSecondaryTapDown: (details) =>
-                _showBlankContextMenu(context, details.globalPosition),
-            child: state.entries.isEmpty
-                ? Center(child: Text(strings.emptyFolder))
-                : _viewMode == DesktopViewMode.details
-                ? _buildDetailsList(context, state)
-                : _buildThumbnailGrid(context, state),
-          ),
-        ),
-      ],
+    final sizeColW = _dragSizeColWidth ?? settings.desktopSizeColWidth;
+    final modColW = _dragModifiedColWidth ?? settings.desktopModifiedColWidth;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Keep Name column comfortably readable even inside narrow Split View.
+        final maxExtra = (constraints.maxWidth - 220).clamp(160.0, 520.0);
+        var effSizeW = sizeColW;
+        var effModW = modColW;
+        if (effSizeW + effModW > maxExtra) {
+          final ratio = maxExtra / (effSizeW + effModW);
+          effSizeW = (effSizeW * ratio).clamp(64.0, 220.0);
+          effModW = (effModW * ratio).clamp(96.0, 280.0);
+        }
+        return Column(
+          children: [
+            DesktopSortHeader(
+              field: state.sortField,
+              ascending: state.ascending,
+              sizeWidth: effSizeW,
+              modifiedWidth: effModW,
+              onSort: notifier.sortBy,
+              onResizeSize: (dx) => _resizeDesktopColumns(sizeDelta: dx),
+              onResizeModified: (dx) =>
+                  _resizeDesktopColumns(modifiedDelta: dx),
+              onResetColumnWidths: _resetDesktopColumns,
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onSecondaryTapDown: (details) =>
+                    _showBlankContextMenu(context, details.globalPosition),
+                child: state.entries.isEmpty
+                    ? Center(child: Text(strings.emptyFolder))
+                    : _viewMode == DesktopViewMode.details
+                    ? _buildDetailsList(
+                        context,
+                        state,
+                        sizeColWidth: effSizeW,
+                        modifiedColWidth: effModW,
+                      )
+                    : _buildThumbnailGrid(context, state),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -1246,39 +1530,55 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         .toList(growable: false);
   }
 
-  Widget _buildDetailsList(BuildContext context, BrowserState state) {
+  Widget _buildDetailsList(
+    BuildContext context,
+    BrowserState state, {
+    required double sizeColWidth,
+    required double modifiedColWidth,
+  }) {
     final entries = _visibleEntries(state);
+    final strings = ref.watch(appStringsProvider);
     final showLoadMore = _activeTab.localFilter.isEmpty && state.hasMore;
-    return ListView.builder(
+    final isTouchTablet = PlatformCapabilities.resolve(
+      formFactor: AppFormFactor.desktop,
+      platform: Theme.of(context).platform,
+    ).isTouchPrimary;
+    final rowExtent = (isTouchTablet ? 50.0 : AppTheme.desktopRowHeight) + 4.0;
+
+    return Scrollbar(
       controller: _scrollController,
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      itemCount: entries.length + (showLoadMore ? 1 : 0),
-      itemBuilder: (context, index) {
-        if (index >= entries.length) {
-          return DesktopLoadMoreRow(
-            isLoading: state.isLoadingMore,
-            onLoadMore: () => ref.read(browserProvider.notifier).loadMore(),
+      interactive: true,
+      child: ListView.builder(
+        controller: _scrollController,
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        itemExtent: rowExtent,
+        itemCount: entries.length + (showLoadMore ? 1 : 0),
+        itemBuilder: (context, index) {
+          if (index >= entries.length) {
+            return DesktopLoadMoreRow(
+              isLoading: state.isLoadingMore,
+              onLoadMore: () => ref.read(browserProvider.notifier).loadMore(),
+            );
+          }
+          final entry = entries[index];
+          final isSelected = _selectedPaths.contains(entry.path);
+          return GestureDetector(
+            onSecondaryTapDown: (details) =>
+                _showContextMenu(context, details.globalPosition, entry),
+            child: FileListTile(
+              entry: entry,
+              strings: strings,
+              tabular: true,
+              touchFriendly: isTouchTablet,
+              sizeColumnWidth: sizeColWidth,
+              modifiedColumnWidth: modifiedColWidth,
+              selected: isSelected,
+              onTap: () => _handleRowTap(state, index, entry),
+              onMorePressed: (pos) => _showContextMenu(context, pos, entry),
+            ),
           );
-        }
-        final entry = entries[index];
-        final isSelected = _selectedPaths.contains(entry.path);
-        final isTouchTablet = PlatformCapabilities.resolve(
-          formFactor: AppFormFactor.desktop,
-          platform: Theme.of(context).platform,
-        ).isTouchPrimary;
-        return GestureDetector(
-          onSecondaryTapDown: (details) =>
-              _showContextMenu(context, details.globalPosition, entry),
-          child: FileListTile(
-            entry: entry,
-            tabular: true,
-            touchFriendly: isTouchTablet,
-            selected: isSelected,
-            onTap: () => _handleRowTap(state, index, entry),
-            onAction: (action) => _handleAction(context, ref, entry, action),
-          ),
-        );
-      },
+        },
+      ),
     );
   }
 
@@ -1314,45 +1614,49 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             }
           }
         },
-        child: GridView.builder(
+        child: Scrollbar(
           controller: _scrollController,
-          padding: const EdgeInsets.all(14),
-          gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: _gridTileExtent,
-            mainAxisSpacing: 12,
-            crossAxisSpacing: 12,
-            childAspectRatio: 0.90,
-          ),
-          itemCount: entries.length + (showLoadMore ? 1 : 0),
-          itemBuilder: (context, index) {
-            if (index >= entries.length) {
-              return Center(
-                child: state.isLoadingMore
-                    ? const CircularProgressIndicator(strokeWidth: 2)
-                    : OutlinedButton.icon(
-                        onPressed: () =>
-                            ref.read(browserProvider.notifier).loadMore(),
-                        icon: const Icon(Icons.expand_more_rounded, size: 18),
-                        label: Text(
-                          ref.watch(appStringsProvider).isZh
-                              ? '加载更多'
-                              : 'Load more',
+          interactive: true,
+          child: GridView.builder(
+            controller: _scrollController,
+            padding: const EdgeInsets.all(14),
+            gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: _gridTileExtent,
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 12,
+              childAspectRatio: 0.90,
+            ),
+            itemCount: entries.length + (showLoadMore ? 1 : 0),
+            itemBuilder: (context, index) {
+              if (index >= entries.length) {
+                return Center(
+                  child: state.isLoadingMore
+                      ? const CircularProgressIndicator(strokeWidth: 2)
+                      : OutlinedButton.icon(
+                          onPressed: () =>
+                              ref.read(browserProvider.notifier).loadMore(),
+                          icon: const Icon(Icons.expand_more_rounded, size: 18),
+                          label: Text(
+                            ref.watch(appStringsProvider).isZh
+                                ? '加载更多'
+                                : 'Load more',
+                          ),
                         ),
-                      ),
+                );
+              }
+              final entry = entries[index];
+              final isSelected = _selectedPaths.contains(entry.path);
+              return RepaintBoundary(
+                child: DesktopGridFileCard(
+                  entry: entry,
+                  selected: isSelected,
+                  onTap: () => _handleRowTap(state, index, entry),
+                  onSecondaryTapDown: (details) =>
+                      _showContextMenu(context, details.globalPosition, entry),
+                ),
               );
-            }
-            final entry = entries[index];
-            final isSelected = _selectedPaths.contains(entry.path);
-            return RepaintBoundary(
-              child: DesktopGridFileCard(
-                entry: entry,
-                selected: isSelected,
-                onTap: () => _handleRowTap(state, index, entry),
-                onSecondaryTapDown: (details) =>
-                    _showContextMenu(context, details.globalPosition, entry),
-              ),
-            );
-          },
+            },
+          ),
         ),
       ),
     );

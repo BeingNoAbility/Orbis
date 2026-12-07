@@ -123,6 +123,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // Default TV media-only whitelist shows 2 media/folder items; toggling to All shows 3.
+      expect(find.textContaining('1 / 2'), findsOneWidget);
+      await tester.tap(find.text('Media'));
+      await tester.pumpAndSettle();
       expect(find.textContaining('1 / 3'), findsOneWidget);
       expect(find.byTooltip('Settings'), findsOneWidget);
 

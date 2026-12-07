@@ -1,123 +1,32 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
   <defs>
-    <!-- Standard SVG 1.1 drop shadows (100% compatible with librsvg, browsers, Flutter) -->
-    <filter id="frontShadow" x="-25%" y="-25%" width="150%" height="150%">
-      <feGaussianBlur in="SourceAlpha" stdDeviation="24" result="blur"/>
-      <feOffset in="blur" dx="20" dy="22" result="offsetBlur"/>
-      <feFlood flood-color="#0A3D8F" flood-opacity="0.32" result="color"/>
-      <feComposite in="color" in2="offsetBlur" operator="in" result="shadow"/>
-      <feMerge>
-        <feMergeNode in="shadow"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-
-    <filter id="backShadow" x="-25%" y="-25%" width="150%" height="150%">
-      <feGaussianBlur in="SourceAlpha" stdDeviation="20" result="blur"/>
-      <feOffset in="blur" dx="0" dy="16" result="offsetBlur"/>
-      <feFlood flood-color="#1E40AF" flood-opacity="0.18" result="color"/>
-      <feComposite in="color" in2="offsetBlur" operator="in" result="shadow"/>
-      <feMerge>
-        <feMergeNode in="shadow"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-
-    <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur stdDeviation="24"/>
-    </filter>
-    <filter id="rimBlur" x="-20%" y="-20%" width="140%" height="140%">
-      <feGaussianBlur stdDeviation="8"/>
-    </filter>
-
-    <!-- Back-right frosted crystal disc fill -->
-    <radialGradient id="crystalBody" cx="68%" cy="32%" r="72%" fx="66%" fy="28%">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
-      <stop offset="48%" stop-color="#E8F4FF" stop-opacity="0.88"/>
-      <stop offset="82%" stop-color="#CFE7FF" stop-opacity="0.82"/>
-      <stop offset="100%" stop-color="#DBEAFE" stop-opacity="0.92"/>
-    </radialGradient>
-
-    <!-- Iridescent glass edge stroke for back crystal disc -->
-    <linearGradient id="crystalRim" x1="15%" y1="10%" x2="88%" y2="90%">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>
-      <stop offset="35%" stop-color="#E9D5FF" stop-opacity="0.94"/>
-      <stop offset="68%" stop-color="#BAE6FD" stop-opacity="0.96"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.94"/>
+    <!-- Primary orbital arc gradient (Orbis Azure #137CF5 -> Cyan Accent #0EA5E9) -->
+    <linearGradient id="orbitGrad" x1="18%" y1="12%" x2="86%" y2="88%">
+      <stop offset="0%" stop-color="#137CF5"/>
+      <stop offset="52%" stop-color="#1190EF"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
     </linearGradient>
-
-    <!-- Subtle iridescent refraction sweep inside back crystal disc -->
-    <linearGradient id="crystalIridescence" x1="25%" y1="15%" x2="85%" y2="85%">
-      <stop offset="0%" stop-color="#F5D0FE" stop-opacity="0.45"/>
-      <stop offset="45%" stop-color="#7DD3FC" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.58"/>
-    </linearGradient>
-
-    <!-- Front-left cerulean liquid glass disc main gradient -->
-    <radialGradient id="ceruleanBody" cx="34%" cy="30%" r="76%" fx="30%" fy="25%">
-      <stop offset="0%" stop-color="#7BE3FF"/>
-      <stop offset="34%" stop-color="#2BB3FF"/>
-      <stop offset="68%" stop-color="#137CF5"/>
-      <stop offset="92%" stop-color="#165CD8"/>
-      <stop offset="100%" stop-color="#2A7BFF"/>
-    </radialGradient>
-
-    <!-- Top-left liquid glass specular sheen -->
-    <radialGradient id="specularSheen" cx="28%" cy="22%" r="55%">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/>
-      <stop offset="45%" stop-color="#BAE6FD" stop-opacity="0.24"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.0"/>
-    </radialGradient>
-
-    <!-- Bottom-right internal caustic bounce light -->
-    <radialGradient id="causticBounce" cx="72%" cy="74%" r="48%">
-      <stop offset="0%" stop-color="#67E8F9" stop-opacity="0.65"/>
-      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#0284C7" stop-opacity="0.0"/>
-    </radialGradient>
-
-    <!-- Crisp luminous rim stroke for front cerulean disc -->
-    <linearGradient id="ceruleanRim" x1="12%" y1="12%" x2="88%" y2="88%">
-      <stop offset="0%" stop-color="#E0F7FF" stop-opacity="0.96"/>
-      <stop offset="42%" stop-color="#7DD3FC" stop-opacity="0.58"/>
-      <stop offset="78%" stop-color="#93C5FD" stop-opacity="0.85"/>
-      <stop offset="100%" stop-color="#E0F2FE" stop-opacity="0.96"/>
-    </linearGradient>
-
-    <!-- Clip paths for clean internal glass reflections -->
-    <clipPath id="backClip">
-      <circle cx="592" cy="512" r="326"/>
-    </clipPath>
-    <clipPath id="frontClip">
-      <circle cx="432" cy="512" r="326"/>
-    </clipPath>
   </defs>
 
-  <!-- 1. Back-right frosted crystal disc -->
-  <g filter="url(#backShadow)">
-    <circle cx="592" cy="512" r="326" fill="url(#crystalBody)"/>
-    <g clip-path="url(#backClip)">
-      <ellipse cx="660" cy="430" rx="260" ry="220" fill="url(#crystalIridescence)"/>
-      <circle cx="548" cy="642" r="175" fill="#7DD3FC" fill-opacity="0.34" filter="url(#softGlow)"/>
-      <circle cx="710" cy="340" r="140" fill="#F0ABFC" fill-opacity="0.26" filter="url(#softGlow)"/>
-      <path d="M 620 202 A 312 312 0 0 1 886 618" fill="none" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round" stroke-opacity="0.76" filter="url(#rimBlur)"/>
-    </g>
-    <circle cx="592" cy="512" r="323" fill="none" stroke="url(#crystalRim)" stroke-width="6"/>
+  <!-- 1. Open orbital arc (240° clockwise from 12 o'clock to 8 o'clock) -->
+  <path d="M 512 150 A 362 362 0 1 1 198.5 693"
+        stroke="url(#orbitGrad)"
+        stroke-width="84"
+        stroke-linecap="round"/>
+
+  <!-- 2. Orbital satellite dot -->
+  <circle cx="146" cy="543" r="43" fill="#0EA5E9"/>
+
+  <!-- 3. Back tilted document card (#38BDF8) -->
+  <g transform="rotate(8.5 540 484)">
+    <rect x="401" y="331" width="278" height="306" rx="46" fill="#38BDF8"/>
   </g>
 
-  <!-- 2. Front-left vibrant cerulean liquid glass disc -->
-  <g filter="url(#frontShadow)">
-    <circle cx="432" cy="512" r="326" fill="url(#ceruleanBody)"/>
-    <g clip-path="url(#frontClip)">
-      <circle cx="432" cy="512" r="326" fill="url(#specularSheen)"/>
-      <!-- Internal curved refraction crescent echoing the eclipsed disc behind -->
-      <circle cx="592" cy="512" r="326" fill="#FFFFFF" fill-opacity="0.14"/>
-      <circle cx="592" cy="512" r="322" fill="none" stroke="#E0F7FF" stroke-width="10" stroke-opacity="0.34" filter="url(#rimBlur)"/>
-      <circle cx="432" cy="512" r="326" fill="url(#causticBounce)"/>
-      <path d="M 188 370 A 284 284 0 0 1 462 228" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-linecap="round" stroke-opacity="0.65" filter="url(#rimBlur)"/>
-      <circle cx="662" cy="726" r="24" fill="#FFFFFF" fill-opacity="0.82" filter="url(#rimBlur)"/>
-      <circle cx="662" cy="726" r="9" fill="#FFFFFF" fill-opacity="0.96"/>
-    </g>
-    <circle cx="432" cy="512" r="323" fill="none" stroke="url(#ceruleanRim)" stroke-width="6"/>
-  </g>
+  <!-- 4. Front upright document card (#137CF5) -->
+  <rect x="350" y="366" width="280" height="314" rx="46" fill="#137CF5"/>
+
+  <!-- 5. Card details: light-cyan badge dot + white primary bar + light-cyan secondary bar -->
+  <circle cx="430" cy="447" r="23" fill="#BAE6FD"/>
+  <rect x="399" y="523" width="181" height="29" rx="14.5" fill="#FFFFFF"/>
+  <rect x="399" y="591" width="124" height="29" rx="14.5" fill="#BAE6FD"/>
 </svg>

@@ -16,6 +16,7 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/shells/desktop_shell.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_sidebar.dart';
 import 'package:orbis/features/preview/media_player_page.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 
@@ -205,7 +206,12 @@ void main() {
       await tester.pumpAndSettle();
 
       // Right-click site in sidebar -> shows Edit site & Delete site.
-      final siteCenter = tester.getCenter(find.text('Living Room NAS'));
+      final siteCenter = tester.getCenter(
+        find.descendant(
+          of: find.byType(DesktopSiteSidebar),
+          matching: find.text('Living Room NAS'),
+        ),
+      );
       await tester.tapAt(siteCenter, buttons: kSecondaryMouseButton);
       await tester.pumpAndSettle();
       expect(find.text('Edit site'), findsOneWidget);

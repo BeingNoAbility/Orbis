@@ -1,11 +1,14 @@
-import 'package:orbis/core/platform/native_file_bridge.dart';
-import 'package:orbis/core/providers/core_providers.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/platform/native_file_bridge.dart';
+import 'package:orbis/core/platform/shortcut_matcher.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
+import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
+import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 
 /// Shared frosted card container for Settings sections.
@@ -141,19 +144,83 @@ class CollapsibleSettingsCard extends StatelessWidget {
   }
 }
 
-/// Localized labels for customizable desktop keyboard shortcuts.
-Map<String, String> shortcutLabels(AppStrings strings) => <String, String>{
-  'playPause': strings.isZh ? '播放 / 暂停' : 'Play / Pause',
-  'fullscreen': strings.isZh ? '切换全屏' : 'Toggle Fullscreen',
-  'seekBack': strings.isZh ? '快退 10 秒' : 'Seek Back 10s',
-  'seekForward': strings.isZh ? '快进 10 秒' : 'Seek Forward 10s',
-  'volumeUp': strings.isZh ? '增大音量' : 'Volume Up',
-  'volumeDown': strings.isZh ? '减小音量' : 'Volume Down',
+/// Localized labels for customizable Desktop File Manager shortcuts (16 actions).
+Map<String, String> fileManagerShortcutLabels(
+  AppStrings strings,
+) => <String, String>{
   'newTab': strings.isZh ? '新建标签页' : 'New Tab',
   'closeTab': strings.isZh ? '关闭标签页' : 'Close Tab',
   'refresh': strings.isZh ? '刷新目录' : 'Refresh Folder',
   'focusSearch': strings.isZh ? '聚焦搜索框' : 'Focus Search',
+  'goUp': strings.isZh ? '返回上级目录' : 'Go to Parent Folder',
+  'newFolder': strings.isZh ? '新建文件夹' : 'New Folder',
+  'copy': strings.isZh ? '复制选中项' : 'Copy Selection',
+  'cut': strings.isZh ? '剪切选中项' : 'Cut Selection',
+  'paste': strings.isZh ? '粘贴到当前目录' : 'Paste Here',
+  'rename': strings.isZh ? '重命名' : 'Rename',
+  'delete': strings.isZh ? '删除选中项' : 'Delete Selection',
+  'selectAll': strings.isZh ? '全选当前目录' : 'Select All',
+  'toggleViewMode': strings.isZh ? '切换列表 / 网格视图' : 'Toggle List / Grid View',
+  'toggleSplitView': strings.isZh ? '开启 / 关闭双栏分屏' : 'Toggle Split View',
+  'toggleTransfers': strings.isZh ? '打开 / 收起传输队列' : 'Toggle Transfer Queue',
+  'toggleInspector': strings.isZh ? '打开 / 收起详情侧栏' : 'Toggle Inspector Pane',
 };
+
+/// Localized labels for customizable Player shortcuts (14 actions).
+Map<String, String> playerShortcutLabels(AppStrings strings) =>
+    <String, String>{
+      'playPause': strings.isZh ? '播放 / 暂停' : 'Play / Pause',
+      'fullscreen': strings.isZh ? '切换全屏' : 'Toggle Fullscreen',
+      'seekBack': strings.isZh ? '快退（按设定步进）' : 'Seek Backward',
+      'seekForward': strings.isZh ? '快进（按设定步进）' : 'Seek Forward',
+      'volumeUp': strings.isZh ? '增大音量' : 'Volume Up',
+      'volumeDown': strings.isZh ? '减小音量' : 'Volume Down',
+      'mute': strings.isZh ? '静音 / 取消静音' : 'Mute / Unmute',
+      'prevEpisode': strings.isZh ? '上一集' : 'Previous Episode',
+      'nextEpisode': strings.isZh ? '下一集' : 'Next Episode',
+      'speedDown': strings.isZh ? '降低倍速' : 'Decrease Speed',
+      'speedUp': strings.isZh ? '提高倍速' : 'Increase Speed',
+      'speedReset': strings.isZh ? '恢复 1.0x 原速' : 'Reset Speed (1.0x)',
+      'cycleSubtitle': strings.isZh ? '切换字幕轨道' : 'Cycle Subtitle Track',
+      'cycleFitMode': strings.isZh ? '切换画面比例' : 'Cycle Aspect Ratio',
+    };
+
+/// Localized labels for all customizable desktop keyboard shortcuts.
+Map<String, String> shortcutLabels(AppStrings strings) => <String, String>{
+  ...fileManagerShortcutLabels(strings),
+  ...playerShortcutLabels(strings),
+};
+
+/// Human-readable label for [PlayerVerticalSwipeAction].
+String verticalSwipeActionLabel(
+  PlayerVerticalSwipeAction action,
+  AppStrings strings,
+) => switch (action) {
+  PlayerVerticalSwipeAction.brightness =>
+    strings.isZh ? '调节屏幕亮度' : 'Screen Brightness',
+  PlayerVerticalSwipeAction.volume => strings.isZh ? '调节媒体音量' : 'Media Volume',
+  PlayerVerticalSwipeAction.off => strings.isZh ? '关闭手势' : 'Disabled',
+};
+
+/// Prompts for a custom player seek step in seconds (`1..300`).
+Future<void> promptCustomSeekSecondsDialog(
+  BuildContext context,
+  WidgetRef ref,
+  AppStrings strings,
+  int currentSeconds,
+) async {
+  final raw = await showOrbisTextDialog(
+    context: context,
+    strings: strings,
+    title: strings.isZh ? '自定义快进 / 快退秒数' : 'Custom Seek Step (Seconds)',
+    label: strings.isZh ? '步进秒数（1 ~ 300）' : 'Seconds (1–300)',
+    initial: '$currentSeconds',
+  );
+  if (raw == null) return;
+  final parsed = int.tryParse(raw.trim());
+  if (parsed == null || parsed <= 0) return;
+  ref.read(appSettingsProvider.notifier).setPlayerSeekSeconds(parsed);
+}
 
 /// Supported ICU4X natural sort locale options (`''` = system auto).
 List<(String, String)> sortLocaleOptions(AppStrings strings) =>
@@ -219,59 +286,106 @@ Future<void> captureShortcutDialog(
   final focusNode = FocusNode();
   final captured = await showDialog<String>(
     context: context,
+    barrierColor: Colors.black.withValues(alpha: 0.42),
     builder: (ctx) {
+      final theme = Theme.of(ctx);
+      final scheme = theme.colorScheme;
       return KeyboardListener(
         focusNode: focusNode,
         autofocus: true,
         onKeyEvent: (event) {
           if (event is! KeyDownEvent) return;
-          final key = event.logicalKey;
-          if (key == LogicalKeyboardKey.controlLeft ||
-              key == LogicalKeyboardKey.controlRight ||
-              key == LogicalKeyboardKey.shiftLeft ||
-              key == LogicalKeyboardKey.shiftRight ||
-              key == LogicalKeyboardKey.altLeft ||
-              key == LogicalKeyboardKey.altRight ||
-              key == LogicalKeyboardKey.metaLeft ||
-              key == LogicalKeyboardKey.metaRight) {
+          if (event.logicalKey == LogicalKeyboardKey.escape) {
+            Navigator.of(ctx).pop();
             return;
           }
-          final pressed = HardwareKeyboard.instance.logicalKeysPressed;
-          final parts = <String>[
-            if (pressed.contains(LogicalKeyboardKey.controlLeft) ||
-                pressed.contains(LogicalKeyboardKey.controlRight))
-              'Ctrl',
-            if (pressed.contains(LogicalKeyboardKey.altLeft) ||
-                pressed.contains(LogicalKeyboardKey.altRight))
-              'Alt',
-            if (pressed.contains(LogicalKeyboardKey.shiftLeft) ||
-                pressed.contains(LogicalKeyboardKey.shiftRight))
-              'Shift',
-            key == LogicalKeyboardKey.space
-                ? 'Space'
-                : (key.keyLabel.isEmpty ? key.debugName ?? '' : key.keyLabel),
-          ];
-          final spec = parts.where((p) => p.isNotEmpty).join('+');
-          if (spec.isNotEmpty) {
+          final spec = ShortcutMatcher.formatKeyEvent(event);
+          if (spec != null && spec.isNotEmpty) {
             Navigator.of(ctx).pop(spec);
           }
         },
-        child: AlertDialog(
-          title: Text(actionLabel),
-          content: Text(prompt),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(cancelLabel),
-            ),
-          ],
+        child: OrbisFrostedDialog(
+          maxWidth: 400,
+          maxHeight: 240,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.keyboard_outlined, color: scheme.primary),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      actionLabel,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 16,
+                ),
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  border: Border.all(
+                    color: scheme.primary.withValues(alpha: 0.28),
+                  ),
+                ),
+                child: Text(
+                  prompt,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: Text(cancelLabel),
+                ),
+              ),
+            ],
+          ),
         ),
       );
     },
   );
   focusNode.dispose();
   if (captured != null && captured.isNotEmpty) {
+    final existing = ref.read(appSettingsProvider).shortcuts;
+    final strings = ref.read(appStringsProvider);
+    final isPlayerAction = playerShortcutLabels(strings).containsKey(actionId);
+    final peerLabels = isPlayerAction
+        ? playerShortcutLabels(strings)
+        : fileManagerShortcutLabels(strings);
+    final conflict = existing.entries
+        .where(
+          (e) =>
+              e.key != actionId &&
+              peerLabels.containsKey(e.key) &&
+              e.value.toLowerCase() == captured.toLowerCase(),
+        )
+        .firstOrNull;
     ref.read(appSettingsProvider.notifier).setShortcut(actionId, captured);
+    if (conflict != null && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            strings.isZh
+                ? '提示：「$captured」同时绑定了「${peerLabels[conflict.key]}」'
+                : 'Note: "$captured" is also assigned to "${peerLabels[conflict.key]}"',
+          ),
+        ),
+      );
+    }
   }
 }
 

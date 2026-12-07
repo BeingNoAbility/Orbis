@@ -103,6 +103,10 @@ abstract interface class CoreRepository {
     String? locale,
   });
 
+  /// Batch-classifies entry names into natural `'A'`..`'Z'` (Latin, Pinyin,
+  /// Japanese Kana Romaji) or `'#'` buckets via Rust ICU4X.
+  List<String> classifyEntryBuckets(List<String> names);
+
   /// Lists one directory page.
   Future<DirPage> listDirectory({
     required String serverId,

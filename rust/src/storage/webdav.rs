@@ -250,7 +250,7 @@ impl StorageProvider for WebDavProvider {
             return Ok(cached);
         }
         let url = self.url_for_dir("/");
-        let resolved = match self
+        match self
             .authorize(self.http.request(reqwest::Method::OPTIONS, &url))
             .send()
             .await
@@ -263,13 +263,19 @@ impl StorageProvider for WebDavProvider {
                     .filter_map(|v| v.to_str().ok())
                     .collect::<Vec<_>>()
                     .join(",");
-                AccountPermissions::from_webdav_allow(&allow_joined)
-                    .unwrap_or_else(AccountPermissions::full_no_offline)
+                let resolved = AccountPermissions::from_webdav_allow(&allow_joined)
+                    .unwrap_or_else(AccountPermissions::full_no_offline);
+                *self.cached_permissions.write().await = Some(resolved.clone());
+                Ok(resolved)
             }
-            _ => AccountPermissions::full_no_offline(),
-        };
-        *self.cached_permissions.write().await = Some(resolved.clone());
-        Ok(resolved)
+            // If OPTIONS is unsupported (e.g. 405), cache fallback; if transient/auth error, do not poison cache.
+            Ok(resp) if resp.status() == reqwest::StatusCode::METHOD_NOT_ALLOWED => {
+                let fallback = AccountPermissions::full_no_offline();
+                *self.cached_permissions.write().await = Some(fallback.clone());
+                Ok(fallback)
+            }
+            _ => Ok(AccountPermissions::full_no_offline()),
+        }
     }
 
     async fn test_connection(&self) -> CoreResult<()> {

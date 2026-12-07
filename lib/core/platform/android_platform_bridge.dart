@@ -90,4 +90,49 @@ abstract final class AndroidPlatformBridge {
       return false;
     }
   }
+
+  /// Reads the current window screen brightness (`0.02`..`1.0`) on Android.
+  static Future<double?> getScreenBrightness() async {
+    if (kIsWeb || !Platform.isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<double>('getScreenBrightness');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Sets per-window screen brightness on Android (`0.02`..`1.0`, or `-1.0` to
+  /// restore OS automatic brightness). Requires zero dangerous system permissions.
+  static Future<void> setScreenBrightness(double value) async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('setScreenBrightness', <String, Object>{
+        'value': value,
+      });
+    } catch (_) {
+      // Non-fatal.
+    }
+  }
+
+  /// Reads Android `STREAM_MUSIC` hardware volume normalized to `0.0`..`1.0`.
+  static Future<double?> getMediaVolume() async {
+    if (kIsWeb || !Platform.isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<double>('getMediaVolume');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Sets Android `STREAM_MUSIC` hardware volume normalized to `0.0`..`1.0`.
+  static Future<void> setMediaVolume(double value) async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('setMediaVolume', <String, Object>{
+        'value': value.clamp(0.0, 1.0),
+      });
+    } catch (_) {
+      // Non-fatal.
+    }
+  }
 }

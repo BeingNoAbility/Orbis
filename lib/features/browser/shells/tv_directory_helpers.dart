@@ -1,6 +1,10 @@
 import 'package:orbis/src/rust/models.dart';
 
 /// Quick-filter / jump buckets displayed in the TV large-directory index strip.
+///
+/// Chinese Hanzi and Japanese Kana are mapped to their natural `A`..`Z`
+/// Pinyin / Hepburn Romaji buckets in Rust (`classifyEntryBuckets`), so only
+/// digits and unclassifiable symbols remain in `#`.
 const List<String> kTvJumpBuckets = <String>[
   'ALL',
   '#',
@@ -30,30 +34,94 @@ const List<String> kTvJumpBuckets = <String>[
   'X',
   'Y',
   'Z',
-  'CJK',
 ];
 
-/// Resolves the ideal initial focus index when entering a directory on TV:
-/// - In pure-file media directories (no subfolders, e.g. `/Movies/1917` holding
-///   `.ass`, `.mkv`, and `folder.jpg`), automatically focuses the **largest
-///   video file** so one D-pad OK press starts playback immediately instead of
-///   opening a subtitle file.
-/// - Otherwise returns `0`.
-int resolveTvInitialFocusIndex(List<FileEntry> entries) {
-  if (entries.isEmpty) return 0;
-  final hasSubDirs = entries.any((e) => e.isDir);
-  if (hasSubDirs) return 0;
+const Set<String> _kSidecarArtworkNames = <String>{
+  'folder.jpg',
+  'folder.jpeg',
+  'folder.png',
+  'folder.webp',
+  'folder.avif',
+  'poster.jpg',
+  'poster.jpeg',
+  'poster.png',
+  'poster.webp',
+  'poster.avif',
+  'cover.jpg',
+  'cover.jpeg',
+  'cover.png',
+  'cover.webp',
+  'cover.avif',
+  'backdrop.jpg',
+  'backdrop.jpeg',
+  'backdrop.png',
+  'backdrop.webp',
+  'fanart.jpg',
+  'fanart.jpeg',
+  'fanart.png',
+  'fanart.webp',
+  'thumb.jpg',
+  'thumb.jpeg',
+  'thumb.png',
+  'thumb.webp',
+};
 
-  var bestIdx = -1;
-  var bestSize = -1;
-  for (var i = 0; i < entries.length; i++) {
-    final entry = entries[i];
-    if (entry.fileType == FileType.video && entry.size >= bestSize) {
-      bestSize = entry.size;
-      bestIdx = i;
-    }
-  }
-  return bestIdx >= 0 ? bestIdx : 0;
+/// Returns `true` when [name] is a conventional folder/poster/backdrop sidecar
+/// artwork image that should be hidden alongside video files in TV media-only
+/// mode (while remaining visible in pure photo directories).
+bool isTvSidecarArtworkName(String name) =>
+    _kSidecarArtworkNames.contains(name.trim().toLowerCase());
+
+/// Returns `true` when [entry] belongs to the TV media whitelist
+/// (folders, video, audio, and images).
+bool isTvMediaEntry(FileEntry entry) {
+  if (entry.isDir) return true;
+  return switch (entry.fileType) {
+    FileType.directory ||
+    FileType.video ||
+    FileType.audio ||
+    FileType.image => true,
+    _ => false,
+  };
+}
+
+/// Filters directory [entries] according to the TV media-only whitelist.
+///
+/// When [mediaOnly] is `true`:
+/// - Keeps folders, video, audio, and image files.
+/// - Hides non-media clutter (`.nfo`, `.ass`, `.srt`, `.txt`, `.xml`, archives).
+/// - When the directory already contains at least one video file, hides
+///   sidecar cover artwork (`folder.jpg`, `poster.jpg`, `fanart.jpg`, etc.) so
+///   the TV grid stays focused on playable videos; pure photo directories keep
+///   all images untouched.
+List<FileEntry> filterTvMediaEntries(
+  List<FileEntry> entries, {
+  required bool mediaOnly,
+}) {
+  if (!mediaOnly || entries.isEmpty) return entries;
+  final hasVideo = entries.any((e) => !e.isDir && e.fileType == FileType.video);
+  return entries
+      .where((e) {
+        if (!isTvMediaEntry(e)) return false;
+        if (hasVideo &&
+            !e.isDir &&
+            e.fileType == FileType.image &&
+            isTvSidecarArtworkName(e.name)) {
+          return false;
+        }
+        return true;
+      })
+      .toList(growable: false);
+}
+
+/// Appends the UI language query parameter (`?lang=zh` or `?lang=en`) to a
+/// pairing URL so mobile browsers immediately match the TV's language.
+String localizedTvPairingUrl(String rawUrl, {required bool isZh}) {
+  final uri = Uri.tryParse(rawUrl);
+  if (uri == null || !uri.hasScheme) return rawUrl;
+  final params = Map<String, String>.from(uri.queryParameters);
+  params['lang'] = isZh ? 'zh' : 'en';
+  return uri.replace(queryParameters: params).toString();
 }
 
 /// Strips leading fansub/release tags (`[ANi] `, `【字幕组】`, `(2024) `) and
@@ -78,10 +146,8 @@ String stripLeadingDecorations(String raw) {
   return i < s.length ? s.substring(i) : s;
 }
 
-/// Classifies an entry name into a quick-index bucket:
-/// - `'A'`..`'Z'` for Latin letters
-/// - `'#'` for digits and symbols
-/// - `'CJK'` for Chinese / Japanese / Korean titles
+/// Lightweight Latin/digit fallback bucket classifier (used only when native
+/// Pinyin/Romaji classification buckets are unavailable).
 String initialBucketForName(String rawName) {
   final cleaned = stripLeadingDecorations(rawName);
   if (cleaned.isEmpty) return '#';
@@ -92,22 +158,28 @@ String initialBucketForName(String rawName) {
   if (code >= 0x61 && code <= 0x7A) {
     return String.fromCharCode(code - 32);
   }
-  if (code >= 0x30 && code <= 0x39) {
-    return '#';
-  }
-  // CJK Unified Ideographs, Hiragana, Katakana, Hangul Syllables.
-  final isCjk =
-      (code >= 0x4E00 && code <= 0x9FFF) ||
-      (code >= 0x3400 && code <= 0x4DBF) ||
-      (code >= 0x3040 && code <= 0x30FF) ||
-      (code >= 0xAC00 && code <= 0xD7AF);
-  return isCjk ? 'CJK' : '#';
+  return '#';
 }
 
-/// Filters [entries] to those matching [bucket] (`'ALL'` returns all entries).
-List<FileEntry> filterEntriesByBucket(List<FileEntry> entries, String bucket) {
-  if (bucket == 'ALL' || bucket.isEmpty) return entries;
-  return entries
-      .where((e) => initialBucketForName(e.name) == bucket)
-      .toList(growable: false);
+/// Filters [entries] using precomputed natural buckets from Rust
+/// (`classifyEntryBuckets`). Falls back to [initialBucketForName] if
+/// [buckets] length does not match [entries].
+List<FileEntry> filterEntriesByNaturalBuckets(
+  List<FileEntry> entries,
+  List<String> buckets,
+  String selectedBucket,
+) {
+  if (selectedBucket == 'ALL' || selectedBucket.isEmpty) return entries;
+  if (buckets.length != entries.length) {
+    return entries
+        .where((e) => initialBucketForName(e.name) == selectedBucket)
+        .toList(growable: false);
+  }
+  final out = <FileEntry>[];
+  for (var i = 0; i < entries.length; i++) {
+    if (buckets[i] == selectedBucket) {
+      out.add(entries[i]);
+    }
+  }
+  return out;
 }

@@ -10,8 +10,10 @@ import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/shells/desktop_shell.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_sidebar.dart';
 import 'package:orbis/features/browser/shells/mobile_shell.dart';
 import 'package:orbis/features/browser/shells/tv_shell.dart';
+import 'package:orbis/features/transfers/transfers_panel.dart';
 
 import 'fakes/fake_core_repository.dart';
 
@@ -66,13 +68,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Sidebar
+      // Sidebar + Breadcrumb root crumb both display the active site name.
       expect(find.text('Orbis'), findsOneWidget);
-      expect(find.text('Living Room NAS'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(DesktopSiteSidebar),
+          matching: find.text('Living Room NAS'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Add site'), findsOneWidget);
-
-      // Breadcrumbs (root crumb only)
-      expect(find.text('Orbis'), findsOneWidget);
 
       // File rows
       expect(find.text('Movies'), findsWidgets);
@@ -85,10 +90,10 @@ void main() {
       expect(find.text('Modified'), findsOneWidget);
 
       // Transfer drawer is closed initially, opens on toggle.
-      expect(find.text('Transfers'), findsNothing);
+      expect(find.byType(TransfersPanel), findsNothing);
       await tester.tap(find.byTooltip('Transfers'));
       await tester.pumpAndSettle();
-      expect(find.text('Transfers'), findsOneWidget);
+      expect(find.byType(TransfersPanel), findsOneWidget);
       expect(find.text('No transfers yet'), findsOneWidget);
     },
   );
@@ -204,6 +209,11 @@ void main() {
       expect(find.text('Scan to pair'), findsOneWidget);
       expect(find.text('Movies'), findsWidgets);
       expect(find.text('Music'), findsOneWidget);
+      // Media-only filter is ON by default on TV (hiding non-media readme.txt),
+      // and toggling the top-bar Media pill reveals all files.
+      expect(find.text('readme.txt'), findsNothing);
+      await tester.tap(find.text('Media'));
+      await tester.pumpAndSettle();
       expect(find.text('readme.txt'), findsOneWidget);
     },
   );
@@ -353,8 +363,8 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(container.read(browserProvider).path, '/');
-      final totalEntries = container.read(browserProvider).entries.length;
-      expect(find.textContaining('2 / $totalEntries'), findsOneWidget);
+      // Default TV media-only filter shows Movies & Music (2 items); focus restores to index 1 (2 / 2).
+      expect(find.textContaining('2 / 2'), findsOneWidget);
     },
   );
 }

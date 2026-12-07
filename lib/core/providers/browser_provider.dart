@@ -375,6 +375,65 @@ class BrowserNotifier extends Notifier<BrowserState> {
     }
   }
 
+  /// Hydrates the complete directory listing for client-side A–Z natural bucket
+  /// filtering on large paginated folders (so Chinese/Japanese titles sitting on
+  /// later server pages are included immediately).
+  Future<void> loadAllForFilter() async {
+    if (state.isLoading ||
+        state.isLoadingMore ||
+        !state.hasMore ||
+        state.isSearching) {
+      return;
+    }
+    final serverId = _serverId;
+    if (serverId == null) return;
+    final gen = _loadGeneration;
+    final targetPath = state.path;
+    state = state.copyWith(isLoadingMore: true);
+    final repository = ref.read(coreRepositoryProvider);
+    try {
+      final full = await repository.listDirectory(
+        serverId: serverId,
+        path: targetPath,
+        page: 1,
+        perPage: 0,
+        refresh: false,
+      );
+      if (!ref.mounted || gen != _loadGeneration || state.path != targetPath) {
+        return;
+      }
+      final existingPaths = <String>{for (final e in full.entries) e.path};
+      final merged = <FileEntry>[
+        ...full.entries,
+        for (final e in state.entries)
+          if (existingPaths.add(e.path)) e,
+      ];
+      final effectiveTotal = full.total > merged.length
+          ? full.total
+          : merged.length;
+      state = state.copyWith(
+        entries: _sorted(merged),
+        page: full.page,
+        total: effectiveTotal,
+        hasMore: full.hasMore && merged.length < effectiveTotal,
+        isLoadingMore: false,
+      );
+      // Graceful fallback if a remote provider still paginated `perPage: 0`.
+      var safety = 0;
+      while (ref.mounted &&
+          gen == _loadGeneration &&
+          state.path == targetPath &&
+          state.hasMore &&
+          safety < 50) {
+        safety += 1;
+        await loadMore();
+      }
+    } catch (_) {
+      if (!ref.mounted || gen != _loadGeneration) return;
+      state = state.copyWith(isLoadingMore: false);
+    }
+  }
+
   /// Enters a sub-directory.
   Future<void> enterDirectory(FileEntry entry) {
     if (!entry.isDir) return Future<void>.value();

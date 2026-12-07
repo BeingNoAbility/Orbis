@@ -203,10 +203,19 @@ abstract final class NativeFileBridge {
         return false;
       }
       if (Platform.isMacOS) {
-        await Process.start('open', <String>[
-          localPath,
-        ], mode: ProcessStartMode.detached);
-        return true;
+        try {
+          final ok = await _channel.invokeMethod<bool>(
+            'openWithNativeApp',
+            <String, Object>{'path': localPath},
+          );
+          if (ok == true) return true;
+        } on MissingPluginException {
+          await Process.start('open', <String>[
+            localPath,
+          ], mode: ProcessStartMode.detached);
+          return true;
+        }
+        return false;
       }
       if (Platform.isLinux) {
         await Process.start('xdg-open', <String>[
@@ -250,14 +259,24 @@ abstract final class NativeFileBridge {
         return false;
       }
       if (Platform.isMacOS) {
-        await Process.start(
-          'open',
-          File(localPath).existsSync()
-              ? <String>['-R', localPath]
-              : <String>[parentDir],
-          mode: ProcessStartMode.detached,
-        );
-        return true;
+        final target = File(localPath).existsSync() ? localPath : parentDir;
+        try {
+          final ok = await _channel.invokeMethod<bool>(
+            'revealInFileManager',
+            <String, Object>{'path': target},
+          );
+          if (ok == true) return true;
+        } on MissingPluginException {
+          await Process.start(
+            'open',
+            File(localPath).existsSync()
+                ? <String>['-R', localPath]
+                : <String>[parentDir],
+            mode: ProcessStartMode.detached,
+          );
+          return true;
+        }
+        return false;
       }
       if (Platform.isLinux) {
         await Process.start('xdg-open', <String>[
@@ -284,22 +303,24 @@ abstract final class NativeFileBridge {
       return const NativePickerOutcome(status: NativePickerStatus.unavailable);
     }
     try {
-      if (Platform.isWindows) {
-        final out = await _channel.invokeMethod<String>(
-          'pickSaveFile',
-          <String, Object>{'suggestedName': suggestedName, 'title': title},
-        );
-        if (out == null || out.trim().isEmpty) {
-          return const NativePickerOutcome(
-            status: NativePickerStatus.cancelled,
+      if (Platform.isWindows || Platform.isMacOS) {
+        try {
+          final out = await _channel.invokeMethod<String>(
+            'pickSaveFile',
+            <String, Object>{'suggestedName': suggestedName, 'title': title},
           );
+          if (out == null || out.trim().isEmpty) {
+            return const NativePickerOutcome(
+              status: NativePickerStatus.cancelled,
+            );
+          }
+          return NativePickerOutcome(
+            status: NativePickerStatus.picked,
+            paths: <String>[out.trim()],
+          );
+        } on MissingPluginException {
+          if (!Platform.isMacOS) rethrow;
         }
-        return NativePickerOutcome(
-          status: NativePickerStatus.picked,
-          paths: <String>[out.trim()],
-        );
-      }
-      if (Platform.isMacOS) {
         final res = await Process.run('osascript', <String>[
           '-e',
           'on run argv',
@@ -388,22 +409,26 @@ abstract final class NativeFileBridge {
               .toList(growable: false),
         );
       }
-      if (Platform.isWindows) {
-        final out = await _channel.invokeMethod<String>(
-          'pickOpenFile',
-          <String, Object>{'title': title},
-        );
-        if (out == null || out.trim().isEmpty) {
-          return const NativePickerOutcome(
-            status: NativePickerStatus.cancelled,
+      if (Platform.isWindows || Platform.isMacOS) {
+        try {
+          final picked = await _channel.invokeListMethod<String>(
+            'pickOpenFiles',
+            <String, Object>{'title': title, 'allowMultiple': true},
           );
+          if (picked == null || picked.isEmpty) {
+            return const NativePickerOutcome(
+              status: NativePickerStatus.cancelled,
+            );
+          }
+          return NativePickerOutcome(
+            status: NativePickerStatus.picked,
+            paths: picked
+                .where((e) => e.trim().isNotEmpty)
+                .toList(growable: false),
+          );
+        } on MissingPluginException {
+          if (!Platform.isMacOS) rethrow;
         }
-        return NativePickerOutcome(
-          status: NativePickerStatus.picked,
-          paths: <String>[out.trim()],
-        );
-      }
-      if (Platform.isMacOS) {
         final res = await Process.run('osascript', <String>[
           '-e',
           'on run argv',
@@ -514,14 +539,16 @@ abstract final class NativeFileBridge {
   }) async {
     if (kIsWeb) return null;
     try {
-      if (Platform.isWindows) {
-        final out = await _channel.invokeMethod<String>(
-          'pickDirectory',
-          <String, Object>{'title': title},
-        );
-        return (out == null || out.trim().isEmpty) ? null : out.trim();
-      }
-      if (Platform.isMacOS) {
+      if (Platform.isWindows || Platform.isMacOS) {
+        try {
+          final out = await _channel.invokeMethod<String>(
+            'pickDirectory',
+            <String, Object>{'title': title},
+          );
+          return (out == null || out.trim().isEmpty) ? null : out.trim();
+        } on MissingPluginException {
+          if (!Platform.isMacOS) rethrow;
+        }
         final res = await Process.run('osascript', <String>[
           '-e',
           'on run argv',

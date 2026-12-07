@@ -153,6 +153,33 @@ class MobileSettingsView extends ConsumerWidget {
               ),
               const Divider(height: 1),
             ],
+            InlineAccordionSelector<int>(
+              icon: Icons.fast_forward_rounded,
+              title: strings.isZh ? '快进 / 快退步进秒数' : 'Seek Forward / Back Step',
+              currentLabel: '${settings.playerSeekSeconds}s',
+              selectedValue: settings.playerSeekSeconds,
+              options: <(int, String, String?)>[
+                (5, strings.isZh ? '5 秒' : '5s', null),
+                (10, strings.isZh ? '10 秒（默认）' : '10s (Default)', null),
+                (15, strings.isZh ? '15 秒' : '15s', null),
+                (30, strings.isZh ? '30 秒' : '30s', null),
+                (60, strings.isZh ? '60 秒' : '60s', null),
+                (-1, strings.isZh ? '自定义秒数…' : 'Custom…', null),
+              ],
+              onSelected: (v) {
+                if (v < 0) {
+                  promptCustomSeekSecondsDialog(
+                    context,
+                    ref,
+                    strings,
+                    settings.playerSeekSeconds,
+                  );
+                } else {
+                  settingsNotifier.setPlayerSeekSeconds(v);
+                }
+              },
+            ),
+            const Divider(height: 1),
             InlineAccordionSelector<HwdecMode>(
               icon: Icons.memory_outlined,
               title: strings.hwdecModeTitle,
@@ -191,6 +218,73 @@ class MobileSettingsView extends ConsumerWidget {
               ],
               onSelected: (v) =>
                   ref.read(subtitleFontProvider.notifier).select(v),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // 3.5 Player Touch Gestures
+        SettingsGroupCard(
+          title: strings.isZh ? '播放器手势' : 'Player Gestures',
+          children: [
+            InlineAccordionSelector<PlayerVerticalSwipeAction>(
+              icon: Icons.brightness_6_outlined,
+              title: strings.isZh ? '左侧上下滑动' : 'Left Vertical Swipe',
+              currentLabel: verticalSwipeActionLabel(
+                settings.playerLeftSwipeAction,
+                strings,
+              ),
+              selectedValue: settings.playerLeftSwipeAction,
+              options: PlayerVerticalSwipeAction.values
+                  .map((a) => (a, verticalSwipeActionLabel(a, strings), null))
+                  .toList(growable: false),
+              onSelected: settingsNotifier.setPlayerLeftSwipeAction,
+            ),
+            const Divider(height: 1),
+            InlineAccordionSelector<PlayerVerticalSwipeAction>(
+              icon: Icons.volume_up_outlined,
+              title: strings.isZh ? '右侧上下滑动' : 'Right Vertical Swipe',
+              currentLabel: verticalSwipeActionLabel(
+                settings.playerRightSwipeAction,
+                strings,
+              ),
+              selectedValue: settings.playerRightSwipeAction,
+              options: PlayerVerticalSwipeAction.values
+                  .map((a) => (a, verticalSwipeActionLabel(a, strings), null))
+                  .toList(growable: false),
+              onSelected: settingsNotifier.setPlayerRightSwipeAction,
+            ),
+            const Divider(height: 1),
+            SwitchListTile(
+              secondary: const Icon(Icons.touch_app_outlined),
+              title: Text(
+                strings.isZh ? '左右两侧双击快退 / 快进' : 'Double-Tap Sides to Seek',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                strings.isZh
+                    ? '双击画面左/右 1/3 跳转 ±${settings.playerSeekSeconds}秒，中间双击暂停/播放'
+                    : 'Double-tap left/right third to seek ±${settings.playerSeekSeconds}s',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              value: settings.playerDoubleTapSidesSeek,
+              onChanged: settingsNotifier.setPlayerDoubleTapSidesSeek,
+            ),
+            const Divider(height: 1),
+            InlineAccordionSelector<double>(
+              icon: Icons.speed_rounded,
+              title: strings.isZh ? '长按画面倍速' : 'Long-Press Speed Boost',
+              currentLabel: '${settings.playerLongPressRate}x',
+              selectedValue: settings.playerLongPressRate,
+              options: const <(double, String, String?)>[
+                (1.5, '1.5x', null),
+                (2.0, '2.0x', null),
+                (2.5, '2.5x', null),
+                (3.0, '3.0x', null),
+              ],
+              onSelected: settingsNotifier.setPlayerLongPressRate,
             ),
           ],
         ),

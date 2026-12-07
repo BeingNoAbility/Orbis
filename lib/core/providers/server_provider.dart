@@ -167,6 +167,8 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
       stored,
     ];
     state = AsyncValue<List<ServerConfig>>.data(next);
+    // Invalidate cached permissions so credential/account edits reflect immediately.
+    ref.invalidate(serverPermissionsProvider(stored.id));
     if (wasNew || ref.read(activeServerIdProvider) == null) {
       ref.read(activeServerIdProvider.notifier).select(stored.id);
     }
@@ -243,9 +245,15 @@ const AccountPermissions defaultAccountPermissions = AccountPermissions(
 );
 
 /// Resolves and caches effective account permissions for [serverId].
+///
+/// Waits for [serverListProvider] so OS Keychain secrets are guaranteed to be
+/// hydrated into Rust RAM before probing `/api/me` or WebDAV `OPTIONS`.
 final serverPermissionsProvider =
     FutureProvider.family<AccountPermissions, String>((ref, serverId) async {
       try {
+        if (serverId != kLocalServerId) {
+          await ref.watch(serverListProvider.future);
+        }
         return await ref
             .read(coreRepositoryProvider)
             .getServerPermissions(serverId);

@@ -27,6 +27,9 @@ class ServerFormDialog extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = ref.watch(appStringsProvider);
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
+      titlePadding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+      contentPadding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
       title: Text(existing == null ? strings.addSite : strings.editSite),
       content: SizedBox(
         width: 480,

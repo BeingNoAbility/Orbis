@@ -21,7 +21,7 @@ abstract final class AppTheme {
   /// High-visibility focus ring colour for 10-foot TV UI.
   static const Color focusRing = Color(0xFF38BDF8);
 
-  /// Unified Orbis Frosted Eclipse brand emblem shared across Desktop, Mobile, and TV.
+  /// Unified Orbis brand emblem shared across Desktop, Mobile, and TV.
   static Widget brandLogo({double size = 32}) {
     return Image.asset(
       'assets/branding/orbis_logo.png',
@@ -34,8 +34,8 @@ abstract final class AppTheme {
     );
   }
 
-  /// Desktop row height (Windows Explorer-inspired compact density).
-  static const double desktopRowHeight = 44;
+  /// Desktop row height (comfortable Explorer density matching rounded typography).
+  static const double desktopRowHeight = 46;
 
   /// Gap used by shells between floating frosted panels.
   static const double gutter = 10;
@@ -283,17 +283,65 @@ abstract final class AppTheme {
       useMaterial3: true,
       colorScheme: scheme,
       brightness: brightness,
-      visualDensity: VisualDensity.compact,
+      visualDensity: VisualDensity.standard,
       splashFactory: InkSparkle.splashFactory,
+      fontFamily: 'OrbisRounded',
       fontFamilyFallback: const <String>[
-        'Microsoft YaHei UI',
+        'OrbisRoundedCJK',
         'PingFang SC',
+        'HarmonyOS Sans SC',
+        'MiSans',
+        'Microsoft YaHei UI',
         'Noto Sans CJK SC',
         'Segoe UI',
         'Roboto',
       ],
     );
+    final baseText = base.textTheme;
+    final roundedTextTheme = baseText.copyWith(
+      headlineMedium: baseText.headlineMedium?.copyWith(
+        fontSize: 28,
+        height: 1.25,
+        letterSpacing: -0.2,
+      ),
+      headlineSmall: baseText.headlineSmall?.copyWith(
+        fontSize: 24,
+        height: 1.28,
+        letterSpacing: -0.1,
+      ),
+      titleLarge: baseText.titleLarge?.copyWith(
+        fontSize: 21,
+        height: 1.3,
+        fontWeight: FontWeight.w700,
+      ),
+      titleMedium: baseText.titleMedium?.copyWith(
+        fontSize: 16.5,
+        height: 1.32,
+        fontWeight: FontWeight.w600,
+      ),
+      titleSmall: baseText.titleSmall?.copyWith(
+        fontSize: 15,
+        height: 1.32,
+        fontWeight: FontWeight.w600,
+      ),
+      bodyLarge: baseText.bodyLarge?.copyWith(fontSize: 16, height: 1.4),
+      bodyMedium: baseText.bodyMedium?.copyWith(fontSize: 14.5, height: 1.38),
+      bodySmall: baseText.bodySmall?.copyWith(fontSize: 13.5, height: 1.36),
+      labelLarge: baseText.labelLarge?.copyWith(
+        fontSize: 14,
+        height: 1.3,
+        fontWeight: FontWeight.w600,
+      ),
+      labelMedium: baseText.labelMedium?.copyWith(
+        fontSize: 13,
+        height: 1.3,
+        fontWeight: FontWeight.w600,
+      ),
+      labelSmall: baseText.labelSmall?.copyWith(fontSize: 12, height: 1.28),
+    );
     return base.copyWith(
+      textTheme: roundedTextTheme,
+      primaryTextTheme: roundedTextTheme,
       scaffoldBackgroundColor: isDark
           ? const Color(0xFF0C1322)
           : const Color(0xFFE6EEF9),
@@ -312,8 +360,8 @@ abstract final class AppTheme {
             ? const Color(0xFF141C29).withValues(alpha: 0.88)
             : Colors.white.withValues(alpha: 0.78),
         foregroundColor: scheme.onSurface,
-        titleTextStyle: base.textTheme.titleMedium?.copyWith(
-          fontWeight: FontWeight.w600,
+        titleTextStyle: roundedTextTheme.titleMedium?.copyWith(
+          fontWeight: FontWeight.w700,
           color: scheme.onSurface,
         ),
       ),

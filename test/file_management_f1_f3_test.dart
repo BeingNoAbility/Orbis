@@ -319,15 +319,15 @@ void main() {
       await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();
 
-      // 3-tab Destination Picker displays Local / Current / Cross-Site tabs.
+      // 2-pane frosted Destination Picker displays scrollable Cloud Sites & Local Drives rail.
       await tester.tap(find.text('OPEN_PICKER'));
       await tester.pumpAndSettle();
-      expect(find.text('本机'), findsOneWidget);
-      expect(find.text('当前站'), findsOneWidget);
-      expect(find.text('跨站'), findsOneWidget);
-      await tester.tap(find.text('跨站'));
-      await tester.pumpAndSettle();
+      expect(find.text('云端站点'), findsOneWidget);
+      expect(find.text('本机存储'), findsOneWidget);
       expect(find.textContaining('WebDAV B'), findsWidgets);
+      await tester.tap(find.text('WebDAV B'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('WebDAV B · /'), findsWidgets);
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
     },

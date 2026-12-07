@@ -10,6 +10,8 @@ import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
+import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
+import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/features/transfers/offline_download_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -57,10 +59,18 @@ Color transferStatusColor(TransferStatus status, ColorScheme scheme) {
 /// relays with live speed & ETA) and OpenList Cloud Offline Downloads.
 class TransfersPanel extends ConsumerWidget {
   /// Creates the panel.
-  const TransfersPanel({this.compact = false, super.key});
+  const TransfersPanel({
+    this.compact = false,
+    this.showHeader = true,
+    super.key,
+  });
 
-  /// Drops the header padding (used inside the desktop drawer).
+  /// Tighter padding for the Desktop right drawer.
   final bool compact;
+
+  /// Set `false` when the parent AppBar already displays the Transfers title
+  /// and toolbar actions (e.g. Mobile Transfers tab) to prevent duplicate headers.
+  final bool showHeader;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -74,6 +84,8 @@ class TransfersPanel extends ConsumerWidget {
     final activeTab = ref.watch(transfersPanelTabProvider);
     final transfers = ref.watch(transferListProvider);
     final offlineTasks = ref.watch(offlineTasksProvider);
+    final localCount = transfers.value?.length ?? 0;
+    final offlineCount = offlineTasks.value?.length ?? 0;
     final hasClearableLocal = (transfers.value ?? const <TransferTask>[]).any(
       (t) => t.status.isTerminal,
     );
@@ -85,95 +97,94 @@ class TransfersPanel extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(12, compact ? 8 : 12, 8, 4),
-          child: Row(
-            children: [
-              Text(
-                strings.transfers,
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const Spacer(),
-              if (activeTab == 1 &&
-                  isOpenList &&
-                  offlineTools.isNotEmpty &&
-                  perms.canOfflineDl)
-                IconButton(
-                  tooltip: strings.isZh
-                      ? '添加云端离线下载'
-                      : 'Add Cloud Offline Download',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => showOfflineDownloadDialog(
-                    context: context,
-                    ref: ref,
-                    targetPath: ref.read(browserProvider).path,
-                  ),
-                  icon: const Icon(Icons.add_link_rounded, size: 18),
-                ),
-              IconButton(
-                tooltip: strings.isZh ? '清空已完成记录' : 'Clear finished tasks',
-                visualDensity: VisualDensity.compact,
-                onPressed: activeTab == 0
-                    ? (hasClearableLocal
-                          ? () => ref
-                                .read(transferListProvider.notifier)
-                                .clearCompleted()
-                          : null)
-                    : (hasClearableOffline
-                          ? () => ref
-                                .read(offlineTasksProvider.notifier)
-                                .clearDone()
-                          : null),
-                icon: const Icon(Icons.delete_sweep_outlined, size: 18),
-              ),
-              IconButton(
-                tooltip: strings.refresh,
-                visualDensity: VisualDensity.compact,
-                onPressed: () {
-                  if (activeTab == 0) {
-                    ref.read(transferListProvider.notifier).reload();
-                  } else {
-                    ref.read(offlineTasksProvider.notifier).reload();
-                  }
-                },
-                icon: const Icon(Icons.refresh, size: 18),
-              ),
-            ],
-          ),
-        ),
-        if (isOpenList)
+        if (showHeader)
           Padding(
-            padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
-            child: SegmentedButton<int>(
-              showSelectedIcon: false,
-              style: ButtonStyle(
-                visualDensity: VisualDensity.compact,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                textStyle: WidgetStatePropertyAll(theme.textTheme.labelSmall),
-              ),
-              segments: <ButtonSegment<int>>[
-                ButtonSegment<int>(
-                  value: 0,
-                  label: Text(strings.isZh ? '本地传输' : 'Local'),
+            padding: EdgeInsets.fromLTRB(14, compact ? 10 : 14, 8, 6),
+            child: Row(
+              children: [
+                Icon(Icons.swap_vert_rounded, size: 18, color: scheme.primary),
+                const SizedBox(width: 7),
+                Text(
+                  strings.transfers,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-                ButtonSegment<int>(
-                  value: 1,
-                  label: Text(strings.isZh ? '云端离线' : 'Cloud Offline'),
+                const Spacer(),
+                if (activeTab == 1 &&
+                    isOpenList &&
+                    offlineTools.isNotEmpty &&
+                    perms.canOfflineDl)
+                  IconButton(
+                    tooltip: strings.isZh
+                        ? '添加云端离线下载'
+                        : 'Add Cloud Offline Download',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => showOfflineDownloadDialog(
+                      context: context,
+                      ref: ref,
+                      targetPath: ref.read(browserProvider).path,
+                    ),
+                    icon: const Icon(Icons.add_link_rounded, size: 18),
+                  ),
+                IconButton(
+                  tooltip: strings.isZh ? '清空已完成记录' : 'Clear finished tasks',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: activeTab == 0
+                      ? (hasClearableLocal
+                            ? () => ref
+                                  .read(transferListProvider.notifier)
+                                  .clearCompleted()
+                            : null)
+                      : (hasClearableOffline
+                            ? () => ref
+                                  .read(offlineTasksProvider.notifier)
+                                  .clearDone()
+                            : null),
+                  icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                ),
+                IconButton(
+                  tooltip: strings.refresh,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    if (activeTab == 0) {
+                      ref.read(transferListProvider.notifier).reload();
+                    } else {
+                      ref.read(offlineTasksProvider.notifier).reload();
+                    }
+                  },
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
                 ),
               ],
-              selected: <int>{activeTab},
-              onSelectionChanged: (set) {
-                if (set.isNotEmpty) {
-                  ref
-                      .read(transfersPanelTabProvider.notifier)
-                      .select(set.first);
-                }
-              },
             ),
           ),
-        const Divider(height: 1),
+        if (isOpenList)
+          Padding(
+            padding: EdgeInsets.fromLTRB(12, showHeader ? 2 : 10, 12, 10),
+            child: OrbisSegmentedPill<int>(
+              compact: compact,
+              selected: activeTab,
+              options: <OrbisSegmentOption<int>>[
+                OrbisSegmentOption<int>(
+                  value: 0,
+                  icon: Icons.swap_vert_rounded,
+                  label: localCount > 0
+                      ? '${strings.isZh ? '本地传输' : 'Local'} ($localCount)'
+                      : (strings.isZh ? '本地传输' : 'Local'),
+                ),
+                OrbisSegmentOption<int>(
+                  value: 1,
+                  icon: Icons.cloud_download_outlined,
+                  label: offlineCount > 0
+                      ? '${strings.isZh ? '云端离线' : 'Offline'} ($offlineCount)'
+                      : (strings.isZh ? '云端离线' : 'Cloud Offline'),
+                ),
+              ],
+              onChanged: (tab) =>
+                  ref.read(transfersPanelTabProvider.notifier).select(tab),
+            ),
+          ),
+        if (showHeader || isOpenList) const Divider(height: 1),
         Expanded(
           child: activeTab == 1 && isOpenList
               ? _OfflineTasksList(
@@ -197,14 +208,48 @@ class TransfersPanel extends ConsumerWidget {
                   data: (tasks) {
                     if (tasks.isEmpty) {
                       return Center(
-                        child: Text(
-                          strings.isZh ? '暂无传输任务' : 'No transfers yet',
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 52,
+                                height: 52,
+                                decoration: BoxDecoration(
+                                  color: scheme.primary.withValues(alpha: 0.12),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(
+                                  Icons.swap_vert_rounded,
+                                  size: 26,
+                                  color: scheme.primary,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                strings.isZh ? '暂无传输任务' : 'No transfers yet',
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                strings.isZh ? '下载、上传或跨站复制的任务会在此实时显示进度与速率' : 'Downloads, uploads, and cross-site copies will appear here',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       );
                     }
                     return ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(10, 10, 10, 14),
                       itemCount: tasks.length,
-                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
                       itemBuilder: (context, index) {
                         return _TransferTile(task: tasks[index]);
                       },
@@ -250,16 +295,24 @@ class _OfflineTasksList extends ConsumerWidget {
         if (tasks.isEmpty) {
           return Center(
             child: Padding(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(22),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Icons.cloud_download_outlined,
-                    size: 36,
-                    color: scheme.onSurfaceVariant,
+                  Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      color: scheme.primary.withValues(alpha: 0.12),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.cloud_download_outlined,
+                      size: 26,
+                      color: scheme.primary,
+                    ),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 12),
                   Text(
                     !hasTools
                         ? (strings.isZh
@@ -278,7 +331,7 @@ class _OfflineTasksList extends ConsumerWidget {
                     ),
                   ),
                   if (hasTools && canOfflineDl) ...[
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
                     FilledButton.tonalIcon(
                       onPressed: () => showOfflineDownloadDialog(
                         context: context,
@@ -295,8 +348,9 @@ class _OfflineTasksList extends ConsumerWidget {
           );
         }
         return ListView.separated(
+          padding: const EdgeInsets.fromLTRB(10, 10, 10, 14),
           itemCount: tasks.length,
-          separatorBuilder: (_, _) => const Divider(height: 1),
+          separatorBuilder: (_, _) => const SizedBox(height: 8),
           itemBuilder: (context, index) => _OfflineTaskTile(task: tasks[index]),
         );
       },
@@ -350,78 +404,86 @@ class _OfflineTaskTile extends ConsumerWidget {
         : (task.progress / 100.0).clamp(0.0, 1.0);
     final badgeColor = _stateColor(scheme);
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+      decoration: BoxDecoration(
+        color: AppTheme.panelSurface(context),
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+        border: Border.all(color: AppTheme.hairline(context)),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Icon(
-                Icons.cloud_download_outlined,
-                size: 16,
-                color: scheme.primary,
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  Icons.cloud_download_outlined,
+                  size: 16,
+                  color: scheme.primary,
+                ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 9),
               Expanded(
                 child: Text(
                   task.name.isEmpty ? task.id : task.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
+              const SizedBox(width: 6),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
                   color: badgeColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                  borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
                   _stateLabel(strings),
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: badgeColor,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 11,
                   ),
                 ),
               ),
-              if (active)
-                IconButton(
-                  tooltip: strings.cancel,
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 16,
-                  onPressed: () =>
-                      ref.read(offlineTasksProvider.notifier).cancel(task.id),
-                  icon: const Icon(Icons.close),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: active && task.totalBytes <= 0 && task.progress <= 0
+                        ? null
+                        : normalizedProgress,
+                    minHeight: 5,
+                    color: badgeColor,
+                  ),
                 ),
-              if (failed)
-                IconButton(
-                  tooltip: strings.isZh ? '重试' : 'Retry',
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 16,
-                  onPressed: () =>
-                      ref.read(offlineTasksProvider.notifier).retry(task.id),
-                  icon: const Icon(Icons.refresh_rounded),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '${(normalizedProgress * 100).round()}%',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
                 ),
-              if (!active)
-                IconButton(
-                  tooltip: strings.isZh ? '删除记录' : 'Remove',
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 16,
-                  onPressed: () =>
-                      ref.read(offlineTasksProvider.notifier).delete(task.id),
-                  icon: Icon(Icons.delete_outline_rounded, color: scheme.error),
-                ),
+              ),
             ],
           ),
           const SizedBox(height: 6),
-          LinearProgressIndicator(
-            value: active && task.totalBytes <= 0 && task.progress <= 0
-                ? null
-                : normalizedProgress,
-            minHeight: 4,
-          ),
-          const SizedBox(height: 4),
           Row(
             children: [
               Expanded(
@@ -438,17 +500,33 @@ class _OfflineTaskTile extends ConsumerWidget {
                   ),
                 ),
               ),
-              Text(
-                '${(normalizedProgress * 100).round()}%',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
+              if (active)
+                _CompactCardAction(
+                  tooltip: strings.cancel,
+                  icon: Icons.close_rounded,
+                  onPressed: () =>
+                      ref.read(offlineTasksProvider.notifier).cancel(task.id),
                 ),
-              ),
+              if (failed)
+                _CompactCardAction(
+                  tooltip: strings.isZh ? '重试' : 'Retry',
+                  icon: Icons.refresh_rounded,
+                  onPressed: () =>
+                      ref.read(offlineTasksProvider.notifier).retry(task.id),
+                ),
+              if (!active)
+                _CompactCardAction(
+                  tooltip: strings.isZh ? '删除记录' : 'Remove',
+                  icon: Icons.delete_outline_rounded,
+                  color: scheme.error,
+                  onPressed: () =>
+                      ref.read(offlineTasksProvider.notifier).delete(task.id),
+                ),
             ],
           ),
           if (task.error.trim().isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 2),
+              padding: const EdgeInsets.only(top: 4),
               child: Text(
                 task.error.trim(),
                 maxLines: 2,
@@ -536,141 +614,101 @@ class _TransferTile extends ConsumerWidget {
             isZh: strings.isZh,
           )
         : '';
+    final statusColor = transferStatusColor(task.status, scheme);
+    final dirColor = switch (task.direction) {
+      TransferDirection.download => scheme.primary,
+      TransferDirection.upload => const Color(0xFF14B8A6),
+      TransferDirection.relay => const Color(0xFF8B5CF6),
+    };
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+      decoration: BoxDecoration(
+        color: AppTheme.panelSurface(context),
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+        border: Border.all(color: AppTheme.hairline(context)),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // Row 1: direction squircle + full filename + status pill
           Row(
             children: [
-              Icon(
-                switch (task.direction) {
-                  TransferDirection.download => Icons.download_outlined,
-                  TransferDirection.upload => Icons.upload_outlined,
-                  TransferDirection.relay => Icons.swap_horiz_rounded,
-                },
-                size: 16,
-                color: task.direction == TransferDirection.relay
-                    ? scheme.primary
-                    : scheme.onSurfaceVariant,
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: dirColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  switch (task.direction) {
+                    TransferDirection.download => Icons.download_rounded,
+                    TransferDirection.upload => Icons.upload_rounded,
+                    TransferDirection.relay => Icons.swap_horiz_rounded,
+                  },
+                  size: 16,
+                  color: dirColor,
+                ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 9),
               Expanded(
                 child: Text(
                   task.fileName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall,
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: transferStatusColor(
-                    task.status,
-                    scheme,
-                  ).withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-                ),
-                child: Text(
-                  transferStatusLabel(task.status, strings: strings),
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: transferStatusColor(task.status, scheme),
+                  style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
-              if (canPause)
-                IconButton(
-                  tooltip: strings.isZh ? '暂停' : 'Pause',
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 16,
-                  onPressed: () =>
-                      ref.read(transferListProvider.notifier).pause(task.id),
-                  icon: const Icon(Icons.pause),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(999),
                 ),
-              if (canResume)
-                IconButton(
-                  tooltip: task.status == TransferStatus.failed
-                      ? (strings.isZh ? '重试' : 'Retry')
-                      : (strings.isZh ? '继续' : 'Resume'),
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 16,
-                  onPressed: () =>
-                      ref.read(transferListProvider.notifier).resume(task.id),
-                  icon: Icon(
-                    task.status == TransferStatus.failed
-                        ? Icons.refresh_rounded
-                        : Icons.play_arrow,
+                child: Text(
+                  transferStatusLabel(task.status, strings: strings),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: statusColor,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 11,
                   ),
                 ),
-              if (cancellable)
-                IconButton(
-                  tooltip: strings.cancel,
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 16,
-                  onPressed: () =>
-                      ref.read(transferListProvider.notifier).cancel(task.id),
-                  icon: const Icon(Icons.close),
-                ),
-              PopupMenuButton<String>(
-                tooltip: strings.isZh ? '更多操作' : 'More actions',
-                padding: EdgeInsets.zero,
-                iconSize: 18,
-                onSelected: (action) => _handleMenuAction(context, ref, action),
-                itemBuilder: (_) => <PopupMenuEntry<String>>[
-                  if (hasLocalFile)
-                    PopupMenuItem<String>(
-                      value: 'open_file',
-                      child: Row(
-                        children: [
-                          const Icon(Icons.open_in_new_rounded, size: 16),
-                          const SizedBox(width: 8),
-                          Text(
-                            strings.isZh ? '系统直接打开' : 'Open with System App',
-                          ),
-                        ],
-                      ),
-                    ),
-                  if (hasLocalFile)
-                    PopupMenuItem<String>(
-                      value: 'reveal_folder',
-                      child: Row(
-                        children: [
-                          const Icon(Icons.folder_open_rounded, size: 16),
-                          const SizedBox(width: 8),
-                          Text(strings.isZh ? '打开所在位置' : 'Show in Folder'),
-                        ],
-                      ),
-                    ),
-                  PopupMenuItem<String>(
-                    value: 'remove',
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.delete_outline_rounded,
-                          size: 16,
-                          color: scheme.error,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          strings.isZh ? '删除记录' : 'Remove Record',
-                          style: TextStyle(color: scheme.error),
-                        ),
-                      ],
-                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          // Row 2: sleek rounded progress bar + aligned tabular percentage
+          Row(
+            children: [
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 5,
+                    color: statusColor,
                   ),
-                ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '${(progress * 100).toStringAsFixed(0)}%',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ],
           ),
           const SizedBox(height: 6),
-          LinearProgressIndicator(value: progress, minHeight: 4),
-          const SizedBox(height: 4),
+          // Row 3: progress metadata + neatly aligned compact action buttons
           Row(
             children: [
-              Flexible(
+              Expanded(
                 child: Text(
                   '${formatFileSize(task.transferredBytes)} / '
                   '${total > 0 ? formatFileSize(total) : '—'}'
@@ -683,18 +721,90 @@ class _TransferTile extends ConsumerWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 6),
-              Text(
-                '${(progress * 100).toStringAsFixed(0)}%',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
+              const SizedBox(width: 4),
+              if (canPause)
+                _CompactCardAction(
+                  tooltip: strings.isZh ? '暂停' : 'Pause',
+                  icon: Icons.pause_rounded,
+                  onPressed: () =>
+                      ref.read(transferListProvider.notifier).pause(task.id),
+                ),
+              if (canResume)
+                _CompactCardAction(
+                  tooltip: task.status == TransferStatus.failed
+                      ? (strings.isZh ? '重试' : 'Retry')
+                      : (strings.isZh ? '继续' : 'Resume'),
+                  icon: task.status == TransferStatus.failed
+                      ? Icons.refresh_rounded
+                      : Icons.play_arrow_rounded,
+                  onPressed: () =>
+                      ref.read(transferListProvider.notifier).resume(task.id),
+                ),
+              if (cancellable)
+                _CompactCardAction(
+                  tooltip: strings.cancel,
+                  icon: Icons.close_rounded,
+                  onPressed: () =>
+                      ref.read(transferListProvider.notifier).cancel(task.id),
+                ),
+              Builder(
+                builder: (btnCtx) => _CompactCardAction(
+                  tooltip: strings.isZh ? '更多操作' : 'More actions',
+                  icon: Icons.more_horiz_rounded,
+                  onPressed: () async {
+                    final box = btnCtx.findRenderObject() as RenderBox?;
+                    final anchor = box != null
+                        ? box.localToGlobal(
+                            Offset(box.size.width, box.size.height + 4),
+                          )
+                        : const Offset(200, 200);
+                    final picked = await showOrbisFrostedMenu(
+                      context: context,
+                      anchorPosition: anchor,
+                      alignRight: true,
+                      minWidth: 176,
+                      maxWidth: 224,
+                      entries: <OrbisMenuEntry>[
+                        if (hasLocalFile)
+                          OrbisMenuAction(
+                            OrbisMenuItem(
+                              id: 'open_file',
+                              label: strings.isZh
+                                  ? '系统直接打开'
+                                  : 'Open with System App',
+                              icon: Icons.open_in_new_rounded,
+                            ),
+                          ),
+                        if (hasLocalFile)
+                          OrbisMenuAction(
+                            OrbisMenuItem(
+                              id: 'reveal_folder',
+                              label: strings.isZh ? '打开所在位置' : 'Show in Folder',
+                              icon: Icons.folder_open_rounded,
+                            ),
+                          ),
+                        if (hasLocalFile) const OrbisMenuDivider(),
+                        OrbisMenuAction(
+                          OrbisMenuItem(
+                            id: 'remove',
+                            label: strings.isZh ? '删除记录' : 'Remove Record',
+                            icon: Icons.delete_outline_rounded,
+                            destructive: true,
+                          ),
+                        ),
+                      ],
+                    );
+                    if (picked != null && context.mounted) {
+                      await _handleMenuAction(context, ref, picked);
+                    }
+                  },
                 ),
               ),
             ],
           ),
           if (task.errorMessage != null)
             Padding(
-              padding: const EdgeInsets.only(top: 2),
+              padding: const EdgeInsets.only(top: 4),
               child: Text(
                 formatCoreError(task.errorMessage!, strings),
                 maxLines: 2,
@@ -705,6 +815,37 @@ class _TransferTile extends ConsumerWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _CompactCardAction extends StatelessWidget {
+  const _CompactCardAction({
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+    this.color,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onPressed;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: onPressed,
+        child: SizedBox(
+          width: 28,
+          height: 28,
+          child: Icon(icon, size: 16, color: color ?? scheme.onSurfaceVariant),
+        ),
       ),
     );
   }

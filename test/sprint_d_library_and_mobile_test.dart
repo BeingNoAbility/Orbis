@@ -110,13 +110,14 @@ void main() {
       await tester.tap(find.byTooltip('Pin to Quick Access'));
       await tester.pumpAndSettle();
 
-      // Switch to Library tab -> shows Recent History + Favorites.
+      // Switch to Library tab -> segmented pill shows Favorites & Recent History.
       await tester.tap(find.text('Library'));
       await tester.pumpAndSettle();
-      expect(find.text('Recent History'), findsOneWidget);
-      expect(find.text('Demo.mkv'), findsOneWidget);
-      expect(find.text('Favorites'), findsOneWidget);
+      expect(find.textContaining('Favorites'), findsOneWidget);
       expect(find.text('Movies'), findsOneWidget);
+      await tester.tap(find.textContaining('Recent History'));
+      await tester.pumpAndSettle();
+      expect(find.text('Demo.mkv'), findsOneWidget);
     },
   );
 

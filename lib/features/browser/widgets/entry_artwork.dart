@@ -104,11 +104,22 @@ class EntryArtwork extends ConsumerStatefulWidget {
 
 class _EntryArtworkState extends ConsumerState<EntryArtwork> {
   String? _resolvedUrl;
+  Timer? _deferTimer;
+  bool _didInitialResolve = false;
 
   @override
-  void initState() {
-    super.initState();
-    _resolveIfNeeded();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_didInitialResolve) {
+      _didInitialResolve = true;
+      _scheduleResolve();
+    }
+  }
+
+  @override
+  void dispose() {
+    _deferTimer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -117,9 +128,43 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
     if (oldWidget.entry.path != widget.entry.path ||
         oldWidget.entry.thumbUrl != widget.entry.thumbUrl ||
         oldWidget.entry.isDir != widget.entry.isDir) {
+      _deferTimer?.cancel();
       _resolvedUrl = null;
-      _resolveIfNeeded();
+      _scheduleResolve();
     }
+  }
+
+  void _scheduleResolve() {
+    final thumb = widget.entry.thumbUrl;
+    if (thumb != null && thumb.isNotEmpty) {
+      _resolvedUrl = thumb;
+      return;
+    }
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null) return;
+    final key =
+        '$serverId:${widget.entry.isDir ? 'dir' : 'img'}:${widget.entry.path}';
+    if (_artworkUrlCache.containsKey(key)) {
+      _resolvedUrl = _cacheGet(key);
+      return;
+    }
+    // Only defer uncached cover/image resolves while actively fast-scrolling;
+    // static mounts resolve immediately with zero added latency.
+    _deferTimer?.cancel();
+    if (mounted && Scrollable.recommendDeferredLoadingForContext(context)) {
+      _deferTimer = Timer(const Duration(milliseconds: 120), () {
+        if (!mounted) return;
+        if (Scrollable.recommendDeferredLoadingForContext(context)) {
+          _deferTimer = Timer(const Duration(milliseconds: 140), () {
+            if (mounted) _resolveIfNeeded();
+          });
+          return;
+        }
+        _resolveIfNeeded();
+      });
+      return;
+    }
+    _resolveIfNeeded();
   }
 
   void _resolveIfNeeded() {

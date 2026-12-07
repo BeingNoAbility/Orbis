@@ -14,6 +14,7 @@ class OrbisMenuItem {
   const OrbisMenuItem({
     required this.id,
     required this.label,
+    this.subtitle,
     this.icon,
     this.trailingHint,
     this.destructive = false,
@@ -26,6 +27,9 @@ class OrbisMenuItem {
 
   /// Localized display text.
   final String label;
+
+  /// Optional secondary line (e.g. protocol / read-only note).
+  final String? subtitle;
 
   /// Optional leading icon.
   final IconData? icon;
@@ -61,6 +65,15 @@ class OrbisMenuAction extends OrbisMenuEntry {
 class OrbisMenuDivider extends OrbisMenuEntry {
   /// Creates a divider.
   const OrbisMenuDivider();
+}
+
+/// Non-interactive group heading inside [showOrbisFrostedMenu].
+class OrbisMenuHeader extends OrbisMenuEntry {
+  /// Creates a section header.
+  const OrbisMenuHeader(this.label);
+
+  /// Localized group label.
+  final String label;
 }
 
 /// Compact square/pill quick action tile rendered in the top strip of
@@ -142,6 +155,17 @@ Future<String?> showOrbisFrostedMenu({
                           height: 1,
                           color: Theme.of(dialogCtx).colorScheme.outlineVariant
                               .withValues(alpha: 0.45),
+                        ),
+                      ),
+                      OrbisMenuHeader(:final label) => Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 6, 10, 3),
+                        child: Text(
+                          label,
+                          style: Theme.of(dialogCtx).textTheme.labelSmall
+                              ?.copyWith(
+                                color: Theme.of(dialogCtx).colorScheme.primary,
+                                fontWeight: FontWeight.w700,
+                              ),
                         ),
                       ),
                       OrbisMenuAction(:final item) => _FrostedMenuRow(
@@ -507,16 +531,34 @@ class _FrostedMenuRow extends StatelessWidget {
                 const SizedBox(width: 10),
               ],
               Expanded(
-                child: Text(
-                  item.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: effectiveColor,
-                    fontWeight: item.destructive || item.checked
-                        ? FontWeight.w600
-                        : FontWeight.w500,
-                  ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: effectiveColor,
+                        fontWeight: item.destructive || item.checked
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                      ),
+                    ),
+                    if (item.subtitle != null && item.subtitle!.isNotEmpty)
+                      Text(
+                        item.subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant.withValues(
+                            alpha: 0.78,
+                          ),
+                          fontSize: 11.5,
+                        ),
+                      ),
+                  ],
                 ),
               ),
               if (item.trailingHint != null) ...[

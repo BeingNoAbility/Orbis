@@ -6,6 +6,7 @@ import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// Reusable OpenList / WebDAV site connection form shared by [ServerFormDialog]
@@ -274,9 +275,9 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
     final strings = ref.watch(appStringsProvider);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final gap = widget.compact ? 8.0 : 12.0;
+    final gap = widget.compact ? 6.0 : 12.0;
     final fieldPadding = widget.compact
-        ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
+        ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
         : null;
 
     return Column(
@@ -298,22 +299,23 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
           ),
         ),
         SizedBox(height: gap),
-        SegmentedButton<ServerType>(
-          segments: const <ButtonSegment<ServerType>>[
-            ButtonSegment<ServerType>(
+        OrbisSegmentedPill<ServerType>(
+          compact: widget.compact,
+          selected: _type,
+          options: const <OrbisSegmentOption<ServerType>>[
+            OrbisSegmentOption<ServerType>(
               value: ServerType.openList,
-              icon: Icon(Icons.cloud_outlined, size: 16),
-              label: Text('OpenList'),
+              icon: Icons.cloud_outlined,
+              label: 'OpenList',
             ),
-            ButtonSegment<ServerType>(
+            OrbisSegmentOption<ServerType>(
               value: ServerType.webDav,
-              icon: Icon(Icons.dns_outlined, size: 16),
-              label: Text('WebDAV'),
+              icon: Icons.dns_outlined,
+              label: 'WebDAV',
             ),
           ],
-          selected: <ServerType>{_type},
-          onSelectionChanged: (selection) => setState(() {
-            _type = selection.first;
+          onChanged: (next) => setState(() {
+            _type = next;
             _testMessage = null;
           }),
         ),
@@ -408,12 +410,15 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
             ),
           ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 2),
         SwitchListTile(
           value: _allowInsecureTls,
           onChanged: (value) => setState(() => _allowInsecureTls = value),
           title: Text(strings.allowInsecureTls),
           dense: true,
+          visualDensity: widget.compact
+              ? VisualDensity.compact
+              : VisualDensity.standard,
           contentPadding: EdgeInsets.zero,
         ),
         Align(

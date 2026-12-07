@@ -20,14 +20,19 @@ Future<String?> showDesktopEntryContextMenu({
   required FileEntry entry,
 }) {
   final strings = ref.read(appStringsProvider);
+  final shortcuts = ref.read(appSettingsProvider).shortcuts;
   final activeServerId = ref.read(activeServerIdProvider);
   final perms = ref.read(activeDirectoryPermissionsProvider);
   final clip = ref.read(remoteClipboardProvider);
+  final isStarred = ref
+      .read(libraryProvider)
+      .isFavorite(activeServerId, entry.path);
   final canPasteHere = canPasteRemoteClipboard(
     clip: clip,
     activeServerId: activeServerId,
     activePerms: perms,
   );
+  String? hint(String id) => shortcuts[id];
 
   final entries = <OrbisMenuEntry>[
     OrbisMenuAction(
@@ -54,7 +59,7 @@ Future<String?> showDesktopEntryContextMenu({
         id: 'remote_copy',
         label: strings.isZh ? '复制' : 'Copy',
         icon: Icons.copy_rounded,
-        trailingHint: 'Ctrl+C',
+        trailingHint: hint('copy') ?? 'Ctrl+C',
       ),
     ),
     if (perms.canMove)
@@ -63,7 +68,7 @@ Future<String?> showDesktopEntryContextMenu({
           id: 'remote_cut',
           label: strings.isZh ? '剪切' : 'Cut',
           icon: Icons.content_cut_rounded,
-          trailingHint: 'Ctrl+X',
+          trailingHint: hint('cut') ?? 'Ctrl+X',
         ),
       ),
     if (canPasteHere && clip != null)
@@ -74,7 +79,7 @@ Future<String?> showDesktopEntryContextMenu({
               ? '粘贴到此（${clip.isCut ? '移动' : '复制'} ${clip.names.length} 项）'
               : 'Paste Here (${clip.isCut ? 'Move' : 'Copy'} ${clip.names.length})',
           icon: Icons.content_paste_rounded,
-          trailingHint: 'Ctrl+V',
+          trailingHint: hint('paste') ?? 'Ctrl+V',
         ),
       ),
     OrbisMenuAction(
@@ -116,17 +121,21 @@ Future<String?> showDesktopEntryContextMenu({
         ),
       ),
     ],
-    if (entry.isDir)
-      OrbisMenuAction(
-        OrbisMenuItem(
-          id: 'pin',
-          label:
-              ref.read(libraryProvider).isFavorite(activeServerId, entry.path)
-              ? strings.unpinFromSidebar
-              : strings.pinToQuickAccess,
-          icon: Icons.push_pin_outlined,
-        ),
+    OrbisMenuAction(
+      OrbisMenuItem(
+        id: 'pin',
+        label: entry.isDir
+            ? (isStarred ? strings.unpinFromSidebar : strings.pinToQuickAccess)
+            : (isStarred
+                  ? (strings.isZh ? '取消收藏' : 'Remove from Favorites')
+                  : (strings.isZh ? '加入收藏夹' : 'Add to Favorites')),
+        icon: isStarred
+            ? Icons.star_rounded
+            : (entry.isDir
+                  ? Icons.push_pin_outlined
+                  : Icons.star_border_rounded),
       ),
+    ),
     OrbisMenuAction(
       OrbisMenuItem(
         id: 'inspect',
@@ -140,7 +149,7 @@ Future<String?> showDesktopEntryContextMenu({
           id: 'rename',
           label: strings.rename,
           icon: Icons.drive_file_rename_outline,
-          trailingHint: 'F2',
+          trailingHint: hint('rename') ?? 'F2',
         ),
       ),
     if (perms.canDelete) ...[
@@ -150,7 +159,7 @@ Future<String?> showDesktopEntryContextMenu({
           id: 'delete',
           label: strings.delete,
           icon: Icons.delete_outline_rounded,
-          trailingHint: 'Del',
+          trailingHint: hint('delete') ?? 'Del',
           destructive: true,
         ),
       ),
@@ -162,7 +171,7 @@ Future<String?> showDesktopEntryContextMenu({
     anchorPosition: globalPosition,
     entries: entries,
     minWidth: 224,
-    maxWidth: 276,
+    maxWidth: 280,
   );
 }
 
@@ -177,6 +186,7 @@ Future<String?> showDesktopBlankContextMenu({
 }) {
   final strings = ref.read(appStringsProvider);
   final settings = ref.read(appSettingsProvider);
+  final shortcuts = settings.shortcuts;
   final perms = ref.read(activeDirectoryPermissionsProvider);
   final clip = ref.read(remoteClipboardProvider);
   final activeServerId = ref.read(activeServerIdProvider);
@@ -192,7 +202,7 @@ Future<String?> showDesktopBlankContextMenu({
         id: 'refresh',
         label: strings.refresh,
         icon: Icons.refresh_rounded,
-        trailingHint: 'F5',
+        trailingHint: shortcuts['refresh'] ?? 'F5',
       ),
     ),
     if (canPasteHere && clip != null)
@@ -203,7 +213,7 @@ Future<String?> showDesktopBlankContextMenu({
               ? '粘贴到此（${clip.isCut ? '移动' : '复制'} ${clip.names.length} 项）'
               : 'Paste Here (${clip.isCut ? 'Move' : 'Copy'} ${clip.names.length})',
           icon: Icons.content_paste_rounded,
-          trailingHint: 'Ctrl+V',
+          trailingHint: shortcuts['paste'] ?? 'Ctrl+V',
         ),
       ),
     if (perms.canWrite) ...[
@@ -212,6 +222,7 @@ Future<String?> showDesktopBlankContextMenu({
           id: 'new_folder',
           label: strings.newFolder,
           icon: Icons.create_new_folder_outlined,
+          trailingHint: shortcuts['newFolder'],
         ),
       ),
       OrbisMenuAction(
@@ -240,6 +251,7 @@ Future<String?> showDesktopBlankContextMenu({
         icon: viewMode == DesktopViewMode.details
             ? Icons.grid_view_outlined
             : Icons.view_list_outlined,
+        trailingHint: shortcuts['toggleViewMode'],
       ),
     ),
     OrbisMenuAction(
@@ -257,7 +269,7 @@ Future<String?> showDesktopBlankContextMenu({
         id: 'select_all',
         label: strings.selectAll,
         icon: Icons.select_all_rounded,
-        trailingHint: 'Ctrl+A',
+        trailingHint: shortcuts['selectAll'] ?? 'Ctrl+A',
       ),
     ),
   ];

@@ -44,6 +44,8 @@ class FlutterWindow : public Win32Window {
   bool CopyFilesToClipboard(const std::vector<std::string>& paths);
   std::optional<std::string> PickSaveFile(const std::string& suggested_name,
                                           const std::string& title);
+  std::vector<std::string> PickOpenFiles(const std::string& title,
+                                         bool allow_multiple);
   std::optional<std::string> PickDirectory(const std::string& title);
 
   // The project to run.

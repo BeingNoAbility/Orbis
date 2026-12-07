@@ -392,10 +392,16 @@ List<FileEntry> sortFileEntries({
   locale: locale,
 );
 
+/// Batch-classifies file/folder names into natural A–Z initial buckets
+/// (Latin, Chinese Pinyin via ICU4X, Japanese Kana Romaji) or `#`.
+List<String> classifyEntryBuckets({required List<String> names}) =>
+    RustLib.instance.api.crateApiCoreApiClassifyEntryBuckets(names: names);
+
 /// Resolves a lightweight local cover image (`folder.jpg`, `poster.jpg`,
 /// `cover.png`, `backdrop.jpg`, `fanart.jpg`) inside `dir_path` without any
-/// external scraping. Checks SQLite `dir_cache` first; falls back to one
-/// cached `list_dir` peek if unseen.
+/// external scraping. Checks SQLite `dir_cache` first; never pollutes `dir_cache`
+/// with partial pages, and probes high-priority cover filenames directly via
+/// `stat` when a directory listing is paginated behind subdirectories.
 Future<String?> resolveFolderCover({
   required String serverId,
   required String dirPath,

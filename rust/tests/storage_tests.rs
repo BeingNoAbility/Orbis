@@ -1186,3 +1186,61 @@ async fn webdav_permissions_parses_options_allow_read_only_rw_and_fallback() {
         rust_lib_orbis::models::AccountPermissions::full_no_offline()
     );
 }
+
+#[tokio::test]
+async fn openlist_permissions_does_not_cache_transient_failure() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use wiremock::Respond;
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/auth/login"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200, "message": "success", "data": { "token": "jwt-ok" }
+        })))
+        .mount(&server)
+        .await;
+
+    struct FlakyMe {
+        calls: Arc<AtomicUsize>,
+    }
+    impl Respond for FlakyMe {
+        fn respond(&self, _req: &wiremock::Request) -> ResponseTemplate {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                // First call simulates transient 502 error before secret/network settles.
+                ResponseTemplate::new(502)
+            } else {
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "code": 200,
+                    "message": "success",
+                    "data": { "username": "ro", "role": 0, "permission": 0 }
+                }))
+            }
+        }
+    }
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    Mock::given(method("GET"))
+        .and(path("/api/me"))
+        .respond_with(FlakyMe {
+            calls: Arc::clone(&calls),
+        })
+        .mount(&server)
+        .await;
+
+    let driver = OpenListProvider::new(openlist_config(&server.uri())).expect("ol");
+    // First attempt fails -> returns fallback without permanently caching it.
+    let first = driver.permissions().await.expect("first");
+    assert!(!first.is_read_only);
+    // Second attempt retries /api/me -> converges to real read-only permissions & caches them.
+    let second = driver.permissions().await.expect("second");
+    assert!(second.is_read_only);
+    assert!(!second.can_write);
+    assert!(!second.can_delete);
+    // Third call hits cache (total /api/me calls == 2).
+    let third = driver.permissions().await.expect("third");
+    assert_eq!(third, second);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}

@@ -23,18 +23,52 @@ enum AppLanguagePreference {
   en,
 }
 
-/// Default customizable keyboard shortcut map.
+/// Action bound to a vertical swipe gesture on the left or right half of the player.
+enum PlayerVerticalSwipeAction {
+  /// Adjust per-window screen brightness.
+  brightness,
+
+  /// Adjust hardware/player audio volume.
+  volume,
+
+  /// Disable vertical swipe on this side.
+  off,
+}
+
+/// Default customizable keyboard shortcut map (Player + File Manager).
 const Map<String, String> defaultAppShortcuts = <String, String>{
+  // Player
   'playPause': 'Space',
   'fullscreen': 'F',
   'seekBack': 'ArrowLeft',
   'seekForward': 'ArrowRight',
   'volumeUp': 'ArrowUp',
   'volumeDown': 'ArrowDown',
+  'mute': 'M',
+  'prevEpisode': 'P',
+  'nextEpisode': 'N',
+  'speedDown': '[',
+  'speedUp': ']',
+  'speedReset': '\\',
+  'cycleSubtitle': 'S',
+  'cycleFitMode': 'A',
+  // File Manager
   'newTab': 'Ctrl+T',
   'closeTab': 'Ctrl+W',
   'refresh': 'F5',
   'focusSearch': 'Ctrl+F',
+  'goUp': 'Backspace',
+  'newFolder': 'Ctrl+Shift+N',
+  'copy': 'Ctrl+C',
+  'cut': 'Ctrl+X',
+  'paste': 'Ctrl+V',
+  'rename': 'F2',
+  'delete': 'Delete',
+  'selectAll': 'Ctrl+A',
+  'toggleViewMode': 'Ctrl+Shift+V',
+  'toggleSplitView': 'Ctrl+\\',
+  'toggleTransfers': 'Ctrl+J',
+  'toggleInspector': 'Ctrl+I',
 };
 
 /// Immutable persisted user preferences.
@@ -65,6 +99,14 @@ class AppSettingsState {
     this.lastActiveServerId,
     this.tempCacheDir = '',
     this.onboardingCompleted = false,
+    this.tvMediaOnlyFilter = true,
+    this.playerSeekSeconds = 10,
+    this.playerLeftSwipeAction = PlayerVerticalSwipeAction.brightness,
+    this.playerRightSwipeAction = PlayerVerticalSwipeAction.volume,
+    this.playerDoubleTapSidesSeek = true,
+    this.playerLongPressRate = 2.0,
+    this.desktopSizeColWidth = 108,
+    this.desktopModifiedColWidth = 172,
   });
 
   /// Light / Dark / System theme mode.
@@ -136,6 +178,33 @@ class AppSettingsState {
   /// Whether the first-run onboarding wizard has been completed or dismissed.
   final bool onboardingCompleted;
 
+  /// When true on Android TV, hides non-media sidecars (`.ass`, `.srt`, `.nfo`,
+  /// `.txt`, etc.) and keeps folders, videos, audio, and images (plus hides
+  /// cover artwork inside video directories).
+  final bool tvMediaOnlyFilter;
+
+  /// Customizable seek step in seconds (`1`..`120`, default `10`) shared across
+  /// player transport buttons, keyboard arrows, mobile double-tap, and TV D-pad.
+  final int playerSeekSeconds;
+
+  /// Mobile player left-half vertical swipe action (default: brightness).
+  final PlayerVerticalSwipeAction playerLeftSwipeAction;
+
+  /// Mobile player right-half vertical swipe action (default: volume).
+  final PlayerVerticalSwipeAction playerRightSwipeAction;
+
+  /// Whether double-tapping left/right thirds of the player rewinds/fast-forwards.
+  final bool playerDoubleTapSidesSeek;
+
+  /// Playback speed held during long-press (`0.0` = disabled; default `2.0`).
+  final double playerLongPressRate;
+
+  /// Persisted width (px) of the Desktop Details `Size` column.
+  final double desktopSizeColWidth;
+
+  /// Persisted width (px) of the Desktop Details `Modified` column.
+  final double desktopModifiedColWidth;
+
   /// Projects playback tunables into a [PlayerEngineConfig].
   PlayerEngineConfig get playerEngineConfig => PlayerEngineConfig(
     hwdecMode: hwdecMode,
@@ -191,6 +260,14 @@ class AppSettingsState {
     bool clearLastActiveServerId = false,
     String? tempCacheDir,
     bool? onboardingCompleted,
+    bool? tvMediaOnlyFilter,
+    int? playerSeekSeconds,
+    PlayerVerticalSwipeAction? playerLeftSwipeAction,
+    PlayerVerticalSwipeAction? playerRightSwipeAction,
+    bool? playerDoubleTapSidesSeek,
+    double? playerLongPressRate,
+    double? desktopSizeColWidth,
+    double? desktopModifiedColWidth,
   }) => AppSettingsState(
     themeMode: themeMode ?? this.themeMode,
     languagePreference: languagePreference ?? this.languagePreference,
@@ -218,6 +295,17 @@ class AppSettingsState {
         : (lastActiveServerId ?? this.lastActiveServerId),
     tempCacheDir: tempCacheDir ?? this.tempCacheDir,
     onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
+    tvMediaOnlyFilter: tvMediaOnlyFilter ?? this.tvMediaOnlyFilter,
+    playerSeekSeconds: playerSeekSeconds ?? this.playerSeekSeconds,
+    playerLeftSwipeAction: playerLeftSwipeAction ?? this.playerLeftSwipeAction,
+    playerRightSwipeAction:
+        playerRightSwipeAction ?? this.playerRightSwipeAction,
+    playerDoubleTapSidesSeek:
+        playerDoubleTapSidesSeek ?? this.playerDoubleTapSidesSeek,
+    playerLongPressRate: playerLongPressRate ?? this.playerLongPressRate,
+    desktopSizeColWidth: desktopSizeColWidth ?? this.desktopSizeColWidth,
+    desktopModifiedColWidth:
+        desktopModifiedColWidth ?? this.desktopModifiedColWidth,
   );
 
   /// Serializes to JSON string.
@@ -245,6 +333,14 @@ class AppSettingsState {
     'lastActiveServerId': lastActiveServerId,
     'tempCacheDir': tempCacheDir,
     'onboardingCompleted': onboardingCompleted,
+    'tvMediaOnlyFilter': tvMediaOnlyFilter,
+    'playerSeekSeconds': playerSeekSeconds,
+    'playerLeftSwipeAction': playerLeftSwipeAction.name,
+    'playerRightSwipeAction': playerRightSwipeAction.name,
+    'playerDoubleTapSidesSeek': playerDoubleTapSidesSeek,
+    'playerLongPressRate': playerLongPressRate,
+    'desktopSizeColWidth': desktopSizeColWidth,
+    'desktopModifiedColWidth': desktopModifiedColWidth,
   });
 
   /// Deserializes from JSON string.
@@ -326,6 +422,34 @@ class AppSettingsState {
       lastActiveServerId: map['lastActiveServerId'] as String?,
       tempCacheDir: map['tempCacheDir'] as String? ?? '',
       onboardingCompleted: map['onboardingCompleted'] as bool? ?? false,
+      tvMediaOnlyFilter: map['tvMediaOnlyFilter'] as bool? ?? true,
+      playerSeekSeconds: ((map['playerSeekSeconds'] as num?)?.toInt() ?? 10)
+          .clamp(1, 120),
+      playerLeftSwipeAction: PlayerVerticalSwipeAction.values.firstWhere(
+        (v) => v.name == map['playerLeftSwipeAction'],
+        orElse: () => PlayerVerticalSwipeAction.brightness,
+      ),
+      playerRightSwipeAction: PlayerVerticalSwipeAction.values.firstWhere(
+        (v) => v.name == map['playerRightSwipeAction'],
+        orElse: () => PlayerVerticalSwipeAction.volume,
+      ),
+      playerDoubleTapSidesSeek:
+          map['playerDoubleTapSidesSeek'] as bool? ?? true,
+      playerLongPressRate:
+          ((map['playerLongPressRate'] as num?)?.toDouble() ?? 2.0).clamp(
+            0.0,
+            4.0,
+          ),
+      desktopSizeColWidth:
+          ((map['desktopSizeColWidth'] as num?)?.toDouble() ?? 108.0).clamp(
+            72.0,
+            220.0,
+          ),
+      desktopModifiedColWidth:
+          ((map['desktopModifiedColWidth'] as num?)?.toDouble() ?? 172.0).clamp(
+            116.0,
+            280.0,
+          ),
     );
   }
 }
@@ -569,6 +693,52 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   void setOnboardingCompleted(bool completed) {
     if (state.onboardingCompleted == completed) return;
     state = state.copyWith(onboardingCompleted: completed);
+    _persist();
+  }
+
+  /// Toggles TV media-only whitelist filter (default true).
+  void setTvMediaOnlyFilter(bool enabled) {
+    if (state.tvMediaOnlyFilter == enabled) return;
+    state = state.copyWith(tvMediaOnlyFilter: enabled);
+    _persist();
+  }
+
+  /// Updates customizable player seek step in seconds (`1`..`120`).
+  void setPlayerSeekSeconds(int seconds) {
+    state = state.copyWith(playerSeekSeconds: seconds.clamp(1, 120));
+    _persist();
+  }
+
+  /// Updates mobile player left-half vertical swipe action.
+  void setPlayerLeftSwipeAction(PlayerVerticalSwipeAction action) {
+    state = state.copyWith(playerLeftSwipeAction: action);
+    _persist();
+  }
+
+  /// Updates mobile player right-half vertical swipe action.
+  void setPlayerRightSwipeAction(PlayerVerticalSwipeAction action) {
+    state = state.copyWith(playerRightSwipeAction: action);
+    _persist();
+  }
+
+  /// Toggles double-tap left/right thirds seeking in player.
+  void setPlayerDoubleTapSidesSeek(bool enabled) {
+    state = state.copyWith(playerDoubleTapSidesSeek: enabled);
+    _persist();
+  }
+
+  /// Updates long-press speed multiplier (`0.0` disables long-press boost).
+  void setPlayerLongPressRate(double rate) {
+    state = state.copyWith(playerLongPressRate: rate.clamp(0.0, 4.0));
+    _persist();
+  }
+
+  /// Updates and persists Desktop Details column widths.
+  void setDesktopColumnWidths({double? sizeWidth, double? modifiedWidth}) {
+    state = state.copyWith(
+      desktopSizeColWidth: sizeWidth?.clamp(72.0, 220.0),
+      desktopModifiedColWidth: modifiedWidth?.clamp(116.0, 280.0),
+    );
     _persist();
   }
 }

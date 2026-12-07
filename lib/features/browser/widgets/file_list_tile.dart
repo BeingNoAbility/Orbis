@@ -1,9 +1,6 @@
-import 'package:orbis/core/theme/app_theme.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
-import 'package:orbis/core/providers/core_providers.dart';
-import 'package:intl/intl.dart';
+import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// Icon shown for a given [FileType].
@@ -51,11 +48,17 @@ String formatFileSize(int bytes) {
   return '${value.toStringAsFixed(digits)} ${units[unitIndex]}';
 }
 
-/// Formats a Unix-seconds timestamp as `yyyy-MM-dd HH:mm`.
+/// Formats a Unix-seconds timestamp as `yyyy-MM-dd HH:mm` with zero `DateFormat`
+/// object allocations so 120fps scrollbar dragging stays completely jank-free.
 String formatModifiedAt(int seconds) {
   if (seconds <= 0) return '—';
-  final date = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
-  return DateFormat('yyyy-MM-dd HH:mm').format(date);
+  final d = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  final y = d.year.toString().padLeft(4, '0');
+  final mo = d.month.toString().padLeft(2, '0');
+  final day = d.day.toString().padLeft(2, '0');
+  final h = d.hour.toString().padLeft(2, '0');
+  final mi = d.minute.toString().padLeft(2, '0');
+  return '$y-$mo-$day $h:$mi';
 }
 
 /// Tinted squircle icon badge used across list rows and cards.
@@ -86,23 +89,33 @@ class FileTypeBadge extends StatelessWidget {
 }
 
 /// One row of the unified file list (supports both mobile ListTile layout and
-/// Windows Explorer-aligned desktop tabular columns).
-class FileListTile extends ConsumerWidget {
+/// Windows Explorer-aligned desktop tabular columns with customizable widths).
+///
+/// Implemented as a pure [StatelessWidget] (no per-row Riverpod subscriptions)
+/// so fast scrollbar dragging across thousands of entries stays 120fps smooth.
+class FileListTile extends StatelessWidget {
   /// Creates the tile.
   const FileListTile({
     required this.entry,
+    this.strings,
     this.onTap,
     this.onDoubleTap,
     this.onAction,
+    this.onMorePressed,
     this.trailing,
     this.selected = false,
     this.tabular = false,
     this.touchFriendly = false,
+    this.sizeColumnWidth = 108,
+    this.modifiedColumnWidth = 172,
     super.key,
   });
 
   /// Entry to render.
   final FileEntry entry;
+
+  /// Optional pre-resolved localized strings (passed by parent to avoid per-row watches).
+  final AppStrings? strings;
 
   /// Invoked on tap (select or enter directory/preview).
   final VoidCallback? onTap;
@@ -110,8 +123,11 @@ class FileListTile extends ConsumerWidget {
   /// Invoked on double-tap (desktop open).
   final VoidCallback? onDoubleTap;
 
-  /// Invoked when the trailing menu is used.
+  /// Legacy callback invoked when fallback menu is used.
   final ValueChanged<String>? onAction;
+
+  /// Invoked with anchor position when the trailing `⋮` button is pressed (opens Option A frosted menu).
+  final ValueChanged<Offset>? onMorePressed;
 
   /// Replaces the default trailing menu.
   final Widget? trailing;
@@ -122,15 +138,21 @@ class FileListTile extends ConsumerWidget {
   /// When true, renders Name / Size / Modified aligned under desktop column headers.
   final bool tabular;
 
-  /// Relaxes row height to 48dp for wide touch-primary Android/iOS tablets.
+  /// Relaxes row height to 50dp for wide touch-primary Android/iOS tablets.
   final bool touchFriendly;
 
+  /// Width (px) of the Size column in tabular Desktop mode.
+  final double sizeColumnWidth;
+
+  /// Width (px) of the Modified column in tabular Desktop mode.
+  final double modifiedColumnWidth;
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final strings = ref.watch(appStringsProvider);
-    final menu = _buildTrailing(strings);
+    final effectiveStrings = strings ?? const AppStrings(AppLanguage.en);
+    final menu = _buildTrailing(context, effectiveStrings);
 
     if (tabular) {
       return Padding(
@@ -146,7 +168,7 @@ class FileListTile extends ConsumerWidget {
             borderRadius: BorderRadius.circular(AppTheme.radiusMd),
             hoverColor: scheme.primary.withValues(alpha: 0.06),
             child: Container(
-              height: touchFriendly ? 48 : 44,
+              height: touchFriendly ? 50 : AppTheme.desktopRowHeight,
               padding: const EdgeInsets.symmetric(horizontal: 10),
               decoration: selected
                   ? BoxDecoration(
@@ -159,7 +181,6 @@ class FileListTile extends ConsumerWidget {
               child: Row(
                 children: [
                   Expanded(
-                    flex: 3,
                     child: Row(
                       children: [
                         FileTypeBadge(fileType: entry.fileType, size: 30),
@@ -179,7 +200,8 @@ class FileListTile extends ConsumerWidget {
                       ],
                     ),
                   ),
-                  Expanded(
+                  SizedBox(
+                    width: sizeColumnWidth,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       child: Text(
@@ -192,14 +214,17 @@ class FileListTile extends ConsumerWidget {
                       ),
                     ),
                   ),
-                  Expanded(
-                    flex: 2,
-                    child: Text(
-                      formatModifiedAt(entry.modifiedAt),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
+                  SizedBox(
+                    width: modifiedColumnWidth,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text(
+                        formatModifiedAt(entry.modifiedAt),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
                   ),
@@ -223,7 +248,7 @@ class FileListTile extends ConsumerWidget {
       child: Material(
         color: selected
             ? scheme.primary.withValues(alpha: 0.14)
-            : AppTheme.panelSurface(context).withValues(alpha: 0.55),
+            : AppTheme.panelSurface(context).withValues(alpha: 0.58),
         borderRadius: BorderRadius.circular(AppTheme.radiusMd),
         child: ListTile(
           onTap: onTap,
@@ -239,13 +264,12 @@ class FileListTile extends ConsumerWidget {
                   : scheme.outlineVariant.withValues(alpha: 0.25),
             ),
           ),
-          leading: FileTypeBadge(fileType: entry.fileType, size: 40),
+          leading: FileTypeBadge(fileType: entry.fileType, size: 42),
           title: Text(
             entry.name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodyLarge?.copyWith(
-              fontSize: 15,
               fontWeight: entry.isDir ? FontWeight.w600 : FontWeight.w500,
             ),
           ),
@@ -253,7 +277,7 @@ class FileListTile extends ConsumerWidget {
             padding: const EdgeInsets.only(top: 2),
             child: Text(
               entry.isDir
-                  ? '${strings.folder}  ·  ${formatModifiedAt(entry.modifiedAt)}'
+                  ? '${effectiveStrings.folder}  ·  ${formatModifiedAt(entry.modifiedAt)}'
                   : '${formatFileSize(entry.size)}  ·  ${formatModifiedAt(entry.modifiedAt)}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -268,23 +292,49 @@ class FileListTile extends ConsumerWidget {
     );
   }
 
-  Widget? _buildTrailing(AppStrings strings) {
+  Widget? _buildTrailing(BuildContext context, AppStrings effectiveStrings) {
     if (trailing != null) return trailing;
+    if (onMorePressed != null) {
+      return Builder(
+        builder: (btnCtx) => IconButton(
+          tooltip: effectiveStrings.isZh ? '更多操作' : 'Actions',
+          visualDensity: VisualDensity.compact,
+          iconSize: 18,
+          onPressed: () {
+            final box = btnCtx.findRenderObject() as RenderBox?;
+            final anchor = box != null
+                ? box.localToGlobal(Offset(box.size.width, box.size.height))
+                : Offset.zero;
+            onMorePressed!(anchor);
+          },
+          icon: const Icon(Icons.more_vert_rounded),
+        ),
+      );
+    }
     if (onAction == null) return null;
     return PopupMenuButton<String>(
-      tooltip: strings.isZh ? '更多操作' : 'Actions',
+      tooltip: effectiveStrings.isZh ? '更多操作' : 'Actions',
       icon: const Icon(Icons.more_vert, size: 18),
       onSelected: onAction,
       itemBuilder: (context) => <PopupMenuEntry<String>>[
         if (!entry.isDir)
-          PopupMenuItem<String>(value: 'preview', child: Text(strings.preview)),
+          PopupMenuItem<String>(
+            value: 'preview',
+            child: Text(effectiveStrings.preview),
+          ),
         if (!entry.isDir)
           PopupMenuItem<String>(
             value: 'download',
-            child: Text(strings.download),
+            child: Text(effectiveStrings.download),
           ),
-        PopupMenuItem<String>(value: 'rename', child: Text(strings.rename)),
-        PopupMenuItem<String>(value: 'delete', child: Text(strings.delete)),
+        PopupMenuItem<String>(
+          value: 'rename',
+          child: Text(effectiveStrings.rename),
+        ),
+        PopupMenuItem<String>(
+          value: 'delete',
+          child: Text(effectiveStrings.delete),
+        ),
       ],
     );
   }

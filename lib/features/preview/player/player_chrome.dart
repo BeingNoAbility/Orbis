@@ -90,7 +90,7 @@ class PlayerTopBar extends ConsumerWidget {
                       style: const TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.w600,
-                        fontSize: 14,
+                        fontSize: 15,
                       ),
                     ),
                     Row(
@@ -133,7 +133,172 @@ class PlayerTopBar extends ConsumerWidget {
   }
 }
 
+/// Center floating translucent transport trio (`[↺ -Ns] [▶/❚❚] [↻ +Ns]`) shown
+/// on compact/mobile screens when the HUD is visible so the bottom dock stays
+/// clean and single-row without crowding.
+class PlayerCenterTransportOverlay extends StatelessWidget {
+  /// Creates the center transport overlay.
+  const PlayerCenterTransportOverlay({
+    required this.playing,
+    required this.seekSeconds,
+    required this.onTogglePlayPause,
+    required this.onSeekBackward,
+    required this.onSeekForward,
+    this.playlistLength = 0,
+    this.hasPrevEpisode = false,
+    this.hasNextEpisode = false,
+    this.onPrevEpisode,
+    this.onNextEpisode,
+    super.key,
+  });
+
+  final bool playing;
+  final int seekSeconds;
+  final VoidCallback onTogglePlayPause;
+  final VoidCallback onSeekBackward;
+  final VoidCallback onSeekForward;
+  final int playlistLength;
+  final bool hasPrevEpisode;
+  final bool hasNextEpisode;
+  final VoidCallback? onPrevEpisode;
+  final VoidCallback? onNextEpisode;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (playlistLength > 1) ...[
+            _CenterCircleButton(
+              size: 44,
+              onTap: hasPrevEpisode ? onPrevEpisode : null,
+              child: Icon(
+                Icons.skip_previous_rounded,
+                size: 24,
+                color: hasPrevEpisode ? Colors.white : Colors.white30,
+              ),
+            ),
+            const SizedBox(width: 14),
+          ],
+          _CenterCircleButton(
+            size: 54,
+            onTap: onSeekBackward,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.replay_rounded, size: 22, color: Colors.white),
+                Text(
+                  '-${seekSeconds}s',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    height: 1.0,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 22),
+          _CenterCircleButton(
+            size: 66,
+            primary: true,
+            onTap: onTogglePlayPause,
+            child: Icon(
+              playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              size: 36,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(width: 22),
+          _CenterCircleButton(
+            size: 54,
+            onTap: onSeekForward,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(
+                  Icons.forward_rounded,
+                  size: 22,
+                  color: Colors.white,
+                ),
+                Text(
+                  '+${seekSeconds}s',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    height: 1.0,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (playlistLength > 1) ...[
+            const SizedBox(width: 14),
+            _CenterCircleButton(
+              size: 44,
+              onTap: hasNextEpisode ? onNextEpisode : null,
+              child: Icon(
+                Icons.skip_next_rounded,
+                size: 24,
+                color: hasNextEpisode ? Colors.white : Colors.white30,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CenterCircleButton extends StatelessWidget {
+  const _CenterCircleButton({
+    required this.size,
+    required this.child,
+    this.primary = false,
+    this.onTap,
+  });
+
+  final double size;
+  final Widget child;
+  final bool primary;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: primary
+          ? AppTheme.seed.withValues(alpha: 0.88)
+          : const Color(0xAA0C1322),
+      shape: CircleBorder(
+        side: BorderSide(
+          color: primary
+              ? Colors.white.withValues(alpha: 0.35)
+              : Colors.white.withValues(alpha: 0.2),
+          width: 1.2,
+        ),
+      ),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: Center(child: child),
+        ),
+      ),
+    );
+  }
+}
+
 /// Floating frosted bottom transport dock for [MediaPlayerPage].
+///
+/// Adapts across Mobile (`< 640dp`, compact 1-row dock paired with
+/// [PlayerCenterTransportOverlay]) and Desktop / TV (`>= 640dp`, balanced
+/// 2-cluster 1-row transport + quick pills + `More` overflow sheet) so buttons
+/// never crowd or wrap awkwardly.
 class PlayerBottomDock extends ConsumerWidget {
   /// Creates the bottom dock.
   const PlayerBottomDock({
@@ -155,6 +320,10 @@ class PlayerBottomDock extends ConsumerWidget {
     required this.onCycleFitMode,
     required this.onToggleHwdec,
     required this.onToggleFullscreen,
+    this.seekSeconds = 10,
+    this.onSeekBackward,
+    this.onSeekForward,
+    this.onOpenMore,
     this.activeEngineLabel,
     this.switchingEngine = false,
     this.onHotSwitchEngine,
@@ -181,6 +350,10 @@ class PlayerBottomDock extends ConsumerWidget {
   final VoidCallback onCycleFitMode;
   final ValueChanged<bool> onToggleHwdec;
   final VoidCallback onToggleFullscreen;
+  final int seekSeconds;
+  final VoidCallback? onSeekBackward;
+  final VoidCallback? onSeekForward;
+  final VoidCallback? onOpenMore;
   final String? activeEngineLabel;
   final bool switchingEngine;
   final VoidCallback? onHotSwitchEngine;
@@ -211,7 +384,7 @@ class PlayerBottomDock extends ConsumerWidget {
                   formatPlayerDuration(status.position),
                   style: const TextStyle(
                     color: Colors.white70,
-                    fontSize: 12,
+                    fontSize: 12.5,
                     fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
                   ),
                 ),
@@ -239,114 +412,251 @@ class PlayerBottomDock extends ConsumerWidget {
                   formatPlayerDuration(status.duration),
                   style: const TextStyle(
                     color: Colors.white70,
-                    fontSize: 12,
+                    fontSize: 12.5,
                     fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 2),
+            const SizedBox(height: 4),
             LayoutBuilder(
               builder: (context, constraints) {
-                final controls = <Widget>[
+                final isCompact = constraints.maxWidth < 640;
+
+                if (isCompact) {
+                  // Mobile single-row clean dock: transport lives in
+                  // PlayerCenterTransportOverlay while secondary tools live in
+                  // the More sheet — zero wrapping or crowding.
+                  final compactPills = <Widget>[
+                    if (playlistLength > 1)
+                      PlayerDockPill(
+                        icon: Icons.playlist_play_rounded,
+                        label: strings.episodes,
+                        compact: true,
+                        onTap: onOpenPlaylist,
+                        onFocusActivity: onUserActivity,
+                      ),
+                    if (!isAudio)
+                      PlayerDockPill(
+                        icon: Icons.subtitles_outlined,
+                        label: strings.subtitles,
+                        compact: true,
+                        active: status.activeSubtitleTrackId != null,
+                        onTap: onOpenSubtitles,
+                        onFocusActivity: onUserActivity,
+                      ),
+                    PlayerDockPill(
+                      icon: Icons.audiotrack_outlined,
+                      label: strings.audioTrack,
+                      compact: true,
+                      active: status.audioTracks.length > 1,
+                      onTap: onOpenAudio,
+                      onFocusActivity: onUserActivity,
+                    ),
+                    PlayerDockPill(
+                      icon: Icons.speed_rounded,
+                      label: '${formatPlayerRate(status.rate)}x',
+                      compact: true,
+                      active: status.rate != 1.0,
+                      onTap: onOpenSpeed,
+                      onFocusActivity: onUserActivity,
+                    ),
+                    if (onOpenMore != null)
+                      PlayerDockPill(
+                        icon: Icons.tune_rounded,
+                        label: strings.isZh ? '更多' : 'More',
+                        compact: true,
+                        onTap: onOpenMore!,
+                        onFocusActivity: onUserActivity,
+                      ),
+                  ];
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (var i = 0; i < compactPills.length; i++) ...[
+                                if (i > 0) const SizedBox(width: 4),
+                                compactPills[i],
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      PlayerDockPill(
+                        icon: isFullscreen
+                            ? Icons.fullscreen_exit_rounded
+                            : Icons.fullscreen_rounded,
+                        label: '',
+                        compact: true,
+                        active: isFullscreen,
+                        tooltip: isFullscreen
+                            ? strings.exitFullscreen
+                            : strings.fullscreen,
+                        onTap: onToggleFullscreen,
+                        onFocusActivity: onUserActivity,
+                      ),
+                    ],
+                  );
+                }
+
+                // Wide Desktop / TV balanced 2-cluster 1-row dock:
+                // Left: [Prev] [-Ns] [Play/Pause] [+Ns] [Next]
+                // Right: [Episodes] [Subtitles] [Audio] [Speed] [Engine] [More] [Fullscreen]
+                final tightWide = constraints.maxWidth < 940;
+                final pillGap = tightWide ? 4.0 : 7.0;
+                final leftCluster = <Widget>[
                   if (playlistLength > 1)
                     IconButton(
+                      padding: tightWide ? EdgeInsets.zero : null,
+                      constraints: tightWide
+                          ? const BoxConstraints(minWidth: 32, minHeight: 32)
+                          : null,
+                      visualDensity: VisualDensity.compact,
                       tooltip: strings.isZh ? '上一集' : 'Previous episode',
                       color: hasPrevEpisode ? Colors.white : Colors.white30,
                       onPressed: hasPrevEpisode ? onPrevEpisode : null,
-                      icon: const Icon(Icons.skip_previous_rounded),
+                      icon: Icon(
+                        Icons.skip_previous_rounded,
+                        size: tightWide ? 20 : 24,
+                      ),
                     ),
+                  if (onSeekBackward != null) ...[
+                    PlayerDockPill(
+                      icon: Icons.replay_rounded,
+                      label: '-${seekSeconds}s',
+                      compact: tightWide,
+                      tooltip: strings.isZh
+                          ? '快退 $seekSeconds 秒'
+                          : 'Seek back ${seekSeconds}s',
+                      onTap: onSeekBackward!,
+                      onFocusActivity: onUserActivity,
+                    ),
+                    SizedBox(width: pillGap),
+                  ],
                   _PlayerPlayPauseButton(
                     playing: playing,
+                    compact: tightWide,
                     focusNode: playPauseFocusNode,
                     onTap: onTogglePlayPause,
                     onFocusChange: (focused) {
                       if (focused) onUserActivity?.call();
                     },
                   ),
+                  if (onSeekForward != null) ...[
+                    SizedBox(width: pillGap),
+                    PlayerDockPill(
+                      icon: Icons.forward_rounded,
+                      label: '+${seekSeconds}s',
+                      compact: tightWide,
+                      tooltip: strings.isZh
+                          ? '快进 $seekSeconds 秒'
+                          : 'Seek forward ${seekSeconds}s',
+                      onTap: onSeekForward!,
+                      onFocusActivity: onUserActivity,
+                    ),
+                  ],
                   if (playlistLength > 1)
                     IconButton(
+                      padding: tightWide ? EdgeInsets.zero : null,
+                      constraints: tightWide
+                          ? const BoxConstraints(minWidth: 32, minHeight: 32)
+                          : null,
+                      visualDensity: VisualDensity.compact,
                       tooltip: strings.isZh ? '下一集' : 'Next episode',
                       color: hasNextEpisode ? Colors.white : Colors.white30,
                       onPressed: hasNextEpisode ? onNextEpisode : null,
-                      icon: const Icon(Icons.skip_next_rounded),
+                      icon: Icon(
+                        Icons.skip_next_rounded,
+                        size: tightWide ? 20 : 24,
+                      ),
                     ),
-                  const SizedBox(width: 8),
-                  if (playlistLength > 1) ...[
+                ];
+
+                final rightCluster = <Widget>[
+                  if (playlistLength > 1)
                     PlayerDockPill(
                       icon: Icons.playlist_play_rounded,
                       label: strings.episodes,
+                      compact: tightWide,
                       onTap: onOpenPlaylist,
                       onFocusActivity: onUserActivity,
                     ),
-                    const SizedBox(width: 8),
-                  ],
-                  if (!isAudio) ...[
+                  if (!isAudio)
                     PlayerDockPill(
                       icon: Icons.subtitles_outlined,
                       label: strings.subtitles,
+                      compact: tightWide,
                       active: status.activeSubtitleTrackId != null,
                       onTap: onOpenSubtitles,
                       onFocusActivity: onUserActivity,
                     ),
-                    const SizedBox(width: 8),
-                  ],
                   PlayerDockPill(
                     icon: Icons.audiotrack_outlined,
                     label: strings.audioTrack,
+                    compact: tightWide,
                     active: status.audioTracks.length > 1,
                     onTap: onOpenAudio,
                     onFocusActivity: onUserActivity,
                   ),
-                  const SizedBox(width: 8),
                   PlayerDockPill(
                     icon: Icons.speed_rounded,
                     label: '${formatPlayerRate(status.rate)}x',
+                    compact: tightWide,
                     active: status.rate != 1.0,
                     onTap: onOpenSpeed,
                     onFocusActivity: onUserActivity,
                   ),
-                  if (!isAudio) ...[
-                    const SizedBox(width: 8),
-                    PlayerDockPill(
-                      icon: Icons.aspect_ratio_rounded,
-                      label: switch (status.fitMode) {
-                        VideoFitMode.contain => strings.fitContain,
-                        VideoFitMode.cover => strings.fitCover,
-                        VideoFitMode.fill => strings.fitStretch,
-                      },
-                      onTap: onCycleFitMode,
-                      onFocusActivity: onUserActivity,
-                    ),
-                  ],
-                  const SizedBox(width: 8),
-                  PlayerDockPill(
-                    icon: Icons.memory_rounded,
-                    label: status.hardwareDecode ? 'HW' : 'SW',
-                    active: status.hardwareDecode,
-                    tooltip: strings.isZh
-                        ? '切换硬件解码'
-                        : 'Toggle hardware decoding',
-                    onTap: () {
-                      final next = !status.hardwareDecode;
-                      unawaited(backend.setHardwareDecode(enabled: next));
-                      onToggleHwdec(next);
-                    },
-                    onFocusActivity: onUserActivity,
-                  ),
-                  if (activeEngineLabel != null &&
-                      onHotSwitchEngine != null) ...[
-                    const SizedBox(width: 8),
+                  if (activeEngineLabel != null && onHotSwitchEngine != null)
                     PlayerDockPill(
                       icon: Icons.swap_horiz_rounded,
                       label: switchingEngine ? '…' : activeEngineLabel!,
+                      compact: tightWide,
                       active: activeEngineLabel == 'Media3',
                       tooltip: strings.isZh ? '热切播放引擎（Media3 / libmpv，保留当前进度）' : 'Hot-switch engine (Media3 / libmpv, keeps position)',
                       onTap: switchingEngine ? () {} : onHotSwitchEngine!,
                       onFocusActivity: onUserActivity,
                     ),
+                  if (onOpenMore != null)
+                    PlayerDockPill(
+                      icon: Icons.tune_rounded,
+                      label: tightWide ? '' : (strings.isZh ? '更多' : 'More'),
+                      compact: tightWide,
+                      tooltip: strings.isZh
+                          ? '画幅比例 / 硬件解码 / 快进秒数'
+                          : 'Aspect Ratio / HW Decode / Seek Step',
+                      onTap: onOpenMore!,
+                      onFocusActivity: onUserActivity,
+                    )
+                  else ...[
+                    if (!isAudio)
+                      PlayerDockPill(
+                        icon: Icons.aspect_ratio_rounded,
+                        label: switch (status.fitMode) {
+                          VideoFitMode.contain => strings.fitContain,
+                          VideoFitMode.cover => strings.fitCover,
+                          VideoFitMode.fill => strings.fitStretch,
+                        },
+                        compact: tightWide,
+                        onTap: onCycleFitMode,
+                        onFocusActivity: onUserActivity,
+                      ),
+                    PlayerDockPill(
+                      icon: Icons.memory_rounded,
+                      label: status.hardwareDecode ? 'HW' : 'SW',
+                      compact: tightWide,
+                      active: status.hardwareDecode,
+                      onTap: () {
+                        final next = !status.hardwareDecode;
+                        unawaited(backend.setHardwareDecode(enabled: next));
+                        onToggleHwdec(next);
+                      },
+                      onFocusActivity: onUserActivity,
+                    ),
                   ],
-                  const SizedBox(width: 8),
                   PlayerDockPill(
                     icon: isFullscreen
                         ? Icons.fullscreen_exit_rounded
@@ -354,28 +664,110 @@ class PlayerBottomDock extends ConsumerWidget {
                     label: isFullscreen
                         ? strings.exitFullscreen
                         : strings.fullscreen,
+                    compact: tightWide,
                     active: isFullscreen,
+                    tooltip: isFullscreen
+                        ? strings.exitFullscreen
+                        : strings.fullscreen,
                     onTap: onToggleFullscreen,
                     onFocusActivity: onUserActivity,
                   ),
                 ];
-                if (constraints.maxWidth < 560) {
-                  return Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    alignment: WrapAlignment.center,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: controls
-                        .where((w) => w is! SizedBox)
-                        .toList(growable: false),
-                  );
-                }
-                return SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(children: controls),
+
+                return Row(
+                  children: [
+                    Row(mainAxisSize: MainAxisSize.min, children: leftCluster),
+                    SizedBox(width: tightWide ? 6 : 12),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (var i = 0; i < rightCluster.length; i++) ...[
+                                if (i > 0) SizedBox(width: pillGap),
+                                rightCluster[i],
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 );
               },
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Sleek cinema-glass HUD pill for Brightness, Volume, Speed, or Status feedback.
+class PlayerGestureHudPill extends StatelessWidget {
+  /// Creates a gesture HUD pill.
+  const PlayerGestureHudPill({
+    required this.label,
+    this.icon,
+    this.progress,
+    super.key,
+  });
+
+  final String label;
+  final IconData? icon;
+  final double? progress;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppTheme.cinemaGlass(
+      borderRadius: AppTheme.radiusXl,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 120, maxWidth: 240),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, size: 18, color: AppTheme.focusRing),
+                  const SizedBox(width: 8),
+                ],
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (progress != null) ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                width: 156,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: progress!.clamp(0.0, 1.0),
+                    minHeight: 4.5,
+                    backgroundColor: Colors.white.withValues(alpha: 0.2),
+                    valueColor: const AlwaysStoppedAnimation<Color>(
+                      AppTheme.focusRing,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -452,7 +844,7 @@ class PlayerAudioStage extends StatelessWidget {
               parentDir,
               style: TextStyle(
                 color: Colors.white.withValues(alpha: 0.55),
-                fontSize: 12,
+                fontSize: 12.5,
               ),
             ),
           ],
@@ -485,7 +877,7 @@ class PlayerTopChip extends StatelessWidget {
         label,
         style: TextStyle(
           color: accent ? AppTheme.accent : Colors.white70,
-          fontSize: 10,
+          fontSize: 10.5,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -499,12 +891,14 @@ class _PlayerPlayPauseButton extends StatefulWidget {
   const _PlayerPlayPauseButton({
     required this.playing,
     required this.onTap,
+    this.compact = false,
     this.focusNode,
     this.onFocusChange,
   });
 
   final bool playing;
   final VoidCallback onTap;
+  final bool compact;
   final FocusNode? focusNode;
   final ValueChanged<bool>? onFocusChange;
 
@@ -540,7 +934,7 @@ class _PlayerPlayPauseButtonState extends State<_PlayerPlayPauseButton> {
             color: _focused
                 ? AppTheme.focusRing
                 : Colors.white.withValues(alpha: 0.24),
-            width: _focused ? 2.2 : 1,
+            width: 2,
           ),
         ),
         child: InkWell(
@@ -548,11 +942,14 @@ class _PlayerPlayPauseButtonState extends State<_PlayerPlayPauseButton> {
           borderRadius: BorderRadius.circular(AppTheme.radiusMd),
           onTap: widget.onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            padding: EdgeInsets.symmetric(
+              horizontal: widget.compact ? 9 : 14,
+              vertical: widget.compact ? 5 : 7,
+            ),
             child: Icon(
               widget.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
               color: Colors.white,
-              size: 24,
+              size: widget.compact ? 21 : 24,
             ),
           ),
         ),
@@ -570,6 +967,7 @@ class PlayerDockPill extends StatefulWidget {
     required this.label,
     required this.onTap,
     this.active = false,
+    this.compact = false,
     this.tooltip,
     this.onFocusActivity,
     super.key,
@@ -579,6 +977,7 @@ class PlayerDockPill extends StatefulWidget {
   final String label;
   final VoidCallback onTap;
   final bool active;
+  final bool compact;
   final String? tooltip;
   final VoidCallback? onFocusActivity;
 
@@ -619,7 +1018,10 @@ class _PlayerDockPillState extends State<PlayerDockPill> {
           onTap: widget.onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 110),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            padding: EdgeInsets.symmetric(
+              horizontal: widget.compact ? 5 : 10,
+              vertical: widget.compact ? 5 : 7,
+            ),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(AppTheme.radiusMd),
               border: Border.all(
@@ -627,8 +1029,8 @@ class _PlayerDockPillState extends State<PlayerDockPill> {
                     ? AppTheme.focusRing
                     : widget.active
                     ? AppTheme.focusRing.withValues(alpha: 0.55)
-                    : Colors.white.withValues(alpha: 0.12),
-                width: _focused ? 2.0 : 1.0,
+                    : Colors.white.withValues(alpha: 0.14),
+                width: 1.8,
               ),
               boxShadow: _focused
                   ? <BoxShadow>[
@@ -644,18 +1046,20 @@ class _PlayerDockPillState extends State<PlayerDockPill> {
               children: [
                 Icon(
                   widget.icon,
-                  size: 16,
+                  size: widget.compact ? 14 : 16,
                   color: highlighted ? AppTheme.focusRing : Colors.white70,
                 ),
-                const SizedBox(width: 5),
-                Text(
-                  widget.label,
-                  style: TextStyle(
-                    color: highlighted ? Colors.white : Colors.white70,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+                if (widget.label.isNotEmpty) ...[
+                  SizedBox(width: widget.compact ? 2.5 : 5),
+                  Text(
+                    widget.label,
+                    style: TextStyle(
+                      color: highlighted ? Colors.white : Colors.white70,
+                      fontSize: widget.compact ? 11.0 : 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -668,8 +1072,8 @@ class _PlayerDockPillState extends State<PlayerDockPill> {
   }
 }
 
-/// Floating debounced seek preview overlay shown when stepping ±10s via remote
-/// or keyboard arrows before the batched seek commits.
+/// Floating debounced seek preview overlay shown when stepping via remote,
+/// keyboard arrows, double-tap sides, or seek buttons before the batched seek commits.
 class PlayerSeekPreviewBar extends StatelessWidget {
   /// Creates the seek preview overlay card.
   const PlayerSeekPreviewBar({

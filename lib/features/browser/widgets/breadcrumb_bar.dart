@@ -13,6 +13,8 @@ class BreadcrumbBar extends StatefulWidget {
     required this.onNavigate,
     this.onRefresh,
     this.rootLabel = 'Home',
+    this.hubLabel,
+    this.onOpenHub,
     super.key,
   });
 
@@ -25,8 +27,14 @@ class BreadcrumbBar extends StatefulWidget {
   /// Optional refresh callback rendered as a trailing icon button.
   final VoidCallback? onRefresh;
 
-  /// Localized label for the root directory.
+  /// Localized label for the root directory (or active site name).
   final String rootLabel;
+
+  /// Optional top-level hub label shown to the left of [rootLabel] (e.g. "全部位置").
+  final String? hubLabel;
+
+  /// Invoked when the user clicks [hubLabel].
+  final VoidCallback? onOpenHub;
 
   @override
   State<BreadcrumbBar> createState() => _BreadcrumbBarState();
@@ -36,12 +44,17 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
   bool _editing = false;
   late final TextEditingController _controller;
   late final FocusNode _focusNode;
+  late final FocusNode _escapeKeyNode;
 
   @override
   void initState() {
     super.initState();
     _controller = TextEditingController(text: widget.path);
     _focusNode = FocusNode(debugLabel: 'address-bar');
+    _escapeKeyNode = FocusNode(
+      debugLabel: 'address-bar-escape',
+      skipTraversal: true,
+    );
     _focusNode.addListener(_onFocusChange);
   }
 
@@ -58,6 +71,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
     _focusNode
       ..removeListener(_onFocusChange)
       ..dispose();
+    _escapeKeyNode.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -93,7 +107,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
     final theme = Theme.of(context);
     if (_editing) {
       return KeyboardListener(
-        focusNode: FocusNode(skipTraversal: true),
+        focusNode: _escapeKeyNode,
         onKeyEvent: (event) {
           if (event is KeyDownEvent &&
               event.logicalKey == LogicalKeyboardKey.escape) {
@@ -127,6 +141,19 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
         .where((segment) => segment.isNotEmpty)
         .toList();
     final children = <Widget>[
+      if (widget.hubLabel != null && widget.onOpenHub != null) ...[
+        _Crumb(
+          label: widget.hubLabel!,
+          icon: Icons.hub_outlined,
+          onTap: widget.onOpenHub!,
+          isLast: false,
+        ),
+        Icon(
+          Icons.chevron_right,
+          size: 16,
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ],
       _Crumb(
         label: widget.rootLabel,
         icon: Icons.storage_outlined,
@@ -164,28 +191,46 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
         borderRadius: BorderRadius.circular(AppTheme.radiusMd),
         border: Border.all(color: AppTheme.hairline(context)),
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(children: children),
-            ),
-          ),
-          IconButton(
-            onPressed: _startEditing,
-            icon: const Icon(Icons.edit_outlined, size: 15),
-            tooltip: 'Edit path',
-            visualDensity: VisualDensity.compact,
-          ),
-          if (widget.onRefresh != null)
-            IconButton(
-              onPressed: widget.onRefresh,
-              icon: const Icon(Icons.refresh, size: 18),
-              tooltip: 'Refresh',
-              visualDensity: VisualDensity.compact,
-            ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final showEditBtn = constraints.maxWidth >= 104;
+          final showRefreshBtn =
+              widget.onRefresh != null && constraints.maxWidth >= 76;
+          return Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: children),
+                ),
+              ),
+              if (showEditBtn)
+                IconButton(
+                  onPressed: _startEditing,
+                  icon: const Icon(Icons.edit_outlined, size: 15),
+                  tooltip: 'Edit path',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 26,
+                    minHeight: 26,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                ),
+              if (showRefreshBtn)
+                IconButton(
+                  onPressed: widget.onRefresh,
+                  icon: const Icon(Icons.refresh, size: 17),
+                  tooltip: 'Refresh',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 26,
+                    minHeight: 26,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                ),
+            ],
+          );
+        },
       ),
     );
   }

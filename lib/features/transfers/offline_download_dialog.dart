@@ -5,7 +5,7 @@ import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/offline_download_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
-import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 
 /// Opens the OpenList Cloud Offline Download submission dialog.
 ///
@@ -18,6 +18,7 @@ Future<void> showOfflineDownloadDialog({
 }) {
   return showDialog<void>(
     context: context,
+    barrierColor: Colors.black.withValues(alpha: 0.42),
     builder: (_) => _OfflineDownloadDialog(targetPath: targetPath),
   );
 }
@@ -146,137 +147,203 @@ class _OfflineDownloadDialogState
     final strings = ref.watch(appStringsProvider);
     final tools = ref.watch(activeOfflineToolsProvider);
     final activeTool = (_selectedTool != null && tools.contains(_selectedTool))
-        ? _selectedTool
-        : (tools.isNotEmpty ? tools.first : null);
+        ? _selectedTool!
+        : (tools.isNotEmpty ? tools.first : '');
 
-    return AlertDialog(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-      ),
-      title: Row(
+    return OrbisFrostedDialog(
+      maxWidth: 488,
+      maxHeight: 540,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Icon(Icons.cloud_download_outlined, color: scheme.primary),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              strings.isZh
-                  ? '添加 OpenList 云端离线下载'
-                  : 'Add Cloud Offline Download',
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  Icons.cloud_download_outlined,
+                  size: 18,
+                  color: scheme.primary,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  strings.isZh
+                      ? '添加 OpenList 云端离线下载'
+                      : 'Add Cloud Offline Download',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                onPressed: _submitting
+                    ? null
+                    : () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: _urlsController,
+                    minLines: 3,
+                    maxLines: 6,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      labelText: strings.isZh
+                          ? '下载链接（每行一条，支持 HTTP / Magnet / ED2K）'
+                          : 'Download URLs (one per line: HTTP / Magnet / ED2K)',
+                      alignLabelWithHint: true,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _pathController,
+                    decoration: InputDecoration(
+                      labelText: strings.isZh
+                          ? '云端保存目录'
+                          : 'Target Cloud Directory',
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              strings.isZh ? '下载工具' : 'Tool',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            OrbisFrostedDropdown<String>(
+                              expand: true,
+                              value: activeTool,
+                              labelOverride: activeTool.isEmpty
+                                  ? (strings.isZh ? '无可用工具' : 'None')
+                                  : activeTool,
+                              items: [
+                                for (final t in tools)
+                                  OrbisDropdownItem<String>(
+                                    value: t,
+                                    label: t,
+                                    icon: Icons.build_outlined,
+                                  ),
+                              ],
+                              onChanged: (v) =>
+                                  setState(() => _selectedTool = v),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              strings.isZh ? '缓存清理策略' : 'Delete Policy',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            OrbisFrostedDropdown<String>(
+                              expand: true,
+                              value: _deletePolicy,
+                              items: [
+                                OrbisDropdownItem<String>(
+                                  value: 'delete_on_upload_succeed',
+                                  label: strings.isZh
+                                      ? '上传成功后删除'
+                                      : 'Delete on succeed',
+                                ),
+                                OrbisDropdownItem<String>(
+                                  value: 'delete_on_upload_failed',
+                                  label: strings.isZh
+                                      ? '上传失败时删除'
+                                      : 'Delete on fail',
+                                ),
+                                OrbisDropdownItem<String>(
+                                  value: 'delete_never',
+                                  label: strings.isZh ? '永不删除' : 'Never delete',
+                                ),
+                                OrbisDropdownItem<String>(
+                                  value: 'delete_always',
+                                  label: strings.isZh
+                                      ? '总是删除'
+                                      : 'Always delete',
+                                ),
+                              ],
+                              onChanged: (v) =>
+                                  setState(() => _deletePolicy = v),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_error != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      _error!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.error,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
           ),
-        ],
-      ),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              TextField(
-                controller: _urlsController,
-                minLines: 3,
-                maxLines: 6,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: strings.isZh
-                      ? '下载链接（每行一条，支持 HTTP / Magnet / ED2K）'
-                      : 'Download URLs (one per line: HTTP / Magnet / ED2K)',
-                  alignLabelWithHint: true,
-                ),
+              TextButton(
+                onPressed: _submitting
+                    ? null
+                    : () => Navigator.of(context).pop(),
+                child: Text(strings.cancel),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _pathController,
-                decoration: InputDecoration(
-                  labelText: strings.isZh ? '云端保存目录' : 'Target Cloud Directory',
-                ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                onPressed: _submitting || tools.isEmpty
+                    ? null
+                    : () => _submit(tools),
+                icon: _submitting
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.cloud_download_rounded, size: 16),
+                label: Text(strings.isZh ? '提交离线任务' : 'Submit Task'),
               ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: activeTool,
-                      decoration: InputDecoration(
-                        labelText: strings.isZh ? '下载工具' : 'Tool',
-                      ),
-                      items: [
-                        for (final t in tools)
-                          DropdownMenuItem<String>(value: t, child: Text(t)),
-                      ],
-                      onChanged: (v) => setState(() => _selectedTool = v),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _deletePolicy,
-                      decoration: InputDecoration(
-                        labelText: strings.isZh ? '缓存清理策略' : 'Delete Policy',
-                      ),
-                      items: [
-                        DropdownMenuItem(
-                          value: 'delete_on_upload_succeed',
-                          child: Text(
-                            strings.isZh ? '上传成功后删除' : 'Delete on succeed',
-                          ),
-                        ),
-                        DropdownMenuItem(
-                          value: 'delete_on_upload_failed',
-                          child: Text(
-                            strings.isZh ? '上传失败时删除' : 'Delete on fail',
-                          ),
-                        ),
-                        DropdownMenuItem(
-                          value: 'delete_never',
-                          child: Text(strings.isZh ? '永不删除' : 'Never delete'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'delete_always',
-                          child: Text(strings.isZh ? '总是删除' : 'Always delete'),
-                        ),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) setState(() => _deletePolicy = v);
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  _error!,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.error,
-                  ),
-                ),
-              ],
             ],
           ),
-        ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
-          child: Text(strings.cancel),
-        ),
-        FilledButton.icon(
-          onPressed: _submitting || tools.isEmpty ? null : () => _submit(tools),
-          icon: _submitting
-              ? const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.cloud_download_rounded, size: 16),
-          label: Text(strings.isZh ? '提交离线任务' : 'Submit Task'),
-        ),
-      ],
     );
   }
 }

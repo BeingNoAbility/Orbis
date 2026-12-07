@@ -5,6 +5,7 @@ import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
+import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/servers/config_sync_dialog.dart';
 import 'package:orbis/features/settings/settings_shared.dart';
@@ -43,50 +44,50 @@ class DesktopSettingsView extends ConsumerWidget {
                 ListTile(
                   leading: const Icon(Icons.palette_outlined),
                   title: Text(strings.themeModeLabel),
-                  trailing: SegmentedButton<ThemeMode>(
-                    segments: <ButtonSegment<ThemeMode>>[
-                      ButtonSegment<ThemeMode>(
+                  trailing: OrbisSegmentedPill<ThemeMode>(
+                    expand: false,
+                    compact: true,
+                    selected: settings.themeMode,
+                    options: <OrbisSegmentOption<ThemeMode>>[
+                      OrbisSegmentOption<ThemeMode>(
                         value: ThemeMode.system,
-                        label: Text(strings.themeSystem),
+                        label: strings.themeSystem,
                       ),
-                      ButtonSegment<ThemeMode>(
+                      OrbisSegmentOption<ThemeMode>(
                         value: ThemeMode.light,
-                        label: Text(strings.themeLight),
+                        label: strings.themeLight,
                       ),
-                      ButtonSegment<ThemeMode>(
+                      OrbisSegmentOption<ThemeMode>(
                         value: ThemeMode.dark,
-                        label: Text(strings.themeDark),
+                        label: strings.themeDark,
                       ),
                     ],
-                    selected: <ThemeMode>{settings.themeMode},
-                    onSelectionChanged: (selected) =>
-                        settingsNotifier.setThemeMode(selected.first),
+                    onChanged: settingsNotifier.setThemeMode,
                   ),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.translate_rounded),
                   title: Text(strings.languageLabel),
-                  trailing: SegmentedButton<AppLanguagePreference>(
-                    segments: <ButtonSegment<AppLanguagePreference>>[
-                      ButtonSegment<AppLanguagePreference>(
+                  trailing: OrbisSegmentedPill<AppLanguagePreference>(
+                    expand: false,
+                    compact: true,
+                    selected: settings.languagePreference,
+                    options: <OrbisSegmentOption<AppLanguagePreference>>[
+                      OrbisSegmentOption<AppLanguagePreference>(
                         value: AppLanguagePreference.system,
-                        label: Text(strings.languageSystem),
+                        label: strings.languageSystem,
                       ),
-                      const ButtonSegment<AppLanguagePreference>(
+                      const OrbisSegmentOption<AppLanguagePreference>(
                         value: AppLanguagePreference.en,
-                        label: Text('English'),
+                        label: 'English',
                       ),
-                      const ButtonSegment<AppLanguagePreference>(
+                      const OrbisSegmentOption<AppLanguagePreference>(
                         value: AppLanguagePreference.zh,
-                        label: Text('简体中文'),
+                        label: '简体中文',
                       ),
                     ],
-                    selected: <AppLanguagePreference>{
-                      settings.languagePreference,
-                    },
-                    onSelectionChanged: (selected) =>
-                        settingsNotifier.setLanguagePreference(selected.first),
+                    onChanged: settingsNotifier.setLanguagePreference,
                   ),
                 ),
                 const Divider(height: 1),
@@ -94,25 +95,25 @@ class DesktopSettingsView extends ConsumerWidget {
                   leading: const Icon(Icons.text_fields_rounded),
                   title: Text(strings.fontSizeLabel),
                   subtitle: Text(strings.fontSizeSubtitle),
-                  trailing: SegmentedButton<double>(
-                    segments: const <ButtonSegment<double>>[
-                      ButtonSegment<double>(value: 0.9, label: Text('90%')),
-                      ButtonSegment<double>(value: 1.0, label: Text('100%')),
-                      ButtonSegment<double>(value: 1.1, label: Text('110%')),
-                      ButtonSegment<double>(value: 1.25, label: Text('125%')),
+                  trailing: OrbisSegmentedPill<double>(
+                    expand: false,
+                    compact: true,
+                    selected:
+                        const <double>[
+                          0.9,
+                          1.0,
+                          1.1,
+                          1.25,
+                        ].contains(settings.uiFontScale)
+                        ? settings.uiFontScale
+                        : 1.0,
+                    options: const <OrbisSegmentOption<double>>[
+                      OrbisSegmentOption<double>(value: 0.9, label: '90%'),
+                      OrbisSegmentOption<double>(value: 1.0, label: '100%'),
+                      OrbisSegmentOption<double>(value: 1.1, label: '110%'),
+                      OrbisSegmentOption<double>(value: 1.25, label: '125%'),
                     ],
-                    selected: <double>{
-                      const <double>[
-                            0.9,
-                            1.0,
-                            1.1,
-                            1.25,
-                          ].contains(settings.uiFontScale)
-                          ? settings.uiFontScale
-                          : 1.0,
-                    },
-                    onSelectionChanged: (selected) =>
-                        settingsNotifier.setUiFontScale(selected.first),
+                    onChanged: settingsNotifier.setUiFontScale,
                   ),
                 ),
               ],
@@ -155,6 +156,40 @@ class DesktopSettingsView extends ConsumerWidget {
               subtitle:
                   'libmpv · ${hwdecModeLabel(settings.hwdecMode, strings)} · ${videoQualityLabel(settings.videoQualityProfile, strings)} · ${settings.playerBufferMb} MB',
               children: [
+                const Divider(height: 1),
+                InlineAccordionSelector<int>(
+                  icon: Icons.fast_forward_rounded,
+                  title: strings.isZh
+                      ? '快进 / 快退步进秒数'
+                      : 'Seek Forward / Back Step',
+                  subtitle: strings.isZh ? '播放器快进/快退按钮、方向键与两侧双击共用的跳转时长' : 'Step used by seek buttons, arrow keys, and side double-taps',
+                  currentLabel: '${settings.playerSeekSeconds}s',
+                  selectedValue: settings.playerSeekSeconds,
+                  options: <(int, String, String?)>[
+                    (5, strings.isZh ? '5 秒' : '5 seconds', null),
+                    (
+                      10,
+                      strings.isZh ? '10 秒（默认）' : '10 seconds (Default)',
+                      null,
+                    ),
+                    (15, strings.isZh ? '15 秒' : '15 seconds', null),
+                    (30, strings.isZh ? '30 秒' : '30 seconds', null),
+                    (60, strings.isZh ? '60 秒' : '60 seconds', null),
+                    (-1, strings.isZh ? '自定义秒数…' : 'Custom seconds…', null),
+                  ],
+                  onSelected: (v) {
+                    if (v < 0) {
+                      promptCustomSeekSecondsDialog(
+                        context,
+                        ref,
+                        strings,
+                        settings.playerSeekSeconds,
+                      );
+                    } else {
+                      settingsNotifier.setPlayerSeekSeconds(v);
+                    }
+                  },
+                ),
                 const Divider(height: 1),
                 InlineAccordionSelector<HwdecMode>(
                   icon: Icons.memory_outlined,
@@ -343,7 +378,7 @@ class DesktopSettingsView extends ConsumerWidget {
               CollapsibleSettingsCard(
                 icon: Icons.keyboard_outlined,
                 title: strings.shortcutsSection,
-                subtitle: strings.mouseShortcutsSummary,
+                subtitle: strings.isZh ? '文件管理 16 项 · 播放器 14 项（点击按键可自定义录制）' : '16 File Manager · 14 Player shortcuts (click any key to rebind)',
                 children: [
                   const Divider(height: 1),
                   ListTile(
@@ -352,10 +387,72 @@ class DesktopSettingsView extends ConsumerWidget {
                     subtitle: Text(strings.mouseShortcutsSummary),
                   ),
                   const Divider(height: 1),
-                  for (final entry in shortcutLabels(strings).entries) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        strings.isZh ? '文件管理快捷键' : 'File Manager Shortcuts',
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(
+                              color: Theme.of(context).colorScheme.primary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
+                    ),
+                  ),
+                  for (final entry in fileManagerShortcutLabels(
+                    strings,
+                  ).entries) ...[
                     ListTile(
                       dense: true,
-                      leading: const Icon(Icons.keyboard_outlined, size: 18),
+                      leading: const Icon(Icons.folder_outlined, size: 17),
+                      title: Text(entry.value),
+                      trailing: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                        ),
+                        onPressed: () => captureShortcutDialog(
+                          context,
+                          ref,
+                          actionId: entry.key,
+                          actionLabel: entry.value,
+                          prompt: strings.pressNewKeyHint,
+                          cancelLabel: strings.cancel,
+                        ),
+                        child: Text(
+                          settings.shortcuts[entry.key] ??
+                              defaultAppShortcuts[entry.key] ??
+                              '',
+                        ),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                  ],
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        strings.isZh ? '播放器快捷键' : 'Player Shortcuts',
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(
+                              color: Theme.of(context).colorScheme.primary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
+                    ),
+                  ),
+                  for (final entry in playerShortcutLabels(
+                    strings,
+                  ).entries) ...[
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.play_circle_outline, size: 17),
                       title: Text(entry.value),
                       trailing: OutlinedButton(
                         style: OutlinedButton.styleFrom(

@@ -402,7 +402,7 @@ void main() {
 
       expect(find.text('482 910'), findsOneWidget);
       expect(
-        find.text('http://192.168.1.42:53210/pair?token=fake-token'),
+        find.text('http://192.168.1.42:53210/pair?token=fake-token&lang=en'),
         findsOneWidget,
       );
     },

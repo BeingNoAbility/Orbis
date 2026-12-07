@@ -273,6 +273,70 @@ class FakeCoreRepository implements CoreRepository {
     return List<FileEntry>.unmodifiable(sorted);
   }
 
+  @override
+  List<String> classifyEntryBuckets(List<String> names) {
+    return names.map(_fakeBucketForName).toList(growable: false);
+  }
+
+  static String _fakeBucketForName(String raw) {
+    var s = raw.trim();
+    final prefix = RegExp(r'^(?:\[[^\]]+\]|【[^】]+】|\([^)]+\)|（[^）]+）)\s*');
+    while (true) {
+      final m = prefix.firstMatch(s);
+      if (m == null) break;
+      final rest = s.substring(m.end).trimLeft();
+      if (rest.isEmpty) break;
+      s = rest;
+    }
+    s = s.replaceFirst(
+      RegExp(r'^[「」『』【】\[\]()（）《》〈〉\s!@#\$%\^&\*\-_+=.,:;]+'),
+      '',
+    );
+    if (s.isEmpty) return '#';
+    final ch = s[0];
+    final code = ch.codeUnitAt(0);
+    if (code >= 0x41 && code <= 0x5A) return ch;
+    if (code >= 0x61 && code <= 0x7A) return ch.toUpperCase();
+    // Minimal deterministic Pinyin/Kana table for headless widget tests.
+    const table = <String, String>{
+      '阿': 'A',
+      '啊': 'A',
+      'あ': 'A',
+      'ア': 'A',
+      '北': 'B',
+      '成': 'C',
+      '大': 'D',
+      'ド': 'D',
+      '恶': 'E',
+      '飞': 'F',
+      '功': 'G',
+      'ガ': 'G',
+      '黑': 'H',
+      '进': 'J',
+      '柯': 'K',
+      'か': 'K',
+      '流': 'L',
+      '名': 'M',
+      '哪': 'N',
+      'ニ': 'N',
+      '偶': 'O',
+      '飘': 'P',
+      'ポ': 'P',
+      '千': 'Q',
+      '热': 'R',
+      '三': 'S',
+      'す': 'S',
+      '唐': 'T',
+      '无': 'W',
+      'ワ': 'W',
+      '西': 'X',
+      '英': 'Y',
+      '战': 'Z',
+      '葬': 'Z',
+    };
+    return table[ch] ?? '#';
+  }
+
   static final RegExp _numChunk = RegExp(r'(\d+|\D+)');
 
   static int _compareNatural(String a, String b) {

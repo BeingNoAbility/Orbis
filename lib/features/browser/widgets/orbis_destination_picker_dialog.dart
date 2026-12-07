@@ -1,10 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
+import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// Selected target storage and directory returned by [showOrbisDestinationPickerDialog].
@@ -26,10 +28,12 @@ class OrbisDestinationChoice {
   final String dirPath;
 }
 
-/// Unified 3-tab frosted folder-tree picker for Copy to… / Move to… across:
-/// **Local Storage** | **Current Site** | **Other Configured Sites**.
+/// Unified Orbis 2B frosted-glass folder-tree picker for Copy to… / Move to…
+/// across **Local Storage**, **Current Site**, and **Other Configured Sites**.
 ///
-/// Completely replaces manual `/Movies` text path entry across Desktop & Mobile.
+/// Uses a scrollable 2-pane source rail + folder tree on wide Desktop screens
+/// (supporting unlimited cloud sites and local drives without clipping), and a
+/// compact frosted segmented + dropdown layout on Mobile screens.
 Future<OrbisDestinationChoice?> showOrbisDestinationPickerDialog({
   required BuildContext context,
   required WidgetRef ref,
@@ -39,6 +43,7 @@ Future<OrbisDestinationChoice?> showOrbisDestinationPickerDialog({
 }) {
   return showDialog<OrbisDestinationChoice>(
     context: context,
+    barrierColor: Colors.black.withValues(alpha: 0.42),
     builder: (_) => _OrbisDestinationPickerDialog(
       currentServerId: currentServerId,
       currentPath: currentPath,
@@ -65,7 +70,10 @@ class _OrbisDestinationPickerDialog extends ConsumerStatefulWidget {
 
 class _OrbisDestinationPickerDialogState
     extends ConsumerState<_OrbisDestinationPickerDialog> {
-  // 0 = Local, 1 = Current Site, 2 = Cross-Site
+  final ScrollController _sourceScrollController = ScrollController();
+  final ScrollController _folderScrollController = ScrollController();
+
+  // Used on compact mobile layout: 0 = Local, 1 = Current Site, 2 = Cross-Site
   late int _scopeTab;
   late String _targetServerId;
   late String _targetPath;
@@ -114,6 +122,13 @@ class _OrbisDestinationPickerDialogState
     _loadFolders();
   }
 
+  @override
+  void dispose() {
+    _sourceScrollController.dispose();
+    _folderScrollController.dispose();
+    super.dispose();
+  }
+
   List<ServerConfig> _otherRemoteSites(List<ServerConfig> all) {
     return all
         .where((s) => s.id != widget.currentServerId)
@@ -129,6 +144,31 @@ class _OrbisDestinationPickerDialogState
     }
     return _targetServerId;
   }
+
+  String _localRootLabel(LocalRootEntry root, bool isZh) {
+    if (!isZh) return root.name == 'Home' ? 'Home Folder' : root.name;
+    return switch (root.name) {
+      'Home' => '主目录',
+      'Desktop' => '桌面',
+      'Downloads' || 'Download' => '下载',
+      'Documents' => '文档',
+      'Internal Storage' => '本机内部存储',
+      'DCIM' => '相册 (DCIM)',
+      'Movies' => '视频',
+      '/' => '根目录 (/)',
+      _ => root.name,
+    };
+  }
+
+  IconData _localRootIcon(String kind) => switch (kind) {
+    'home' => Icons.home_outlined,
+    'desktop' => Icons.desktop_windows_outlined,
+    'downloads' => Icons.download_outlined,
+    'documents' => Icons.description_outlined,
+    'dcim' => Icons.photo_library_outlined,
+    'drive' || 'volume' => Icons.storage_rounded,
+    _ => Icons.folder_outlined,
+  };
 
   Future<void> _loadFolders() async {
     setState(() {
@@ -152,6 +192,9 @@ class _OrbisDestinationPickerDialogState
         _targetPath = page.path;
         _loading = false;
       });
+      if (_folderScrollController.hasClients) {
+        _folderScrollController.jumpTo(0);
+      }
     } catch (err) {
       if (!mounted) return;
       final strings = ref.read(appStringsProvider);
@@ -163,19 +206,34 @@ class _OrbisDestinationPickerDialogState
     }
   }
 
+  void _selectLocation(String serverId, String path) {
+    setState(() {
+      _targetServerId = serverId;
+      _targetPath = path;
+      if (serverId == kLocalServerId) {
+        _scopeTab = 0;
+      } else if (serverId == widget.currentServerId) {
+        _scopeTab = 1;
+      } else {
+        _scopeTab = 2;
+      }
+    });
+    _loadFolders();
+  }
+
   void _switchTab(
     int tab,
     List<ServerConfig> servers,
     List<LocalRootEntry> roots,
   ) {
     if (tab == _scopeTab) return;
-    setState(() => _scopeTab = tab);
     if (tab == 0) {
-      _targetServerId = kLocalServerId;
-      _targetPath = roots.isNotEmpty ? roots.first.path : '/';
+      _selectLocation(
+        kLocalServerId,
+        roots.isNotEmpty ? roots.first.path : '/',
+      );
     } else if (tab == 1) {
-      _targetServerId = widget.currentServerId;
-      _targetPath = widget.currentPath;
+      _selectLocation(widget.currentServerId, widget.currentPath);
     } else {
       final others = _otherRemoteSites(servers);
       if (others.isEmpty) return;
@@ -186,10 +244,8 @@ class _OrbisDestinationPickerDialogState
                 .canWrite,
         orElse: () => others.first,
       );
-      _targetServerId = preferred.id;
-      _targetPath = '/';
+      _selectLocation(preferred.id, '/');
     }
-    _loadFolders();
   }
 
   void _goUp() {
@@ -256,289 +312,778 @@ class _OrbisDestinationPickerDialogState
       dstPerms: targetPerms,
     );
     final sameSite = widget.currentServerId == _targetServerId;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isWide = screenWidth >= 680;
 
-    final segments = <ButtonSegment<int>>[
-      ButtonSegment<int>(
+    return OrbisFrostedDialog(
+      maxWidth: isWide ? 740 : 480,
+      maxHeight: isWide ? 548 : 560,
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Header
+          Container(
+            padding: const EdgeInsets.fromLTRB(20, 16, 12, 14),
+            decoration: BoxDecoration(
+              color: AppTheme.chromeSurface(context).withValues(alpha: 0.6),
+              border: Border(
+                bottom: BorderSide(color: AppTheme.hairline(context)),
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: scheme.primary.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    widget.isMove
+                        ? Icons.drive_file_move_rounded
+                        : Icons.file_copy_rounded,
+                    size: 19,
+                    color: scheme.primary,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.isMove
+                            ? (strings.isZh ? '移动到目标位置' : 'Move to Destination')
+                            : (strings.isZh
+                                  ? '复制到目标位置'
+                                  : 'Copy to Destination'),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        '$serverName · $_targetPath',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: strings.cancel,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close_rounded, size: 19),
+                ),
+              ],
+            ),
+          ),
+
+          // Body
+          Expanded(
+            child: isWide
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        width: 232,
+                        child: _buildWideSourceRail(
+                          context,
+                          strings,
+                          servers,
+                          roots,
+                        ),
+                      ),
+                      VerticalDivider(
+                        width: 1,
+                        thickness: 1,
+                        color: AppTheme.hairline(context),
+                      ),
+                      Expanded(
+                        child: _buildFolderBrowserPane(
+                          context,
+                          strings: strings,
+                          serverName: serverName,
+                          targetPerms: targetPerms,
+                          canConfirm: canConfirm,
+                          sameSite: sameSite,
+                        ),
+                      ),
+                    ],
+                  )
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildCompactScopeHeader(
+                          context,
+                          strings: strings,
+                          servers: servers,
+                          others: others,
+                          roots: roots,
+                          isCurrentLocal: isCurrentLocal,
+                        ),
+                        const SizedBox(height: 8),
+                        Expanded(
+                          child: _buildFolderBrowserPane(
+                            context,
+                            strings: strings,
+                            serverName: serverName,
+                            targetPerms: targetPerms,
+                            canConfirm: canConfirm,
+                            sameSite: sameSite,
+                            padHorizontal: 0,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+
+          // Footer
+          Container(
+            padding: const EdgeInsets.fromLTRB(18, 12, 16, 14),
+            decoration: BoxDecoration(
+              color: AppTheme.chromeSurface(context).withValues(alpha: 0.52),
+              border: Border(
+                top: BorderSide(color: AppTheme.hairline(context)),
+              ),
+            ),
+            child: Row(
+              children: [
+                if (isWide)
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Icon(
+                          _targetServerId == kLocalServerId
+                              ? Icons.storage_rounded
+                              : Icons.cloud_outlined,
+                          size: 15,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '${strings.isZh ? '将写入' : 'Target'}: $serverName · $_targetPath',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  const Spacer(),
+                const SizedBox(width: 10),
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text(strings.cancel),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: canConfirm
+                      ? () => Navigator.of(context).pop(
+                          OrbisDestinationChoice(
+                            serverId: _targetServerId,
+                            serverName: serverName,
+                            dirPath: _targetPath,
+                          ),
+                        )
+                      : null,
+                  icon: Icon(
+                    widget.isMove
+                        ? Icons.drive_file_move_rounded
+                        : Icons.file_copy_rounded,
+                    size: 16,
+                  ),
+                  label: Text(
+                    widget.isMove
+                        ? (strings.isZh ? '移动到此处' : 'Move Here')
+                        : (strings.isZh ? '复制到此处' : 'Copy Here'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWideSourceRail(
+    BuildContext context,
+    AppStrings strings,
+    List<ServerConfig> servers,
+    List<LocalRootEntry> roots,
+  ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      color: AppTheme.chromeSurface(context).withValues(alpha: 0.35),
+      child: Scrollbar(
+        controller: _sourceScrollController,
+        thumbVisibility: true,
+        child: ListView(
+          controller: _sourceScrollController,
+          padding: const EdgeInsets.fromLTRB(10, 12, 10, 12),
+          children: [
+            if (servers.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+                child: Text(
+                  strings.isZh ? '云端站点' : 'Cloud Sites',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.primary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              for (final s in servers) _buildSiteRailTile(context, strings, s),
+            ],
+            if (roots.isNotEmpty) ...[
+              if (servers.isNotEmpty) const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+                child: Text(
+                  strings.isZh ? '本机存储' : 'Local Drives',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.primary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              for (final root in roots)
+                _buildLocalRailTile(context, strings, root),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSiteRailTile(
+    BuildContext context,
+    AppStrings strings,
+    ServerConfig server,
+  ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final selected = _targetServerId == server.id;
+    final isCurrent = server.id == widget.currentServerId;
+    final perms =
+        ref.watch(serverPermissionsProvider(server.id)).value ??
+        defaultAccountPermissions;
+    final proto = server.serverType == ServerType.openList
+        ? 'OpenList'
+        : 'WebDAV';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: Material(
+        color: selected
+            ? scheme.primary.withValues(alpha: 0.14)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          onTap: () =>
+              _selectLocation(server.id, isCurrent ? widget.currentPath : '/'),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: selected
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                    border: Border.all(
+                      color: scheme.primary.withValues(alpha: 0.3),
+                    ),
+                  )
+                : null,
+            child: Row(
+              children: [
+                Icon(
+                  server.serverType == ServerType.openList
+                      ? Icons.cloud_outlined
+                      : Icons.dns_outlined,
+                  size: 17,
+                  color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              server.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          if (isCurrent) ...[
+                            const SizedBox(width: 4),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: scheme.primary.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                strings.isZh ? '当前' : 'Here',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontSize: 10.5,
+                                  color: scheme.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        !perms.canWrite
+                            ? '$proto · ${strings.isZh ? '只读' : 'Read-only'}'
+                            : proto,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: !perms.canWrite
+                              ? scheme.error.withValues(alpha: 0.85)
+                              : scheme.onSurfaceVariant,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLocalRailTile(
+    BuildContext context,
+    AppStrings strings,
+    LocalRootEntry root,
+  ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final selected =
+        _targetServerId == kLocalServerId &&
+        (_targetPath == root.path || _targetPath.startsWith('${root.path}/'));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Material(
+        color: selected
+            ? scheme.primary.withValues(alpha: 0.14)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          onTap: () => _selectLocation(kLocalServerId, root.path),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: selected
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                    border: Border.all(
+                      color: scheme.primary.withValues(alpha: 0.3),
+                    ),
+                  )
+                : null,
+            child: Row(
+              children: [
+                Icon(
+                  _localRootIcon(root.kind),
+                  size: 17,
+                  color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    _localRootLabel(root, strings.isZh),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCompactScopeHeader(
+    BuildContext context, {
+    required AppStrings strings,
+    required List<ServerConfig> servers,
+    required List<ServerConfig> others,
+    required List<LocalRootEntry> roots,
+    required bool isCurrentLocal,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final options = <OrbisSegmentOption<int>>[
+      OrbisSegmentOption<int>(
         value: 0,
-        icon: const Icon(Icons.storage_rounded, size: 15),
-        label: Text(strings.isZh ? '本机' : 'Local'),
+        icon: Icons.storage_rounded,
+        label: strings.isZh ? '本机' : 'Local',
       ),
       if (!isCurrentLocal)
-        ButtonSegment<int>(
+        OrbisSegmentOption<int>(
           value: 1,
-          icon: const Icon(Icons.cloud_outlined, size: 15),
-          label: Text(strings.isZh ? '当前站' : 'Current'),
+          icon: Icons.cloud_outlined,
+          label: strings.isZh ? '当前站' : 'Current',
         ),
       if (others.isNotEmpty)
-        ButtonSegment<int>(
+        OrbisSegmentOption<int>(
           value: 2,
-          icon: const Icon(Icons.swap_horiz_rounded, size: 15),
-          label: Text(strings.isZh ? '跨站' : 'Cross-Site'),
+          icon: Icons.swap_horiz_rounded,
+          label: strings.isZh ? '跨站' : 'Cross-Site',
         ),
     ];
 
-    return AlertDialog(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-      ),
-      title: Text(
-        widget.isMove
-            ? (strings.isZh ? '移动到目标位置' : 'Move to Destination')
-            : (strings.isZh ? '复制到目标位置' : 'Copy to Destination'),
-        style: theme.textTheme.titleMedium?.copyWith(
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-      content: SizedBox(
-        width: 440,
-        height: 400,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (segments.length > 1)
-              SegmentedButton<int>(
-                showSelectedIcon: false,
-                segments: segments,
-                selected: <int>{_scopeTab},
-                onSelectionChanged: (set) {
-                  if (set.isNotEmpty) {
-                    _switchTab(set.first, servers, roots);
-                  }
-                },
-              ),
-            if (_scopeTab == 0 && roots.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              SizedBox(
-                height: 34,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: roots.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 6),
-                  itemBuilder: (_, idx) {
-                    final r = roots[idx];
-                    final active = _targetPath == r.path;
-                    return ChoiceChip(
-                      visualDensity: VisualDensity.compact,
-                      selected: active,
-                      label: Text(r.name),
-                      onSelected: (_) {
-                        _targetServerId = kLocalServerId;
-                        _targetPath = r.path;
-                        _loadFolders();
-                      },
-                    );
-                  },
-                ),
-              ),
-            ],
-            if (_scopeTab == 2 && others.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              DropdownButtonFormField<String>(
-                isExpanded: true,
-                initialValue: others.any((s) => s.id == _targetServerId)
-                    ? _targetServerId
-                    : others.first.id,
-                decoration: InputDecoration(
-                  isDense: true,
-                  labelText: strings.isZh ? '选择目标站点' : 'Target Site',
-                ),
-                items: [
-                  for (final s in others)
-                    DropdownMenuItem<String>(
-                      value: s.id,
-                      child: Builder(
-                        builder: (_) {
-                          final p =
-                              ref
-                                  .watch(serverPermissionsProvider(s.id))
-                                  .value ??
-                              defaultAccountPermissions;
-                          final proto = s.serverType == ServerType.openList
-                              ? 'OpenList'
-                              : 'WebDAV';
-                          final roSuffix = !p.canWrite
-                              ? (strings.isZh ? ' · 只读' : ' · Read-only')
-                              : '';
-                          return Text(
-                            '${s.name} ($proto$roSuffix)',
-                            overflow: TextOverflow.ellipsis,
-                          );
-                        },
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (options.length > 1)
+          OrbisSegmentedPill<int>(
+            options: options,
+            selected: _scopeTab,
+            compact: true,
+            onChanged: (tab) => _switchTab(tab, servers, roots),
+          ),
+        if (_scopeTab == 0 && roots.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 34,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: roots.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 6),
+              itemBuilder: (_, idx) {
+                final r = roots[idx];
+                final active = _targetPath == r.path;
+                return GestureDetector(
+                  onTap: () => _selectLocation(kLocalServerId, r.path),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: active
+                          ? scheme.primary.withValues(alpha: 0.16)
+                          : AppTheme.panelSurface(context),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: active
+                            ? scheme.primary.withValues(alpha: 0.45)
+                            : AppTheme.hairline(context),
                       ),
                     ),
-                ],
-                onChanged: (id) {
-                  if (id == null) return;
-                  _targetServerId = id;
-                  _targetPath = '/';
-                  _loadFolders();
-                },
-              ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _localRootIcon(r.kind),
+                          size: 14,
+                          color: active
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          _localRootLabel(r, strings.isZh),
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: active
+                                    ? scheme.primary
+                                    : scheme.onSurface,
+                                fontWeight: active
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+        if (_scopeTab == 2 && others.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          OrbisFrostedDropdown<String>(
+            expand: true,
+            value: others.any((s) => s.id == _targetServerId)
+                ? _targetServerId
+                : others.first.id,
+            items: [
+              for (final s in others)
+                OrbisDropdownItem<String>(
+                  value: s.id,
+                  label: s.name,
+                  subtitle: () {
+                    final p =
+                        ref.watch(serverPermissionsProvider(s.id)).value ??
+                        defaultAccountPermissions;
+                    final proto = s.serverType == ServerType.openList
+                        ? 'OpenList'
+                        : 'WebDAV';
+                    return !p.canWrite
+                        ? '$proto · ${strings.isZh ? '只读' : 'Read-only'}'
+                        : proto;
+                  }(),
+                  icon: s.serverType == ServerType.openList
+                      ? Icons.cloud_outlined
+                      : Icons.dns_outlined,
+                ),
             ],
+            onChanged: (id) => _selectLocation(id, '/'),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildFolderBrowserPane(
+    BuildContext context, {
+    required AppStrings strings,
+    required String serverName,
+    required AccountPermissions targetPerms,
+    required bool canConfirm,
+    required bool sameSite,
+    double padHorizontal = 14,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(padHorizontal, 12, padHorizontal, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: AppTheme.panelSurface(context).withValues(alpha: 0.72),
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              border: Border.all(color: AppTheme.hairline(context)),
+            ),
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: strings.backToParent,
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 18,
+                  onPressed: _targetPath == '/' ? null : _goUp,
+                  icon: const Icon(Icons.arrow_upward_rounded),
+                ),
+                Expanded(
+                  child: Text(
+                    '$serverName · $_targetPath',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: strings.refresh,
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 17,
+                  onPressed: _loadFolders,
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
+                IconButton(
+                  tooltip: targetPerms.canWrite
+                      ? strings.newFolder
+                      : (strings.isZh
+                            ? '目标位置为只读，无法新建'
+                            : 'Read-only destination'),
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 18,
+                  onPressed: targetPerms.canWrite ? _createSubfolder : null,
+                  icon: const Icon(Icons.create_new_folder_outlined),
+                ),
+              ],
+            ),
+          ),
+          if (!canConfirm) ...[
             const SizedBox(height: 8),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+                color: scheme.errorContainer.withValues(alpha: 0.78),
                 borderRadius: BorderRadius.circular(AppTheme.radiusMd),
               ),
               child: Row(
                 children: [
-                  IconButton(
-                    tooltip: strings.backToParent,
-                    visualDensity: VisualDensity.compact,
-                    iconSize: 18,
-                    onPressed: _targetPath == '/' ? null : _goUp,
-                    icon: const Icon(Icons.arrow_upward_rounded),
+                  Icon(
+                    Icons.lock_outline_rounded,
+                    size: 16,
+                    color: scheme.onErrorContainer,
                   ),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '$serverName · $_targetPath',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
+                      sameSite && !widget.isMove && !targetPerms.canCopy
+                          ? (strings.isZh
+                                ? '当前账号无站内复制权限，请切换到「本机」或其他可写站点'
+                                : 'No same-site copy permission; pick Local or another writable site')
+                          : (strings.isZh
+                                ? '当前目标位置为只读，无法写入；请切换到其他可写位置'
+                                : 'Destination is read-only; choose a writable location'),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onErrorContainer,
                       ),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: targetPerms.canWrite
-                        ? strings.newFolder
-                        : (strings.isZh
-                              ? '目标位置为只读，无法新建'
-                              : 'Read-only destination'),
-                    visualDensity: VisualDensity.compact,
-                    iconSize: 18,
-                    onPressed: targetPerms.canWrite ? _createSubfolder : null,
-                    icon: const Icon(Icons.create_new_folder_outlined),
                   ),
                 ],
               ),
             ),
-            if (!canConfirm) ...[
-              const SizedBox(height: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: scheme.errorContainer.withValues(alpha: 0.72),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.lock_outline_rounded,
-                      size: 15,
-                      color: scheme.onErrorContainer,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
+          ],
+          const SizedBox(height: 8),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _error != null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
                       child: Text(
-                        sameSite && !widget.isMove && !targetPerms.canCopy
-                            ? (strings.isZh
-                                  ? '当前账号无站内复制权限，请切换到「本机」或其他可写站点'
-                                  : 'No same-site copy permission; pick Local or another writable site')
-                            : (strings.isZh
-                                  ? '当前目标位置为只读，无法写入；请切换到其他可写位置'
-                                  : 'Destination is read-only; choose a writable location'),
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: scheme.onErrorContainer,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            const SizedBox(height: 6),
-            Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : _error != null
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Text(
-                          _error!,
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.error,
-                          ),
-                        ),
-                      ),
-                    )
-                  : _folders.isEmpty
-                  ? Center(
-                      child: Text(
-                        strings.isZh ? '当前目录无子文件夹，可直接选定此位置' : 'No subfolders here — you can place items directly in this folder',
+                        _error!,
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
+                          color: scheme.error,
                         ),
                       ),
-                    )
-                  : ListView.separated(
+                    ),
+                  )
+                : _folders.isEmpty
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.folder_open_rounded,
+                          size: 36,
+                          color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          strings.isZh ? '当前目录无子文件夹，可直接选定此位置' : 'No subfolders here — you can select this folder directly',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : Scrollbar(
+                    controller: _folderScrollController,
+                    thumbVisibility: true,
+                    child: ListView.builder(
+                      controller: _folderScrollController,
                       itemCount: _folders.length,
-                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemExtent: 46,
                       itemBuilder: (ctx, index) {
                         final dir = _folders[index];
-                        return ListTile(
-                          dense: true,
-                          leading: Icon(
-                            Icons.folder_rounded,
-                            size: 20,
-                            color: scheme.primary,
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Material(
+                            color: Colors.transparent,
+                            borderRadius: BorderRadius.circular(
+                              AppTheme.radiusMd,
+                            ),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(
+                                AppTheme.radiusMd,
+                              ),
+                              hoverColor: scheme.primary.withValues(
+                                alpha: 0.07,
+                              ),
+                              onTap: () {
+                                _targetPath = dir.path;
+                                _loadFolders();
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 28,
+                                      height: 28,
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFE5A42B)
+                                            .withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: const Icon(
+                                        Icons.folder_rounded,
+                                        size: 17,
+                                        color: Color(0xFFE5A42B),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        dir.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodyMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                      ),
+                                    ),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 18,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ),
-                          title: Text(
-                            dir.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          trailing: const Icon(
-                            Icons.chevron_right_rounded,
-                            size: 18,
-                          ),
-                          onTap: () {
-                            _targetPath = dir.path;
-                            _loadFolders();
-                          },
                         );
                       },
                     ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(strings.cancel),
-        ),
-        FilledButton.icon(
-          onPressed: canConfirm
-              ? () => Navigator.of(context).pop(
-                  OrbisDestinationChoice(
-                    serverId: _targetServerId,
-                    serverName: serverName,
-                    dirPath: _targetPath,
                   ),
-                )
-              : null,
-          icon: Icon(
-            widget.isMove
-                ? Icons.drive_file_move_rounded
-                : Icons.file_copy_rounded,
-            size: 16,
           ),
-          label: Text(
-            widget.isMove
-                ? (strings.isZh ? '移动到此处' : 'Move Here')
-                : (strings.isZh ? '复制到此处' : 'Copy Here'),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

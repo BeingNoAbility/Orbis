@@ -38,7 +38,7 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         Icons.closed_caption_rounded,
         strings.isZh ? '字幕与音频' : 'Subtitles & Audio',
       ),
-      (Icons.palette_rounded, strings.isZh ? '外观与语言' : 'Appearance'),
+      (Icons.palette_rounded, strings.isZh ? '浏览与外观' : 'Browsing & Look'),
     ];
 
     return Padding(
@@ -167,6 +167,23 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
                       settingsNotifier.setHdrToneMapping(next);
                     },
                   ),
+                  const SizedBox(height: 12),
+                  _TvOptionCard(
+                    icon: Icons.fast_forward_rounded,
+                    title: strings.isZh
+                        ? '快进 / 快退步进秒数'
+                        : 'Seek Forward / Back Step',
+                    subtitle: strings.isZh
+                        ? '按确认键切换：5秒 / 10秒 / 15秒 / 30秒 / 60秒（遥控器左右键与快捷按钮共用）'
+                        : 'Press OK to cycle: 5s / 10s / 15s / 30s / 60s',
+                    valueLabel: '${settings.playerSeekSeconds}s',
+                    onTap: () {
+                      const presets = <int>[5, 10, 15, 30, 60];
+                      final idx = presets.indexOf(settings.playerSeekSeconds);
+                      final next = presets[(idx + 1) % presets.length];
+                      settingsNotifier.setPlayerSeekSeconds(next);
+                    },
+                  ),
                 ],
                 if (_selectedCategory == 1) ...[
                   _TvOptionCard(
@@ -220,6 +237,23 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
                   ),
                 ],
                 if (_selectedCategory == 2) ...[
+                  _TvOptionCard(
+                    icon: Icons.movie_filter_rounded,
+                    title: strings.isZh
+                        ? '仅显示媒体文件（视频 / 音频 / 图片）'
+                        : 'Media-Only Filter (Video / Audio / Photo)',
+                    subtitle: strings.isZh
+                        ? '开启后自动隐藏 .nfo / .ass / .srt 与海报侧车文件，只保留可浏览的媒体内容'
+                        : 'Hides .nfo / .ass / .srt and cover sidecar clutter on TV',
+                    valueLabel: settings.tvMediaOnlyFilter
+                        ? (strings.isZh ? '已开启' : 'On')
+                        : (strings.isZh ? '显示全部' : 'Show All'),
+                    highlighted: settings.tvMediaOnlyFilter,
+                    onTap: () => settingsNotifier.setTvMediaOnlyFilter(
+                      !settings.tvMediaOnlyFilter,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   _TvOptionCard(
                     icon: Icons.translate_rounded,
                     title: strings.languageLabel,
@@ -363,7 +397,7 @@ class _TvCategoryTileState extends State<_TvCategoryTile> {
                   : widget.selected
                   ? AppTheme.focusRing.withValues(alpha: 0.45)
                   : Colors.transparent,
-              width: _focused ? 2 : 1,
+              width: 2,
             ),
           ),
           child: Row(
@@ -447,7 +481,7 @@ class _TvOptionCardState extends State<_TvOptionCard> {
               color: _focused
                   ? AppTheme.focusRing
                   : Colors.white.withValues(alpha: 0.08),
-              width: _focused ? 2.2 : 1,
+              width: 2.2,
             ),
           ),
           child: Row(

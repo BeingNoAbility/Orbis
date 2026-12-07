@@ -416,6 +416,159 @@ Future<void> showPlayerPlaylistSheet({
   );
 }
 
+/// Overflow "More Options" cinema-glass sheet housing aspect ratio, hardware
+/// decode toggle, Android engine hot-switch, and quick seek-step selector so
+/// the main player dock stays uncluttered across all screen sizes.
+Future<void> showPlayerMoreSheet({
+  required BuildContext context,
+  required AppStrings strings,
+  required PlaybackStatus status,
+  required bool isAudio,
+  required int seekSeconds,
+  required ValueChanged<int> onSelectSeekSeconds,
+  required VoidCallback onCycleFitMode,
+  required ValueChanged<bool> onToggleHwdec,
+  String? activeEngineLabel,
+  bool switchingEngine = false,
+  VoidCallback? onHotSwitchEngine,
+}) {
+  const seekPresets = <int>[5, 10, 15, 30, 60];
+  return showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    builder: (sheetCtx) {
+      final fitLabel = switch (status.fitMode) {
+        VideoFitMode.contain => strings.fitContain,
+        VideoFitMode.cover => strings.fitCover,
+        VideoFitMode.fill => strings.fitStretch,
+      };
+      return Padding(
+        padding: const EdgeInsets.all(12),
+        child: AppTheme.cinemaGlass(
+          borderRadius: AppTheme.radiusXl,
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              Text(
+                strings.isZh ? '播放选项' : 'Playback Options',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                strings.isZh ? '快进 / 快退步进秒数' : 'Seek Forward / Back Step',
+                style: const TextStyle(
+                  color: AppTheme.focusRing,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final sec in seekPresets)
+                    ChoiceChip(
+                      label: Text('${sec}s'),
+                      selected: seekSeconds == sec,
+                      selectedColor: AppTheme.seed,
+                      backgroundColor: Colors.white.withValues(alpha: 0.08),
+                      labelStyle: const TextStyle(color: Colors.white),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                      ),
+                      onSelected: (_) {
+                        onSelectSeekSeconds(sec);
+                        Navigator.of(sheetCtx).pop();
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Divider(color: Colors.white.withValues(alpha: 0.10)),
+              if (!isAudio)
+                ListTile(
+                  dense: true,
+                  leading: const Icon(
+                    Icons.aspect_ratio_rounded,
+                    color: Colors.white70,
+                  ),
+                  title: Text(
+                    strings.isZh ? '画面比例' : 'Aspect Ratio',
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                  trailing: Text(
+                    fitLabel,
+                    style: const TextStyle(
+                      color: AppTheme.focusRing,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.of(sheetCtx).pop();
+                    onCycleFitMode();
+                  },
+                ),
+              ListTile(
+                dense: true,
+                leading: const Icon(
+                  Icons.memory_rounded,
+                  color: Colors.white70,
+                ),
+                title: Text(
+                  strings.isZh ? '硬件解码' : 'Hardware Decoding',
+                  style: const TextStyle(color: Colors.white),
+                ),
+                trailing: Text(
+                  status.hardwareDecode ? 'HW' : 'SW',
+                  style: const TextStyle(
+                    color: AppTheme.focusRing,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  onToggleHwdec(!status.hardwareDecode);
+                },
+              ),
+              if (activeEngineLabel != null && onHotSwitchEngine != null)
+                ListTile(
+                  dense: true,
+                  leading: const Icon(
+                    Icons.swap_horiz_rounded,
+                    color: Colors.white70,
+                  ),
+                  title: Text(
+                    strings.isZh ? '热切播放引擎（保留进度）' : 'Hot-Switch Engine',
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                  trailing: Text(
+                    switchingEngine ? '…' : activeEngineLabel,
+                    style: const TextStyle(
+                      color: AppTheme.focusRing,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  onTap: switchingEngine
+                      ? null
+                      : () {
+                          Navigator.of(sheetCtx).pop();
+                          onHotSwitchEngine();
+                        },
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
 /// Section header inside player modal sheets.
 class PlayerSheetSection extends StatelessWidget {
   /// Creates the section header.

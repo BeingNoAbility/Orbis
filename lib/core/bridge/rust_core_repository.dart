@@ -138,6 +138,10 @@ class RustCoreRepository implements CoreRepository {
   );
 
   @override
+  List<String> classifyEntryBuckets(List<String> names) =>
+      rust.classifyEntryBuckets(names: names);
+
+  @override
   Future<DirPage> listDirectory({
     required String serverId,
     required String path,

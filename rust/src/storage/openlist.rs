@@ -680,12 +680,16 @@ impl StorageProvider for OpenListProvider {
         if let Some(cached) = self.cached_permissions.read().await.clone() {
             return Ok(cached);
         }
-        let resolved = match self.get_json::<MeData>("/api/me").await {
-            Ok(me) => AccountPermissions::from_openlist_mask(me.role, me.permission),
-            Err(_) => AccountPermissions::full_no_offline(),
-        };
-        *self.cached_permissions.write().await = Some(resolved.clone());
-        Ok(resolved)
+        match self.get_json::<MeData>("/api/me").await {
+            Ok(me) => {
+                let resolved = AccountPermissions::from_openlist_mask(me.role, me.permission);
+                *self.cached_permissions.write().await = Some(resolved.clone());
+                Ok(resolved)
+            }
+            // Do NOT cache transient/pre-hydration failures as full write permissions;
+            // subsequent calls after secret hydration or reconnect will probe cleanly.
+            Err(_) => Ok(AccountPermissions::full_no_offline()),
+        }
     }
 
     async fn test_connection(&self) -> CoreResult<()> {

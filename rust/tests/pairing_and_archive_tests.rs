@@ -27,14 +27,17 @@ async fn pairing_server_validates_token_pin_and_blocks_replay() {
         403
     );
 
-    // Valid GET -> 200 HTML form
+    // Valid GET -> 200 bilingual HTML form (Chinese + English)
     let form_resp = client.get(&url).send().await.unwrap();
     assert_eq!(form_resp.status().as_u16(), 200);
-    assert!(form_resp.text().await.unwrap().contains("Orbis TV"));
+    let html = form_resp.text().await.unwrap();
+    assert!(html.contains("Orbis TV"));
+    assert!(html.contains("配对媒体站点到 Orbis TV"));
 
-    // Wrong PIN -> 401
+    // Wrong PIN with Accept-Language: zh-CN -> localized Chinese 401 message
     let bad_pin = client
         .post(&url)
+        .header("Accept-Language", "zh-CN")
         .json(&serde_json::json!({
             "pin": "000000",
             "name": "Home NAS",
@@ -49,6 +52,7 @@ async fn pairing_server_validates_token_pin_and_blocks_replay() {
     // If random PIN happened to be 000000, use 111111 instead.
     if server.pin() != "000000" {
         assert_eq!(bad_pin.status().as_u16(), 401);
+        assert!(bad_pin.text().await.unwrap().contains("配对码不正确"));
     }
 
     // Valid PIN -> 200 and notifies TV waiter

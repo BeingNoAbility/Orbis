@@ -12,6 +12,7 @@ import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/shells/tv_directory_helpers.dart';
 import 'package:orbis/features/browser/widgets/scannable_qr_code.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
@@ -840,6 +841,9 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
 
   Widget _buildTvStep1Pairing(AppStrings strings) {
     final session = _tvPairingSession;
+    final pairingUrl = session == null
+        ? null
+        : localizedTvPairingUrl(session.url, isZh: strings.isZh);
     final formattedPin = session != null && session.pin.length == 6
         ? '${session.pin.substring(0, 3)} ${session.pin.substring(3)}'
         : (session?.pin ?? '------');
@@ -853,8 +857,8 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
       ),
       child: Row(
         children: [
-          if (session != null)
-            ScannableQrCode(data: session.url, size: 196)
+          if (pairingUrl != null)
+            ScannableQrCode(data: pairingUrl, size: 196)
           else
             Container(
               width: 224,
@@ -922,10 +926,10 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                         ),
                       ),
                       const SizedBox(width: 20),
-                      if (session != null)
+                      if (pairingUrl != null)
                         Expanded(
                           child: Text(
-                            session.url,
+                            pairingUrl,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(

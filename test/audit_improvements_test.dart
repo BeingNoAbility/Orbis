@@ -165,77 +165,104 @@ class _AuditFakePlayerBackend implements PlayerBackend {
 }
 
 void main() {
-  // ── P1-1: TV main-video smart initial focus ─────────────────────────────────
-  group('P1-1: resolveTvInitialFocusIndex', () {
-    test('focuses largest video in pure-file movie folder instead of .ass', () {
-      const entries = <FileEntry>[
-        FileEntry(
-          name: '1917.2019.2160p.HDR.mkv.ass',
-          path: '/Movies/1917/1917.2019.2160p.HDR.mkv.ass',
-          isDir: false,
-          size: 124928,
-          modifiedAt: 1,
-          fileType: FileType.text,
-        ),
-        FileEntry(
-          name: '1917.2019.2160p.HDR.mkv',
-          path: '/Movies/1917/1917.2019.2160p.HDR.mkv',
-          isDir: false,
-          size: 18468359372,
-          modifiedAt: 1,
-          fileType: FileType.video,
-        ),
-        FileEntry(
-          name: 'folder.jpg',
-          path: '/Movies/1917/folder.jpg',
-          isDir: false,
-          size: 204800,
-          modifiedAt: 1,
-          fileType: FileType.image,
-        ),
-        FileEntry(
-          name: 'trailer.mkv',
-          path: '/Movies/1917/trailer.mkv',
-          isDir: false,
-          size: 52428800,
-          modifiedAt: 1,
-          fileType: FileType.video,
-        ),
-      ];
-      expect(resolveTvInitialFocusIndex(entries), 1);
-    });
+  // ── P1-1: TV media-only whitelist filter (replaces auto-jump focus) ─────────
+  group('P1-1: filterTvMediaEntries', () {
+    test(
+      'keeps videos and hides .ass & folder.jpg sidecar in movie folder',
+      () {
+        const entries = <FileEntry>[
+          FileEntry(
+            name: '1917.2019.2160p.HDR.mkv.ass',
+            path: '/Movies/1917/1917.2019.2160p.HDR.mkv.ass',
+            isDir: false,
+            size: 124928,
+            modifiedAt: 1,
+            fileType: FileType.text,
+          ),
+          FileEntry(
+            name: '1917.2019.2160p.HDR.mkv',
+            path: '/Movies/1917/1917.2019.2160p.HDR.mkv',
+            isDir: false,
+            size: 18468359372,
+            modifiedAt: 1,
+            fileType: FileType.video,
+          ),
+          FileEntry(
+            name: 'folder.jpg',
+            path: '/Movies/1917/folder.jpg',
+            isDir: false,
+            size: 204800,
+            modifiedAt: 1,
+            fileType: FileType.image,
+          ),
+          FileEntry(
+            name: 'trailer.mkv',
+            path: '/Movies/1917/trailer.mkv',
+            isDir: false,
+            size: 52428800,
+            modifiedAt: 1,
+            fileType: FileType.video,
+          ),
+        ];
+        final filtered = filterTvMediaEntries(entries, mediaOnly: true);
+        expect(filtered.map((e) => e.name).toList(), <String>[
+          '1917.2019.2160p.HDR.mkv',
+          'trailer.mkv',
+        ]);
+        expect(filterTvMediaEntries(entries, mediaOnly: false).length, 4);
+      },
+    );
 
-    test('keeps index 0 when folder contains subdirectories', () {
-      const entries = <FileEntry>[
-        FileEntry(
-          name: 'Season 1',
-          path: '/Show/Season 1',
-          isDir: true,
-          size: 0,
-          modifiedAt: 1,
-          fileType: FileType.directory,
-        ),
-        FileEntry(
-          name: 'special.mkv',
-          path: '/Show/special.mkv',
-          isDir: false,
-          size: 2000000000,
-          modifiedAt: 1,
-          fileType: FileType.video,
-        ),
-      ];
-      expect(resolveTvInitialFocusIndex(entries), 0);
-    });
+    test(
+      'keeps all photos in a pure photo folder and keeps subdirectories',
+      () {
+        const entries = <FileEntry>[
+          FileEntry(
+            name: 'Season 1',
+            path: '/Photos/Season 1',
+            isDir: true,
+            size: 0,
+            modifiedAt: 1,
+            fileType: FileType.directory,
+          ),
+          FileEntry(
+            name: 'folder.jpg',
+            path: '/Photos/folder.jpg',
+            isDir: false,
+            size: 204800,
+            modifiedAt: 1,
+            fileType: FileType.image,
+          ),
+          FileEntry(
+            name: 'notes.txt',
+            path: '/Photos/notes.txt',
+            isDir: false,
+            size: 1024,
+            modifiedAt: 1,
+            fileType: FileType.text,
+          ),
+        ];
+        final filtered = filterTvMediaEntries(entries, mediaOnly: true);
+        expect(filtered.map((e) => e.name).toList(), <String>[
+          'Season 1',
+          'folder.jpg',
+        ]);
+      },
+    );
   });
 
-  // ── P1-2: TV quick A-Z/CJK bucket helper + TV search & A-Z strip ───────────
+  // ── P1-2: TV natural A-Z bucket helper + TV search & A-Z strip ─────────────
   group('P1-2: TV directory A-Z index & search', () {
-    test('classifies decorated English, numeric, and CJK titles cleanly', () {
+    test('classifies decorated English and numeric titles cleanly without CJK bucket', () {
+      expect(kTvJumpBuckets.contains('CJK'), isFalse);
+      expect(kTvJumpBuckets.length, 28);
       expect(stripLeadingDecorations('[ANi] Frieren - 01'), 'Frieren - 01');
       expect(initialBucketForName('[LoliHouse] Bocchi the Rock'), 'B');
       expect(initialBucketForName('1917 (2019)'), '#');
-      expect(initialBucketForName('进击的巨人'), 'CJK');
-      expect(initialBucketForName('【字幕组】葬送的芙莉莲'), 'CJK');
+      expect(
+        localizedTvPairingUrl('http://192.168.1.5:48123/', isZh: true),
+        'http://192.168.1.5:48123/?lang=zh',
+      );
     });
 
     testWidgets(

@@ -195,6 +195,24 @@ void FlutterWindow::SetupWindowChannel() {
           } else {
             result->Success();
           }
+        } else if (call.method_name() == "pickOpenFiles") {
+          const std::string title = ReadStringArg(args, "title");
+          const bool allow_multiple = ReadBoolArg(args, "allowMultiple", true);
+          const auto chosen = PickOpenFiles(title, allow_multiple);
+          flutter::EncodableList list;
+          list.reserve(chosen.size());
+          for (const auto& path : chosen) {
+            list.emplace_back(path);
+          }
+          result->Success(flutter::EncodableValue(list));
+        } else if (call.method_name() == "pickOpenFile") {
+          const std::string title = ReadStringArg(args, "title");
+          const auto chosen = PickOpenFiles(title, false);
+          if (!chosen.empty()) {
+            result->Success(flutter::EncodableValue(chosen.front()));
+          } else {
+            result->Success();
+          }
         } else if (call.method_name() == "pickDirectory") {
           const std::string title = ReadStringArg(args, "title");
           auto chosen = PickDirectory(title);
@@ -377,6 +395,52 @@ std::optional<std::string> FlutterWindow::PickSaveFile(
   }
   dialog->Release();
   return result;
+}
+
+std::vector<std::string> FlutterWindow::PickOpenFiles(const std::string& title,
+                                                      bool allow_multiple) {
+  std::vector<std::string> results;
+  IFileOpenDialog* dialog = nullptr;
+  HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr,
+                                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
+  if (FAILED(hr) || !dialog) return results;
+
+  DWORD options = 0;
+  if (SUCCEEDED(dialog->GetOptions(&options))) {
+    DWORD next = options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST;
+    if (allow_multiple) {
+      next |= FOS_ALLOWMULTISELECT;
+    }
+    dialog->SetOptions(next);
+  }
+  if (!title.empty()) {
+    const std::wstring wtitle = Utf8ToWide(title);
+    dialog->SetTitle(wtitle.c_str());
+  }
+  if (SUCCEEDED(dialog->Show(GetHandle()))) {
+    IShellItemArray* items = nullptr;
+    if (SUCCEEDED(dialog->GetResults(&items)) && items) {
+      DWORD count = 0;
+      if (SUCCEEDED(items->GetCount(&count))) {
+        results.reserve(count);
+        for (DWORD i = 0; i < count; ++i) {
+          IShellItem* item = nullptr;
+          if (SUCCEEDED(items->GetItemAt(i, &item)) && item) {
+            PWSTR file_path = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &file_path)) &&
+                file_path) {
+              results.push_back(WideToUtf8(std::wstring(file_path)));
+              CoTaskMemFree(file_path);
+            }
+            item->Release();
+          }
+        }
+      }
+      items->Release();
+    }
+  }
+  dialog->Release();
+  return results;
 }
 
 std::optional<std::string> FlutterWindow::PickDirectory(

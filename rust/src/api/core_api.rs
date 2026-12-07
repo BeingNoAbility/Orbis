@@ -329,52 +329,66 @@ pub async fn list_directory(
 
         if !refresh && page == 1 && explicit_password.is_none() {
             let now = now_ms();
+            let cache_satisfies = |row: &crate::db::repository::DirCacheRow| -> bool {
+                per_page > 0 || (row.entries.len() as i64) >= row.total
+            };
             if let Some(row) =
                 core.db
                     .get_dir_cache(&server_id, &normalized, now, Some(DIR_CACHE_TTL_MS))?
             {
-                return Ok(row.to_dir_page(page, per_page));
+                if cache_satisfies(&row) {
+                    return Ok(row.to_dir_page(page, per_page));
+                }
             }
             if let Some(stale) =
                 core.db
                     .get_dir_cache(&server_id, &normalized, now, Some(DIR_CACHE_STALE_TTL_MS))?
             {
-                if core.try_start_swr(&server_id, &normalized).await {
-                    let core_bg = Arc::clone(&core);
-                    let sid = server_id.clone();
-                    let dir = normalized.clone();
-                    let pwd = effective_password.clone();
-                    core.runtime.spawn(async move {
-                        if let Ok(provider) = core_bg.provider_for(&sid).await {
-                            if let Ok(fresh) = provider
-                                .list_dir(&dir, 1, per_page, true, pwd.as_deref())
-                                .await
-                            {
-                                let updated_at = now_ms();
-                                if core_bg
-                                    .db
-                                    .put_dir_cache(
-                                        &sid,
-                                        &dir,
-                                        &fresh.entries,
-                                        fresh.total,
-                                        updated_at,
-                                    )
-                                    .is_ok()
+                if cache_satisfies(&stale) {
+                    if core.try_start_swr(&server_id, &normalized).await {
+                        let core_bg = Arc::clone(&core);
+                        let sid = server_id.clone();
+                        let dir = normalized.clone();
+                        let pwd = effective_password.clone();
+                        let swr_per_page = if (stale.entries.len() as i64) >= stale.total
+                            && stale.total > i64::from(per_page.max(1))
+                        {
+                            0
+                        } else {
+                            per_page
+                        };
+                        core.runtime.spawn(async move {
+                            if let Ok(provider) = core_bg.provider_for(&sid).await {
+                                if let Ok(fresh) = provider
+                                    .list_dir(&dir, 1, swr_per_page, true, pwd.as_deref())
+                                    .await
                                 {
-                                    core_bg.notify_dir_updated(DirUpdatedEvent {
-                                        server_id: sid.clone(),
-                                        path: dir.clone(),
-                                        total: fresh.total,
-                                        updated_at,
-                                    });
+                                    let updated_at = now_ms();
+                                    if core_bg
+                                        .db
+                                        .put_dir_cache(
+                                            &sid,
+                                            &dir,
+                                            &fresh.entries,
+                                            fresh.total,
+                                            updated_at,
+                                        )
+                                        .is_ok()
+                                    {
+                                        core_bg.notify_dir_updated(DirUpdatedEvent {
+                                            server_id: sid.clone(),
+                                            path: dir.clone(),
+                                            total: fresh.total,
+                                            updated_at,
+                                        });
+                                    }
                                 }
                             }
-                        }
-                        core_bg.finish_swr(&sid, &dir).await;
-                    });
+                            core_bg.finish_swr(&sid, &dir).await;
+                        });
+                    }
+                    return Ok(stale.to_dir_page(page, per_page));
                 }
-                return Ok(stale.to_dir_page(page, per_page));
             }
         }
 
@@ -1172,10 +1186,18 @@ pub fn sort_file_entries(
     entries
 }
 
+/// Batch-classifies file/folder names into natural A–Z initial buckets
+/// (Latin, Chinese Pinyin via ICU4X, Japanese Kana Romaji) or `#`.
+#[flutter_rust_bridge::frb(sync)]
+pub fn classify_entry_buckets(names: Vec<String>) -> Vec<String> {
+    crate::models::sorter::classify_entry_buckets(&names)
+}
+
 /// Resolves a lightweight local cover image (`folder.jpg`, `poster.jpg`,
 /// `cover.png`, `backdrop.jpg`, `fanart.jpg`) inside `dir_path` without any
-/// external scraping. Checks SQLite `dir_cache` first; falls back to one
-/// cached `list_dir` peek if unseen.
+/// external scraping. Checks SQLite `dir_cache` first; never pollutes `dir_cache`
+/// with partial pages, and probes high-priority cover filenames directly via
+/// `stat` when a directory listing is paginated behind subdirectories.
 pub async fn resolve_folder_cover(
     server_id: String,
     dir_path: String,
@@ -1185,60 +1207,115 @@ pub async fn resolve_folder_cover(
         let norm_path = normalize_virtual_path(&dir_path);
         let core = core()?;
 
-        let entries = if server_id == LOCAL_SERVER_ID {
-            let provider = core.provider_for(LOCAL_SERVER_ID).await?;
-            provider
-                .list_dir(&norm_path, 1, 50, false, None)
-                .await?
-                .entries
+        let provider = core.provider_for(&server_id).await?;
+        let folder_pw = if server_id == LOCAL_SERVER_ID {
+            None
         } else {
-            match core
+            core.db
+                .get_folder_password_for_path(&server_id, &norm_path)?
+        };
+
+        let mut cover_entry: Option<FileEntry> = None;
+        let mut needs_scan = true;
+        let mut truncated = false;
+
+        if server_id != LOCAL_SERVER_ID {
+            if let Some(cached) = core
                 .db
                 .get_dir_cache(&server_id, &norm_path, now_ms(), None)?
             {
-                Some(cached) => cached.entries,
-                None => {
-                    let provider = core.provider_for(&server_id).await?;
-                    let folder_pw = core
-                        .db
-                        .get_folder_password_for_path(&server_id, &norm_path)?;
-                    let page = provider
-                        .list_dir(&norm_path, 1, 50, false, folder_pw.as_deref())
-                        .await?;
-                    let _ = core.db.put_dir_cache(
-                        &server_id,
-                        &norm_path,
-                        &page.entries,
-                        page.total,
-                        now_ms(),
-                    );
-                    page.entries
+                if let Some(found) = crate::models::detect_folder_cover(&cached.entries) {
+                    cover_entry = Some(found.clone());
+                    needs_scan = false;
+                } else if cached.entries.len() as i64 >= cached.total && cached.total >= 0 {
+                    // Complete cached directory without any cover image.
+                    needs_scan = false;
+                } else {
+                    truncated = true;
                 }
             }
-        };
+        }
 
-        let Some(cover) = crate::models::detect_folder_cover(&entries) else {
+        if needs_scan {
+            let page = provider
+                .list_dir(&norm_path, 1, 200, false, folder_pw.as_deref())
+                .await?;
+            let is_complete = !page.has_more && (page.entries.len() as i64 >= page.total);
+            if server_id != LOCAL_SERVER_ID && is_complete {
+                let _ = core.db.put_dir_cache(
+                    &server_id,
+                    &norm_path,
+                    &page.entries,
+                    page.total,
+                    now_ms(),
+                );
+            }
+            if let Some(found) = crate::models::detect_folder_cover(&page.entries) {
+                cover_entry = Some(found.clone());
+            } else if !is_complete {
+                truncated = true;
+            }
+        }
+
+        // If the directory listing was truncated (e.g. >200 subdirectories ahead of files),
+        // directly probe standard cover filenames via lightweight `stat`.
+        if cover_entry.is_none() && truncated {
+            const DIRECT_PROBE_COVERS: &[&str] = &[
+                "folder.jpg",
+                "poster.jpg",
+                "cover.jpg",
+                "folder.png",
+                "poster.png",
+                "cover.png",
+                "folder.webp",
+                "poster.webp",
+                "backdrop.jpg",
+                "fanart.jpg",
+            ];
+            for candidate in DIRECT_PROBE_COVERS {
+                let candidate_path = crate::models::join_virtual_path(&norm_path, candidate);
+                if let Ok(entry) = provider.stat(&candidate_path, folder_pw.as_deref()).await {
+                    if !entry.is_dir {
+                        cover_entry = Some(entry);
+                        break;
+                    }
+                }
+            }
+        }
+
+        let Some(cover) = cover_entry else {
             return Ok(None);
         };
-        if let Some(thumb) = cover.thumb_url.as_ref().filter(|u| !u.is_empty()) {
-            return Ok(Some(thumb.clone()));
+        let allow_insecure_tls = if server_id == LOCAL_SERVER_ID {
+            false
+        } else {
+            core.db
+                .get_server(&server_id)?
+                .map(|s| s.allow_insecure_tls)
+                .unwrap_or(false)
+        };
+        if !allow_insecure_tls {
+            if let Some(thumb) = cover
+                .thumb_url
+                .as_ref()
+                .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+            {
+                return Ok(Some(thumb.clone()));
+            }
         }
-        let allow_insecure_tls = core
-            .db
-            .get_server(&server_id)?
-            .map(|s| s.allow_insecure_tls)
-            .unwrap_or(false);
-        let provider = core.provider_for(&server_id).await?;
-        let folder_pw = core
-            .db
-            .get_folder_password_for_path(&server_id, &cover.path)?;
+        let cover_pw = if server_id == LOCAL_SERVER_ID {
+            None
+        } else {
+            core.db
+                .get_folder_password_for_path(&server_id, &cover.path)?
+        };
         let resolved = provider
-            .resolve_stream(&cover.path, folder_pw.as_deref())
+            .resolve_stream(&cover.path, cover_pw.as_deref())
             .await?;
         let resolver = Arc::new(ProviderStreamResolver {
             provider,
             path: cover.path.clone(),
-            password: folder_pw,
+            password: cover_pw,
         });
         let url = core
             .proxy

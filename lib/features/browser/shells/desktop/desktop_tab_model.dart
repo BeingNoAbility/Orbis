@@ -3,6 +3,9 @@ import 'package:orbis/core/providers/browser_provider.dart';
 /// Desktop file browser layout mode.
 enum DesktopViewMode { details, grid }
 
+/// Active center-pane view inside the Desktop Explorer shell.
+enum DesktopContentSection { files, hub, favorites, history }
+
 /// Isolated state snapshot owned by one Desktop Explorer tab.
 ///
 /// Preserves path, server ID, loaded directory snapshot (including pagination

@@ -7,6 +7,7 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
+import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// Optional second file pane for Desktop Split View, allowing side-by-side
@@ -49,6 +50,7 @@ class DesktopSecondaryPane extends ConsumerStatefulWidget {
 }
 
 class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
+  final ScrollController _scrollController = ScrollController();
   String _serverId = kLocalServerId;
   String _path = '/';
   List<FileEntry> _entries = const <FileEntry>[];
@@ -73,6 +75,12 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       if (mounted) widget.onLocationChanged(_serverId, _path);
     });
     _load();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
   }
 
   Future<void> _load({bool refresh = false}) async {
@@ -133,8 +141,6 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final strings = ref.watch(appStringsProvider);
-    final servers =
-        ref.watch(serverListProvider).value ?? const <ServerConfig>[];
     final roots = ref.watch(localRootsProvider);
     final secondaryPerms =
         ref
@@ -175,77 +181,27 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           color: AppTheme.chromeSurface(context),
           child: Row(
             children: [
-              Icon(
-                _serverId == kLocalServerId
-                    ? Icons.storage_rounded
-                    : Icons.cloud_outlined,
-                size: 15,
-                color: scheme.primary,
+              Expanded(
+                child: OrbisStorageSelector(
+                  activeServerId: _serverId,
+                  isReadOnly: secondaryPerms.isReadOnly,
+                  compact: true,
+                  expand: true,
+                  onSelectServer: (nextId) {
+                    _serverId = nextId;
+                    _path = nextId == kLocalServerId && roots.isNotEmpty
+                        ? roots.first.path
+                        : '/';
+                    _load();
+                  },
+                ),
               ),
               const SizedBox(width: 6),
-              Expanded(
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    isDense: true,
-                    isExpanded: true,
-                    value:
-                        (_serverId == kLocalServerId ||
-                            servers.any((s) => s.id == _serverId))
-                        ? _serverId
-                        : kLocalServerId,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                    items: [
-                      DropdownMenuItem<String>(
-                        value: kLocalServerId,
-                        child: Text(
-                          strings.isZh ? '本机存储' : 'Local Storage',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      for (final s in servers)
-                        DropdownMenuItem<String>(
-                          value: s.id,
-                          child: Text(s.name, overflow: TextOverflow.ellipsis),
-                        ),
-                    ],
-                    onChanged: (nextId) {
-                      if (nextId == null) return;
-                      _serverId = nextId;
-                      _path = nextId == kLocalServerId && roots.isNotEmpty
-                          ? roots.first.path
-                          : '/';
-                      _load();
-                    },
-                  ),
-                ),
-              ),
-              if (secondaryPerms.isReadOnly) ...[
-                const SizedBox(width: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.secondaryContainer.withValues(alpha: 0.78),
-                    borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-                  ),
-                  child: Text(
-                    strings.isZh ? '只读' : 'Read-only',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: scheme.onSecondaryContainer,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
               IconButton(
                 tooltip: strings.isZh ? '关闭分栏' : 'Close Split View',
                 visualDensity: VisualDensity.compact,
@@ -258,7 +214,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         ),
         const Divider(height: 1),
         Container(
-          height: 44,
+          height: 42,
           padding: const EdgeInsets.symmetric(horizontal: 8),
           color: AppTheme.chromeSurface(context),
           child: Row(
@@ -307,60 +263,69 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                 )
               : _entries.isEmpty
               ? Center(child: Text(strings.emptyFolder))
-              : ListView.builder(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  itemCount: _entries.length,
-                  itemBuilder: (ctx, idx) {
-                    final entry = _entries[idx];
-                    final isSelected = _selectedNames.contains(entry.name);
-                    return FileListTile(
-                      entry: entry,
-                      tabular: true,
-                      selected: isSelected,
-                      onTap: () {
-                        if (entry.isDir && _selectedNames.isEmpty) {
-                          _path = entry.path;
-                          _load();
-                        } else {
-                          setState(() {
+              : Scrollbar(
+                  controller: _scrollController,
+                  interactive: true,
+                  child: ListView.builder(
+                    controller: _scrollController,
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    itemCount: _entries.length,
+                    itemExtent: AppTheme.desktopRowHeight + 4,
+                    itemBuilder: (ctx, idx) {
+                      final entry = _entries[idx];
+                      final isSelected = _selectedNames.contains(entry.name);
+                      return FileListTile(
+                        entry: entry,
+                        strings: strings,
+                        tabular: true,
+                        sizeColumnWidth: 78,
+                        modifiedColumnWidth: 118,
+                        selected: isSelected,
+                        onTap: () {
+                          if (entry.isDir && _selectedNames.isEmpty) {
+                            _path = entry.path;
+                            _load();
+                          } else {
+                            setState(() {
+                              if (isSelected) {
+                                _selectedNames.remove(entry.name);
+                              } else {
+                                _selectedNames.add(entry.name);
+                              }
+                            });
+                          }
+                        },
+                        trailing: IconButton(
+                          tooltip: isSelected
+                              ? (strings.isZh ? '取消勾选' : 'Unselect')
+                              : (strings.isZh ? '勾选用于跨栏传输' : 'Select'),
+                          visualDensity: VisualDensity.compact,
+                          iconSize: 18,
+                          onPressed: () => setState(() {
                             if (isSelected) {
                               _selectedNames.remove(entry.name);
                             } else {
                               _selectedNames.add(entry.name);
                             }
-                          });
-                        }
-                      },
-                      trailing: IconButton(
-                        tooltip: isSelected
-                            ? (strings.isZh ? '取消勾选' : 'Unselect')
-                            : (strings.isZh ? '勾选用于跨栏传输' : 'Select'),
-                        visualDensity: VisualDensity.compact,
-                        iconSize: 18,
-                        onPressed: () => setState(() {
-                          if (isSelected) {
-                            _selectedNames.remove(entry.name);
-                          } else {
-                            _selectedNames.add(entry.name);
-                          }
-                        }),
-                        icon: Icon(
-                          isSelected
-                              ? Icons.check_box_rounded
-                              : Icons.check_box_outline_blank_rounded,
-                          color: isSelected
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant,
+                          }),
+                          icon: Icon(
+                            isSelected
+                                ? Icons.check_box_rounded
+                                : Icons.check_box_outline_blank_rounded,
+                            color: isSelected
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
+                          ),
                         ),
-                      ),
-                    );
-                  },
+                      );
+                    },
+                  ),
                 ),
         ),
         if (_selectedNames.isNotEmpty && widget.primaryServerId != null) ...[
           const Divider(height: 1),
           Container(
-            height: 40,
+            height: 42,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             color: scheme.primary.withValues(alpha: 0.10),
             child: Row(

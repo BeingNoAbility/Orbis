@@ -7,6 +7,7 @@ import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
+import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// Multi-tab strip across the top of the Desktop file pane.
@@ -167,13 +168,19 @@ class DesktopTabStrip extends ConsumerWidget {
   }
 }
 
-/// Column header row for Name / Size / Modified sorting in Desktop Details mode.
+/// Column header row for Name / Size / Modified sorting in Desktop Details mode
+/// with draggable column resize splitters and double-click width reset.
 class DesktopSortHeader extends ConsumerWidget {
   /// Creates the sort header.
   const DesktopSortHeader({
     required this.field,
     required this.ascending,
     required this.onSort,
+    this.sizeWidth = 108,
+    this.modifiedWidth = 172,
+    this.onResizeSize,
+    this.onResizeModified,
+    this.onResetColumnWidths,
     super.key,
   });
 
@@ -186,30 +193,46 @@ class DesktopSortHeader extends ConsumerWidget {
   /// Callback when a column header is clicked.
   final ValueChanged<SortField> onSort;
 
+  /// Pixel width of the Size column (matches [FileListTile.sizeColumnWidth]).
+  final double sizeWidth;
+
+  /// Pixel width of the Modified column (matches [FileListTile.modifiedColumnWidth]).
+  final double modifiedWidth;
+
+  /// Invoked during horizontal drag of the Name | Size splitter with the delta px.
+  final ValueChanged<double>? onResizeSize;
+
+  /// Invoked during horizontal drag of the Size | Modified splitter with the delta px.
+  final ValueChanged<double>? onResizeModified;
+
+  /// Invoked on double-clicking either splitter to restore default column widths.
+  final VoidCallback? onResetColumnWidths;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final strings = ref.watch(appStringsProvider);
-    Widget cell(
+
+    Widget headerCell(
       String label,
       SortField target, {
-      int flex = 1,
       double horizontalPadding = 0,
     }) {
       final active = field == target;
-      return Expanded(
-        flex: flex,
-        child: InkWell(
-          onTap: () => onSort(target),
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: horizontalPadding,
-              vertical: 8,
-            ),
-            child: Row(
-              children: [
-                Text(
+      return InkWell(
+        onTap: () => onSort(target),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: horizontalPadding,
+            vertical: 8,
+          ),
+          child: Row(
+            children: [
+              Flexible(
+                child: Text(
                   label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.labelSmall?.copyWith(
                     fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                     color: active
@@ -217,34 +240,135 @@ class DesktopSortHeader extends ConsumerWidget {
                         : theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
-                if (active) ...[
-                  const SizedBox(width: 4),
-                  Icon(
-                    ascending ? Icons.arrow_upward : Icons.arrow_downward,
-                    size: 12,
-                    color: theme.colorScheme.primary,
-                  ),
-                ],
+              ),
+              if (active) ...[
+                const SizedBox(width: 4),
+                Icon(
+                  ascending ? Icons.arrow_upward : Icons.arrow_downward,
+                  size: 12,
+                  color: theme.colorScheme.primary,
+                ),
               ],
-            ),
+            ],
           ),
         ),
       );
     }
 
-    // Matches FileListTile(tabular: true): outer 8 + inner 10 = 18px inset,
-    // Name(flex:3), Size(flex:1, hPad:8), Modified(flex:2) + 40px trailing slot.
+    // Matches FileListTile(tabular: true) exact pixel geometry:
+    // outer 8 + inner 10 = 18px inset, Expanded(Name), sizeWidth, modifiedWidth, 40px menu.
     return Container(
+      height: 36,
       padding: const EdgeInsets.symmetric(horizontal: 18),
       color: AppTheme.chromeSurface(context),
       child: Row(
         children: [
-          cell(strings.colName, SortField.name, flex: 3),
-          cell(strings.colSize, SortField.size, flex: 1, horizontalPadding: 8),
-          cell(strings.colModified, SortField.modifiedAt, flex: 2),
+          Expanded(child: headerCell(strings.colName, SortField.name)),
+          _ColumnResizeHandle(
+            tooltip: strings.isZh
+                ? '拖动调整「名称 / 大小」列宽（双击恢复默认）'
+                : 'Drag to resize Name/Size (double-click to reset)',
+            onDragDelta: onResizeSize,
+            onReset: onResetColumnWidths,
+          ),
+          SizedBox(
+            width: (sizeWidth - 8).clamp(56.0, 260.0),
+            child: headerCell(
+              strings.colSize,
+              SortField.size,
+              horizontalPadding: 4,
+            ),
+          ),
+          _ColumnResizeHandle(
+            tooltip: strings.isZh
+                ? '拖动调整「大小 / 修改时间」列宽（双击恢复默认）'
+                : 'Drag to resize Size/Modified (double-click to reset)',
+            onDragDelta: onResizeModified,
+            onReset: onResetColumnWidths,
+          ),
+          SizedBox(
+            width: (modifiedWidth - 8).clamp(96.0, 320.0),
+            child: headerCell(
+              strings.colModified,
+              SortField.modifiedAt,
+              horizontalPadding: 4,
+            ),
+          ),
           const SizedBox(width: 40),
         ],
       ),
+    );
+  }
+}
+
+class _ColumnResizeHandle extends StatefulWidget {
+  const _ColumnResizeHandle({
+    required this.tooltip,
+    this.onDragDelta,
+    this.onReset,
+  });
+
+  final String tooltip;
+  final ValueChanged<double>? onDragDelta;
+  final VoidCallback? onReset;
+
+  @override
+  State<_ColumnResizeHandle> createState() => _ColumnResizeHandleState();
+}
+
+class _ColumnResizeHandleState extends State<_ColumnResizeHandle> {
+  bool _hovering = false;
+  bool _dragging = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final active = _hovering || _dragging;
+    final handle = MouseRegion(
+      cursor: widget.onDragDelta != null
+          ? SystemMouseCursors.resizeColumn
+          : MouseCursor.defer,
+      onEnter: (_) => setState(() => _hovering = true),
+      onExit: (_) => setState(() => _hovering = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragStart: widget.onDragDelta != null
+            ? (_) => setState(() => _dragging = true)
+            : null,
+        onHorizontalDragEnd: widget.onDragDelta != null
+            ? (_) => setState(() => _dragging = false)
+            : null,
+        onHorizontalDragCancel: widget.onDragDelta != null
+            ? () => setState(() => _dragging = false)
+            : null,
+        onHorizontalDragUpdate: widget.onDragDelta != null
+            ? (details) => widget.onDragDelta!(details.delta.dx)
+            : null,
+        onDoubleTap: widget.onReset,
+        child: SizedBox(
+          width: 8,
+          height: 36,
+          child: Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              width: active ? 2.5 : 1,
+              height: active ? 20 : 14,
+              decoration: BoxDecoration(
+                color: active
+                    ? scheme.primary
+                    : AppTheme.hairline(context).withValues(alpha: 0.9),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (widget.onDragDelta == null) return handle;
+    return Tooltip(
+      waitDuration: const Duration(milliseconds: 500),
+      message: widget.tooltip,
+      child: handle,
     );
   }
 }
@@ -387,6 +511,7 @@ class DesktopSelectionBar extends ConsumerWidget {
     required this.onDelete,
     required this.onClear,
     this.onCopy,
+    this.onCopyTo,
     this.onCut,
     this.onMoveTo,
     this.onCopyToSplit,
@@ -411,6 +536,9 @@ class DesktopSelectionBar extends ConsumerWidget {
 
   /// Copies selected entries to the unified clipboard.
   final VoidCallback? onCopy;
+
+  /// Copies selected entries directly via the Destination Picker dialog.
+  final VoidCallback? onCopyTo;
 
   /// Cuts selected entries to the unified clipboard.
   final VoidCallback? onCut;
@@ -441,7 +569,7 @@ class DesktopSelectionBar extends ConsumerWidget {
     final hasFiles = selected.any((e) => !e.isDir);
 
     return Container(
-      height: 42,
+      height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 12),
       color: scheme.primary.withValues(alpha: 0.12),
       child: Row(
@@ -451,7 +579,7 @@ class DesktopSelectionBar extends ConsumerWidget {
                 ? '已选 ${selected.length} 项'
                 : '${selected.length} selected',
             style: theme.textTheme.labelMedium?.copyWith(
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w700,
               color: scheme.primary,
             ),
           ),
@@ -468,6 +596,12 @@ class DesktopSelectionBar extends ConsumerWidget {
                       onPressed: onCopy,
                       icon: const Icon(Icons.copy_rounded, size: 15),
                       label: Text(strings.isZh ? '复制' : 'Copy'),
+                    ),
+                  if (onCopyTo != null)
+                    TextButton.icon(
+                      onPressed: onCopyTo,
+                      icon: const Icon(Icons.file_copy_outlined, size: 15),
+                      label: Text(strings.isZh ? '复制到…' : 'Copy to…'),
                     ),
                   if (onCut != null && canMove)
                     TextButton.icon(
@@ -531,7 +665,7 @@ class DesktopSelectionBar extends ConsumerWidget {
 }
 
 /// Bottom status bar displaying item count, selection bytes, SWR cache badge,
-/// active transfer counter, and global speed limit menu.
+/// clickable active transfer counter, and frosted global speed limit menu.
 class DesktopStatusBar extends ConsumerWidget {
   /// Creates the status bar.
   const DesktopStatusBar({
@@ -539,6 +673,7 @@ class DesktopStatusBar extends ConsumerWidget {
     required this.selected,
     required this.speedLimitBps,
     required this.onSelectSpeedLimit,
+    this.onOpenTransfers,
     super.key,
   });
 
@@ -553,6 +688,9 @@ class DesktopStatusBar extends ConsumerWidget {
 
   /// Called when user selects a preset (`>= 0`) or custom speed (`-1`).
   final ValueChanged<int> onSelectSpeedLimit;
+
+  /// Called when user clicks the active transfers status pill.
+  final VoidCallback? onOpenTransfers;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -622,62 +760,121 @@ class DesktopStatusBar extends ConsumerWidget {
           ],
           const Spacer(),
           if (runningCount > 0) ...[
-            const Icon(Icons.sync, size: 13, color: AppTheme.accent),
-            const SizedBox(width: 4),
-            Text(
-              strings.isZh ? '$runningCount 个传输中' : '$runningCount active',
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: AppTheme.accent,
-                fontWeight: FontWeight.w600,
+            InkWell(
+              borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+              onTap: onOpenTransfers,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.swap_vert_rounded,
+                      size: 14,
+                      color: AppTheme.accent,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      strings.isZh
+                          ? '$runningCount 个传输中'
+                          : '$runningCount active',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: AppTheme.accent,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
           ],
-          PopupMenuButton<int>(
-            tooltip: 'Global transfer speed limit',
-            onSelected: onSelectSpeedLimit,
-            itemBuilder: (_) => <PopupMenuEntry<int>>[
-              const PopupMenuItem<int>(value: 0, child: Text('Unlimited')),
-              const PopupMenuItem<int>(
-                value: 1024 * 1024,
-                child: Text('1 MB/s'),
-              ),
-              const PopupMenuItem<int>(
-                value: 5 * 1024 * 1024,
-                child: Text('5 MB/s'),
-              ),
-              const PopupMenuItem<int>(
-                value: 10 * 1024 * 1024,
-                child: Text('10 MB/s'),
-              ),
-              const PopupMenuItem<int>(
-                value: 50 * 1024 * 1024,
-                child: Text('50 MB/s'),
-              ),
-              const PopupMenuDivider(),
-              PopupMenuItem<int>(
-                value: -1,
-                child: Text(strings.isZh ? '自定义限速…' : 'Custom speed…'),
-              ),
-            ],
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.speed_outlined,
-                    size: 14,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    speedLabel,
-                    style: theme.textTheme.labelSmall?.copyWith(
+          Builder(
+            builder: (btnCtx) => InkWell(
+              borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+              onTap: () async {
+                final box = btnCtx.findRenderObject() as RenderBox?;
+                final anchor = box != null
+                    ? box.localToGlobal(Offset(box.size.width, 0))
+                    : const Offset(300, 300);
+                final picked = await showOrbisFrostedMenu(
+                  context: context,
+                  anchorPosition: anchor,
+                  alignRight: true,
+                  minWidth: 176,
+                  maxWidth: 220,
+                  entries: <OrbisMenuEntry>[
+                    OrbisMenuHeader(
+                      strings.isZh ? '全局传输限速' : 'Transfer Speed Cap',
+                    ),
+                    OrbisMenuAction(
+                      OrbisMenuItem(
+                        id: '0',
+                        label: strings.isZh ? '不限速' : 'Unlimited',
+                        checked: speedLimitBps <= 0,
+                      ),
+                    ),
+                    OrbisMenuAction(
+                      OrbisMenuItem(
+                        id: '${1024 * 1024}',
+                        label: '1 MB/s',
+                        checked: speedLimitBps == 1024 * 1024,
+                      ),
+                    ),
+                    OrbisMenuAction(
+                      OrbisMenuItem(
+                        id: '${5 * 1024 * 1024}',
+                        label: '5 MB/s',
+                        checked: speedLimitBps == 5 * 1024 * 1024,
+                      ),
+                    ),
+                    OrbisMenuAction(
+                      OrbisMenuItem(
+                        id: '${10 * 1024 * 1024}',
+                        label: '10 MB/s',
+                        checked: speedLimitBps == 10 * 1024 * 1024,
+                      ),
+                    ),
+                    OrbisMenuAction(
+                      OrbisMenuItem(
+                        id: '${50 * 1024 * 1024}',
+                        label: '50 MB/s',
+                        checked: speedLimitBps == 50 * 1024 * 1024,
+                      ),
+                    ),
+                    const OrbisMenuDivider(),
+                    OrbisMenuAction(
+                      OrbisMenuItem(
+                        id: '-1',
+                        label: strings.isZh ? '自定义限速…' : 'Custom speed…',
+                        icon: Icons.tune_rounded,
+                      ),
+                    ),
+                  ],
+                );
+                if (picked == null) return;
+                final parsed = int.tryParse(picked);
+                if (parsed != null) onSelectSpeedLimit(parsed);
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.speed_outlined,
+                      size: 14,
                       color: scheme.onSurfaceVariant,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 4),
+                    Text(
+                      speedLabel,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

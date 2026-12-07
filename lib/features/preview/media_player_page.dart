@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
+import 'package:orbis/core/platform/android_platform_bridge.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/shortcut_matcher.dart';
 import 'package:orbis/core/platform/window_control_bridge.dart';
@@ -87,10 +88,18 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   int _lastSavedPositionMs = -1;
 
   String? _gestureHud;
+  IconData? _gestureHudIcon;
+  double? _gestureHudProgress;
   Duration? _pendingSeekTarget;
   int _pendingSeekDeltaSec = 0;
   double _dragSeekDeltaSec = 0;
   double _rateBeforeLongPress = 1.0;
+  double _volumeBeforeMute = 100.0;
+  double? _lastDoubleTapDx;
+  PlayerVerticalSwipeAction? _activeVerticalAction;
+  double _currentBrightness = 0.5;
+  double _currentVolume = 0.6;
+  bool _modifiedWindowBrightness = false;
 
   List<SidecarSubtitleCandidate> _sidecarSubtitles =
       const <SidecarSubtitleCandidate>[];
@@ -144,6 +153,9 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     _hudTimer?.cancel();
     _autoHideTimer?.cancel();
     _seekCommitTimer?.cancel();
+    if (_modifiedWindowBrightness && !kIsWeb && Platform.isAndroid) {
+      unawaited(AndroidPlatformBridge.setScreenBrightness(-1.0));
+    }
     if (_isFullscreen) {
       if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
         unawaited(
@@ -621,15 +633,237 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     );
   }
 
-  void _showHud(String message, {bool sticky = false}) {
+  void _showHud(
+    String message, {
+    bool sticky = false,
+    IconData? icon,
+    double? progress,
+  }) {
     _hudTimer?.cancel();
     if (!mounted) return;
-    setState(() => _gestureHud = message);
+    setState(() {
+      _gestureHud = message;
+      _gestureHudIcon = icon;
+      _gestureHudProgress = progress;
+    });
     if (!sticky) {
       _hudTimer = Timer(const Duration(milliseconds: 1400), () {
-        if (mounted) setState(() => _gestureHud = null);
+        if (mounted) {
+          setState(() {
+            _gestureHud = null;
+            _gestureHudIcon = null;
+            _gestureHudProgress = null;
+          });
+        }
       });
     }
+  }
+
+  void _clearGestureHud() {
+    _hudTimer?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _gestureHud = null;
+      _gestureHudIcon = null;
+      _gestureHudProgress = null;
+    });
+  }
+
+  void _toggleMute() {
+    final backend = _backend;
+    if (backend == null) return;
+    final current = backend.status.volume;
+    final zh = ref.read(appStringsProvider).isZh;
+    if (current > 0.5) {
+      _volumeBeforeMute = current;
+      unawaited(backend.setVolume(0));
+      _showHud(
+        zh ? '已静音' : 'Muted',
+        icon: Icons.volume_off_rounded,
+        progress: 0,
+      );
+    } else {
+      final restored = _volumeBeforeMute > 1 ? _volumeBeforeMute : 100.0;
+      unawaited(backend.setVolume(restored));
+      _showHud(
+        '${zh ? '音量' : 'Volume'} ${restored.round()}%',
+        icon: Icons.volume_up_rounded,
+        progress: (restored / 100.0).clamp(0.0, 1.0),
+      );
+    }
+  }
+
+  void _stepSpeed(int direction) {
+    final backend = _backend;
+    if (backend == null) return;
+    final current = backend.status.rate;
+    var bestIdx = 0;
+    var bestDiff = 999.0;
+    for (var i = 0; i < kPlayerSpeedPresets.length; i++) {
+      final diff = (kPlayerSpeedPresets[i] - current).abs();
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    final nextIdx = (bestIdx + direction).clamp(
+      0,
+      kPlayerSpeedPresets.length - 1,
+    );
+    final nextRate = kPlayerSpeedPresets[nextIdx];
+    unawaited(backend.setRate(nextRate));
+    _showHud('${formatPlayerRate(nextRate)}x', icon: Icons.speed_rounded);
+  }
+
+  void _resetSpeed() {
+    final backend = _backend;
+    if (backend == null) return;
+    unawaited(backend.setRate(1.0));
+    _showHud('1.0x', icon: Icons.speed_rounded);
+  }
+
+  void _cycleSubtitleTrack() {
+    final backend = _backend;
+    if (backend == null || _isAudio) return;
+    final status = backend.status;
+    final strings = ref.read(appStringsProvider);
+    final embedded = status.subtitleTracks
+        .where((t) => !t.isExternal)
+        .toList(growable: false);
+    final totalChoices = embedded.length + _sidecarSubtitles.length;
+    if (totalChoices == 0) {
+      _showHud(
+        strings.isZh ? '无可用字幕轨道' : 'No subtitle tracks',
+        icon: Icons.subtitles_off_outlined,
+      );
+      return;
+    }
+
+    var currentIndex = -1; // -1 = off
+    if (_activeSidecarPath != null) {
+      final sidecarIdx = _sidecarSubtitles.indexWhere(
+        (c) => c.entry.path == _activeSidecarPath,
+      );
+      if (sidecarIdx >= 0) {
+        currentIndex = embedded.length + sidecarIdx;
+      }
+    } else if (status.activeSubtitleTrackId != null) {
+      final embIdx = embedded.indexWhere(
+        (t) => t.id == status.activeSubtitleTrackId,
+      );
+      if (embIdx >= 0) currentIndex = embIdx;
+    }
+
+    final nextIndex = currentIndex + 1;
+    if (nextIndex >= totalChoices) {
+      unawaited(backend.setSubtitleTrack(null));
+      setState(() => _activeSidecarPath = null);
+      _showHud(strings.subtitlesOff, icon: Icons.subtitles_off_outlined);
+      return;
+    }
+    if (nextIndex < embedded.length) {
+      final track = embedded[nextIndex];
+      unawaited(backend.setSubtitleTrack(track.id));
+      setState(() => _activeSidecarPath = null);
+      _showHud(
+        '${strings.subtitles}: ${track.displayLabel}',
+        icon: Icons.subtitles_outlined,
+      );
+    } else {
+      final candidate = _sidecarSubtitles[nextIndex - embedded.length];
+      unawaited(_attachSidecarSubtitle(candidate));
+    }
+  }
+
+  void _onVerticalDragStart(DragStartDetails details, double stageWidth) {
+    final settings = ref.read(appSettingsProvider);
+    final isLeftHalf = details.localPosition.dx < stageWidth / 2;
+    final action = isLeftHalf
+        ? settings.playerLeftSwipeAction
+        : settings.playerRightSwipeAction;
+    if (action == PlayerVerticalSwipeAction.off) {
+      _activeVerticalAction = null;
+      return;
+    }
+    _activeVerticalAction = action;
+    if (action == PlayerVerticalSwipeAction.brightness) {
+      if (!kIsWeb && Platform.isAndroid) {
+        unawaited(
+          AndroidPlatformBridge.getScreenBrightness().then((v) {
+            if (mounted && v != null && v >= 0 && v <= 1) {
+              _currentBrightness = v;
+            }
+          }),
+        );
+      }
+    } else if (action == PlayerVerticalSwipeAction.volume) {
+      final backendVol = ((_backend?.status.volume ?? 60.0) / 100.0).clamp(
+        0.0,
+        1.0,
+      );
+      _currentVolume = backendVol;
+      if (!kIsWeb && Platform.isAndroid) {
+        unawaited(
+          AndroidPlatformBridge.getMediaVolume().then((v) {
+            if (mounted && v != null && v >= 0 && v <= 1) {
+              _currentVolume = v;
+            }
+          }),
+        );
+      }
+    }
+  }
+
+  void _onVerticalDragUpdate(
+    DragUpdateDetails details,
+    double stageHeight,
+    PlayerBackend backend,
+  ) {
+    final action = _activeVerticalAction;
+    if (action == null || action == PlayerVerticalSwipeAction.off) return;
+    final denom = (stageHeight * 0.65).clamp(160.0, 720.0);
+    final delta = -details.delta.dy / denom;
+    final zh = ref.read(appStringsProvider).isZh;
+
+    if (action == PlayerVerticalSwipeAction.brightness) {
+      _currentBrightness = (_currentBrightness + delta).clamp(0.02, 1.0);
+      _modifiedWindowBrightness = true;
+      if (!kIsWeb && Platform.isAndroid) {
+        unawaited(
+          AndroidPlatformBridge.setScreenBrightness(_currentBrightness),
+        );
+      }
+      _showHud(
+        '${zh ? '亮度' : 'Brightness'} ${(_currentBrightness * 100).round()}%',
+        sticky: true,
+        icon: Icons.brightness_6_rounded,
+        progress: _currentBrightness,
+      );
+    } else if (action == PlayerVerticalSwipeAction.volume) {
+      _currentVolume = (_currentVolume + delta).clamp(0.0, 1.0);
+      if (!kIsWeb && Platform.isAndroid) {
+        unawaited(AndroidPlatformBridge.setMediaVolume(_currentVolume));
+      } else {
+        unawaited(backend.setVolume(_currentVolume * 100.0));
+      }
+      _showHud(
+        '${zh ? '音量' : 'Volume'} ${(_currentVolume * 100).round()}%',
+        sticky: true,
+        icon: _currentVolume <= 0.01
+            ? Icons.volume_off_rounded
+            : Icons.volume_up_rounded,
+        progress: _currentVolume,
+      );
+    }
+  }
+
+  void _onVerticalDragEnd(DragEndDetails details) {
+    if (_activeVerticalAction == null) return;
+    _activeVerticalAction = null;
+    _hudTimer?.cancel();
+    _hudTimer = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) _clearGestureHud();
+    });
   }
 
   void _togglePlayPause() {
@@ -683,7 +917,11 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     final next = (backend.status.volume + delta).clamp(0.0, 100.0);
     unawaited(backend.setVolume(next));
     final zh = ref.read(appStringsProvider).isZh;
-    _showHud('${zh ? '音量' : 'Volume'} ${next.round()}%');
+    _showHud(
+      '${zh ? '音量' : 'Volume'} ${next.round()}%',
+      icon: next <= 0.5 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+      progress: (next / 100.0).clamp(0.0, 1.0),
+    );
   }
 
   void _cycleFitMode() {
@@ -748,7 +986,9 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
 
   @override
   Widget build(BuildContext context) {
-    final shortcuts = ref.watch(appSettingsProvider).shortcuts;
+    final settings = ref.watch(appSettingsProvider);
+    final shortcuts = settings.shortcuts;
+    final seekStep = settings.playerSeekSeconds;
     final isTv = ref.watch(nativeAndroidTvProvider);
     final tvHudVisible =
         isTv && _controlsVisible && !_loading && _error == null;
@@ -762,6 +1002,18 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
           _togglePlayPause,
       bind('fullscreen', LogicalKeyboardKey.keyF): () =>
           unawaited(_toggleFullscreen()),
+      bind('mute', LogicalKeyboardKey.keyM): _toggleMute,
+      bind('prevEpisode', LogicalKeyboardKey.keyP): () {
+        if (_hasPrevEpisode) unawaited(_switchToEpisode(_playlistIndex - 1));
+      },
+      bind('nextEpisode', LogicalKeyboardKey.keyN): () {
+        if (_hasNextEpisode) unawaited(_switchToEpisode(_playlistIndex + 1));
+      },
+      bind('speedDown', LogicalKeyboardKey.bracketLeft): () => _stepSpeed(-1),
+      bind('speedUp', LogicalKeyboardKey.bracketRight): () => _stepSpeed(1),
+      bind('speedReset', LogicalKeyboardKey.backslash): _resetSpeed,
+      bind('cycleSubtitle', LogicalKeyboardKey.keyS): _cycleSubtitleTrack,
+      bind('cycleFitMode', LogicalKeyboardKey.keyA): _cycleFitMode,
       const SingleActivator(LogicalKeyboardKey.escape): () {
         if (_isFullscreen) {
           unawaited(_toggleFullscreen());
@@ -775,9 +1027,9 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
       },
       if (!tvHudVisible) ...<ShortcutActivator, VoidCallback>{
         bind('seekBack', LogicalKeyboardKey.arrowLeft): () =>
-            _seekRelativeDebounced(-10),
+            _seekRelativeDebounced(-seekStep),
         bind('seekForward', LogicalKeyboardKey.arrowRight): () =>
-            _seekRelativeDebounced(10),
+            _seekRelativeDebounced(seekStep),
         if (isTv) ...<ShortcutActivator, VoidCallback>{
           const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
               _revealControls(focusDock: true),
@@ -895,192 +1147,313 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
       builder: (context, snapshot) {
         final status = snapshot.data ?? backend.status;
         final strings = ref.watch(appStringsProvider);
-        return MouseRegion(
-          onHover: (_) => _revealControls(),
-          onExit: (_) {
-            if (!_isAudio &&
-                _controlsVisible &&
-                _backend?.status.state == PlaybackState.playing) {
-              _autoHideTimer?.cancel();
-              setState(() => _controlsVisible = false);
-            }
-          },
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  setState(() => _controlsVisible = !_controlsVisible);
-                  if (_controlsVisible) _scheduleAutoHide();
-                },
-                onDoubleTap: _togglePlayPause,
-                onHorizontalDragStart: (_) => _dragSeekDeltaSec = 0,
-                onHorizontalDragUpdate: (details) {
-                  _dragSeekDeltaSec += details.delta.dx * 0.25;
-                  final sec = _dragSeekDeltaSec.round();
-                  _showHud(sec >= 0 ? '+${sec}s' : '${sec}s', sticky: true);
-                },
-                onHorizontalDragEnd: (_) {
-                  final deltaMs = (_dragSeekDeltaSec * 1000).round();
-                  final totalMs = status.duration.inMilliseconds;
-                  final targetMs = (status.position.inMilliseconds + deltaMs)
-                      .clamp(0, totalMs > 0 ? totalMs : 3600000);
-                  unawaited(backend.seek(Duration(milliseconds: targetMs)));
-                  setState(() => _gestureHud = null);
-                },
-                onLongPressStart: (_) {
-                  _rateBeforeLongPress = status.rate;
-                  unawaited(backend.setRate(2.0));
-                  _showHud('2.0x', sticky: true);
-                },
-                onLongPressEnd: (_) {
-                  unawaited(backend.setRate(_rateBeforeLongPress));
-                  setState(() => _gestureHud = null);
-                },
-                child: _buildStage(context, backend, status),
-              ),
-              if (_gestureHud != null)
-                IgnorePointer(
-                  child: Center(
-                    child: AppTheme.cinemaGlass(
-                      borderRadius: AppTheme.radiusXl,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 10,
-                      ),
-                      child: Text(
-                        _gestureHud!,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 14,
-                        ),
-                      ),
-                    ),
+        final settings = ref.watch(appSettingsProvider);
+        final seekStep = settings.playerSeekSeconds;
+        final isTv = ref.watch(nativeAndroidTvProvider);
+
+        return LayoutBuilder(
+          builder: (context, stageConstraints) {
+            final stageWidth = stageConstraints.maxWidth;
+            final stageHeight = stageConstraints.maxHeight;
+            final showCenterTransport = !isTv && stageWidth < 640;
+
+            return MouseRegion(
+              onHover: (_) => _revealControls(),
+              onExit: (_) {
+                if (!_isAudio &&
+                    _controlsVisible &&
+                    _backend?.status.state == PlaybackState.playing) {
+                  _autoHideTimer?.cancel();
+                  setState(() => _controlsVisible = false);
+                }
+              },
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      setState(() => _controlsVisible = !_controlsVisible);
+                      if (_controlsVisible) _scheduleAutoHide();
+                    },
+                    onDoubleTapDown: (details) {
+                      _lastDoubleTapDx = details.localPosition.dx;
+                    },
+                    onDoubleTap: () {
+                      final dx = _lastDoubleTapDx;
+                      if (settings.playerDoubleTapSidesSeek &&
+                          dx != null &&
+                          stageWidth > 0) {
+                        if (dx < stageWidth / 3) {
+                          _seekRelativeDebounced(-seekStep);
+                          return;
+                        }
+                        if (dx > stageWidth * 2 / 3) {
+                          _seekRelativeDebounced(seekStep);
+                          return;
+                        }
+                      }
+                      _togglePlayPause();
+                    },
+                    onHorizontalDragStart: (_) => _dragSeekDeltaSec = 0,
+                    onHorizontalDragUpdate: (details) {
+                      _dragSeekDeltaSec += details.delta.dx * 0.25;
+                      final sec = _dragSeekDeltaSec.round();
+                      _showHud(
+                        sec >= 0 ? '+${sec}s' : '${sec}s',
+                        sticky: true,
+                        icon: sec >= 0
+                            ? Icons.fast_forward_rounded
+                            : Icons.fast_rewind_rounded,
+                      );
+                    },
+                    onHorizontalDragEnd: (_) {
+                      final deltaMs = (_dragSeekDeltaSec * 1000).round();
+                      final totalMs = status.duration.inMilliseconds;
+                      final targetMs =
+                          (status.position.inMilliseconds + deltaMs).clamp(
+                            0,
+                            totalMs > 0 ? totalMs : 3600000,
+                          );
+                      unawaited(backend.seek(Duration(milliseconds: targetMs)));
+                      _clearGestureHud();
+                    },
+                    onVerticalDragStart: (d) =>
+                        _onVerticalDragStart(d, stageWidth),
+                    onVerticalDragUpdate: (d) =>
+                        _onVerticalDragUpdate(d, stageHeight, backend),
+                    onVerticalDragEnd: _onVerticalDragEnd,
+                    onLongPressStart: (_) {
+                      _rateBeforeLongPress = status.rate;
+                      final boostRate = settings.playerLongPressRate;
+                      unawaited(backend.setRate(boostRate));
+                      _showHud(
+                        '${formatPlayerRate(boostRate)}x',
+                        sticky: true,
+                        icon: Icons.speed_rounded,
+                      );
+                    },
+                    onLongPressEnd: (_) {
+                      unawaited(backend.setRate(_rateBeforeLongPress));
+                      _clearGestureHud();
+                    },
+                    child: _buildStage(context, backend, status),
                   ),
-                ),
-              if (_pendingSeekTarget != null)
-                IgnorePointer(
-                  child: Align(
-                    alignment: const Alignment(0, 0.56),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: PlayerSeekPreviewBar(
-                        deltaSeconds: _pendingSeekDeltaSec,
-                        target: _pendingSeekTarget!,
-                        duration: status.duration,
-                      ),
-                    ),
-                  ),
-                ),
-              AnimatedOpacity(
-                opacity: _controlsVisible ? 1 : 0,
-                duration: const Duration(milliseconds: 220),
-                child: ExcludeFocus(
-                  excluding: !_controlsVisible,
-                  child: IgnorePointer(
-                    ignoring: !_controlsVisible,
-                    child: _buildTopBar(status),
-                  ),
-                ),
-              ),
-              AnimatedOpacity(
-                opacity: _controlsVisible ? 1 : 0,
-                duration: const Duration(milliseconds: 220),
-                child: ExcludeFocus(
-                  excluding: !_controlsVisible,
-                  child: IgnorePointer(
-                    ignoring: !_controlsVisible,
-                    child: Align(
-                      alignment: Alignment.bottomCenter,
-                      child: PlayerBottomDock(
-                        backend: backend,
-                        status: status,
-                        isAudio: _isAudio,
-                        isFullscreen: _isFullscreen,
-                        playlistLength: _playlist.length,
-                        hasPrevEpisode: _hasPrevEpisode,
-                        hasNextEpisode: _hasNextEpisode,
-                        activeEngineLabel: _canHotSwitchEngine
-                            ? (_activeUseMedia3 ? 'Media3' : 'libmpv')
-                            : null,
-                        switchingEngine: _switchingEngine,
-                        onHotSwitchEngine: _canHotSwitchEngine
-                            ? () => unawaited(_hotSwitchEngine())
-                            : null,
-                        playPauseFocusNode: _playPauseFocus,
-                        onUserActivity: _scheduleAutoHide,
-                        onSeek: (target) {
-                          _scheduleAutoHide();
-                          unawaited(backend.seek(target));
-                        },
-                        onTogglePlayPause: _togglePlayPause,
-                        onPrevEpisode: () =>
-                            unawaited(_switchToEpisode(_playlistIndex - 1)),
-                        onNextEpisode: () =>
-                            unawaited(_switchToEpisode(_playlistIndex + 1)),
-                        onOpenPlaylist: () => unawaited(
-                          showPlayerPlaylistSheet(
-                            context: context,
-                            strings: strings,
-                            playlist: _playlist,
-                            playlistIndex: _playlistIndex,
-                            autoNextEnabled: _autoNextEnabled,
-                            onAutoNextChanged: (v) =>
-                                setState(() => _autoNextEnabled = v),
-                            onSelectEpisode: (idx) =>
-                                unawaited(_switchToEpisode(idx)),
+                  if (showCenterTransport &&
+                      _gestureHud == null &&
+                      _pendingSeekTarget == null)
+                    AnimatedOpacity(
+                      opacity: _controlsVisible ? 1 : 0,
+                      duration: const Duration(milliseconds: 200),
+                      child: ExcludeFocus(
+                        excluding: !_controlsVisible,
+                        child: IgnorePointer(
+                          ignoring: !_controlsVisible,
+                          child: PlayerCenterTransportOverlay(
+                            playing: status.state == PlaybackState.playing,
+                            seekSeconds: seekStep,
+                            playlistLength: _playlist.length,
+                            hasPrevEpisode: _hasPrevEpisode,
+                            hasNextEpisode: _hasNextEpisode,
+                            onPrevEpisode: () {
+                              _scheduleAutoHide();
+                              unawaited(_switchToEpisode(_playlistIndex - 1));
+                            },
+                            onNextEpisode: () {
+                              _scheduleAutoHide();
+                              unawaited(_switchToEpisode(_playlistIndex + 1));
+                            },
+                            onTogglePlayPause: _togglePlayPause,
+                            onSeekBackward: () {
+                              _scheduleAutoHide();
+                              _seekRelativeDebounced(-seekStep);
+                            },
+                            onSeekForward: () {
+                              _scheduleAutoHide();
+                              _seekRelativeDebounced(seekStep);
+                            },
                           ),
                         ),
-                        onOpenSubtitles: () async {
-                          await showPlayerSubtitleSheet(
-                            context: context,
-                            strings: strings,
-                            backend: backend,
-                            status: status,
-                            sidecarSubtitles: _sidecarSubtitles,
-                            activeSidecarPath: _activeSidecarPath,
-                            onClearSidecar: () =>
-                                setState(() => _activeSidecarPath = null),
-                            onPickSidecar: (candidate) =>
-                                unawaited(_attachSidecarSubtitle(candidate)),
-                            onShowHud: _showHud,
-                          );
-                          if (mounted) _revealControls();
-                        },
-                        onOpenAudio: () async {
-                          await showPlayerAudioSheet(
-                            context: context,
-                            strings: strings,
-                            backend: backend,
-                            status: status,
-                            onShowHud: _showHud,
-                          );
-                          if (mounted) _revealControls();
-                        },
-                        onOpenSpeed: () async {
-                          await showPlayerSpeedSheet(
-                            context: context,
-                            strings: strings,
-                            backend: backend,
-                            status: status,
-                            onShowHud: _showHud,
-                          );
-                          if (mounted) _revealControls();
-                        },
-                        onCycleFitMode: _cycleFitMode,
-                        onToggleHwdec: (enabled) =>
-                            _showHud(enabled ? 'HW ON' : 'SW ON'),
-                        onToggleFullscreen: () =>
-                            unawaited(_toggleFullscreen()),
+                      ),
+                    ),
+                  if (_gestureHud != null)
+                    IgnorePointer(
+                      child: Align(
+                        alignment: const Alignment(0, -0.22),
+                        child: PlayerGestureHudPill(
+                          label: _gestureHud!,
+                          icon: _gestureHudIcon,
+                          progress: _gestureHudProgress,
+                        ),
+                      ),
+                    ),
+                  if (_pendingSeekTarget != null)
+                    IgnorePointer(
+                      child: Align(
+                        alignment: const Alignment(0, 0.56),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: PlayerSeekPreviewBar(
+                            deltaSeconds: _pendingSeekDeltaSec,
+                            target: _pendingSeekTarget!,
+                            duration: status.duration,
+                          ),
+                        ),
+                      ),
+                    ),
+                  AnimatedOpacity(
+                    opacity: _controlsVisible ? 1 : 0,
+                    duration: const Duration(milliseconds: 220),
+                    child: ExcludeFocus(
+                      excluding: !_controlsVisible,
+                      child: IgnorePointer(
+                        ignoring: !_controlsVisible,
+                        child: _buildTopBar(status),
                       ),
                     ),
                   ),
-                ),
+                  AnimatedOpacity(
+                    opacity: _controlsVisible ? 1 : 0,
+                    duration: const Duration(milliseconds: 220),
+                    child: ExcludeFocus(
+                      excluding: !_controlsVisible,
+                      child: IgnorePointer(
+                        ignoring: !_controlsVisible,
+                        child: Align(
+                          alignment: Alignment.bottomCenter,
+                          child: PlayerBottomDock(
+                            backend: backend,
+                            status: status,
+                            isAudio: _isAudio,
+                            isFullscreen: _isFullscreen,
+                            seekSeconds: seekStep,
+                            playlistLength: _playlist.length,
+                            hasPrevEpisode: _hasPrevEpisode,
+                            hasNextEpisode: _hasNextEpisode,
+                            activeEngineLabel: _canHotSwitchEngine
+                                ? (_activeUseMedia3 ? 'Media3' : 'libmpv')
+                                : null,
+                            switchingEngine: _switchingEngine,
+                            onHotSwitchEngine: _canHotSwitchEngine
+                                ? () => unawaited(_hotSwitchEngine())
+                                : null,
+                            playPauseFocusNode: _playPauseFocus,
+                            onUserActivity: _scheduleAutoHide,
+                            onSeek: (target) {
+                              _scheduleAutoHide();
+                              unawaited(backend.seek(target));
+                            },
+                            onSeekBackward: () {
+                              _scheduleAutoHide();
+                              _seekRelativeDebounced(-seekStep);
+                            },
+                            onSeekForward: () {
+                              _scheduleAutoHide();
+                              _seekRelativeDebounced(seekStep);
+                            },
+                            onOpenMore: () async {
+                              await showPlayerMoreSheet(
+                                context: context,
+                                strings: strings,
+                                status: status,
+                                isAudio: _isAudio,
+                                seekSeconds: seekStep,
+                                onSelectSeekSeconds: (sec) {
+                                  ref
+                                      .read(appSettingsProvider.notifier)
+                                      .setPlayerSeekSeconds(sec);
+                                  _showHud(
+                                    strings.isZh
+                                        ? '快进步进：$sec秒'
+                                        : 'Seek step: ${sec}s',
+                                  );
+                                },
+                                onCycleFitMode: _cycleFitMode,
+                                onToggleHwdec: (enabled) {
+                                  unawaited(
+                                    backend.setHardwareDecode(enabled: enabled),
+                                  );
+                                  _showHud(enabled ? 'HW ON' : 'SW ON');
+                                },
+                                activeEngineLabel: _canHotSwitchEngine
+                                    ? (_activeUseMedia3 ? 'Media3' : 'libmpv')
+                                    : null,
+                                switchingEngine: _switchingEngine,
+                                onHotSwitchEngine: _canHotSwitchEngine
+                                    ? () => unawaited(_hotSwitchEngine())
+                                    : null,
+                              );
+                              if (mounted) _revealControls();
+                            },
+                            onTogglePlayPause: _togglePlayPause,
+                            onPrevEpisode: () =>
+                                unawaited(_switchToEpisode(_playlistIndex - 1)),
+                            onNextEpisode: () =>
+                                unawaited(_switchToEpisode(_playlistIndex + 1)),
+                            onOpenPlaylist: () => unawaited(
+                              showPlayerPlaylistSheet(
+                                context: context,
+                                strings: strings,
+                                playlist: _playlist,
+                                playlistIndex: _playlistIndex,
+                                autoNextEnabled: _autoNextEnabled,
+                                onAutoNextChanged: (v) =>
+                                    setState(() => _autoNextEnabled = v),
+                                onSelectEpisode: (idx) =>
+                                    unawaited(_switchToEpisode(idx)),
+                              ),
+                            ),
+                            onOpenSubtitles: () async {
+                              await showPlayerSubtitleSheet(
+                                context: context,
+                                strings: strings,
+                                backend: backend,
+                                status: status,
+                                sidecarSubtitles: _sidecarSubtitles,
+                                activeSidecarPath: _activeSidecarPath,
+                                onClearSidecar: () =>
+                                    setState(() => _activeSidecarPath = null),
+                                onPickSidecar: (candidate) => unawaited(
+                                  _attachSidecarSubtitle(candidate),
+                                ),
+                                onShowHud: _showHud,
+                              );
+                              if (mounted) _revealControls();
+                            },
+                            onOpenAudio: () async {
+                              await showPlayerAudioSheet(
+                                context: context,
+                                strings: strings,
+                                backend: backend,
+                                status: status,
+                                onShowHud: _showHud,
+                              );
+                              if (mounted) _revealControls();
+                            },
+                            onOpenSpeed: () async {
+                              await showPlayerSpeedSheet(
+                                context: context,
+                                strings: strings,
+                                backend: backend,
+                                status: status,
+                                onShowHud: _showHud,
+                              );
+                              if (mounted) _revealControls();
+                            },
+                            onCycleFitMode: _cycleFitMode,
+                            onToggleHwdec: (enabled) =>
+                                _showHud(enabled ? 'HW ON' : 'SW ON'),
+                            onToggleFullscreen: () =>
+                                unawaited(_toggleFullscreen()),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
