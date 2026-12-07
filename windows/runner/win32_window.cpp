@@ -214,7 +214,9 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
 
     case WM_DWMCOLORIZATIONCOLORCHANGED:
-      UpdateTheme(hwnd);
+      if (!custom_title_bar_theme_) {
+        UpdateTheme(hwnd);
+      }
       return 0;
   }
 

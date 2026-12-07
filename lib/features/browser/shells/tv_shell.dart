@@ -10,6 +10,8 @@ import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/core/tv/tv_focus_kit.dart';
+import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/shells/tv_directory_helpers.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
@@ -52,7 +54,7 @@ class _TvShellState extends ConsumerState<TvShell> {
 
   final Map<String, int> _focusMemory = <String, int>{};
   final Map<int, FocusNode> _cardFocusNodes = <int, FocusNode>{};
-  int _focusedIndex = 0;
+  final ValueNotifier<int> _focusedIndexNotifier = ValueNotifier<int>(0);
   String _lastPath = '';
   int _lastEntryCount = 0;
   bool _lastMediaOnly = true;
@@ -78,6 +80,7 @@ class _TvShellState extends ConsumerState<TvShell> {
 
   @override
   void dispose() {
+    _focusedIndexNotifier.dispose();
     _gridScrollController.dispose();
     _sitePillNode.dispose();
     _mediaFilterPillNode.dispose();
@@ -100,9 +103,19 @@ class _TvShellState extends ConsumerState<TvShell> {
     );
   }
 
-  void _pruneFocusNodes(int activeCount) {
-    final obsoleteKeys = _cardFocusNodes.keys
-        .where((index) => index >= activeCount)
+  void _pruneFocusNodes(int activeCount, {int? keepAround}) {
+    final obsoleteKeys = _cardFocusNodes.entries
+        .where((e) {
+          if (e.value.hasFocus) return false;
+          if (e.key >= activeCount) return true;
+          if (keepAround != null &&
+              e.key != 0 &&
+              (e.key - keepAround).abs() > 80) {
+            return true;
+          }
+          return false;
+        })
+        .map((e) => e.key)
         .toList(growable: false);
     for (final key in obsoleteKeys) {
       _cardFocusNodes.remove(key)?.dispose();
@@ -137,14 +150,10 @@ class _TvShellState extends ConsumerState<TvShell> {
     return _cachedEntryBuckets;
   }
 
-  List<FileEntry> _visibleEntries(
-    BrowserState state, {
-    required bool mediaOnly,
-  }) {
-    final mediaEntries = filterTvMediaEntries(
-      state.entries,
-      mediaOnly: mediaOnly,
-    );
+  List<FileEntry> _visibleEntriesFromMedia(
+    List<FileEntry> mediaEntries,
+    BrowserState state,
+  ) {
     if (_selectedBucket == 'ALL' || state.isSearching) {
       return mediaEntries;
     }
@@ -158,6 +167,7 @@ class _TvShellState extends ConsumerState<TvShell> {
 
   void _syncFocusOnDirectoryChange(
     BrowserState state, {
+    required List<FileEntry> visible,
     required bool mediaOnly,
   }) {
     if (state.isLoading) return;
@@ -175,17 +185,16 @@ class _TvShellState extends ConsumerState<TvShell> {
       _selectedBucket = 'ALL';
       _lastBackHandledAt = null;
     }
-    final visible = _visibleEntries(state, mediaOnly: mediaOnly);
     _pruneFocusNodes(visible.length);
     if (visible.isEmpty) {
-      _focusedIndex = 0;
+      _focusedIndexNotifier.value = 0;
       return;
     }
     // Always restore parent focus position when returning, or start cleanly at
     // index 0 when entering a new directory (never auto-jump to another file).
     final remembered = _focusMemory[state.path] ?? 0;
     final targetIndex = remembered.clamp(0, visible.length - 1);
-    _focusedIndex = targetIndex;
+    _focusedIndexNotifier.value = targetIndex;
     if (pathChanged || becameNonEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -201,9 +210,9 @@ class _TvShellState extends ConsumerState<TvShell> {
 
   void _selectBucket(String bucket) {
     if (_selectedBucket == bucket) return;
+    _focusedIndexNotifier.value = 0;
     setState(() {
       _selectedBucket = bucket;
-      _focusedIndex = 0;
     });
     if (_gridScrollController.hasClients && _gridScrollController.offset > 0) {
       _gridScrollController.jumpTo(0);
@@ -221,9 +230,7 @@ class _TvShellState extends ConsumerState<TvShell> {
     if (_gridScrollController.hasClients && _gridScrollController.offset > 0) {
       _gridScrollController.jumpTo(0);
     }
-    if (_focusedIndex != 0) {
-      setState(() => _focusedIndex = 0);
-    }
+    _focusedIndexNotifier.value = 0;
     final firstNode = _nodeForIndex(0);
     if (firstNode.context != null) {
       firstNode.requestFocus();
@@ -248,32 +255,21 @@ class _TvShellState extends ConsumerState<TvShell> {
     required bool showIndexStrip,
     required int visibleCount,
   }) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    final idx = headerNodes.indexOf(current);
-    if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-      if (idx > 0) {
-        headerNodes[idx - 1].requestFocus();
-      }
-      return KeyEventResult.handled;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-      if (idx >= 0 && idx + 1 < headerNodes.length) {
-        headerNodes[idx + 1].requestFocus();
-      }
-      return KeyEventResult.handled;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-      return KeyEventResult.handled;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-      if (showIndexStrip) {
-        _focusSelectedBucketChip();
-      } else {
-        _focusFirstGridItem(visibleCount);
-      }
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
+    return TvLinearFocusHelper.handleRowKey(
+      event,
+      current: current,
+      nodes: headerNodes,
+      onMoveDown: () {
+        if (showIndexStrip) {
+          _focusSelectedBucketChip();
+        } else {
+          _focusFirstGridItem(visibleCount);
+        }
+      },
+      clampHorizontal: true,
+      clampUp: true,
+      clampDown: true,
+    );
   }
 
   Future<void> _openSearchDialog(
@@ -531,9 +527,30 @@ class _TvShellState extends ConsumerState<TvShell> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(browserProvider.select((s) => s.requiresPassword), (
+      prev,
+      next,
+    ) {
+      if (next && prev != true) {
+        final targetPath = ref.read(browserProvider).path;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            unawaited(
+              BrowserEntryActions.promptFolderPassword(
+                context,
+                ref,
+                path: targetPath,
+              ),
+            );
+          }
+        });
+      }
+    });
     final theme = Theme.of(context);
     final state = ref.watch(browserProvider);
-    final settings = ref.watch(appSettingsProvider);
+    final mediaOnly = ref.watch(
+      appSettingsProvider.select((s) => s.tvMediaOnlyFilter),
+    );
     final strings = ref.watch(appStringsProvider);
     final servers =
         ref.watch(serverListProvider).value ?? const <ServerConfig>[];
@@ -542,20 +559,22 @@ class _TvShellState extends ConsumerState<TvShell> {
         .where((s) => s.id == activeId)
         .cast<ServerConfig?>()
         .firstOrNull;
-    final mediaOnly = settings.tvMediaOnlyFilter;
 
-    _syncFocusOnDirectoryChange(state, mediaOnly: mediaOnly);
+    final pathChanged = !state.isLoading && state.path != _lastPath;
+    if (pathChanged) {
+      _selectedBucket = 'ALL';
+      _lastBackHandledAt = null;
+    }
     final mediaEntries = filterTvMediaEntries(
       state.entries,
       mediaOnly: mediaOnly,
     );
-    final visibleEntries = _visibleEntries(state, mediaOnly: mediaOnly);
-    final clampedFocusIdx = visibleEntries.isEmpty
-        ? 0
-        : _focusedIndex.clamp(0, visibleEntries.length - 1);
-    final focusedEntry = visibleEntries.isNotEmpty
-        ? visibleEntries[clampedFocusIdx]
-        : null;
+    final visibleEntries = _visibleEntriesFromMedia(mediaEntries, state);
+    _syncFocusOnDirectoryChange(
+      state,
+      visible: visibleEntries,
+      mediaOnly: mediaOnly,
+    );
     final isWideTv = MediaQuery.sizeOf(context).width >= 940;
     final showIndexStrip =
         activeServer != null &&
@@ -794,14 +813,24 @@ class _TvShellState extends ConsumerState<TvShell> {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    if (focusedEntry != null)
+                    if (visibleEntries.isNotEmpty) ...[
                       RepaintBoundary(
-                        child: _TvHeroBanner(
-                          entry: focusedEntry,
-                          isZh: strings.isZh,
+                        child: ValueListenableBuilder<int>(
+                          valueListenable: _focusedIndexNotifier,
+                          builder: (context, focusedIdx, _) {
+                            final clamped = focusedIdx.clamp(
+                              0,
+                              visibleEntries.length - 1,
+                            );
+                            return _TvHeroBanner(
+                              entry: visibleEntries[clamped],
+                              isZh: strings.isZh,
+                            );
+                          },
                         ),
                       ),
-                    if (focusedEntry != null) const SizedBox(height: 12),
+                      const SizedBox(height: 12),
+                    ],
                     if (showIndexStrip) ...[
                       _TvAlphabetStrip(
                         selectedBucket: _selectedBucket,
@@ -1008,9 +1037,15 @@ class _TvShellState extends ConsumerState<TvShell> {
                                             if (_selectedBucket == 'ALL') {
                                               _focusMemory[state.path] = index;
                                             }
-                                            if (_focusedIndex != index) {
-                                              setState(
-                                                () => _focusedIndex = index,
+                                            if (_focusedIndexNotifier.value !=
+                                                index) {
+                                              _focusedIndexNotifier.value =
+                                                  index;
+                                            }
+                                            if (_cardFocusNodes.length > 160) {
+                                              _pruneFocusNodes(
+                                                visibleEntries.length,
+                                                keepAround: index,
                                               );
                                             }
                                             if (_selectedBucket == 'ALL' &&
@@ -1046,14 +1081,31 @@ class _TvShellState extends ConsumerState<TvShell> {
                     const SizedBox(height: 10),
                     Row(
                       children: [
-                        Text(
-                          '${visibleEntries.isEmpty ? 0 : clampedFocusIdx + 1} / '
-                          '${_selectedBucket == 'ALL' && mediaEntries.length == state.entries.length && state.total > visibleEntries.length ? state.total : visibleEntries.length}',
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: AppTheme.focusRing,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13.5,
-                          ),
+                        ValueListenableBuilder<int>(
+                          valueListenable: _focusedIndexNotifier,
+                          builder: (context, focusedIdx, _) {
+                            final clamped = visibleEntries.isEmpty
+                                ? 0
+                                : focusedIdx.clamp(
+                                    0,
+                                    visibleEntries.length - 1,
+                                  );
+                            final totalDisplay =
+                                _selectedBucket == 'ALL' &&
+                                    mediaEntries.length ==
+                                        state.entries.length &&
+                                    state.total > visibleEntries.length
+                                ? state.total
+                                : visibleEntries.length;
+                            return Text(
+                              '${visibleEntries.isEmpty ? 0 : clamped + 1} / $totalDisplay',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: AppTheme.focusRing,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13.5,
+                              ),
+                            );
+                          },
                         ),
                         const SizedBox(width: 14),
                         Expanded(
@@ -1223,7 +1275,7 @@ class _TvHeroBanner extends StatelessWidget {
   }
 }
 
-class _TvHeaderPill extends StatefulWidget {
+class _TvHeaderPill extends StatelessWidget {
   const _TvHeaderPill({
     required this.icon,
     required this.label,
@@ -1249,94 +1301,56 @@ class _TvHeaderPill extends StatefulWidget {
   final double maxLabelWidth;
 
   @override
-  State<_TvHeaderPill> createState() => _TvHeaderPillState();
-}
-
-class _TvHeaderPillState extends State<_TvHeaderPill> {
-  bool _focused = false;
-
-  @override
   Widget build(BuildContext context) {
-    final pill = Focus(
-      focusNode: widget.focusNode,
-      autofocus: widget.autofocus,
-      onFocusChange: (focused) => setState(() => _focused = focused),
-      onKeyEvent: (node, event) {
-        if (event is KeyDownEvent &&
-            (event.logicalKey == LogicalKeyboardKey.select ||
-                event.logicalKey == LogicalKeyboardKey.enter ||
-                event.logicalKey == LogicalKeyboardKey.gameButtonA)) {
-          widget.onPressed();
-          return KeyEventResult.handled;
-        }
-        final dir = widget.onDirectionalKey?.call(event);
-        if (dir != null && dir != KeyEventResult.ignored) {
-          return dir;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: InkWell(
-        canRequestFocus: false,
-        onTap: widget.onPressed,
-        borderRadius: BorderRadius.circular(999),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          height: 40,
-          padding: EdgeInsets.symmetric(horizontal: widget.compact ? 9 : 14),
-          decoration: BoxDecoration(
-            color: _focused
-                ? AppTheme.focusRing.withValues(alpha: 0.24)
-                : widget.highlighted
-                ? Colors.white.withValues(alpha: 0.11)
-                : Colors.white.withValues(alpha: 0.06),
-            borderRadius: BorderRadius.circular(999),
-            // Constant 2px border width guarantees zero height/layout jitter.
-            border: Border.all(
-              color: _focused
-                  ? AppTheme.focusRing
-                  : widget.highlighted
-                  ? Colors.white.withValues(alpha: 0.22)
-                  : Colors.white.withValues(alpha: 0.12),
-              width: 2,
-            ),
+    return TvFocusableSurface(
+      focusNode: focusNode,
+      autofocus: autofocus,
+      tooltip: tooltip,
+      height: 40,
+      borderRadius: 999,
+      borderWidth: 2,
+      padding: EdgeInsets.symmetric(horizontal: compact ? 9 : 14),
+      backgroundColor: highlighted
+          ? Colors.white.withValues(alpha: 0.11)
+          : Colors.white.withValues(alpha: 0.06),
+      focusedBackgroundColor: AppTheme.focusRing.withValues(alpha: 0.24),
+      borderColor: highlighted
+          ? Colors.white.withValues(alpha: 0.22)
+          : Colors.white.withValues(alpha: 0.12),
+      focusedBorderColor: AppTheme.focusRing,
+      onDirectionalKey: onDirectionalKey,
+      onPressed: onPressed,
+      builder: (context, focused) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            icon,
+            size: 18,
+            color: focused ? AppTheme.focusRing : Colors.white70,
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                widget.icon,
-                size: 18,
-                color: _focused ? AppTheme.focusRing : Colors.white70,
-              ),
-              if (widget.label.isNotEmpty) ...[
-                const SizedBox(width: 7),
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: widget.maxLabelWidth),
-                  child: Text(
-                    widget.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: _focused ? Colors.white : Colors.white70,
-                    ),
-                  ),
+          if (label.isNotEmpty) ...[
+            const SizedBox(width: 7),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxLabelWidth),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: focused ? Colors.white : Colors.white70,
                 ),
-              ],
-            ],
-          ),
-        ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
-    if (widget.tooltip != null) {
-      return Tooltip(message: widget.tooltip!, child: pill);
-    }
-    return pill;
   }
 }
 
-class _TvCard extends StatefulWidget {
+class _TvCard extends StatelessWidget {
   const _TvCard({
     required this.entry,
     required this.isZh,
@@ -1354,113 +1368,76 @@ class _TvCard extends StatefulWidget {
   final KeyEventResult Function(KeyEvent event)? onDirectionalKey;
 
   @override
-  State<_TvCard> createState() => _TvCardState();
-}
-
-class _TvCardState extends State<_TvCard> {
-  bool _focused = false;
-
-  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Focus(
-      focusNode: widget.focusNode,
+    return TvFocusableSurface(
+      focusNode: focusNode,
+      borderRadius: 18,
+      borderWidth: 2.2,
+      padding: const EdgeInsets.all(10),
+      backgroundColor: const Color(0xFF111827).withValues(alpha: 0.9),
+      focusedBackgroundColor: const Color(0xFF1A2842),
+      borderColor: Colors.white.withValues(alpha: 0.09),
+      focusedBorderColor: AppTheme.focusRing,
       onFocusChange: (focused) {
-        setState(() => _focused = focused);
-        if (focused) widget.onFocused();
+        if (focused) onFocused();
       },
-      onKeyEvent: (node, event) {
-        if (event is KeyDownEvent &&
-            (event.logicalKey == LogicalKeyboardKey.select ||
-                event.logicalKey == LogicalKeyboardKey.enter ||
-                event.logicalKey == LogicalKeyboardKey.gameButtonA)) {
-          widget.onSelect();
-          return KeyEventResult.handled;
-        }
-        final dir = widget.onDirectionalKey?.call(event);
-        if (dir != null && dir != KeyEventResult.ignored) {
-          return dir;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: GestureDetector(
-        onTap: widget.onSelect,
-        child: AnimatedScale(
-          scale: _focused ? 1.035 : 1,
-          duration: const Duration(milliseconds: 120),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            decoration: BoxDecoration(
-              color: _focused
-                  ? const Color(0xFF1A2842)
-                  : const Color(0xFF111827).withValues(alpha: 0.9),
-              borderRadius: BorderRadius.circular(18),
-              // Constant border width prevents internal content jitter.
-              border: Border.all(
-                color: _focused
-                    ? AppTheme.focusRing
-                    : Colors.white.withValues(alpha: 0.09),
-                width: 2.2,
-              ),
-            ),
-            padding: const EdgeInsets.all(10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+      onDirectionalKey: onDirectionalKey,
+      onPressed: onSelect,
+      builder: (context, focused) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
               children: [
-                Expanded(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      EntryArtwork(
-                        entry: widget.entry,
-                        borderRadius: 12,
-                        iconSize: 48,
-                        darkFallback: true,
-                        focused: _focused,
-                      ),
-                      if (!widget.entry.isDir)
-                        Positioned(
-                          right: 6,
-                          bottom: 6,
-                          child: _TvExtensionBadge(name: widget.entry.name),
-                        ),
-                    ],
-                  ),
+                EntryArtwork(
+                  entry: entry,
+                  borderRadius: 12,
+                  iconSize: 48,
+                  darkFallback: true,
+                  focused: focused,
                 ),
-                const SizedBox(height: 10),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Text(
-                    widget.entry.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 15,
-                    ),
+                if (!entry.isDir)
+                  Positioned(
+                    right: 6,
+                    bottom: 6,
+                    child: _TvExtensionBadge(name: entry.name),
                   ),
-                ),
-                const SizedBox(height: 3),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Text(
-                    widget.entry.isDir
-                        ? (widget.isZh ? '文件夹' : 'Folder')
-                        : '${formatFileSize(widget.entry.size)}  ·  '
-                              '${formatModifiedAt(widget.entry.modifiedAt)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: _focused ? Colors.white70 : Colors.white54,
-                      fontSize: 12,
-                    ),
-                  ),
-                ),
               ],
             ),
           ),
-        ),
+          const SizedBox(height: 10),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              entry.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
+              ),
+            ),
+          ),
+          const SizedBox(height: 3),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              entry.isDir
+                  ? (isZh ? '文件夹' : 'Folder')
+                  : '${formatFileSize(entry.size)}  ·  '
+                        '${formatModifiedAt(entry.modifiedAt)}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: focused ? Colors.white70 : Colors.white54,
+                fontSize: 12,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1609,123 +1586,49 @@ class _TvAlphabetStrip extends StatelessWidget {
           separatorBuilder: (_, _) => const SizedBox(width: 6),
           itemBuilder: (context, index) {
             final bucket = kTvJumpBuckets[index];
-            return _TvBucketChip(
+            final selected = selectedBucket == bucket;
+            return TvFocusableSurface(
               focusNode: nodes[index],
-              label: _labelFor(bucket),
-              selected: selectedBucket == bucket,
-              onPressed: () => onSelect(bucket),
-              onDirectionalKey: (event) {
-                if (event is! KeyDownEvent) return KeyEventResult.ignored;
-                if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-                  onMoveDown();
-                  return KeyEventResult.handled;
-                }
-                if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                  onMoveUp();
-                  return KeyEventResult.handled;
-                }
-                if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-                  if (index > 0) {
-                    nodes[index - 1].requestFocus();
-                  }
-                  return KeyEventResult.handled;
-                }
-                if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-                  if (index + 1 < nodes.length) {
-                    nodes[index + 1].requestFocus();
-                  }
-                  return KeyEventResult.handled;
-                }
-                return KeyEventResult.ignored;
-              },
-            );
-          },
-        ),
-      ),
-    );
-  }
-}
-
-class _TvBucketChip extends StatefulWidget {
-  const _TvBucketChip({
-    required this.label,
-    required this.selected,
-    required this.onPressed,
-    this.focusNode,
-    this.onDirectionalKey,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onPressed;
-  final FocusNode? focusNode;
-  final KeyEventResult Function(KeyEvent event)? onDirectionalKey;
-
-  @override
-  State<_TvBucketChip> createState() => _TvBucketChipState();
-}
-
-class _TvBucketChipState extends State<_TvBucketChip> {
-  bool _focused = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return Focus(
-      focusNode: widget.focusNode,
-      onFocusChange: (focused) => setState(() => _focused = focused),
-      onKeyEvent: (node, event) {
-        if (event is KeyDownEvent &&
-            (event.logicalKey == LogicalKeyboardKey.select ||
-                event.logicalKey == LogicalKeyboardKey.enter ||
-                event.logicalKey == LogicalKeyboardKey.gameButtonA)) {
-          widget.onPressed();
-          return KeyEventResult.handled;
-        }
-        final dir = widget.onDirectionalKey?.call(event);
-        if (dir != null && dir != KeyEventResult.ignored) {
-          return dir;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: InkWell(
-        canRequestFocus: false,
-        onTap: widget.onPressed,
-        borderRadius: BorderRadius.circular(10),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 100),
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: widget.selected
-                ? AppTheme.focusRing
-                : _focused
-                ? AppTheme.focusRing.withValues(alpha: 0.24)
-                : Colors.white.withValues(alpha: 0.06),
-            borderRadius: BorderRadius.circular(10),
-            // Constant 2px border prevents horizontal/vertical reflow on focus.
-            border: Border.all(
-              color: _focused
-                  ? Colors.white
-                  : widget.selected
+              height: 36,
+              borderRadius: 10,
+              borderWidth: 2,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              backgroundColor: selected
+                  ? AppTheme.focusRing
+                  : Colors.white.withValues(alpha: 0.06),
+              focusedBackgroundColor: selected
+                  ? AppTheme.focusRing
+                  : AppTheme.focusRing.withValues(alpha: 0.24),
+              borderColor: selected
                   ? AppTheme.focusRing
                   : Colors.white.withValues(alpha: 0.12),
-              width: 2,
-            ),
-          ),
-          child: Center(
-            child: Text(
-              widget.label,
-              style: TextStyle(
-                color: widget.selected
-                    ? const Color(0xFF07111F)
-                    : (_focused ? Colors.white : Colors.white70),
-                fontSize: 13,
-                fontWeight: widget.selected || _focused
-                    ? FontWeight.w800
-                    : FontWeight.w600,
+              focusedBorderColor: Colors.white,
+              onPressed: () => onSelect(bucket),
+              onDirectionalKey: (event) => TvLinearFocusHelper.handleRowKey(
+                event,
+                current: nodes[index],
+                nodes: nodes,
+                onMoveUp: onMoveUp,
+                onMoveDown: onMoveDown,
+                clampHorizontal: true,
+                clampUp: true,
+                clampDown: true,
               ),
-            ),
-          ),
+              builder: (context, focused) => Center(
+                child: Text(
+                  _labelFor(bucket),
+                  style: TextStyle(
+                    color: selected
+                        ? const Color(0xFF07111F)
+                        : (focused ? Colors.white : Colors.white70),
+                    fontSize: 13,
+                    // Constant font weight prevents horizontal reflow across A-Z chips on focus.
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            );
+          },
         ),
       ),
     );

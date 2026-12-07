@@ -99,8 +99,6 @@ class FileListTile extends StatelessWidget {
     required this.entry,
     this.strings,
     this.onTap,
-    this.onDoubleTap,
-    this.onAction,
     this.onMorePressed,
     this.trailing,
     this.selected = false,
@@ -119,12 +117,6 @@ class FileListTile extends StatelessWidget {
 
   /// Invoked on tap (select or enter directory/preview).
   final VoidCallback? onTap;
-
-  /// Invoked on double-tap (desktop open).
-  final VoidCallback? onDoubleTap;
-
-  /// Legacy callback invoked when fallback menu is used.
-  final ValueChanged<String>? onAction;
 
   /// Invoked with anchor position when the trailing `⋮` button is pressed (opens Option A frosted menu).
   final ValueChanged<Offset>? onMorePressed;
@@ -164,7 +156,6 @@ class FileListTile extends StatelessWidget {
           borderRadius: BorderRadius.circular(AppTheme.radiusMd),
           child: InkWell(
             onTap: onTap,
-            onDoubleTap: onDoubleTap,
             borderRadius: BorderRadius.circular(AppTheme.radiusMd),
             hoverColor: scheme.primary.withValues(alpha: 0.06),
             child: Container(
@@ -311,31 +302,6 @@ class FileListTile extends StatelessWidget {
         ),
       );
     }
-    if (onAction == null) return null;
-    return PopupMenuButton<String>(
-      tooltip: effectiveStrings.isZh ? '更多操作' : 'Actions',
-      icon: const Icon(Icons.more_vert, size: 18),
-      onSelected: onAction,
-      itemBuilder: (context) => <PopupMenuEntry<String>>[
-        if (!entry.isDir)
-          PopupMenuItem<String>(
-            value: 'preview',
-            child: Text(effectiveStrings.preview),
-          ),
-        if (!entry.isDir)
-          PopupMenuItem<String>(
-            value: 'download',
-            child: Text(effectiveStrings.download),
-          ),
-        PopupMenuItem<String>(
-          value: 'rename',
-          child: Text(effectiveStrings.rename),
-        ),
-        PopupMenuItem<String>(
-          value: 'delete',
-          child: Text(effectiveStrings.delete),
-        ),
-      ],
-    );
+    return null;
   }
 }

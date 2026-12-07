@@ -347,12 +347,14 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
               color: scheme.primary,
             ),
             const SizedBox(width: 6),
-            Text(
-              zh
-                  ? '配置体积：$_exportBytes 字节 · ${canQr ? '可扫码快速导入' : '超出 1,800 字节，请复制或保存 JSON'}'
-                  : 'Payload size: $_exportBytes bytes · ${canQr ? 'QR scan ready' : 'Over 1,800 B — use Copy or Save JSON'}',
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: scheme.onSurfaceVariant),
+            Expanded(
+              child: Text(
+                zh
+                    ? '配置体积：$_exportBytes 字节 · ${canQr ? '可扫码快速导入' : '超出 1,800 字节，请复制或保存 JSON'}'
+                    : 'Payload size: $_exportBytes bytes · ${canQr ? 'QR scan ready' : 'Over 1,800 B — use Copy or Save JSON'}',
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: scheme.onSurfaceVariant),
+              ),
             ),
           ],
         ),

@@ -34,6 +34,21 @@ abstract final class SidecarSubtitleMatcher {
     'ssa',
     'vtt',
     'sub',
+    'sup',
+  };
+
+  static const Set<String> _externalAudioExts = <String>{
+    'mka',
+    'ac3',
+    'eac3',
+    'dts',
+    'flac',
+    'aac',
+    'ogg',
+    'opus',
+    'wav',
+    'mp3',
+    'm4a',
   };
 
   static const Set<String> _zhTags = <String>{
@@ -61,6 +76,15 @@ abstract final class SidecarSubtitleMatcher {
     final dot = fileName.lastIndexOf('.');
     if (dot < 0 || dot == fileName.length - 1) return false;
     return _subtitleExts.contains(fileName.substring(dot + 1).toLowerCase());
+  }
+
+  /// Returns whether [fileName] is a common external audio track format.
+  static bool isExternalAudioFile(String fileName) {
+    final dot = fileName.lastIndexOf('.');
+    if (dot < 0 || dot == fileName.length - 1) return false;
+    return _externalAudioExts.contains(
+      fileName.substring(dot + 1).toLowerCase(),
+    );
   }
 
   /// Strips the final extension from a filename.
@@ -159,6 +183,35 @@ abstract final class SidecarSubtitleMatcher {
       if (c.isDirectMatch) return c;
     }
     return null;
+  }
+
+  /// Returns same-stem external audio tracks (`.mka`, `.ac3`, `.dts`, `.flac`,
+  /// `.aac`, `.opus`, etc.) located alongside [videoFileName] so external
+  /// players can attach companion audio streams without downloading the video.
+  static List<FileEntry> findExternalAudioCandidates({
+    required String videoFileName,
+    required List<FileEntry> directoryEntries,
+  }) {
+    final videoStem = stemOf(videoFileName).toLowerCase();
+    if (videoStem.isEmpty) return const <FileEntry>[];
+    final matches = <FileEntry>[];
+    for (final entry in directoryEntries) {
+      if (entry.isDir || !isExternalAudioFile(entry.name)) continue;
+      final audioStem = stemOf(entry.name).toLowerCase();
+      if (audioStem == videoStem) {
+        matches.add(entry);
+        continue;
+      }
+      if (audioStem.startsWith(videoStem) &&
+          audioStem.length > videoStem.length) {
+        final sep = audioStem[videoStem.length];
+        if (sep == '.' || sep == '_' || sep == '-' || sep == ' ') {
+          matches.add(entry);
+        }
+      }
+    }
+    matches.sort((a, b) => a.name.compareTo(b.name));
+    return matches;
   }
 
   /// Extracts sibling playable items of the same category (video or audio),

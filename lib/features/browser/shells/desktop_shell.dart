@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
@@ -15,10 +14,12 @@ import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
+import 'package:orbis/core/providers/local_openlist_provider.dart';
 import 'package:orbis/core/providers/offline_download_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_context_menus.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_hub_views.dart';
@@ -28,16 +29,12 @@ import 'package:orbis/features/browser/shells/desktop/desktop_split_pane.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
-import 'package:orbis/features/browser/widgets/orbis_destination_picker_dialog.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/features/browser/widgets/orbis_share_dialog.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/features/transfers/offline_download_dialog.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
-
-export 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart'
-    show DesktopBrowserTab, DesktopViewMode;
 
 /// Wide-window 2B Modern Frosted / Fluent Mica Explorer shell:
 /// - Ambient Mica gradient canvas with floating frosted-glass panels
@@ -64,8 +61,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   DesktopViewMode _viewMode = DesktopViewMode.details;
   double _gridTileExtent = 184;
-  double? _dragSizeColWidth;
-  double? _dragModifiedColWidth;
+  final ValueNotifier<({double? size, double? modified})> _dragColWidths =
+      ValueNotifier<({double? size, double? modified})>((
+        size: null,
+        modified: null,
+      ));
   Timer? _colPersistTimer;
   bool _inspectorOpen = false;
   bool _splitViewOpen = false;
@@ -95,8 +95,29 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   Set<String> get _selectedPaths => _activeTab.selectedPaths;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final capsOverride = ref.read(platformCapabilitiesOverrideProvider);
+      final caps =
+          capsOverride ??
+          PlatformCapabilities.resolve(
+            formFactor: AppFormFactor.desktop,
+            platform: Theme.of(context).platform,
+          );
+      if (caps.supportsLocalOpenListSidecar) {
+        unawaited(
+          ref.read(localOpenListProvider.notifier).autoStartIfConfigured(),
+        );
+      }
+    });
+  }
+
+  @override
   void dispose() {
     _colPersistTimer?.cancel();
+    _dragColWidths.dispose();
     _search.dispose();
     _searchFocus.dispose();
     _shellFocus.dispose();
@@ -106,8 +127,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   void _resizeDesktopColumns({double? sizeDelta, double? modifiedDelta}) {
     final settings = ref.read(appSettingsProvider);
-    var sizeW = _dragSizeColWidth ?? settings.desktopSizeColWidth;
-    var modW = _dragModifiedColWidth ?? settings.desktopModifiedColWidth;
+    final current = _dragColWidths.value;
+    var sizeW = current.size ?? settings.desktopSizeColWidth;
+    var modW = current.modified ?? settings.desktopModifiedColWidth;
     if (sizeDelta != null) {
       // Dragging the Name | Size handle left widens Size; right widens Name.
       sizeW = (sizeW - sizeDelta).clamp(72.0, 220.0);
@@ -116,10 +138,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       // Dragging the Size | Modified handle left widens Modified; right widens Size.
       modW = (modW - modifiedDelta).clamp(116.0, 280.0);
     }
-    setState(() {
-      _dragSizeColWidth = sizeW;
-      _dragModifiedColWidth = modW;
-    });
+    _dragColWidths.value = (size: sizeW, modified: modW);
     _colPersistTimer?.cancel();
     _colPersistTimer = Timer(const Duration(milliseconds: 220), () {
       if (!mounted) return;
@@ -131,10 +150,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   void _resetDesktopColumns() {
     _colPersistTimer?.cancel();
-    setState(() {
-      _dragSizeColWidth = 108;
-      _dragModifiedColWidth = 172;
-    });
+    _dragColWidths.value = (size: 108, modified: 172);
     ref
         .read(appSettingsProvider.notifier)
         .setDesktopColumnWidths(sizeWidth: 108, modifiedWidth: 172);
@@ -250,6 +266,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       _activeTab.lastAnchorIndex = null;
       return;
     }
+    if (_activeTab.selectedPaths.isEmpty) return;
     final valid = state.entries.map((e) => e.path).toSet();
     _activeTab.selectedPaths.removeWhere((p) => !valid.contains(p));
   }
@@ -573,13 +590,31 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<BrowserState>(browserProvider, (prev, next) {
+      _syncSelectionForState(next);
+      _syncActiveTab(next);
+      _syncNavHistory(next);
+      if (next.requiresPassword && prev?.requiresPassword != true) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            unawaited(
+              BrowserEntryActions.promptFolderPassword(
+                context,
+                ref,
+                path: next.path,
+              ),
+            );
+          }
+        });
+      }
+    });
     final drawerOpen = ref.watch(transferDrawerProvider);
     final state = ref.watch(browserProvider);
     final notifier = ref.read(browserProvider.notifier);
     final perms = ref.watch(activeDirectoryPermissionsProvider);
-    _syncSelectionForState(state);
-    _syncActiveTab(state);
-    _syncNavHistory(state);
+    if (_activeTab.trackedNavEntry == null) {
+      _syncNavHistory(state);
+    }
     final inFiles = _section == DesktopContentSection.files;
     final selected = inFiles ? _selectedEntries(state) : const <FileEntry>[];
     final inspectedEntry = inFiles
@@ -590,7 +625,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                     : null))
         : null;
 
-    final customShortcuts = ref.watch(appSettingsProvider).shortcuts;
+    final customShortcuts = ref.watch(
+      appSettingsProvider.select((s) => s.shortcuts),
+    );
     SingleActivator bind(String id, SingleActivator fallback) =>
         ShortcutMatcher.parseActivator(customShortcuts[id]) ?? fallback;
 
@@ -727,13 +764,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                           width: 238,
                           child: AppTheme.frostedPanel(
                             context,
+                            enableBlur: false,
                             child: DesktopSiteSidebar(
                               section: _section,
                               transfersOpen: drawerOpen,
                               onSelectSection: _openSection,
                               onOpenLocation: _openLocation,
                               onToggleTransfers: _toggleTransferDrawer,
-                              onOpenEntry: widget.onOpenEntry,
                               pinnedFolders: libraryState
                                   .favoritesFor(activeServerId)
                                   .where((f) => f.isDir)
@@ -753,6 +790,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                           child: AppTheme.frostedPanel(
                             context,
                             elevated: true,
+                            enableBlur: false,
                             child: Column(
                               children: [
                                 DesktopTabStrip(
@@ -777,9 +815,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                 _toolbar(context),
                                 const Divider(height: 1),
                                 if (inFiles && state.errorMessage != null)
-                                  _buildErrorBanner(
-                                    context,
-                                    state.errorMessage!,
+                                  BrowserErrorBanner(
+                                    rawError: state.errorMessage!,
+                                    requiresPassword: state.requiresPassword,
+                                    currentPath: state.path,
                                   ),
                                 Expanded(child: _content(context)),
                                 if (_section == DesktopContentSection.files &&
@@ -866,6 +905,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                             child: AppTheme.frostedPanel(
                               context,
                               elevated: true,
+                              enableBlur: false,
                               child: DesktopSecondaryPane(
                                 primaryServerId: ref.watch(
                                   activeServerIdProvider,
@@ -929,6 +969,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                             width: 284,
                             child: AppTheme.frostedPanel(
                               context,
+                              enableBlur: false,
                               child: DesktopInspectorPane(
                                 entry: inspectedEntry,
                                 selectedEntries: selected,
@@ -1005,6 +1046,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                             width: 304,
                             child: AppTheme.frostedPanel(
                               context,
+                              enableBlur: false,
                               child: const TransfersPanel(compact: true),
                             ),
                           ),
@@ -1141,56 +1183,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     return KeyEventResult.ignored;
   }
 
-  Widget _buildErrorBanner(BuildContext context, String rawError) {
-    final strings = ref.watch(appStringsProvider);
-    final activeServer = ref.watch(activeServerProvider);
-    final scheme = Theme.of(context).colorScheme;
-    final message = formatCoreError(
-      rawError,
-      strings,
-      serverType: activeServer?.serverType,
-    );
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      color: scheme.errorContainer,
-      child: Row(
-        children: [
-          Icon(
-            Icons.error_outline_rounded,
-            size: 18,
-            color: scheme.onErrorContainer,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              message,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: scheme.onErrorContainer,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-          TextButton(
-            onPressed: () => ref.read(browserProvider.notifier).refresh(),
-            child: Text(strings.refresh),
-          ),
-          IconButton(
-            tooltip: strings.cancel,
-            visualDensity: VisualDensity.compact,
-            onPressed: () => ref.read(browserProvider.notifier).dismissError(),
-            icon: Icon(
-              Icons.close_rounded,
-              size: 16,
-              color: scheme.onErrorContainer,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _toolbar(BuildContext context) {
     final state = ref.watch(browserProvider);
     final notifier = ref.read(browserProvider.notifier);
@@ -1198,11 +1190,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final perms = ref.watch(activeDirectoryPermissionsProvider);
     final activeServer = ref.watch(activeServerProvider);
     final isLocal = ref.watch(isLocalStorageActiveProvider);
-    final drawerOpen = ref.watch(transferDrawerProvider);
-    final transfers = ref.watch(transferListProvider).value ?? const [];
-    final runningTransfers = transfers
-        .where((t) => t.status == TransferStatus.running)
-        .length;
     final scheme = Theme.of(context).colorScheme;
     final caps = PlatformCapabilities.resolve(
       formFactor: AppFormFactor.desktop,
@@ -1482,91 +1469,19 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
               icon: Icon(Icons.create_new_folder_outlined, size: iconSize),
             ),
           ],
-          const SizedBox(width: 4),
-          // Unambiguous frosted pill for the Transfer Queue drawer (replaces
-          // the easily-confused bare download arrow icon).
-          Tooltip(
-            message: strings.transfers,
-            child: Material(
-              color: drawerOpen
-                  ? scheme.primary.withValues(alpha: 0.16)
-                  : AppTheme.panelSurface(context).withValues(alpha: 0.72),
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                onTap: _toggleTransferDrawer,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    border: Border.all(
-                      color: drawerOpen
-                          ? scheme.primary.withValues(alpha: 0.42)
-                          : AppTheme.hairline(context),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        drawerOpenIcon(drawerOpen),
-                        size: 16,
-                        color: drawerOpen
-                            ? scheme.primary
-                            : scheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        strings.isZh ? '传输' : 'Queue',
-                        style: Theme.of(context).textTheme.labelMedium
-                            ?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              color: drawerOpen
-                                  ? scheme.primary
-                                  : scheme.onSurface,
-                            ),
-                      ),
-                      if (runningTransfers > 0) ...[
-                        const SizedBox(width: 5),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppTheme.accent,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            '$runningTransfers',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
         ],
       ),
     );
   }
 
-  static IconData drawerOpenIcon(bool open) => Icons.swap_vert_rounded;
-
   Widget _content(BuildContext context) {
     final state = ref.watch(browserProvider);
     final notifier = ref.read(browserProvider.notifier);
-    final settings = ref.watch(appSettingsProvider);
+    final (persistedSizeColW, persistedModColW) = ref.watch(
+      appSettingsProvider.select(
+        (s) => (s.desktopSizeColWidth, s.desktopModifiedColWidth),
+      ),
+    );
     final servers =
         ref.watch(serverListProvider).value ?? const <ServerConfig>[];
     final isLocal = ref.watch(isLocalStorageActiveProvider);
@@ -1603,51 +1518,56 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     if (state.isLoading) {
       return const Center(child: CircularProgressIndicator());
     }
-    final sizeColW = _dragSizeColWidth ?? settings.desktopSizeColWidth;
-    final modColW = _dragModifiedColWidth ?? settings.desktopModifiedColWidth;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        // Keep Name column comfortably readable even inside narrow Split View.
-        final maxExtra = (constraints.maxWidth - 220).clamp(160.0, 520.0);
-        var effSizeW = sizeColW;
-        var effModW = modColW;
-        if (effSizeW + effModW > maxExtra) {
-          final ratio = maxExtra / (effSizeW + effModW);
-          effSizeW = (effSizeW * ratio).clamp(64.0, 220.0);
-          effModW = (effModW * ratio).clamp(96.0, 280.0);
-        }
-        return Column(
-          children: [
-            DesktopSortHeader(
-              field: state.sortField,
-              ascending: state.ascending,
-              sizeWidth: effSizeW,
-              modifiedWidth: effModW,
-              onSort: notifier.sortBy,
-              onResizeSize: (dx) => _resizeDesktopColumns(sizeDelta: dx),
-              onResizeModified: (dx) =>
-                  _resizeDesktopColumns(modifiedDelta: dx),
-              onResetColumnWidths: _resetDesktopColumns,
-            ),
-            const Divider(height: 1),
-            Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onSecondaryTapDown: (details) =>
-                    _showBlankContextMenu(context, details.globalPosition),
-                child: state.entries.isEmpty
-                    ? Center(child: Text(strings.emptyFolder))
-                    : _viewMode == DesktopViewMode.details
-                    ? _buildDetailsList(
-                        context,
-                        state,
-                        sizeColWidth: effSizeW,
-                        modifiedColWidth: effModW,
-                      )
-                    : _buildThumbnailGrid(context, state),
-              ),
-            ),
-          ],
+    return ValueListenableBuilder<({double? size, double? modified})>(
+      valueListenable: _dragColWidths,
+      builder: (context, dragCols, _) {
+        final sizeColW = dragCols.size ?? persistedSizeColW;
+        final modColW = dragCols.modified ?? persistedModColW;
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            // Keep Name column comfortably readable even inside narrow Split View.
+            final maxExtra = (constraints.maxWidth - 220).clamp(160.0, 520.0);
+            var effSizeW = sizeColW;
+            var effModW = modColW;
+            if (effSizeW + effModW > maxExtra) {
+              final ratio = maxExtra / (effSizeW + effModW);
+              effSizeW = (effSizeW * ratio).clamp(64.0, 220.0);
+              effModW = (effModW * ratio).clamp(96.0, 280.0);
+            }
+            return Column(
+              children: [
+                DesktopSortHeader(
+                  field: state.sortField,
+                  ascending: state.ascending,
+                  sizeWidth: effSizeW,
+                  modifiedWidth: effModW,
+                  onSort: notifier.sortBy,
+                  onResizeSize: (dx) => _resizeDesktopColumns(sizeDelta: dx),
+                  onResizeModified: (dx) =>
+                      _resizeDesktopColumns(modifiedDelta: dx),
+                  onResetColumnWidths: _resetDesktopColumns,
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onSecondaryTapDown: (details) =>
+                        _showBlankContextMenu(context, details.globalPosition),
+                    child: state.entries.isEmpty
+                        ? Center(child: Text(strings.emptyFolder))
+                        : _viewMode == DesktopViewMode.details
+                        ? _buildDetailsList(
+                            context,
+                            state,
+                            sizeColWidth: effSizeW,
+                            modifiedColWidth: effModW,
+                          )
+                        : _buildThumbnailGrid(context, state),
+                  ),
+                ),
+              ],
+            );
+          },
         );
       },
     );
@@ -1730,39 +1650,49 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     ).isTouchPrimary;
     final rowExtent = (isTouchTablet ? 50.0 : AppTheme.desktopRowHeight) + 4.0;
 
-    return Scrollbar(
-      controller: _scrollController,
-      interactive: true,
-      child: ListView.builder(
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (showLoadMore &&
+            !state.isLoadingMore &&
+            notification.metrics.extentAfter < 500) {
+          unawaited(ref.read(browserProvider.notifier).loadMore());
+        }
+        return false;
+      },
+      child: Scrollbar(
         controller: _scrollController,
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        itemExtent: rowExtent,
-        itemCount: entries.length + (showLoadMore ? 1 : 0),
-        itemBuilder: (context, index) {
-          if (index >= entries.length) {
-            return DesktopLoadMoreRow(
-              isLoading: state.isLoadingMore,
-              onLoadMore: () => ref.read(browserProvider.notifier).loadMore(),
+        interactive: true,
+        child: ListView.builder(
+          controller: _scrollController,
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          itemExtent: rowExtent,
+          itemCount: entries.length + (showLoadMore ? 1 : 0),
+          itemBuilder: (context, index) {
+            if (index >= entries.length) {
+              return DesktopLoadMoreRow(
+                isLoading: state.isLoadingMore,
+                onLoadMore: () => ref.read(browserProvider.notifier).loadMore(),
+              );
+            }
+            final entry = entries[index];
+            final isSelected = _selectedPaths.contains(entry.path);
+            return GestureDetector(
+              onSecondaryTapDown: (details) =>
+                  _showContextMenu(context, details.globalPosition, entry),
+              child: FileListTile(
+                entry: entry,
+                strings: strings,
+                tabular: true,
+                touchFriendly: isTouchTablet,
+                sizeColumnWidth: sizeColWidth,
+                modifiedColumnWidth: modifiedColWidth,
+                selected: isSelected,
+                onTap: () => _handleRowTap(state, index, entry),
+                onMorePressed: (pos) => _showContextMenu(context, pos, entry),
+              ),
             );
-          }
-          final entry = entries[index];
-          final isSelected = _selectedPaths.contains(entry.path);
-          return GestureDetector(
-            onSecondaryTapDown: (details) =>
-                _showContextMenu(context, details.globalPosition, entry),
-            child: FileListTile(
-              entry: entry,
-              strings: strings,
-              tabular: true,
-              touchFriendly: isTouchTablet,
-              sizeColumnWidth: sizeColWidth,
-              modifiedColumnWidth: modifiedColWidth,
-              selected: isSelected,
-              onTap: () => _handleRowTap(state, index, entry),
-              onMorePressed: (pos) => _showContextMenu(context, pos, entry),
-            ),
-          );
-        },
+          },
+        ),
       ),
     );
   }
@@ -1848,13 +1778,16 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   }
 
   void _open(FileEntry entry) {
-    if (entry.isDir) {
-      _clearFilterState();
-      _clearSelection();
-      ref.read(browserProvider.notifier).enterDirectory(entry);
-    } else {
-      widget.onOpenEntry(entry);
-    }
+    BrowserEntryActions.openEntry(
+      context,
+      ref,
+      entry,
+      onOpenEntry: widget.onOpenEntry,
+      beforeEnterDir: () {
+        _clearFilterState();
+        _clearSelection();
+      },
+    );
   }
 
   Future<void> _handleAction(
@@ -2092,56 +2025,19 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     BuildContext context,
     FileEntry entry, {
     bool isCopy = false,
-  }) async {
-    final srcServerId = ref.read(activeServerIdProvider);
-    if (srcServerId == null) return;
-    final strings = ref.read(appStringsProvider);
+  }) {
     final state = ref.read(browserProvider);
     final selected = _selectedEntries(state);
     final targets = selected.any((e) => e.path == entry.path)
         ? selected
         : <FileEntry>[entry];
-    final choice = await showOrbisDestinationPickerDialog(
-      context: context,
-      ref: ref,
-      currentServerId: srcServerId,
-      currentPath: state.path,
-      isMove: !isCopy,
-    );
-    if (choice == null) return;
-    if (choice.serverId == srcServerId &&
-        choice.dirPath == state.path &&
-        !isCopy) {
-      return;
-    }
-    final names = targets.map((e) => e.name).toList(growable: false);
-    final queued = await ref
-        .read(browserProvider.notifier)
-        .transferItemsTo(
-          srcServerId: srcServerId,
-          srcDir: state.path,
-          dstServerId: choice.serverId,
-          dstDir: choice.dirPath,
-          names: names,
-          isMove: !isCopy,
-        );
-    _clearSelection();
-    if (queued > 0) {
-      ref.read(transferDrawerProvider.notifier).setOpen(true);
-    }
-    if (!context.mounted || queued < 0) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          queued > 0
-              ? (strings.isZh
-                    ? '已将 $queued 个任务加入传输队列 -> ${choice.serverName}'
-                    : 'Queued $queued transfer(s) -> ${choice.serverName}')
-              : (strings.isZh
-                    ? '已${isCopy ? '复制' : '移动'} ${names.length} 项到 ${choice.serverName} · ${choice.dirPath}'
-                    : '${isCopy ? 'Copied' : 'Moved'} ${names.length} item(s) to ${choice.serverName}'),
-        ),
-      ),
+    return BrowserEntryActions.promptMoveOrCopy(
+      context,
+      ref,
+      targets: targets,
+      isCopy: isCopy,
+      openTransferDrawer: true,
+      onCompleted: _clearSelection,
     );
   }
 
@@ -2206,124 +2102,31 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     BuildContext context,
     WidgetRef ref,
     FileEntry entry,
-  ) async {
-    final serverId = ref.read(activeServerIdProvider);
-    if (serverId == null) return;
-    final strings = ref.read(appStringsProvider);
-    ref.read(transferDrawerProvider.notifier).setOpen(true);
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            strings.isZh
-                ? '正在缓存 ${entry.name}（详见右侧传输进度），完成后自动调用本机应用打开…'
-                : 'Caching ${entry.name} (see Transfers), will open with default app…',
-          ),
-        ),
-      );
-    }
-    try {
-      final localPath = await NativeFileBridge.cacheViaTransferQueue(
-        ref: ref,
-        serverId: serverId,
-        entry: entry,
-      );
-      final ok = await NativeFileBridge.openWithNativeApp(localPath);
-      if (!ok && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              strings.isZh
-                  ? '无法调用系统默认应用打开 ${entry.name}'
-                  : 'Could not open ${entry.name} in a native app',
-            ),
-          ),
-        );
-      }
-    } catch (error) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
-      }
-    }
-  }
+  ) => BrowserEntryActions.openExternally(
+    context,
+    ref,
+    entry,
+    openTransferDrawerOnDownload: true,
+  );
 
   Future<void> _promptUpload(
     BuildContext context,
     WidgetRef ref,
     String currentDir,
-  ) async {
-    final serverId = ref.read(activeServerIdProvider);
-    if (serverId == null) return;
-    final strings = ref.read(appStringsProvider);
-    final outcome = await NativeFileBridge.pickOpenFilePaths(
-      title: strings.isZh ? '选择要上传的文件' : 'Select Files to Upload',
-    );
-    if (outcome.status == NativePickerStatus.cancelled) return;
-    List<String> localPaths = outcome.paths;
-    if (outcome.status == NativePickerStatus.unavailable && context.mounted) {
-      final manual = await showOrbisTextDialog(
-        context: context,
-        strings: strings,
-        title: strings.uploadFile,
-        label: strings.isZh ? '本地文件路径' : 'Local file path',
-      );
-      if (manual == null || manual.trim().isEmpty) return;
-      localPaths = <String>[manual.trim()];
-    }
-    if (localPaths.isEmpty) return;
-    for (final raw in localPaths) {
-      final trimmed = raw.trim();
-      if (trimmed.isEmpty) continue;
-      final name = trimmed.split(RegExp(r'[/\\]')).last;
-      final remotePath = currentDir == '/' ? '/$name' : '$currentDir/$name';
-      await ref
-          .read(transferListProvider.notifier)
-          .enqueueUpload(
-            serverId: serverId,
-            localPath: trimmed,
-            remotePath: remotePath,
-          );
-    }
-    ref.read(transferDrawerProvider.notifier).setOpen(true);
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          strings.isZh
-              ? '已将 ${localPaths.length} 个文件加入上传队列'
-              : 'Queued ${localPaths.length} file(s) for upload',
-        ),
-      ),
-    );
-  }
+  ) => BrowserEntryActions.promptUpload(
+    context,
+    ref,
+    currentDir: currentDir,
+    allowManualPathFallback: true,
+    openTransferDrawer: true,
+  );
 
-  Future<void> _promptNewFolder(BuildContext context, WidgetRef ref) async {
-    final strings = ref.read(appStringsProvider);
-    final name = await showOrbisTextDialog(
-      context: context,
-      strings: strings,
-      title: strings.newFolder,
-      label: strings.isZh ? '文件夹名称' : 'Folder name',
-    );
-    if (name == null || name.isEmpty) return;
-    await ref.read(browserProvider.notifier).createFolder(name);
-  }
+  Future<void> _promptNewFolder(BuildContext context, WidgetRef ref) =>
+      BrowserEntryActions.promptNewFolder(context, ref);
 
   Future<void> _promptRename(
     BuildContext context,
     WidgetRef ref,
     FileEntry entry,
-  ) async {
-    final strings = ref.read(appStringsProvider);
-    final name = await showOrbisTextDialog(
-      context: context,
-      strings: strings,
-      title: strings.rename,
-      label: strings.isZh ? '新名称' : 'New name',
-      initial: entry.name,
-    );
-    if (name == null || name.isEmpty || name == entry.name) return;
-    await ref.read(browserProvider.notifier).rename(entry, name);
-  }
+  ) => BrowserEntryActions.promptRename(context, ref, entry);
 }

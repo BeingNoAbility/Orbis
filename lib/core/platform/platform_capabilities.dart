@@ -15,11 +15,9 @@ class PlatformCapabilities {
     required this.supportsSystemTray,
     required this.supportsDesktopShortcuts,
     required this.supportsMedia3Engine,
-    required this.supportsTvQrPairing,
     required this.supportsTouchPlayerGestures,
-    required this.supportsMultiTab,
-    required this.defaultBufferMb,
     this.isTouchPrimary = false,
+    this.supportsLocalOpenListSidecar = false,
   });
 
   /// Active resolved form factor (`desktop` / `mobile` / `tv`).
@@ -37,21 +35,15 @@ class PlatformCapabilities {
   /// AndroidX Media3 hardware fallback (ONLY available on Android & Android TV).
   final bool supportsMedia3Engine;
 
-  /// 10-foot LAN QR pairing flow (TV only).
-  final bool supportsTvQrPairing;
-
   /// Mobile touch swipe brightness/volume/seek & long-press 2x speed.
   final bool supportsTouchPlayerGestures;
-
-  /// Multi-tab desktop file browsing.
-  final bool supportsMultiTab;
-
-  /// Recommended default demuxer cache size in MiB.
-  final int defaultBufferMb;
 
   /// True on touch-primary OSes (Android / iOS tablets & phones) so wide
   /// tablet layouts relax compact mouse hit targets to >= 44dp touch targets.
   final bool isTouchPrimary;
+
+  /// On-demand Desktop Local OpenList sidecar engine (strictly Desktop OS only).
+  final bool supportsLocalOpenListSidecar;
 
   /// Resolves capabilities for the given [formFactor] and [platform].
   factory PlatformCapabilities.resolve({
@@ -74,11 +66,9 @@ class PlatformCapabilities {
       supportsSystemTray: isDesktop && isDesktopOs,
       supportsDesktopShortcuts: isDesktop && isDesktopOs,
       supportsMedia3Engine: isAndroid,
-      supportsTvQrPairing: isTv,
       supportsTouchPlayerGestures: !isTv && (isAndroid || isIos),
-      supportsMultiTab: isDesktop,
-      defaultBufferMb: isTv ? 32 : 128,
       isTouchPrimary: !isTv && (isAndroid || isIos),
+      supportsLocalOpenListSidecar: isDesktop && isDesktopOs,
     );
   }
 }

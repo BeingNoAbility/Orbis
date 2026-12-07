@@ -3,7 +3,6 @@
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
 use tokio::sync::Notify;
 
@@ -14,9 +13,28 @@ use crate::error::{CoreError, CoreResult};
 pub(crate) struct TaskControl {
     pub(crate) cancel: AtomicBool,
     pub(crate) pause: AtomicBool,
+    stop_notify: Notify,
 }
 
 impl TaskControl {
+    pub(crate) fn request_cancel(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+        self.stop_notify.notify_waiters();
+    }
+
+    pub(crate) fn request_pause(&self) {
+        self.pause.store(true, Ordering::SeqCst);
+        self.stop_notify.notify_waiters();
+    }
+
+    pub(crate) async fn stopped(&self) {
+        let notified = self.stop_notify.notified();
+        if self.is_stopped() {
+            return;
+        }
+        notified.await;
+    }
+
     pub(crate) fn is_cancelled(&self) -> bool {
         self.cancel.load(Ordering::SeqCst)
     }
@@ -72,7 +90,7 @@ impl AimdController {
             }
             tokio::select! {
                 _ = self.notify.notified() => {}
-                _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+                _ = control.stopped() => {}
             }
         }
     }

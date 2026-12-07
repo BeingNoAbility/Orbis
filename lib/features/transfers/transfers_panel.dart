@@ -590,7 +590,9 @@ class _TransferTile extends ConsumerWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final strings = ref.watch(appStringsProvider);
-    final speedBps = ref.watch(transferSpeedsProvider)[task.id] ?? 0;
+    final speedBps = ref.watch(
+      transferSpeedsProvider.select((speeds) => speeds[task.id] ?? 0),
+    );
     final total = task.totalBytes;
     final progress = total > 0
         ? (task.transferredBytes / total).clamp(0.0, 1.0)

@@ -139,11 +139,19 @@ void main() {
         expect(dark.textTheme.bodyMedium?.fontFamily, 'OrbisRounded');
         expect(
           light.textTheme.bodyMedium!.fontSize!,
-          greaterThanOrEqualTo(14.5),
+          greaterThanOrEqualTo(15.0),
         );
         expect(
           light.textTheme.labelSmall!.fontSize!,
-          greaterThanOrEqualTo(11.5),
+          greaterThanOrEqualTo(12.5),
+        );
+        // Never enable dense ListTile globally: Flutter hardcodes 13px/12px
+        // on dense ListTiles and overrides custom titleTextStyle/subtitleTextStyle.
+        expect(light.listTileTheme.dense, isFalse);
+        expect(dark.listTileTheme.dense, isFalse);
+        expect(
+          light.listTileTheme.titleTextStyle?.fontSize,
+          greaterThanOrEqualTo(15.0),
         );
       },
     );

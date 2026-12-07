@@ -8,25 +8,31 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use tokio::sync::{broadcast, watch, Mutex, RwLock};
 
 use crate::archive::ArchiveEntry;
 use crate::db::Database;
 use crate::error::{CoreError, CoreResult};
-use crate::models::{DirUpdatedEvent, ResolvedStream, ServerConfig, ServerType, LOCAL_SERVER_ID};
+use crate::models::{
+    DirUpdatedEvent, LocalRootEntry, ResolvedStream, ServerConfig, LOCAL_SERVER_ID,
+};
 use crate::proxy::pairing::PairingServer;
 use crate::proxy::LocalProxyServer;
+use crate::sidecar::SidecarManager;
 use crate::storage::local::LocalStorageProvider;
-use crate::storage::openlist::OpenListProvider;
 use crate::storage::provider::StorageProvider;
-use crate::storage::webdav::WebDavProvider;
-use crate::transfer::manager::TransferManager;
+use crate::storage::{build_provider_with_clients, HttpClients};
+use crate::transfer::manager::{TransferConfig, TransferManager};
 
 static APP_CORE: OnceLock<Arc<AppCore>> = OnceLock::new();
 
 /// Maximum number of remote ZIP/CBZ archives cached in RAM (central directory + proxy URL).
 const MAX_CACHED_ARCHIVES: usize = 8;
+/// TTL for negative folder-cover misses (prevents repeated 10-probe `stat` storms).
+const COVER_MISS_TTL: Duration = Duration::from_secs(60);
+const MAX_COVER_MISS_ENTRIES: usize = 512;
 
 /// Cached Central Directory + reusable loopback stream for one remote archive.
 #[derive(Debug, Clone)]
@@ -40,14 +46,20 @@ pub struct AppCore {
     pub runtime: tokio::runtime::Handle,
     pub db: Arc<Database>,
     pub http: reqwest::Client,
+    pub http_clients: HttpClients,
     pub transfers: Arc<TransferManager>,
     pub proxy: Arc<LocalProxyServer>,
+    pub sidecar: Arc<SidecarManager>,
     /// Cached providers keyed by `server_id` so JWT tokens and singleflight locks persist.
     providers: RwLock<HashMap<String, Arc<dyn StorageProvider>>>,
     /// In-memory-only server passwords hydrated from OS Keychain (never written to SQLite).
     server_secrets: RwLock<HashMap<String, String>>,
     /// Bounded LRU cache of peeked ZIP/CBZ Central Directories keyed by `(server_id, path)`.
     archive_cache: Mutex<VecDeque<((String, String), CachedArchive)>>,
+    /// Bounded TTL cache of folders known to have no cover artwork.
+    cover_misses: Mutex<HashMap<(String, String), Instant>>,
+    /// Pre-warmed host local filesystem roots so sync `list_local_roots` never stalls UI thread.
+    cached_local_roots: std::sync::RwLock<Option<Vec<LocalRootEntry>>>,
     /// Tracks active Stale-While-Revalidate background refreshes `(server_id, dir_path)`.
     swr_in_flight: Mutex<HashSet<(String, String)>>,
     /// Broadcast channel notifying Flutter when SWR background refreshes update SQLite.
@@ -58,6 +70,8 @@ pub struct AppCore {
     transfer_stream_cancel: std::sync::Mutex<Option<watch::Sender<bool>>>,
     /// Cancellation watch replacing any prior dir-update FFI forwarder.
     dir_stream_cancel: std::sync::Mutex<Option<watch::Sender<bool>>>,
+    /// Cancellation watch replacing any prior sidecar status FFI forwarder.
+    sidecar_stream_cancel: std::sync::Mutex<Option<watch::Sender<bool>>>,
 }
 
 impl std::fmt::Debug for AppCore {
@@ -77,30 +91,69 @@ impl AppCore {
             .map_err(|e| CoreError::Io(format!("failed to create {data_dir}: {e}")))?;
         let db = Arc::new(Database::open(&dir.join("orbis.sqlite3"))?);
         let runtime = tokio::runtime::Handle::current();
-        let http = crate::storage::build_http_client(false)?;
+        let http_clients = HttpClients::new()?;
+        let http = http_clients.standard.clone();
         let (dir_updates, _) = broadcast::channel(128);
         let transfers = Arc::new(
-            TransferManager::new(Arc::clone(&db), http.clone())
-                .with_dir_updates(dir_updates.clone()),
+            TransferManager::with_clients(
+                Arc::clone(&db),
+                &http_clients,
+                TransferConfig::default(),
+            )
+            .with_dir_updates(dir_updates.clone()),
         );
-        let proxy = Arc::new(LocalProxyServer::start(&runtime).await?);
+        let proxy = Arc::new(LocalProxyServer::start_with_clients(&runtime, &http_clients).await?);
+        let sidecar = Arc::new(SidecarManager::new(
+            dir.join("sidecar").join("openlist"),
+            http.clone(),
+        ));
         let core = Arc::new(Self {
             runtime,
             db,
             http,
+            http_clients,
             transfers,
             proxy,
+            sidecar,
             providers: RwLock::new(HashMap::new()),
             server_secrets: RwLock::new(HashMap::new()),
             archive_cache: Mutex::new(VecDeque::new()),
+            cover_misses: Mutex::new(HashMap::new()),
+            cached_local_roots: std::sync::RwLock::new(None),
             swr_in_flight: Mutex::new(HashSet::new()),
             dir_updates,
             pairing_server: Mutex::new(None),
             transfer_stream_cancel: std::sync::Mutex::new(None),
             dir_stream_cancel: std::sync::Mutex::new(None),
+            sidecar_stream_cancel: std::sync::Mutex::new(None),
         });
-        let _ = APP_CORE.set(core);
+        let _ = APP_CORE.set(Arc::clone(&core));
+        // Pre-warm host drives/volumes on a blocking thread during startup so UI never blocks.
+        let core_roots = Arc::clone(&core);
+        core.runtime.spawn(async move {
+            if let Ok(roots) =
+                tokio::task::spawn_blocking(crate::storage::local::list_local_roots).await
+            {
+                if let Ok(mut guard) = core_roots.cached_local_roots.write() {
+                    *guard = Some(roots);
+                }
+            }
+        });
         Ok(())
+    }
+
+    /// Returns cached local roots without blocking disk I/O (populating once if called before warmup).
+    pub fn local_roots(&self) -> Vec<LocalRootEntry> {
+        if let Ok(guard) = self.cached_local_roots.read() {
+            if let Some(ref roots) = *guard {
+                return roots.clone();
+            }
+        }
+        let discovered = crate::storage::local::list_local_roots();
+        if let Ok(mut guard) = self.cached_local_roots.write() {
+            *guard = Some(discovered.clone());
+        }
+        discovered
     }
 
     /// Returns the initialized singleton.
@@ -158,7 +211,7 @@ impl AppCore {
                 config.password = secret.clone();
             }
         }
-        let built = Self::build_provider(&config)?;
+        let built = self.build_provider(&config)?;
         let mut cache = self.providers.write().await;
         let entry = cache
             .entry(server_id.to_string())
@@ -211,6 +264,39 @@ impl AppCore {
         self.providers.write().await.remove(server_id);
         let mut archives = self.archive_cache.lock().await;
         archives.retain(|((sid, _), _)| sid != server_id);
+        self.cover_misses
+            .lock()
+            .await
+            .retain(|(sid, _), _| sid != server_id);
+    }
+
+    /// Returns `true` if `(server_id, dir_path)` recently failed cover discovery.
+    pub async fn has_recent_cover_miss(&self, server_id: &str, dir_path: &str) -> bool {
+        let mut guard = self.cover_misses.lock().await;
+        let key = (server_id.to_string(), dir_path.to_string());
+        if let Some(&ts) = guard.get(&key) {
+            if ts.elapsed() < COVER_MISS_TTL {
+                return true;
+            }
+            guard.remove(&key);
+        }
+        false
+    }
+
+    /// Records a negative cover miss for `(server_id, dir_path)` with bounded capacity.
+    pub async fn record_cover_miss(&self, server_id: &str, dir_path: &str) {
+        let mut guard = self.cover_misses.lock().await;
+        if guard.len() >= MAX_COVER_MISS_ENTRIES {
+            let now = Instant::now();
+            guard.retain(|_, ts| now.saturating_duration_since(*ts) < COVER_MISS_TTL);
+            if guard.len() >= MAX_COVER_MISS_ENTRIES {
+                guard.clear();
+            }
+        }
+        guard.insert(
+            (server_id.to_string(), dir_path.to_string()),
+            Instant::now(),
+        );
     }
 
     /// Marks `(server_id, dir_path)` as having a background SWR refresh in flight.
@@ -239,38 +325,43 @@ impl AppCore {
         let _ = self.dir_updates.send(event);
     }
 
-    /// Replaces the active TV LAN pairing server (dropping any previous one).
+    /// Replaces the active TV LAN pairing server, shutting down any previous listener immediately.
     pub async fn set_pairing_server(&self, server: Arc<PairingServer>) {
-        *self.pairing_server.lock().await = Some(server);
+        let prev = self.pairing_server.lock().await.replace(server);
+        if let Some(old) = prev {
+            old.shutdown();
+        }
+    }
+
+    fn reset_cancel_slot(
+        slot: &std::sync::Mutex<Option<watch::Sender<bool>>>,
+    ) -> watch::Receiver<bool> {
+        let (tx, rx) = watch::channel(false);
+        if let Ok(mut guard) = slot.lock() {
+            if let Some(prev) = guard.replace(tx) {
+                let _ = prev.send(true);
+            }
+        }
+        rx
     }
 
     /// Cancels any previous transfer progress FFI stream task and returns a fresh cancellation receiver.
     pub fn reset_transfer_stream_cancel(&self) -> watch::Receiver<bool> {
-        let (tx, rx) = watch::channel(false);
-        if let Ok(mut guard) = self.transfer_stream_cancel.lock() {
-            if let Some(prev) = guard.replace(tx) {
-                let _ = prev.send(true);
-            }
-        }
-        rx
+        Self::reset_cancel_slot(&self.transfer_stream_cancel)
     }
 
     /// Cancels any previous dir-update FFI stream task and returns a fresh cancellation receiver.
     pub fn reset_dir_stream_cancel(&self) -> watch::Receiver<bool> {
-        let (tx, rx) = watch::channel(false);
-        if let Ok(mut guard) = self.dir_stream_cancel.lock() {
-            if let Some(prev) = guard.replace(tx) {
-                let _ = prev.send(true);
-            }
-        }
-        rx
+        Self::reset_cancel_slot(&self.dir_stream_cancel)
     }
 
-    /// Builds a driver for an ad-hoc configuration (used by "test connection").
-    pub fn build_provider(config: &ServerConfig) -> CoreResult<Arc<dyn StorageProvider>> {
-        match config.server_type {
-            ServerType::OpenList => Ok(Arc::new(OpenListProvider::new(config.clone())?)),
-            ServerType::WebDav => Ok(Arc::new(WebDavProvider::new(config.clone())?)),
-        }
+    /// Cancels any previous sidecar status FFI stream task and returns a fresh cancellation receiver.
+    pub fn reset_sidecar_stream_cancel(&self) -> watch::Receiver<bool> {
+        Self::reset_cancel_slot(&self.sidecar_stream_cancel)
+    }
+
+    /// Builds a driver for an ad-hoc configuration using the shared HTTP client pool.
+    pub fn build_provider(&self, config: &ServerConfig) -> CoreResult<Arc<dyn StorageProvider>> {
+        build_provider_with_clients(config, &self.http_clients)
     }
 }

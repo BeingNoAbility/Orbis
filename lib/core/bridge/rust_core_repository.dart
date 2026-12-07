@@ -16,6 +16,7 @@ class RustCoreRepository implements CoreRepository {
 
   static StreamController<TransferProgressEvent>? _transferController;
   static StreamController<DirUpdatedEvent>? _dirUpdatesController;
+  static StreamController<LocalOpenListStatus>? _sidecarController;
 
   @override
   Future<void> initCore(String dataDir) => rust.initCore(dataDir: dataDir);
@@ -370,4 +371,62 @@ class RustCoreRepository implements CoreRepository {
 
   @override
   Future<int> clearArchiveCache() => rust.clearArchiveCache();
+
+  @override
+  Future<ExternalLaunchTarget> resolveExternalLaunchTarget({
+    required String serverId,
+    required String path,
+    String? password,
+  }) => rust.resolveExternalLaunchTarget(
+    serverId: serverId,
+    path: path,
+    password: password,
+  );
+
+  @override
+  Future<LocalOpenListStatus> getLocalOpenListStatus() =>
+      rust.getLocalOpenlistStatus();
+
+  @override
+  Future<LocalOpenListStatus> installLocalOpenList({String? mirrorPrefix}) =>
+      rust.installLocalOpenlist(mirrorPrefix: mirrorPrefix);
+
+  @override
+  Future<LocalOpenListStatus> importLocalOpenListBinary(String sourcePath) =>
+      rust.importLocalOpenlistBinary(sourcePath: sourcePath);
+
+  @override
+  Future<LocalOpenListStartResult> startLocalOpenList() =>
+      rust.startLocalOpenlist();
+
+  @override
+  Future<LocalOpenListStatus> stopLocalOpenList() => rust.stopLocalOpenlist();
+
+  @override
+  Future<LocalOpenListStatus> updateLocalOpenListConfig(
+    LocalOpenListConfigPatch patch,
+  ) => rust.updateLocalOpenlistConfig(patch: patch);
+
+  @override
+  Future<String> resetLocalOpenListAdminPassword() =>
+      rust.resetLocalOpenlistAdminPassword();
+
+  @override
+  Future<LocalOpenListStatus> uninstallLocalOpenList({
+    bool removeData = false,
+  }) => rust.uninstallLocalOpenlist(removeData: removeData);
+
+  @override
+  Stream<LocalOpenListStatus> subscribeLocalOpenListEvents() {
+    var controller = _sidecarController;
+    if (controller == null || controller.isClosed) {
+      controller = StreamController<LocalOpenListStatus>.broadcast();
+      _sidecarController = controller;
+      rust.subscribeLocalOpenlistEvents().listen(
+        controller.add,
+        onError: controller.addError,
+      );
+    }
+    return controller.stream;
+  }
 }

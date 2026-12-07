@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
@@ -224,7 +223,7 @@ Future<String?> showOrbisEntryPopover({
     context: context,
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: Colors.black.withValues(alpha: 0.24),
+    barrierColor: Colors.black.withValues(alpha: 0.28),
     transitionDuration: const Duration(milliseconds: 170),
     pageBuilder: (dialogCtx, _, _) {
       final theme = Theme.of(dialogCtx);
@@ -236,15 +235,13 @@ Future<String?> showOrbisEntryPopover({
       return Stack(
         fit: StackFit.expand,
         children: [
-          // Single lightweight focus blur behind the anchored glass card.
+          // Lightweight tap-to-dismiss scrim (avoids stacking a second full-screen
+          // BackdropFilter behind the frosted card).
           Positioned.fill(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => Navigator.of(dialogCtx).pop(),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 4, sigmaY: 4),
-                child: const SizedBox.expand(),
-              ),
+              child: const SizedBox.expand(),
             ),
           ),
           _AnchoredOverlayShell(

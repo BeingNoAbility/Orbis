@@ -70,12 +70,13 @@ pub struct PairingServer {
     pin: String,
     received: Arc<Mutex<Option<ServerConfig>>>,
     notify: Arc<Notify>,
+    shutdown: Arc<AtomicBool>,
     abort_handle: tokio::task::AbortHandle,
 }
 
 impl Drop for PairingServer {
     fn drop(&mut self) {
-        self.abort_handle.abort();
+        self.shutdown();
     }
 }
 
@@ -121,8 +122,17 @@ impl PairingServer {
             pin,
             received,
             notify,
+            shutdown: Arc::new(AtomicBool::new(false)),
             abort_handle: join.abort_handle(),
         })
+    }
+
+    /// Explicitly stops the pairing HTTP listener and wakes any waiting task
+    /// so `Arc<PairingServer>` and its TCP socket are never leaked on cancel/restart.
+    pub fn shutdown(&self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+        self.abort_handle.abort();
+        self.notify.notify_waiters();
     }
 
     /// Listening port.
@@ -145,13 +155,17 @@ impl PairingServer {
         format!("http://{lan_host}:{}/pair/{}", self.addr.port(), self.token)
     }
 
-    /// Waits until a phone submits a valid configuration.
+    /// Waits until a phone submits a valid configuration or the session is shut down.
     pub async fn wait_for_config(&self) -> Option<ServerConfig> {
         loop {
+            let notified = self.notify.notified();
             if let Some(cfg) = self.received.lock().await.clone() {
                 return Some(cfg);
             }
-            self.notify.notified().await;
+            if self.shutdown.load(Ordering::SeqCst) {
+                return None;
+            }
+            notified.await;
         }
     }
 }

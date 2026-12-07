@@ -2,11 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
-import 'package:orbis/core/l10n/error_formatter.dart';
-import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
@@ -14,13 +11,12 @@ import 'package:orbis/core/providers/offline_download_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/shells/mobile/mobile_library_tab.dart';
 import 'package:orbis/features/browser/shells/mobile/mobile_servers_view.dart';
 import 'package:orbis/features/browser/shells/mobile/mobile_sheets.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
-import 'package:orbis/features/browser/widgets/orbis_destination_picker_dialog.dart';
-import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/browser/widgets/orbis_share_dialog.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
@@ -150,6 +146,25 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(browserProvider.select((s) => s.requiresPassword), (
+      prev,
+      next,
+    ) {
+      if (next && prev != true) {
+        final targetPath = ref.read(browserProvider).path;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            unawaited(
+              BrowserEntryActions.promptFolderPassword(
+                context,
+                ref,
+                path: targetPath,
+              ),
+            );
+          }
+        });
+      }
+    });
     final strings = ref.watch(appStringsProvider);
     final state = ref.watch(browserProvider);
     final activeServerId = ref.watch(activeServerIdProvider);
@@ -158,10 +173,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     final perms = ref.watch(activeDirectoryPermissionsProvider);
     final offlineTools = ref.watch(activeOfflineToolsProvider);
     final servers = ref.watch(serverListProvider).value ?? const [];
-    final transfers = ref.watch(transferListProvider).value ?? const [];
-    final runningTransfers = transfers
-        .where((t) => t.status == TransferStatus.running)
-        .toList(growable: false);
+    final runningTransferCount = ref.watch(runningTransferCountProvider);
     final clip = ref.watch(remoteClipboardProvider);
     final selected = state.entries
         .where((e) => _selectedPaths.contains(e.path))
@@ -192,7 +204,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 !showPasteBar
             ? Padding(
                 padding: EdgeInsets.only(
-                  bottom: runningTransfers.isNotEmpty ? 56 : 0,
+                  bottom: runningTransferCount > 0 ? 56 : 0,
                 ),
                 child: DecoratedBox(
                   key: _fabKey,
@@ -279,11 +291,21 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               if (showPasteBar && clip != null)
                 MobileRemotePasteBar(strings: strings, clip: clip),
               if (_tabIndex == 0 &&
-                  runningTransfers.isNotEmpty &&
+                  runningTransferCount > 0 &&
                   _selectedPaths.isEmpty)
-                MobileMiniTransferPill(
-                  tasks: runningTransfers,
-                  onTap: () => setState(() => _tabIndex = 2),
+                Consumer(
+                  builder: (context, pillRef, _) {
+                    final running =
+                        (pillRef.watch(transferListProvider).value ??
+                                const <TransferTask>[])
+                            .where((t) => t.status == TransferStatus.running)
+                            .toList(growable: false);
+                    if (running.isEmpty) return const SizedBox.shrink();
+                    return MobileMiniTransferPill(
+                      tasks: running,
+                      onTap: () => setState(() => _tabIndex = 2),
+                    );
+                  },
                 ),
             ],
           ),
@@ -309,8 +331,8 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             ),
             NavigationDestination(
               icon: Badge(
-                isLabelVisible: runningTransfers.isNotEmpty,
-                label: Text('${runningTransfers.length}'),
+                isLabelVisible: runningTransferCount > 0,
+                label: Text('$runningTransferCount'),
                 child: const Icon(Icons.swap_vert_rounded),
               ),
               selectedIcon: const Icon(Icons.swap_vert_circle_rounded),
@@ -432,14 +454,15 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         final isOpenList = activeServer?.serverType == ServerType.openList;
         final perms = ref.watch(activeServerPermissionsProvider);
         final offlineTools = ref.watch(activeOfflineToolsProvider);
-        final transfers =
-            ref.watch(transferListProvider).value ?? const <TransferTask>[];
-        final offlineTasks =
-            ref.watch(offlineTasksProvider).value ??
-            const <OfflineDownloadTask>[];
-        final hasClearableLocal = transfers.any((t) => t.status.isTerminal);
-        final hasClearableOffline = offlineTasks.any(
-          (t) => !isOfflineTaskActive(t.state),
+        final hasClearableLocal = ref.watch(
+          transferListProvider.select(
+            (v) => v.value?.any((t) => t.status.isTerminal) ?? false,
+          ),
+        );
+        final hasClearableOffline = ref.watch(
+          offlineTasksProvider.select(
+            (v) => v.value?.any((t) => !isOfflineTaskActive(t.state)) ?? false,
+          ),
         );
         tabActions = <Widget>[
           if (activeTab == 1 &&
@@ -620,7 +643,12 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       children: [
         if (!state.isAtRoot) _buildBreadcrumbStrip(context, strings, state),
         if (state.errorMessage != null)
-          _buildErrorBanner(context, strings, state.errorMessage!, notifier),
+          BrowserErrorBanner(
+            rawError: state.errorMessage!,
+            requiresPassword: state.requiresPassword,
+            currentPath: state.path,
+            rounded: true,
+          ),
         Expanded(
           child: state.isLoading && state.entries.isEmpty
               ? const Center(child: CircularProgressIndicator())
@@ -768,131 +796,107 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     );
   }
 
-  Widget _buildErrorBanner(
-    BuildContext context,
-    AppStrings strings,
-    String error,
-    BrowserNotifier notifier,
-  ) {
-    final scheme = Theme.of(context).colorScheme;
-    final activeServer = ref.watch(activeServerProvider);
-    final friendly = formatCoreError(
-      error,
-      strings,
-      serverType: activeServer?.serverType,
-    );
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: scheme.errorContainer,
-        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.error_outline, size: 18, color: scheme.onErrorContainer),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              friendly,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: scheme.onErrorContainer),
-            ),
-          ),
-          TextButton(onPressed: notifier.refresh, child: Text(strings.refresh)),
-          IconButton(
-            tooltip: strings.cancel,
-            visualDensity: VisualDensity.compact,
-            onPressed: notifier.dismissError,
-            icon: Icon(
-              Icons.close_rounded,
-              size: 16,
-              color: scheme.onErrorContainer,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildFileList(
     BuildContext context,
     AppStrings strings,
     BrowserState state,
   ) {
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 84),
-      itemCount: state.entries.length + (state.hasMore ? 1 : 0),
-      itemBuilder: (context, index) {
-        if (index >= state.entries.length) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Center(
-              child: state.isLoadingMore
-                  ? const CircularProgressIndicator(strokeWidth: 2)
-                  : TextButton(
-                      onPressed: () =>
-                          ref.read(browserProvider.notifier).loadMore(),
-                      child: Text(strings.isZh ? '加载更多' : 'Load more'),
-                    ),
-            ),
-          );
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (state.hasMore &&
+            !state.isLoadingMore &&
+            notification.metrics.extentAfter < 500) {
+          unawaited(ref.read(browserProvider.notifier).loadMore());
         }
-        final entry = state.entries[index];
-        final isSelected = _selectedPaths.contains(entry.path);
-        return GestureDetector(
-          onLongPress: () => setState(() {
-            if (isSelected) {
-              _selectedPaths.remove(entry.path);
-            } else {
-              _selectedPaths.add(entry.path);
-            }
-          }),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3),
-            child: FileListTile(
-              entry: entry,
-              strings: strings,
-              selected: isSelected,
-              onTap: () {
-                if (_selectedPaths.isNotEmpty) {
-                  setState(() {
-                    if (isSelected) {
-                      _selectedPaths.remove(entry.path);
-                    } else {
-                      _selectedPaths.add(entry.path);
-                    }
-                  });
-                } else {
-                  _openEntry(context, entry);
-                }
-              },
-              trailing: Builder(
-                builder: (btnCtx) => IconButton(
-                  icon: const Icon(Icons.more_vert_rounded, size: 20),
-                  onPressed: () {
-                    Offset? anchor;
-                    final box = btnCtx.findRenderObject();
-                    if (box is RenderBox) {
-                      anchor = box.localToGlobal(
-                        Offset(box.size.width, box.size.height),
+        return false;
+      },
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(8, 6, 8, 84),
+        prototypeItem: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: FileListTile(
+            entry: const FileEntry(
+              name: 'Sample',
+              path: '/Sample',
+              isDir: false,
+              size: 1024,
+              modifiedAt: 0,
+              fileType: FileType.other,
+            ),
+            strings: strings,
+            trailing: const SizedBox(width: 48, height: 48),
+          ),
+        ),
+        itemCount: state.entries.length + (state.hasMore ? 1 : 0),
+        itemBuilder: (context, index) {
+          if (index >= state.entries.length) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Center(
+                child: state.isLoadingMore
+                    ? const CircularProgressIndicator(strokeWidth: 2)
+                    : TextButton(
+                        onPressed: () =>
+                            ref.read(browserProvider.notifier).loadMore(),
+                        child: Text(strings.isZh ? '加载更多' : 'Load more'),
+                      ),
+              ),
+            );
+          }
+          final entry = state.entries[index];
+          final isSelected = _selectedPaths.contains(entry.path);
+          return GestureDetector(
+            onLongPress: () => setState(() {
+              if (isSelected) {
+                _selectedPaths.remove(entry.path);
+              } else {
+                _selectedPaths.add(entry.path);
+              }
+            }),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: FileListTile(
+                entry: entry,
+                strings: strings,
+                selected: isSelected,
+                onTap: () {
+                  if (_selectedPaths.isNotEmpty) {
+                    setState(() {
+                      if (isSelected) {
+                        _selectedPaths.remove(entry.path);
+                      } else {
+                        _selectedPaths.add(entry.path);
+                      }
+                    });
+                  } else {
+                    _openEntry(context, entry);
+                  }
+                },
+                trailing: Builder(
+                  builder: (btnCtx) => IconButton(
+                    icon: const Icon(Icons.more_vert_rounded, size: 20),
+                    onPressed: () {
+                      Offset? anchor;
+                      final box = btnCtx.findRenderObject();
+                      if (box is RenderBox) {
+                        anchor = box.localToGlobal(
+                          Offset(box.size.width, box.size.height),
+                        );
+                      }
+                      _openEntrySheet(
+                        context,
+                        strings,
+                        entry,
+                        anchorPosition: anchor,
                       );
-                    }
-                    _openEntrySheet(
-                      context,
-                      strings,
-                      entry,
-                      anchorPosition: anchor,
-                    );
-                  },
+                    },
+                  ),
                 ),
               ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 
@@ -1040,56 +1044,12 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   }
 
   void _openEntry(BuildContext context, FileEntry entry) {
-    if (entry.isDir) {
-      unawaited(ref.read(browserProvider.notifier).navigateTo(entry.path));
-      return;
-    }
-    final serverId = ref.read(activeServerIdProvider);
-    if (serverId != null) {
-      ref
-          .read(libraryProvider.notifier)
-          .recordVisit(serverId: serverId, entry: entry);
-    }
-    if (widget.onOpenEntry != null) {
-      widget.onOpenEntry!(entry);
-      return;
-    }
-    final encodedPath = Uri.encodeQueryComponent(entry.path);
-    final encodedName = Uri.encodeQueryComponent(entry.name);
-    switch (entry.fileType) {
-      case FileType.video || FileType.audio:
-        unawaited(
-          context.push('/preview/media?path=$encodedPath&name=$encodedName'),
-        );
-      case FileType.image:
-        unawaited(
-          context.push('/preview/image?path=$encodedPath&name=$encodedName'),
-        );
-      case FileType.pdf:
-        unawaited(
-          context.push('/preview/pdf?path=$encodedPath&name=$encodedName'),
-        );
-      case FileType.epub:
-        unawaited(
-          context.push('/preview/epub?path=$encodedPath&name=$encodedName'),
-        );
-      case FileType.text:
-        unawaited(
-          context.push('/preview/text?path=$encodedPath&name=$encodedName'),
-        );
-      case FileType.archive:
-        unawaited(
-          context.push(
-            '/preview/archive?path=$encodedPath&name=$encodedName&size=${entry.size}',
-          ),
-        );
-      default:
-        unawaited(
-          context.push(
-            '/preview/info?path=$encodedPath&name=$encodedName&size=${entry.size}&type=${entry.fileType.name}',
-          ),
-        );
-    }
+    BrowserEntryActions.openEntry(
+      context,
+      ref,
+      entry,
+      onOpenEntry: widget.onOpenEntry,
+    );
   }
 
   Future<void> _enqueueDownload(FileEntry entry) async {
@@ -1106,74 +1066,21 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         );
   }
 
-  Future<void> _promptUploadMobile(BuildContext context) async {
-    final serverId = ref.read(activeServerIdProvider);
-    if (serverId == null) return;
-    final strings = ref.read(appStringsProvider);
-    final currentDir = ref.read(browserProvider).path;
-    final outcome = await NativeFileBridge.pickOpenFilePaths(
-      title: strings.isZh ? '选择要上传的文件' : 'Select Files to Upload',
-    );
-    if (outcome.status == NativePickerStatus.cancelled ||
-        outcome.paths.isEmpty) {
-      return;
-    }
-    for (final raw in outcome.paths) {
-      final trimmed = raw.trim();
-      if (trimmed.isEmpty) continue;
-      final name = trimmed.split(RegExp(r'[/\\]')).last;
-      final remotePath = currentDir == '/' ? '/$name' : '$currentDir/$name';
-      await ref
-          .read(transferListProvider.notifier)
-          .enqueueUpload(
-            serverId: serverId,
-            localPath: trimmed,
-            remotePath: remotePath,
-          );
-    }
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          strings.isZh
-              ? '已将 ${outcome.paths.length} 个文件加入上传队列'
-              : 'Queued ${outcome.paths.length} file(s) for upload',
-        ),
-      ),
-    );
-  }
+  Future<void> _promptUploadMobile(BuildContext context) =>
+      BrowserEntryActions.promptUpload(
+        context,
+        ref,
+        currentDir: ref.read(browserProvider).path,
+      );
 
-  Future<void> _promptNewFolder(
-    BuildContext context,
-    AppStrings strings,
-  ) async {
-    final name = await showOrbisTextDialog(
-      context: context,
-      strings: strings,
-      title: strings.newFolder,
-      label: strings.isZh ? '文件夹名称' : 'Folder name',
-    );
-    if (name != null && name.isNotEmpty) {
-      await ref.read(browserProvider.notifier).createFolder(name);
-    }
-  }
+  Future<void> _promptNewFolder(BuildContext context, AppStrings strings) =>
+      BrowserEntryActions.promptNewFolder(context, ref);
 
   Future<void> _promptRenameMobile(
     BuildContext context,
     AppStrings strings,
     FileEntry entry,
-  ) async {
-    final nextName = await showOrbisTextDialog(
-      context: context,
-      strings: strings,
-      title: strings.rename,
-      label: strings.isZh ? '新名称' : 'New name',
-      initial: entry.name,
-    );
-    if (nextName != null && nextName.isNotEmpty && nextName != entry.name) {
-      await ref.read(browserProvider.notifier).rename(entry, nextName);
-    }
-  }
+  ) => BrowserEntryActions.promptRename(context, ref, entry);
 
   Widget _buildAllFilesPermissionCard(
     BuildContext context,
@@ -1247,79 +1154,16 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     AppStrings strings,
     FileEntry entry, {
     bool isCopy = false,
-  }) async {
-    final srcServerId = ref.read(activeServerIdProvider);
-    if (srcServerId == null) return;
-    final currentPath = ref.read(browserProvider).path;
-    final choice = await showOrbisDestinationPickerDialog(
-      context: context,
-      ref: ref,
-      currentServerId: srcServerId,
-      currentPath: currentPath,
-      isMove: !isCopy,
-    );
-    if (choice == null) return;
-    if (choice.serverId == srcServerId &&
-        choice.dirPath == currentPath &&
-        !isCopy) {
-      return;
-    }
-    final queued = await ref
-        .read(browserProvider.notifier)
-        .transferItemsTo(
-          srcServerId: srcServerId,
-          srcDir: currentPath,
-          dstServerId: choice.serverId,
-          dstDir: choice.dirPath,
-          names: <String>[entry.name],
-          isMove: !isCopy,
-        );
-    if (!context.mounted || queued < 0) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          queued > 0
-              ? (strings.isZh
-                    ? '已将 $queued 个任务加入传输队列 -> ${choice.serverName}'
-                    : 'Queued $queued transfer(s) -> ${choice.serverName}')
-              : (strings.isZh
-                    ? '已${isCopy ? '复制' : '移动'}到 ${choice.serverName} · ${choice.dirPath}'
-                    : '${isCopy ? 'Copied' : 'Moved'} to ${choice.serverName}'),
-        ),
-      ),
-    );
-  }
+  }) => BrowserEntryActions.promptMoveOrCopy(
+    context,
+    ref,
+    targets: <FileEntry>[entry],
+    isCopy: isCopy,
+  );
 
   Future<void> _openExternallyMobile(
     BuildContext context,
     AppStrings strings,
     FileEntry entry,
-  ) async {
-    final serverId = ref.read(activeServerIdProvider);
-    if (serverId == null) return;
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            strings.isZh
-                ? '正在缓存 ${entry.name}（详见传输列表），完成后自动打开…'
-                : 'Caching ${entry.name} (see Transfers)…',
-          ),
-        ),
-      );
-    }
-    try {
-      final localPath = await NativeFileBridge.cacheViaTransferQueue(
-        ref: ref,
-        serverId: serverId,
-        entry: entry,
-      );
-      await NativeFileBridge.openWithNativeApp(localPath);
-    } catch (error) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
-      }
-    }
-  }
+  ) => BrowserEntryActions.openExternally(context, ref, entry);
 }

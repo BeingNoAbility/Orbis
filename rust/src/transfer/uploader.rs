@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use bytes::Bytes;
+use bytes::BytesMut;
 use tokio::io::AsyncReadExt;
 use tokio::sync::broadcast;
 
@@ -30,7 +30,7 @@ pub(crate) async fn run_streaming_upload(
     control: &Arc<TaskControl>,
     rate_limiter: &Arc<SharedRateLimiter>,
     tx: &broadcast::Sender<TransferProgressEvent>,
-) -> CoreResult<()> {
+) -> CoreResult<(i64, i64)> {
     db.update_transfer_status(task_id, TransferStatus::Running, None, now_ms())?;
     let _ = tx.send(TransferProgressEvent {
         task_id: task_id.to_string(),
@@ -52,8 +52,14 @@ pub(crate) async fn run_streaming_upload(
     let tid = task_id.to_string();
 
     let stream = futures_util::stream::try_unfold(
-        (file, 0i64, Instant::now(), 0i64),
-        move |(mut f, mut sent, mut last_flush, mut last_bytes)| {
+        (
+            file,
+            BytesMut::with_capacity(UPLOAD_CHUNK_BYTES * 2),
+            0i64,
+            Instant::now(),
+            0i64,
+        ),
+        move |(mut f, mut buf, mut sent, mut last_flush, mut last_bytes)| {
             let db_c = Arc::clone(&db_stream);
             let ctrl_c = Arc::clone(&control_stream);
             let lim_c = Arc::clone(&limiter_stream);
@@ -66,12 +72,14 @@ pub(crate) async fn run_streaming_upload(
                         "upload stopped",
                     ));
                 }
-                let mut buf = vec![0u8; UPLOAD_CHUNK_BYTES];
-                let n = f.read(&mut buf).await?;
+                if buf.capacity() < UPLOAD_CHUNK_BYTES {
+                    buf.reserve(UPLOAD_CHUNK_BYTES);
+                }
+                let n = f.read_buf(&mut buf).await?;
                 if n == 0 {
                     return Ok(None);
                 }
-                buf.truncate(n);
+                let chunk = buf.split().freeze();
                 lim_c.acquire(n, &ctrl_c).await;
                 sent += n as i64;
                 if last_flush.elapsed().as_millis() >= PROGRESS_INTERVAL_MS {
@@ -96,7 +104,7 @@ pub(crate) async fn run_streaming_upload(
                         error_message: None,
                     });
                 }
-                Ok(Some((Bytes::from(buf), (f, sent, last_flush, last_bytes))))
+                Ok(Some((chunk, (f, buf, sent, last_flush, last_bytes))))
             }
         },
     );
@@ -106,25 +114,7 @@ pub(crate) async fn run_streaming_upload(
         .upload_stream(remote_path, body, total_bytes.max(0) as u64)
         .await
     {
-        Ok(()) => {
-            db.update_transfer_progress(
-                task_id,
-                total_bytes,
-                total_bytes,
-                TransferStatus::Completed,
-                None,
-                now_ms(),
-            )?;
-            let _ = tx.send(TransferProgressEvent {
-                task_id: task_id.to_string(),
-                transferred_bytes: total_bytes,
-                total_bytes,
-                speed_bytes_per_sec: 0,
-                status: TransferStatus::Completed,
-                error_message: None,
-            });
-            Ok(())
-        }
+        Ok(()) => Ok((total_bytes, total_bytes)),
         Err(_) if control.is_stopped() => Err(CoreError::Cancelled),
         Err(err) => Err(err),
     }

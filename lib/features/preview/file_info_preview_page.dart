@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
-import 'package:orbis/core/platform/native_file_bridge.dart';
+import 'package:orbis/core/platform/smart_external_opener.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
@@ -56,22 +56,22 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
     _ => 'Binary / File',
   };
 
-  Future<String?> _ensureProxyUrl() async {
+  Future<String?> _ensureDirectLink() async {
     if (_proxyUrl != null) return _proxyUrl;
     final serverId = ref.read(activeServerIdProvider);
     if (serverId == null) return null;
     setState(() => _resolving = true);
     try {
-      final url = await ref
+      final share = await ref
           .read(coreRepositoryProvider)
-          .resolvePassthroughUrl(serverId: serverId, path: widget.remotePath);
+          .resolveShareLink(serverId: serverId, path: widget.remotePath);
       if (mounted) {
         setState(() {
-          _proxyUrl = url;
+          _proxyUrl = share.url;
           _resolving = false;
         });
       }
-      return url;
+      return share.url;
     } catch (_) {
       if (mounted) setState(() => _resolving = false);
       return null;
@@ -80,51 +80,24 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
 
   Future<void> _openExternally() async {
     final serverId = ref.read(activeServerIdProvider);
-    final strings = ref.read(appStringsProvider);
-    if (serverId == null) return;
+    if (serverId == null || !mounted) return;
     setState(() => _resolving = true);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            strings.isZh ? '正在缓存到本地（可在传输列表查看进度），完成后自动调用系统应用打开…' : 'Caching locally (see Transfers for progress); will open with default app…',
-          ),
-        ),
-      );
-    }
     try {
-      final entry = FileEntry(
-        name: widget.displayName.isEmpty
-            ? widget.remotePath.split('/').last
-            : widget.displayName,
-        path: widget.remotePath,
-        isDir: false,
-        size: 0,
-        modifiedAt: 0,
-        fileType: FileType.other,
-      );
-      final localPath = await NativeFileBridge.cacheViaTransferQueue(
+      await SmartExternalOpener.open(
+        context: context,
         ref: ref,
         serverId: serverId,
-        entry: entry,
+        entry: FileEntry(
+          name: widget.displayName.isEmpty
+              ? widget.remotePath.split('/').last
+              : widget.displayName,
+          path: widget.remotePath,
+          isDir: false,
+          size: widget.fileSize,
+          modifiedAt: 0,
+          fileType: _resolvedType,
+        ),
       );
-      final launched = await NativeFileBridge.openWithNativeApp(localPath);
-      if (!launched && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              strings.isZh
-                  ? '无法调用系统默认应用打开此文件'
-                  : 'Could not open with a native app',
-            ),
-          ),
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
-      }
     } finally {
       if (mounted) setState(() => _resolving = false);
     }
@@ -132,7 +105,7 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
 
   Future<void> _copyLink() async {
     final strings = ref.read(appStringsProvider);
-    final url = await _ensureProxyUrl();
+    final url = await _ensureDirectLink();
     if (url == null || !mounted) return;
     await Clipboard.setData(ClipboardData(text: url));
     if (!mounted) return;

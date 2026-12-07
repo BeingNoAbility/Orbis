@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use tokio::sync::Notify;
+
 use crate::transfer::aimd::TaskControl;
 
 struct BucketState {
@@ -21,6 +23,7 @@ struct BucketState {
 pub(crate) struct SharedRateLimiter {
     limit_bps: AtomicI64,
     bucket: Mutex<BucketState>,
+    limit_changed: Notify,
 }
 
 impl SharedRateLimiter {
@@ -32,6 +35,7 @@ impl SharedRateLimiter {
                 last_refill: Instant::now(),
                 last_limit: 0,
             }),
+            limit_changed: Notify::new(),
         }
     }
 
@@ -43,6 +47,7 @@ impl SharedRateLimiter {
             state.last_refill = Instant::now();
             state.tokens = burst_capacity(clamped);
         }
+        self.limit_changed.notify_waiters();
     }
 
     pub(crate) fn limit_bps(&self) -> i64 {
@@ -91,19 +96,13 @@ impl SharedRateLimiter {
             return;
         }
 
-        // Sleep in small slices so lifting the speed cap or pausing/cancelling
-        // wakes promptly instead of hanging for several seconds.
-        let deadline = Instant::now() + Duration::from_secs_f64(wait_secs.min(5.0));
-        loop {
-            if control.is_stopped() || self.limit_bps.load(Ordering::Relaxed) <= 0 {
-                return;
-            }
-            let now = Instant::now();
-            if now >= deadline {
-                return;
-            }
-            let slice = (deadline - now).min(Duration::from_millis(100));
-            tokio::time::sleep(slice).await;
+        // Await exact sleep duration, waking immediately if the speed cap changes
+        // or the transfer is paused/cancelled (zero 100ms polling wakeups).
+        let sleep_dur = Duration::from_secs_f64(wait_secs.min(5.0));
+        tokio::select! {
+            _ = tokio::time::sleep(sleep_dur) => {}
+            _ = control.stopped() => {}
+            _ = self.limit_changed.notified() => {}
         }
     }
 }

@@ -55,6 +55,15 @@ class SettingsPage extends ConsumerWidget {
           appBar: AppBar(
             backgroundColor: Colors.transparent,
             foregroundColor: Colors.white,
+            // Remote BACK pops cleanly; exclude AppBar icon from D-pad Up traversal
+            // so focus never escapes the TV settings rail/options grid.
+            leading: ExcludeFocus(
+              child: IconButton(
+                tooltip: strings.back,
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: const Icon(Icons.arrow_back_rounded),
+              ),
+            ),
             title: Text(strings.settingsTitle),
           ),
           body: SafeArea(child: body),

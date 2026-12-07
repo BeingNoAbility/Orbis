@@ -252,3 +252,74 @@ async fn zip_peeker_lists_and_extracts_entries_over_http_range() {
         .unwrap();
     assert_eq!(extracted_img, big_page);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pairing_server_shutdown_releases_listener_and_exits_waiter() {
+    let runtime = tokio::runtime::Handle::current();
+    let server = Arc::new(PairingServer::start(&runtime, "127.0.0.1:0").await.unwrap());
+    let port = server.port();
+
+    let wait_task = tokio::spawn({
+        let s = Arc::clone(&server);
+        async move { s.wait_for_config().await }
+    });
+    tokio::time::sleep(Duration::from_millis(30)).await;
+
+    server.shutdown();
+
+    let wait_res = tokio::time::timeout(Duration::from_secs(2), wait_task)
+        .await
+        .expect("wait_for_config must exit promptly after shutdown")
+        .expect("wait task must not panic");
+    assert!(
+        wait_res.is_none(),
+        "shutdown without pairing submission must resolve None"
+    );
+
+    // Confirm the bound TCP port was actually released (no leaked accept loop).
+    let mut rebound = false;
+    for _ in 0..20 {
+        if tokio::net::TcpListener::bind(("127.0.0.1", port))
+            .await
+            .is_ok()
+        {
+            rebound = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        rebound,
+        "TCP port {port} must be released after PairingServer::shutdown"
+    );
+}
+
+#[tokio::test]
+async fn zip_extract_enforces_64mib_decompression_cap() {
+    use rust_lib_orbis::archive::ArchiveEntry;
+
+    // A declared uncompressed size above 64 MiB must fail immediately before reading.
+    let oversized_entry = ArchiveEntry {
+        name: "bomb.bin".to_string(),
+        compressed_size: 1024,
+        uncompressed_size: 65 * 1024 * 1024,
+        compression_method: 8,
+        local_header_offset: 0,
+        is_dir: false,
+    };
+    let stream = ResolvedStream {
+        url: "http://127.0.0.1:1/unused.zip".to_string(),
+        headers: vec![],
+        content_length: Some(4096),
+        accept_ranges: true,
+        expires_at: None,
+    };
+    let client = reqwest::Client::new();
+    let err = extract_zip_entry(&client, &stream, &oversized_entry)
+        .await
+        .expect_err("oversized entry must be rejected by 64 MiB zip-bomb guard");
+    assert!(
+        err.to_string().contains("64 MiB"),
+        "expected 64 MiB limit message, got: {err}"
+    );
+}

@@ -107,6 +107,9 @@ class AppSettingsState {
     this.playerLongPressRate = 2.0,
     this.desktopSizeColWidth = 108,
     this.desktopModifiedColWidth = 172,
+    this.externalPlayerPath = '',
+    this.hiddenLocalRoots = const <String>[],
+    this.customLocalRoots = const <String>[],
   });
 
   /// Light / Dark / System theme mode.
@@ -205,6 +208,16 @@ class AppSettingsState {
   /// Persisted width (px) of the Desktop Details `Modified` column.
   final double desktopModifiedColWidth;
 
+  /// Optional custom external video/audio player binary path on Desktop
+  /// (`''` = auto-detect IINA / PotPlayer / mpv / VLC / OS default).
+  final String externalPlayerPath;
+
+  /// Default local root paths removed by the user from the Desktop sidebar.
+  final List<String> hiddenLocalRoots;
+
+  /// Extra user-chosen local directory paths pinned in the Desktop sidebar.
+  final List<String> customLocalRoots;
+
   /// Projects playback tunables into a [PlayerEngineConfig].
   PlayerEngineConfig get playerEngineConfig => PlayerEngineConfig(
     hwdecMode: hwdecMode,
@@ -268,6 +281,9 @@ class AppSettingsState {
     double? playerLongPressRate,
     double? desktopSizeColWidth,
     double? desktopModifiedColWidth,
+    String? externalPlayerPath,
+    List<String>? hiddenLocalRoots,
+    List<String>? customLocalRoots,
   }) => AppSettingsState(
     themeMode: themeMode ?? this.themeMode,
     languagePreference: languagePreference ?? this.languagePreference,
@@ -306,6 +322,9 @@ class AppSettingsState {
     desktopSizeColWidth: desktopSizeColWidth ?? this.desktopSizeColWidth,
     desktopModifiedColWidth:
         desktopModifiedColWidth ?? this.desktopModifiedColWidth,
+    externalPlayerPath: externalPlayerPath ?? this.externalPlayerPath,
+    hiddenLocalRoots: hiddenLocalRoots ?? this.hiddenLocalRoots,
+    customLocalRoots: customLocalRoots ?? this.customLocalRoots,
   );
 
   /// Serializes to JSON string.
@@ -341,6 +360,9 @@ class AppSettingsState {
     'playerLongPressRate': playerLongPressRate,
     'desktopSizeColWidth': desktopSizeColWidth,
     'desktopModifiedColWidth': desktopModifiedColWidth,
+    'externalPlayerPath': externalPlayerPath,
+    'hiddenLocalRoots': hiddenLocalRoots,
+    'customLocalRoots': customLocalRoots,
   });
 
   /// Deserializes from JSON string.
@@ -450,6 +472,15 @@ class AppSettingsState {
             116.0,
             280.0,
           ),
+      externalPlayerPath: map['externalPlayerPath'] as String? ?? '',
+      hiddenLocalRoots: List<String>.unmodifiable(
+        (map['hiddenLocalRoots'] as List<dynamic>? ?? const <dynamic>[])
+            .whereType<String>(),
+      ),
+      customLocalRoots: List<String>.unmodifiable(
+        (map['customLocalRoots'] as List<dynamic>? ?? const <dynamic>[])
+            .whereType<String>(),
+      ),
     );
   }
 }
@@ -465,8 +496,15 @@ abstract interface class SettingsStorage {
 
 /// Atomic JSON settings file under OS app-support directory.
 class FileSettingsStorage implements SettingsStorage {
+  /// Optionally reuses a pre-resolved [supportDirectory] to avoid redundant
+  /// platform-channel lookups at startup.
+  FileSettingsStorage({this.supportDirectory});
+
+  /// Optional pre-resolved application support directory.
+  final Directory? supportDirectory;
+
   Future<File> _file() async {
-    final dir = await getApplicationSupportDirectory();
+    final dir = supportDirectory ?? await getApplicationSupportDirectory();
     return File(p.join(dir.path, 'orbis_settings.json'));
   }
 
@@ -738,6 +776,74 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
     state = state.copyWith(
       desktopSizeColWidth: sizeWidth?.clamp(72.0, 220.0),
       desktopModifiedColWidth: modifiedWidth?.clamp(116.0, 280.0),
+    );
+    _persist();
+  }
+
+  /// Sets an optional Desktop external player binary path (`''` = auto-detect).
+  void setExternalPlayerPath(String path) {
+    state = state.copyWith(externalPlayerPath: path.trim());
+    _persist();
+  }
+
+  /// Hides a default OS local root from the Desktop sidebar.
+  void hideLocalRoot(String path) {
+    final trimmed = path.trim();
+    if (trimmed.isEmpty || state.hiddenLocalRoots.contains(trimmed)) return;
+    state = state.copyWith(
+      hiddenLocalRoots: List<String>.unmodifiable(<String>[
+        ...state.hiddenLocalRoots,
+        trimmed,
+      ]),
+    );
+    _persist();
+  }
+
+  /// Restores a previously hidden default local root to the Desktop sidebar.
+  void restoreLocalRoot(String path) {
+    if (!state.hiddenLocalRoots.contains(path)) return;
+    state = state.copyWith(
+      hiddenLocalRoots: List<String>.unmodifiable(
+        state.hiddenLocalRoots.where((p) => p != path),
+      ),
+    );
+    _persist();
+  }
+
+  /// Restores all default OS local roots to the Desktop sidebar.
+  void restoreAllLocalRoots() {
+    if (state.hiddenLocalRoots.isEmpty) return;
+    state = state.copyWith(hiddenLocalRoots: const <String>[]);
+    _persist();
+  }
+
+  /// Adds a user-chosen custom local directory shortcut to the Desktop sidebar.
+  void addCustomLocalRoot(String path) {
+    final trimmed = path.trim();
+    if (trimmed.isEmpty) return;
+    final nextHidden = state.hiddenLocalRoots
+        .where((p) => p != trimmed)
+        .toList(growable: false);
+    final nextCustom = state.customLocalRoots.contains(trimmed)
+        ? state.customLocalRoots
+        : List<String>.unmodifiable(<String>[
+            ...state.customLocalRoots,
+            trimmed,
+          ]);
+    state = state.copyWith(
+      hiddenLocalRoots: List<String>.unmodifiable(nextHidden),
+      customLocalRoots: nextCustom,
+    );
+    _persist();
+  }
+
+  /// Removes a user-chosen custom local directory shortcut from the Desktop sidebar.
+  void removeCustomLocalRoot(String path) {
+    if (!state.customLocalRoots.contains(path)) return;
+    state = state.copyWith(
+      customLocalRoots: List<String>.unmodifiable(
+        state.customLocalRoots.where((p) => p != path),
+      ),
     );
     _persist();
   }

@@ -23,7 +23,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use tokio::net::TcpListener;
 use tokio::sync::{watch, Mutex as AsyncMutex, RwLock};
 use uuid::Uuid;
@@ -99,7 +99,8 @@ struct BlockCache {
     max_blocks: usize,
     blocks: HashMap<u64, Bytes>,
     order: VecDeque<u64>,
-    in_flight: HashMap<u64, watch::Sender<InFlightValue>>,
+    in_flight: HashMap<u64, (u64, watch::Sender<InFlightValue>)>,
+    next_in_flight_id: u64,
     content_type: Option<String>,
     etag: Option<String>,
 }
@@ -111,6 +112,7 @@ impl BlockCache {
             blocks: HashMap::new(),
             order: VecDeque::new(),
             in_flight: HashMap::new(),
+            next_in_flight_id: 1,
             content_type: None,
             etag: None,
         }
@@ -246,11 +248,26 @@ impl std::fmt::Debug for LocalProxyServer {
 }
 
 impl LocalProxyServer {
+    /// Binds `127.0.0.1:0` using shared process-wide no-redirect HTTP clients.
+    pub async fn start_with_clients(
+        runtime: &tokio::runtime::Handle,
+        clients: &crate::storage::HttpClients,
+    ) -> CoreResult<Self> {
+        Self::start_with_clients_and_config(
+            runtime,
+            clients.no_redirect.clone(),
+            clients.insecure_no_redirect.clone(),
+            ProxyConfig::default(),
+        )
+        .await
+    }
+
     /// Binds `127.0.0.1:0`, generates a random token and serves in the background.
     pub async fn start(runtime: &tokio::runtime::Handle) -> CoreResult<Self> {
-        Self::start_with_client_and_config(
+        Self::start_with_clients_and_config(
             runtime,
             build_proxy_client(false),
+            build_proxy_client(true),
             ProxyConfig::default(),
         )
         .await
@@ -268,6 +285,16 @@ impl LocalProxyServer {
     pub async fn start_with_client_and_config(
         runtime: &tokio::runtime::Handle,
         client: reqwest::Client,
+        config: ProxyConfig,
+    ) -> CoreResult<Self> {
+        Self::start_with_clients_and_config(runtime, client, build_proxy_client(true), config).await
+    }
+
+    /// Starts the proxy with shared secure + insecure no-redirect clients and config.
+    pub async fn start_with_clients_and_config(
+        runtime: &tokio::runtime::Handle,
+        client: reqwest::Client,
+        insecure_client: reqwest::Client,
         config: ProxyConfig,
     ) -> CoreResult<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")
@@ -288,7 +315,7 @@ impl LocalProxyServer {
             media_sessions: Arc::clone(&media_sessions),
             passthrough_sessions: Arc::clone(&passthrough_sessions),
             client,
-            insecure_client: build_proxy_client(true),
+            insecure_client,
             config: config.clone(),
             runtime: runtime.clone(),
         };
@@ -588,11 +615,12 @@ async fn send_with_refresh(
 const ABORTED_MARKER: &str = "__orbis_inflight_aborted__";
 
 /// RAII guard that guarantees waiters are woken synchronously on cancellation
-/// (via `watch::Sender`) and the `in_flight` map entry is always removed.
+/// (via `watch::Sender`) and the matching `in_flight` entry is always removed.
 struct InFlightGuard {
     runtime: tokio::runtime::Handle,
     session: Arc<ProxySession>,
     block_idx: u64,
+    owner_id: u64,
     tx: Option<watch::Sender<InFlightValue>>,
 }
 
@@ -603,12 +631,25 @@ impl Drop for InFlightGuard {
             let _ = tx.send(Some(Err(ABORTED_MARKER.to_string())));
             let session = Arc::clone(&self.session);
             let block_idx = self.block_idx;
+            let owner_id = self.owner_id;
             self.runtime.spawn(async move {
                 let mut cache = session.cache.lock().await;
-                cache.in_flight.remove(&block_idx);
+                if cache
+                    .in_flight
+                    .get(&block_idx)
+                    .is_some_and(|(id, _)| *id == owner_id)
+                {
+                    cache.in_flight.remove(&block_idx);
+                }
             });
         }
     }
+}
+
+enum BlockAcquire {
+    Hit(Bytes),
+    Wait(u64, watch::Receiver<InFlightValue>),
+    Owned(u64, watch::Sender<InFlightValue>),
 }
 
 /// Fetches a single aligned block `[block_idx * block_size .. block_end]` from cache or upstream,
@@ -627,50 +668,60 @@ async fn fetch_block(
     let end = (start + block_size - 1).min(total_len - 1);
 
     loop {
-        let maybe_rx = {
+        let acquired = {
             let mut cache = session.cache.lock().await;
             if let Some(hit) = cache.get(block_idx) {
-                return Ok(hit);
-            }
-            if let Some(existing_tx) = cache.in_flight.get(&block_idx) {
-                Some(existing_tx.subscribe())
+                BlockAcquire::Hit(hit)
+            } else if let Some((existing_id, existing_tx)) = cache.in_flight.get(&block_idx) {
+                BlockAcquire::Wait(*existing_id, existing_tx.subscribe())
             } else {
+                let owner_id = cache.next_in_flight_id;
+                cache.next_in_flight_id = owner_id.wrapping_add(1).max(1);
                 let (tx, _rx) = watch::channel::<InFlightValue>(None);
-                cache.in_flight.insert(block_idx, tx);
-                None
+                cache.in_flight.insert(block_idx, (owner_id, tx.clone()));
+                BlockAcquire::Owned(owner_id, tx)
             }
         };
 
-        if let Some(mut rx) = maybe_rx {
-            // `rx` was created BEFORE unlocking `session.cache`, so even if the owner
-            // finishes immediately after unlock, `wait_for` observes the terminal value
-            // immediately with zero possibility of a lost wakeup.
-            if rx.wait_for(|v| v.is_some()).await.is_ok() {
-                let outcome = rx.borrow().clone();
-                if let Some(res) = outcome {
-                    match res {
-                        Ok(bytes) => return Ok(bytes),
-                        Err(ref msg) if msg == ABORTED_MARKER => {
-                            // Previous owner was cancelled (e.g., client disconnected). Retry cleanly.
-                            continue;
+        let (owner_id, tx_owned) = match acquired {
+            BlockAcquire::Hit(bytes) => return Ok(bytes),
+            BlockAcquire::Wait(waited_id, mut rx) => {
+                // `rx` was created BEFORE unlocking `session.cache`, so even if the owner
+                // finishes immediately after unlock, `wait_for` observes the terminal value
+                // immediately with zero possibility of a lost wakeup.
+                if rx.wait_for(|v| v.is_some()).await.is_ok() {
+                    let outcome = rx.borrow().clone();
+                    if let Some(res) = outcome {
+                        match res {
+                            Ok(bytes) => return Ok(bytes),
+                            Err(ref msg) if msg == ABORTED_MARKER => {
+                                // Clear the dead entry synchronously under lock before retrying
+                                // so we never re-subscribe to the same ABORTED_MARKER in a hot spin.
+                                let mut cache = session.cache.lock().await;
+                                if cache
+                                    .in_flight
+                                    .get(&block_idx)
+                                    .is_some_and(|(id, _)| *id == waited_id)
+                                {
+                                    cache.in_flight.remove(&block_idx);
+                                }
+                                continue;
+                            }
+                            Err(err) => return Err(err),
                         }
-                        Err(err) => return Err(err),
                     }
                 }
+                continue;
             }
-            continue;
-        }
-
-        // Grab a clone of the watch sender so InFlightGuard can notify synchronously on drop.
-        let tx_clone = {
-            let cache = session.cache.lock().await;
-            cache.in_flight.get(&block_idx).cloned()
+            BlockAcquire::Owned(owner_id, tx) => (owner_id, tx),
         };
+
         let mut guard = InFlightGuard {
             runtime: state.runtime.clone(),
             session: Arc::clone(session),
             block_idx,
-            tx: tx_clone,
+            owner_id,
+            tx: Some(tx_owned),
         };
 
         let range = format!("bytes={start}-{end}");
@@ -709,7 +760,16 @@ async fn fetch_block(
         .await;
 
         let mut cache = session.cache.lock().await;
-        let sender = cache.in_flight.remove(&block_idx);
+        let removed = if cache
+            .in_flight
+            .get(&block_idx)
+            .is_some_and(|(id, _)| *id == owner_id)
+        {
+            cache.in_flight.remove(&block_idx).map(|(_, tx)| tx)
+        } else {
+            None
+        };
+        let sender = removed.or_else(|| guard.tx.take());
         guard.tx = None; // Disarm drop handler now that we're completing cleanly.
         match result {
             Ok((bytes, ct, etag)) => {
@@ -735,10 +795,10 @@ async fn fetch_block(
     }
 }
 
-/// Spawns concurrent read-ahead prefetch tasks for `first_ahead_block .. first_ahead_block + ahead`
-/// tied to `generation`. If the player seeks elsewhere, `seek_generation` advances and stale
-/// prefetches exit immediately without touching the network.
-fn spawn_read_ahead(
+/// Spawns concurrent read-ahead prefetch tasks for missing blocks in
+/// `first_ahead_block .. first_ahead_block + ahead` tied to `generation`.
+/// Checks cache residency in a single short lock before spawning to avoid task churn.
+async fn spawn_read_ahead(
     state: ProxyState,
     session: Arc<ProxySession>,
     first_ahead_block: u64,
@@ -748,23 +808,24 @@ fn spawn_read_ahead(
     if total_len == 0 || state.config.read_ahead_blocks == 0 {
         return;
     }
+    if session.seek_generation.load(Ordering::SeqCst) != generation {
+        return;
+    }
     let block_size = state.config.block_size.max(1) as u64;
     let last_file_block = (total_len - 1) / block_size;
     let ahead = state.config.read_ahead_blocks as u64;
-    for offset in 0..ahead {
-        let target_block = first_ahead_block + offset;
-        if target_block > last_file_block {
-            break;
-        }
+    let to_fetch: Vec<u64> = {
+        let cache = session.cache.lock().await;
+        (0..ahead)
+            .map(|offset| first_ahead_block + offset)
+            .take_while(|&b| b <= last_file_block)
+            .filter(|&b| !cache.has_or_in_flight(b))
+            .collect()
+    };
+    for target_block in to_fetch {
         let st = state.clone();
         let sess = Arc::clone(&session);
         state.runtime.spawn(async move {
-            if sess.seek_generation.load(Ordering::SeqCst) != generation {
-                return;
-            }
-            if sess.cache.lock().await.has_or_in_flight(target_block) {
-                return;
-            }
             if sess.seek_generation.load(Ordering::SeqCst) != generation {
                 return;
             }
@@ -802,42 +863,9 @@ fn parse_byte_range(raw: &str, total_len: u64) -> Option<(u64, u64)> {
     Some((start, end))
 }
 
-fn guess_mime_from_url(url: &str) -> &'static str {
+fn guess_mime_from_url(url: &str) -> String {
     let without_query = url.split(['?', '#']).next().unwrap_or(url);
-    let lower = without_query.to_ascii_lowercase();
-    if lower.ends_with(".mp4") || lower.ends_with(".m4v") {
-        "video/mp4"
-    } else if lower.ends_with(".mkv") {
-        "video/x-matroska"
-    } else if lower.ends_with(".webm") {
-        "video/webm"
-    } else if lower.ends_with(".avi") {
-        "video/x-msvideo"
-    } else if lower.ends_with(".mov") {
-        "video/quicktime"
-    } else if lower.ends_with(".ts") || lower.ends_with(".m2ts") {
-        "video/mp2t"
-    } else if lower.ends_with(".mp3") {
-        "audio/mpeg"
-    } else if lower.ends_with(".flac") {
-        "audio/flac"
-    } else if lower.ends_with(".wav") {
-        "audio/wav"
-    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-        "image/jpeg"
-    } else if lower.ends_with(".png") {
-        "image/png"
-    } else if lower.ends_with(".webp") {
-        "image/webp"
-    } else if lower.ends_with(".gif") {
-        "image/gif"
-    } else if lower.ends_with(".pdf") {
-        "application/pdf"
-    } else if lower.ends_with(".srt") || lower.ends_with(".ass") || lower.ends_with(".vtt") {
-        "text/plain; charset=utf-8"
-    } else {
-        "application/octet-stream"
-    }
+    crate::models::infer_mime_type(without_query)
 }
 
 /// `HEAD /stream/{token}/{session_id}` — returns metadata headers without body.
@@ -964,26 +992,31 @@ async fn serve_local_file(fs_path: &str, range_str: Option<&str>, head_only: boo
         if start > 0 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
-        let stream =
-            futures_util::stream::try_unfold((file, length), |(mut f, remaining)| async move {
+        let stream = futures_util::stream::try_unfold(
+            (file, BytesMut::with_capacity(128 * 1024), length),
+            |(mut f, mut buf, remaining)| async move {
                 if remaining == 0 {
                     return Ok::<_, std::io::Error>(None);
                 }
                 let to_read = remaining.min(64 * 1024) as usize;
-                let mut buf = vec![0u8; to_read];
-                let n = f.read(&mut buf).await?;
+                if buf.capacity() < to_read {
+                    buf.reserve(to_read);
+                }
+                let mut limited = (&mut f).take(to_read as u64);
+                let n = limited.read_buf(&mut buf).await?;
                 if n == 0 {
                     return Ok(None);
                 }
-                buf.truncate(n);
-                Ok(Some((Bytes::from(buf), (f, remaining - n as u64))))
-            });
+                let chunk = buf.split().freeze();
+                Ok(Some((chunk, (f, buf, remaining - n as u64))))
+            },
+        );
         Response::new(Body::from_stream(stream))
     };
 
     *response.status_mut() = status;
     let resp_headers = response.headers_mut();
-    if let Ok(v) = HeaderValue::from_str(mime) {
+    if let Ok(v) = HeaderValue::from_str(&mime) {
         resp_headers.insert(axum::http::header::CONTENT_TYPE, v);
     }
     if let Ok(v) = HeaderValue::from_str(&length.to_string()) {
@@ -1023,15 +1056,22 @@ async fn serve_from_window_cache(
         session.seek_generation.load(Ordering::SeqCst)
     };
 
+    let response_len = req_end - req_start + 1;
+    let is_small_probe = start_block == end_block && response_len <= 128 * 1024;
+
     // Kick off concurrent read-ahead right after `start_block` — NOT `end_block + 1`!
     // Video players send open-ended `Range: bytes=0-` where `end_block == last_file_block`.
-    spawn_read_ahead(
-        state.clone(),
-        Arc::clone(&session),
-        start_block + 1,
-        total_len,
-        generation,
-    );
+    // Skip speculative 6 MiB prefetch on tiny metadata probes (e.g. moov/cues <= 128 KiB).
+    if !is_small_probe {
+        spawn_read_ahead(
+            state.clone(),
+            Arc::clone(&session),
+            start_block + 1,
+            total_len,
+            generation,
+        )
+        .await;
+    }
 
     // Fetch the first block synchronously so we can fail cleanly with 502 if upstream is down
     // and populate Content-Type / ETag headers accurately.
@@ -1040,17 +1080,18 @@ async fn serve_from_window_cache(
         Err(err) => return (StatusCode::BAD_GATEWAY, Body::from(err)).into_response(),
     };
 
-    let (content_type, etag) = {
+    let (cached_ct, etag) = {
         let cache = session.cache.lock().await;
-        let (resolved_now, _) = session.current_stream().await;
-        let ct = cache
-            .content_type
-            .clone()
-            .or_else(|| Some(guess_mime_from_url(&resolved_now.url).to_string()));
-        (ct, cache.etag.clone())
+        (cache.content_type.clone(), cache.etag.clone())
+    };
+    let content_type = match cached_ct {
+        Some(ct) => Some(ct),
+        None => {
+            let (resolved_now, _) = session.current_stream().await;
+            Some(guess_mime_from_url(&resolved_now.url))
+        }
     };
 
-    let response_len = req_end - req_start + 1;
     let stream = futures_util::stream::unfold(
         (start_block, Some(first_block), state, session, generation),
         move |(cur_block, preloaded, st, sess, gen_id)| async move {
@@ -1066,7 +1107,8 @@ async fn serve_from_window_cache(
                     cur_block + 1,
                     total_len,
                     gen_id,
-                );
+                )
+                .await;
             }
             let block_data = match preloaded {
                 Some(b) => b,

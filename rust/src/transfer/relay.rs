@@ -38,7 +38,7 @@ pub(crate) async fn run_streaming_relay(
     control: &Arc<TaskControl>,
     rate_limiter: &Arc<SharedRateLimiter>,
     tx: &broadcast::Sender<TransferProgressEvent>,
-) -> CoreResult<()> {
+) -> CoreResult<(i64, i64)> {
     db.update_transfer_status(task_id, TransferStatus::Running, None, now_ms())?;
     let _ = tx.send(TransferProgressEvent {
         task_id: task_id.to_string(),
@@ -143,23 +143,7 @@ pub(crate) async fn run_streaming_relay(
                     let src_name = file_name_of(src_path);
                     let _ = src_provider.delete(&src_parent, &[src_name]).await;
                 }
-                let _ = db.update_transfer_progress(
-                    task_id,
-                    total_i64,
-                    total_i64,
-                    TransferStatus::Completed,
-                    None,
-                    now_ms(),
-                );
-                let _ = tx.send(TransferProgressEvent {
-                    task_id: task_id.to_string(),
-                    transferred_bytes: total_i64,
-                    total_bytes: total_i64,
-                    speed_bytes_per_sec: 0,
-                    status: TransferStatus::Completed,
-                    error_message: None,
-                });
-                Ok(())
+                Ok((total_i64, total_i64))
             }
             Err(_) if control.is_stopped() => Err(CoreError::Cancelled),
             Err(err) => Err(err),

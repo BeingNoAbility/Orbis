@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/platform/native_file_bridge.dart';
+import 'package:orbis/core/platform/smart_external_opener.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
@@ -35,11 +35,11 @@ class PdfPreviewPage extends ConsumerStatefulWidget {
 
 class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
   final PdfViewerController _controller = PdfViewerController();
+  final ValueNotifier<({int current, int total})> _pageNotifier =
+      ValueNotifier<({int current, int total})>((current: 1, total: 0));
   String? _proxyUrl;
   String? _error;
   bool _resolving = true;
-  int _currentPage = 1;
-  int _totalPages = 0;
   int _reloadToken = 0;
 
   @override
@@ -48,13 +48,18 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
     unawaited(_resolvePdfUrl());
   }
 
+  @override
+  void dispose() {
+    _pageNotifier.dispose();
+    super.dispose();
+  }
+
   Future<void> _resolvePdfUrl() async {
+    _pageNotifier.value = (current: 1, total: 0);
     setState(() {
       _resolving = true;
       _error = null;
       _proxyUrl = null;
-      _currentPage = 1;
-      _totalPages = 0;
       _reloadToken += 1;
     });
 
@@ -87,41 +92,22 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
 
   Future<void> _openExternally() async {
     final serverId = ref.read(activeServerIdProvider);
-    if (serverId == null) return;
-    final strings = ref.read(appStringsProvider);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            strings.isZh
-                ? '正在缓存 PDF（可在传输列表查看进度），完成后调用本机应用打开…'
-                : 'Caching PDF (see Transfers for progress)…',
-          ),
-        ),
-      );
-    }
-    try {
-      final localPath = await NativeFileBridge.cacheViaTransferQueue(
-        ref: ref,
-        serverId: serverId,
-        entry: FileEntry(
-          name: widget.displayName.isEmpty
-              ? widget.remotePath.split('/').last
-              : widget.displayName,
-          path: widget.remotePath,
-          isDir: false,
-          size: 0,
-          modifiedAt: 0,
-          fileType: FileType.pdf,
-        ),
-      );
-      await NativeFileBridge.openWithNativeApp(localPath);
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
-      }
-    }
+    if (serverId == null || !mounted) return;
+    await SmartExternalOpener.open(
+      context: context,
+      ref: ref,
+      serverId: serverId,
+      entry: FileEntry(
+        name: widget.displayName.isEmpty
+            ? widget.remotePath.split('/').last
+            : widget.displayName,
+        path: widget.remotePath,
+        isDir: false,
+        size: 0,
+        modifiedAt: 0,
+        fileType: FileType.pdf,
+      ),
+    );
   }
 
   @override
@@ -137,34 +123,48 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
-          if (_totalPages > 0)
-            Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Text(
-                  '$_currentPage / $_totalPages',
-                  style: Theme.of(context).textTheme.labelMedium,
-                ),
-              ),
-            ),
-          if (proxyUrl != null && _totalPages > 1) ...[
-            IconButton(
-              onPressed: _currentPage > 1
-                  ? () => unawaited(
-                      _controller.goToPage(pageNumber: _currentPage - 1),
-                    )
-                  : null,
-              icon: const Icon(Icons.chevron_left_rounded, size: 22),
-            ),
-            IconButton(
-              onPressed: _currentPage < _totalPages
-                  ? () => unawaited(
-                      _controller.goToPage(pageNumber: _currentPage + 1),
-                    )
-                  : null,
-              icon: const Icon(Icons.chevron_right_rounded, size: 22),
-            ),
-          ],
+          ValueListenableBuilder<({int current, int total})>(
+            valueListenable: _pageNotifier,
+            builder: (context, page, _) {
+              if (page.total <= 0) return const SizedBox.shrink();
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Text(
+                        '${page.current} / ${page.total}',
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                    ),
+                  ),
+                  if (proxyUrl != null && page.total > 1) ...[
+                    IconButton(
+                      onPressed: page.current > 1
+                          ? () => unawaited(
+                              _controller.goToPage(
+                                pageNumber: page.current - 1,
+                              ),
+                            )
+                          : null,
+                      icon: const Icon(Icons.chevron_left_rounded, size: 22),
+                    ),
+                    IconButton(
+                      onPressed: page.current < page.total
+                          ? () => unawaited(
+                              _controller.goToPage(
+                                pageNumber: page.current + 1,
+                              ),
+                            )
+                          : null,
+                      icon: const Icon(Icons.chevron_right_rounded, size: 22),
+                    ),
+                  ],
+                ],
+              );
+            },
+          ),
           if (proxyUrl != null)
             IconButton(
               tooltip: strings.openExternalApp,
@@ -188,14 +188,20 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
                 params: PdfViewerParams(
                   onViewerReady: (document, controller) {
                     if (!mounted) return;
-                    setState(() {
-                      _totalPages = document.pages.length;
-                      _currentPage = controller.pageNumber ?? 1;
-                    });
+                    _pageNotifier.value = (
+                      current: controller.pageNumber ?? 1,
+                      total: document.pages.length,
+                    );
                   },
                   onPageChanged: (pageNumber) {
                     if (!mounted || pageNumber == null) return;
-                    setState(() => _currentPage = pageNumber);
+                    final prev = _pageNotifier.value;
+                    if (prev.current != pageNumber) {
+                      _pageNotifier.value = (
+                        current: pageNumber,
+                        total: prev.total,
+                      );
+                    }
                   },
                   loadingBannerBuilder: (context, bytesDownloaded, totalBytes) {
                     final progress = (totalBytes != null && totalBytes > 0)

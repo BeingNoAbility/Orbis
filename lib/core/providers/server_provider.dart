@@ -50,24 +50,27 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
     required CoreRepository repository,
     required SecretStore secretStore,
   }) async {
-    final result = <ServerConfig>[];
-    for (final server in rawServers) {
-      if (server.password.isNotEmpty) {
-        final secret = server.password;
-        await secretStore.writePassword(server.id, secret);
-        await repository.setServerSecret(serverId: server.id, password: secret);
-        if (secretStore.isPersistent) {
-          final scrubbed = _withPassword(server, '');
-          try {
-            await repository.upsertServer(scrubbed);
-            result.add(scrubbed);
-          } catch (_) {
-            result.add(server);
+    if (rawServers.isEmpty) return const <ServerConfig>[];
+    final result = await Future.wait(
+      rawServers.map((server) async {
+        if (server.password.isNotEmpty) {
+          final secret = server.password;
+          await secretStore.writePassword(server.id, secret);
+          await repository.setServerSecret(
+            serverId: server.id,
+            password: secret,
+          );
+          if (secretStore.isPersistent) {
+            final scrubbed = _withPassword(server, '');
+            try {
+              await repository.upsertServer(scrubbed);
+              return scrubbed;
+            } catch (_) {
+              return server;
+            }
           }
-        } else {
-          result.add(server);
+          return server;
         }
-      } else {
         final secret = await secretStore.readPassword(server.id);
         if (secret != null && secret.isNotEmpty) {
           await repository.setServerSecret(
@@ -75,9 +78,9 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
             password: secret,
           );
         }
-        result.add(server);
-      }
-    }
+        return server;
+      }),
+    );
     return List<ServerConfig>.unmodifiable(result);
   }
 

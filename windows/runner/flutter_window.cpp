@@ -12,6 +12,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "resource.h"
+#include "utils.h"
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
@@ -71,23 +72,6 @@ std::string ReadStringArg(const flutter::EncodableMap* args, const char* key) {
   return "";
 }
 
-std::vector<std::string> ReadStringListArg(const flutter::EncodableMap* args,
-                                           const char* key) {
-  std::vector<std::string> out;
-  if (!args) return out;
-  auto it = args->find(flutter::EncodableValue(key));
-  if (it == args->end()) return out;
-  if (const auto* list = std::get_if<flutter::EncodableList>(&it->second)) {
-    out.reserve(list->size());
-    for (const auto& item : *list) {
-      if (const auto* s = std::get_if<std::string>(&item)) {
-        if (!s->empty()) out.push_back(*s);
-      }
-    }
-  }
-  return out;
-}
-
 std::wstring Utf8ToWide(const std::string& utf8) {
   if (utf8.empty()) return L"";
   const int needed = MultiByteToWideChar(
@@ -99,15 +83,14 @@ std::wstring Utf8ToWide(const std::string& utf8) {
   return wide;
 }
 
-std::string WideToUtf8(const std::wstring& wide) {
-  if (wide.empty()) return "";
-  const int needed = WideCharToMultiByte(
-      CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0,
-      nullptr, nullptr);
-  if (needed <= 0) return "";
-  std::string utf8(static_cast<size_t>(needed), '\0');
-  WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
-                      utf8.data(), needed, nullptr, nullptr);
+std::optional<std::string> ReadShellItemPath(IShellItem* item) {
+  if (!item) return std::nullopt;
+  PWSTR raw_path = nullptr;
+  if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &raw_path)) || !raw_path) {
+    return std::nullopt;
+  }
+  std::string utf8 = Utf8FromUtf16(raw_path);
+  CoTaskMemFree(raw_path);
   return utf8;
 }
 }  // namespace
@@ -183,9 +166,6 @@ void FlutterWindow::SetupWindowChannel() {
         } else if (call.method_name() == "revealInFileManager") {
           const std::string path = ReadStringArg(args, "path");
           result->Success(flutter::EncodableValue(RevealInFileManager(path)));
-        } else if (call.method_name() == "copyFilesToClipboard") {
-          const auto paths = ReadStringListArg(args, "paths");
-          result->Success(flutter::EncodableValue(CopyFilesToClipboard(paths)));
         } else if (call.method_name() == "pickSaveFile") {
           const std::string name = ReadStringArg(args, "suggestedName");
           const std::string title = ReadStringArg(args, "title");
@@ -205,14 +185,6 @@ void FlutterWindow::SetupWindowChannel() {
             list.emplace_back(path);
           }
           result->Success(flutter::EncodableValue(list));
-        } else if (call.method_name() == "pickOpenFile") {
-          const std::string title = ReadStringArg(args, "title");
-          const auto chosen = PickOpenFiles(title, false);
-          if (!chosen.empty()) {
-            result->Success(flutter::EncodableValue(chosen.front()));
-          } else {
-            result->Success();
-          }
         } else if (call.method_name() == "pickDirectory") {
           const std::string title = ReadStringArg(args, "title");
           auto chosen = PickDirectory(title);
@@ -231,6 +203,7 @@ void FlutterWindow::SetTitleBarAppearance(bool is_dark, uint32_t caption_rgb,
                                           uint32_t text_rgb) {
   HWND hwnd = GetHandle();
   if (!hwnd) return;
+  SetCustomTitleBarTheme(true);
   const BOOL dark_value = is_dark ? TRUE : FALSE;
   DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark_value,
                         sizeof(dark_value));
@@ -315,56 +288,6 @@ bool FlutterWindow::RevealInFileManager(const std::string& path) {
   return reinterpret_cast<INT_PTR>(res) > 32;
 }
 
-bool FlutterWindow::CopyFilesToClipboard(
-    const std::vector<std::string>& paths) {
-  if (paths.empty()) return false;
-  std::vector<std::wstring> wide_paths;
-  wide_paths.reserve(paths.size());
-  size_t total_wchars = 1;  // Double-null terminator.
-  for (const auto& p : paths) {
-    std::wstring wp = Utf8ToWide(p);
-    if (wp.empty()) continue;
-    total_wchars += wp.size() + 1;
-    wide_paths.push_back(std::move(wp));
-  }
-  if (wide_paths.empty()) return false;
-
-  const size_t total_bytes = sizeof(DROPFILES) + total_wchars * sizeof(wchar_t);
-  HGLOBAL hglobal = GlobalAlloc(GHND | GMEM_SHARE, total_bytes);
-  if (!hglobal) return false;
-
-  void* mem = GlobalLock(hglobal);
-  if (!mem) {
-    GlobalFree(hglobal);
-    return false;
-  }
-  auto* df = static_cast<DROPFILES*>(mem);
-  df->pFiles = sizeof(DROPFILES);
-  df->fWide = TRUE;
-
-  auto* cursor = reinterpret_cast<wchar_t*>(static_cast<BYTE*>(mem) +
-                                            sizeof(DROPFILES));
-  for (const auto& wp : wide_paths) {
-    std::memcpy(cursor, wp.c_str(), (wp.size() + 1) * sizeof(wchar_t));
-    cursor += wp.size() + 1;
-  }
-  *cursor = L'\0';
-  GlobalUnlock(hglobal);
-
-  if (!OpenClipboard(GetHandle())) {
-    GlobalFree(hglobal);
-    return false;
-  }
-  EmptyClipboard();
-  if (!SetClipboardData(CF_HDROP, hglobal)) {
-    CloseClipboard();
-    GlobalFree(hglobal);
-    return false;
-  }
-  CloseClipboard();
-  return true;
-}
-
 std::optional<std::string> FlutterWindow::PickSaveFile(
     const std::string& suggested_name, const std::string& title) {
   IFileSaveDialog* dialog = nullptr;
@@ -384,12 +307,7 @@ std::optional<std::string> FlutterWindow::PickSaveFile(
   if (SUCCEEDED(dialog->Show(GetHandle()))) {
     IShellItem* item = nullptr;
     if (SUCCEEDED(dialog->GetResult(&item)) && item) {
-      PWSTR file_path = nullptr;
-      if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &file_path)) &&
-          file_path) {
-        result = WideToUtf8(std::wstring(file_path));
-        CoTaskMemFree(file_path);
-      }
+      result = ReadShellItemPath(item);
       item->Release();
     }
   }
@@ -426,11 +344,8 @@ std::vector<std::string> FlutterWindow::PickOpenFiles(const std::string& title,
         for (DWORD i = 0; i < count; ++i) {
           IShellItem* item = nullptr;
           if (SUCCEEDED(items->GetItemAt(i, &item)) && item) {
-            PWSTR file_path = nullptr;
-            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &file_path)) &&
-                file_path) {
-              results.push_back(WideToUtf8(std::wstring(file_path)));
-              CoTaskMemFree(file_path);
+            if (auto path = ReadShellItemPath(item); path.has_value()) {
+              results.push_back(std::move(*path));
             }
             item->Release();
           }
@@ -462,12 +377,7 @@ std::optional<std::string> FlutterWindow::PickDirectory(
   if (SUCCEEDED(dialog->Show(GetHandle()))) {
     IShellItem* item = nullptr;
     if (SUCCEEDED(dialog->GetResult(&item)) && item) {
-      PWSTR folder_path = nullptr;
-      if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &folder_path)) &&
-          folder_path) {
-        result = WideToUtf8(std::wstring(folder_path));
-        CoTaskMemFree(folder_path);
-      }
+      result = ReadShellItemPath(item);
       item->Release();
     }
   }

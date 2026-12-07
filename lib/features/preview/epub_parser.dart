@@ -88,13 +88,108 @@ class EpubBookMetadata {
   final String? navZipPath;
 }
 
+final RegExp _reRootfileTag = RegExp(
+  r'<rootfile\b([^>]*)/?>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final RegExp _reTitleTag = RegExp(
+  r'<(?:dc:)?title\b[^>]*>(.*?)</(?:dc:)?title>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final RegExp _reCreatorTag = RegExp(
+  r'<(?:dc:)?creator\b[^>]*>(.*?)</(?:dc:)?creator>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final RegExp _reItemTag = RegExp(
+  r'<item\b([^>]*)/?>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final RegExp _reWhitespace = RegExp(r'\s+');
+final RegExp _reSpineTag = RegExp(
+  r'<spine\b([^>]*)>(.*?)</spine>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final RegExp _reItemRefTag = RegExp(
+  r'<itemref\b([^>]*)/?>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final RegExp _reNcxEntry = RegExp(
+  r'<navLabel\b[^>]*>.*?<text\b[^>]*>(.*?)</text>.*?</navLabel>\s*<content\b([^>]*)/?>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final RegExp _reNavBlock = RegExp(
+  r'<nav\b[^>]*>(.*?)</nav>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final RegExp _reAnchorTag = RegExp(
+  r'<a\b([^>]*)>(.*?)</a>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final RegExp _reBodyTag = RegExp(
+  r'<body\b[^>]*>(.*?)</body>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final RegExp _reHtmlComment = RegExp(r'<!--.*?-->', dotAll: true);
+final RegExp _reStripElements = RegExp(
+  r'<(head|script|style|rt|rp)\b[^>]*>.*?</\1>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final RegExp _reBlockElement = RegExp(
+  r'<(h1|h2|h3|h4|blockquote|p|li)\b[^>]*>(.*?)</\1>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final RegExp _reDivEndTag = RegExp(
+  r'</(?:div|section|article|tr)\b[^>]*>',
+  caseSensitive: false,
+);
+final RegExp _reBrTag = RegExp(r'<br\s*/?>', caseSensitive: false);
+final RegExp _reAnyTag = RegExp(r'<[^>]+>');
+final RegExp _reMultiNewline = RegExp(r'\n{2,}');
+final RegExp _reInlineSpaces = RegExp(r'[ \t\r]+');
+final RegExp _reHtmlEntity = RegExp(r'&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);');
+final RegExp _reGenericStem = RegExp(
+  r'^(ch|chap|chapter|part|sec|text|item)?\d+$',
+  caseSensitive: false,
+);
+final Map<String, RegExp> _attrRegexCache = <String, RegExp>{};
+
+const Map<String, String> _kNamedHtmlEntities = <String, String>{
+  'nbsp': ' ',
+  'amp': '&',
+  'lt': '<',
+  'gt': '>',
+  'quot': '"',
+  'apos': "'",
+  'mdash': '—',
+  'ndash': '–',
+  'hellip': '…',
+  'ldquo': '“',
+  'rdquo': '”',
+  'lsquo': '‘',
+  'rsquo': '’',
+  'middot': '·',
+  'copy': '©',
+  'reg': '®',
+  'trade': '™',
+  'emsp': '　',
+  'ensp': ' ',
+};
+
 /// Extracts the `.opf` `full-path` from `META-INF/container.xml`.
 String? parseContainerRootfile(String containerXml) {
-  final tagMatch = RegExp(
-    r'<rootfile\b([^>]*)/?>',
-    caseSensitive: false,
-    dotAll: true,
-  ).firstMatch(containerXml);
+  final tagMatch = _reRootfileTag.firstMatch(containerXml);
   if (tagMatch == null) return null;
   final fullPath = _readXmlAttr(tagMatch.group(1) ?? '', 'full-path');
   if (fullPath == null || fullPath.trim().isEmpty) return null;
@@ -135,16 +230,8 @@ EpubBookMetadata parseOpfPackage(
   Map<String, String> tocTitles = const <String, String>{},
 }) {
   final opfDir = epubDirOf(opfPath);
-  final titleMatch = RegExp(
-    r'<(?:dc:)?title\b[^>]*>(.*?)</(?:dc:)?title>',
-    caseSensitive: false,
-    dotAll: true,
-  ).firstMatch(opfXml);
-  final creatorMatch = RegExp(
-    r'<(?:dc:)?creator\b[^>]*>(.*?)</(?:dc:)?creator>',
-    caseSensitive: false,
-    dotAll: true,
-  ).firstMatch(opfXml);
+  final titleMatch = _reTitleTag.firstMatch(opfXml);
+  final creatorMatch = _reCreatorTag.firstMatch(opfXml);
 
   final title = _cleanInlineText(titleMatch?.group(1) ?? '');
   final author = _cleanInlineText(creatorMatch?.group(1) ?? '');
@@ -154,12 +241,7 @@ EpubBookMetadata parseOpfPackage(
   String? navZipPath;
   String? ncxZipPath;
 
-  final itemPattern = RegExp(
-    r'<item\b([^>]*)/?>',
-    caseSensitive: false,
-    dotAll: true,
-  );
-  for (final match in itemPattern.allMatches(opfXml)) {
+  for (final match in _reItemTag.allMatches(opfXml)) {
     final attrs = match.group(1) ?? '';
     final id = _readXmlAttr(attrs, 'id');
     final href = _readXmlAttr(attrs, 'href');
@@ -169,7 +251,7 @@ EpubBookMetadata parseOpfPackage(
     final mediaType = (_readXmlAttr(attrs, 'media-type') ?? '').toLowerCase();
     manifestMediaById[id] = mediaType;
     final props = (_readXmlAttr(attrs, 'properties') ?? '').toLowerCase();
-    if (props.split(RegExp(r'\s+')).contains('nav')) {
+    if (props.split(_reWhitespace).contains('nav')) {
       navZipPath ??= resolveEpubZipPath(opfDir, decodedHref);
     }
     if (mediaType == 'application/x-dtbncx+xml') {
@@ -177,11 +259,7 @@ EpubBookMetadata parseOpfPackage(
     }
   }
 
-  final spineTagMatch = RegExp(
-    r'<spine\b([^>]*)>(.*?)</spine>',
-    caseSensitive: false,
-    dotAll: true,
-  ).firstMatch(opfXml);
+  final spineTagMatch = _reSpineTag.firstMatch(opfXml);
   final spineAttrs = spineTagMatch?.group(1) ?? '';
   final spineBody = spineTagMatch?.group(2) ?? opfXml;
 
@@ -191,13 +269,8 @@ EpubBookMetadata parseOpfPackage(
   }
 
   final chapters = <EpubChapterRef>[];
-  final itemRefPattern = RegExp(
-    r'<itemref\b([^>]*)/?>',
-    caseSensitive: false,
-    dotAll: true,
-  );
   var index = 0;
-  for (final match in itemRefPattern.allMatches(spineBody)) {
+  for (final match in _reItemRefTag.allMatches(spineBody)) {
     final attrs = match.group(1) ?? '';
     final idref = _readXmlAttr(attrs, 'idref');
     if (idref == null || idref.isEmpty) continue;
@@ -242,12 +315,7 @@ Map<String, String> parseTocTitles(String ncxOrNavXml, String tocZipPath) {
   final titles = <String, String>{};
 
   // EPUB 2 NCX: <navLabel>...<text>TITLE</text>...</navLabel> ... <content src="..."/>
-  final ncxPattern = RegExp(
-    r'<navLabel\b[^>]*>.*?<text\b[^>]*>(.*?)</text>.*?</navLabel>\s*<content\b([^>]*)/?>',
-    caseSensitive: false,
-    dotAll: true,
-  );
-  for (final match in ncxPattern.allMatches(ncxOrNavXml)) {
+  for (final match in _reNcxEntry.allMatches(ncxOrNavXml)) {
     final label = _cleanInlineText(match.group(1) ?? '');
     final src = _readXmlAttr(match.group(2) ?? '', 'src');
     if (label.isEmpty || src == null || src.isEmpty) continue;
@@ -257,18 +325,9 @@ Map<String, String> parseTocTitles(String ncxOrNavXml, String tocZipPath) {
 
   // EPUB 3 NAV: <a href="...">TITLE</a> (preferring inside <nav> if present)
   if (titles.isEmpty) {
-    final navMatch = RegExp(
-      r'<nav\b[^>]*>(.*?)</nav>',
-      caseSensitive: false,
-      dotAll: true,
-    ).firstMatch(ncxOrNavXml);
+    final navMatch = _reNavBlock.firstMatch(ncxOrNavXml);
     final scope = navMatch?.group(1) ?? ncxOrNavXml;
-    final anchorPattern = RegExp(
-      r'<a\b([^>]*)>(.*?)</a>',
-      caseSensitive: false,
-      dotAll: true,
-    );
-    for (final match in anchorPattern.allMatches(scope)) {
+    for (final match in _reAnchorTag.allMatches(scope)) {
       final href = _readXmlAttr(match.group(1) ?? '', 'href');
       final label = _cleanInlineText(match.group(2) ?? '');
       if (label.isEmpty || href == null || href.isEmpty) continue;
@@ -285,35 +344,18 @@ List<EpubTextBlock> parseXhtmlToBlocks(String xhtml) {
   var content = xhtml;
 
   // Prefer the <body> contents if present.
-  final bodyMatch = RegExp(
-    r'<body\b[^>]*>(.*?)</body>',
-    caseSensitive: false,
-    dotAll: true,
-  ).firstMatch(content);
+  final bodyMatch = _reBodyTag.firstMatch(content);
   if (bodyMatch != null) {
     content = bodyMatch.group(1) ?? content;
   }
 
   // Strip comments, head, scripts, styles, and ruby furigana annotations.
   content = content
-      .replaceAll(RegExp(r'<!--.*?-->', dotAll: true), '')
-      .replaceAll(
-        RegExp(
-          r'<(head|script|style|rt|rp)\b[^>]*>.*?</\1>',
-          caseSensitive: false,
-          dotAll: true,
-        ),
-        '',
-      );
+      .replaceAll(_reHtmlComment, '')
+      .replaceAll(_reStripElements, '');
 
   final blocks = <EpubTextBlock>[];
-  final blockPattern = RegExp(
-    r'<(h1|h2|h3|h4|blockquote|p|li)\b[^>]*>(.*?)</\1>',
-    caseSensitive: false,
-    dotAll: true,
-  );
-
-  for (final match in blockPattern.allMatches(content)) {
+  for (final match in _reBlockElement.allMatches(content)) {
     final tag = (match.group(1) ?? '').toLowerCase();
     final inner = match.group(2) ?? '';
     final text = _cleanBlockText(inner);
@@ -330,18 +372,13 @@ List<EpubTextBlock> parseXhtmlToBlocks(String xhtml) {
   // Fallback for EPUBs that place text inside <div> or bare <body> without <p>.
   if (blocks.isEmpty) {
     final divBroken = content
-        .replaceAll(
-          RegExp(r'</(?:div|section|article|tr)\b[^>]*>', caseSensitive: false),
-          '\n\n',
-        )
-        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n');
-    final stripped = decodeHtmlEntities(
-      divBroken.replaceAll(RegExp(r'<[^>]+>'), ''),
-    );
-    for (final rawPara in stripped.split(RegExp(r'\n{2,}'))) {
+        .replaceAll(_reDivEndTag, '\n\n')
+        .replaceAll(_reBrTag, '\n');
+    final stripped = decodeHtmlEntities(divBroken.replaceAll(_reAnyTag, ''));
+    for (final rawPara in stripped.split(_reMultiNewline)) {
       final clean = rawPara
           .split('\n')
-          .map((l) => l.replaceAll(RegExp(r'[ \t\r]+'), ' ').trim())
+          .map((l) => l.replaceAll(_reInlineSpaces, ' ').trim())
           .where((l) => l.isNotEmpty)
           .join('\n');
       if (clean.isNotEmpty) {
@@ -356,55 +393,34 @@ List<EpubTextBlock> parseXhtmlToBlocks(String xhtml) {
 /// Decodes standard named, decimal (`&#123;`), and hex (`&#x1F4D6;`) HTML/XML entities.
 String decodeHtmlEntities(String input) {
   if (!input.contains('&')) return input;
-  const named = <String, String>{
-    'nbsp': ' ',
-    'amp': '&',
-    'lt': '<',
-    'gt': '>',
-    'quot': '"',
-    'apos': "'",
-    'mdash': '—',
-    'ndash': '–',
-    'hellip': '…',
-    'ldquo': '“',
-    'rdquo': '”',
-    'lsquo': '‘',
-    'rsquo': '’',
-    'middot': '·',
-    'copy': '©',
-    'reg': '®',
-    'trade': '™',
-    'emsp': '　',
-    'ensp': ' ',
-  };
-  return input.replaceAllMapped(
-    RegExp(r'&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);'),
-    (m) {
-      final token = m.group(1)!;
-      if (token.startsWith('#x') || token.startsWith('#X')) {
-        final code = int.tryParse(token.substring(2), radix: 16);
-        if (code != null && code > 0 && code <= 0x10FFFF) {
-          return String.fromCharCode(code);
-        }
-        return m.group(0)!;
+  return input.replaceAllMapped(_reHtmlEntity, (m) {
+    final token = m.group(1)!;
+    if (token.startsWith('#x') || token.startsWith('#X')) {
+      final code = int.tryParse(token.substring(2), radix: 16);
+      if (code != null && code > 0 && code <= 0x10FFFF) {
+        return String.fromCharCode(code);
       }
-      if (token.startsWith('#')) {
-        final code = int.tryParse(token.substring(1));
-        if (code != null && code > 0 && code <= 0x10FFFF) {
-          return String.fromCharCode(code);
-        }
-        return m.group(0)!;
+      return m.group(0)!;
+    }
+    if (token.startsWith('#')) {
+      final code = int.tryParse(token.substring(1));
+      if (code != null && code > 0 && code <= 0x10FFFF) {
+        return String.fromCharCode(code);
       }
-      return named[token.toLowerCase()] ?? m.group(0)!;
-    },
-  );
+      return m.group(0)!;
+    }
+    return _kNamedHtmlEntities[token.toLowerCase()] ?? m.group(0)!;
+  });
 }
 
 String? _readXmlAttr(String attrs, String attrName) {
-  final pattern = RegExp(
-    '(?:^|\\s)${RegExp.escape(attrName)}\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')',
-    caseSensitive: false,
-    dotAll: true,
+  final pattern = _attrRegexCache.putIfAbsent(
+    attrName,
+    () => RegExp(
+      '(?:^|\\s)${RegExp.escape(attrName)}\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')',
+      caseSensitive: false,
+      dotAll: true,
+    ),
   );
   final match = pattern.firstMatch(attrs);
   if (match == null) return null;
@@ -412,20 +428,17 @@ String? _readXmlAttr(String attrs, String attrName) {
 }
 
 String _cleanInlineText(String raw) {
-  final stripped = raw.replaceAll(RegExp(r'<[^>]+>'), '');
-  return decodeHtmlEntities(stripped).replaceAll(RegExp(r'\s+'), ' ').trim();
+  final stripped = raw.replaceAll(_reAnyTag, '');
+  return decodeHtmlEntities(stripped).replaceAll(_reWhitespace, ' ').trim();
 }
 
 String _cleanBlockText(String raw) {
-  final withBreaks = raw.replaceAll(
-    RegExp(r'<br\s*/?>', caseSensitive: false),
-    '\n',
-  );
-  final stripped = withBreaks.replaceAll(RegExp(r'<[^>]+>'), '');
+  final withBreaks = raw.replaceAll(_reBrTag, '\n');
+  final stripped = withBreaks.replaceAll(_reAnyTag, '');
   final decoded = decodeHtmlEntities(stripped);
   return decoded
       .split('\n')
-      .map((line) => line.replaceAll(RegExp(r'[ \t\r]+'), ' ').trim())
+      .map((line) => line.replaceAll(_reInlineSpaces, ' ').trim())
       .where((line) => line.isNotEmpty)
       .join('\n')
       .trim();
@@ -457,11 +470,7 @@ String _fallbackChapterTitle(String zipPath, int oneBasedIndex) {
   final file = slash >= 0 ? zipPath.substring(slash + 1) : zipPath;
   final dot = file.lastIndexOf('.');
   final stem = dot > 0 ? file.substring(0, dot) : file;
-  if (stem.isEmpty ||
-      RegExp(
-        r'^(ch|chap|chapter|part|sec|text|item)?\d+$',
-        caseSensitive: false,
-      ).hasMatch(stem)) {
+  if (stem.isEmpty || _reGenericStem.hasMatch(stem)) {
     return 'Chapter $oneBasedIndex';
   }
   return stem;

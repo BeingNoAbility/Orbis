@@ -102,7 +102,7 @@ pub fn list_local_roots() -> Vec<LocalRootEntry> {
                 }
             }
         }
-        return roots;
+        roots
     }
 
     #[cfg(windows)]
@@ -121,7 +121,7 @@ pub fn list_local_roots() -> Vec<LocalRootEntry> {
                 push(format!("{}:", letter as char), p, "drive");
             }
         }
-        return roots;
+        roots
     }
 
     #[cfg(target_os = "macos")]
@@ -143,7 +143,7 @@ pub fn list_local_roots() -> Vec<LocalRootEntry> {
                 }
             }
         }
-        return roots;
+        roots
     }
 
     #[cfg(all(unix, not(target_os = "android"), not(target_os = "macos")))]
@@ -488,7 +488,7 @@ impl StorageProvider for LocalStorageProvider {
         let src = local_virtual_to_fs_path(&normalized);
         let parent = parent_virtual_path(&normalized);
         let dst = local_virtual_to_fs_path(&join_virtual_path(&parent, new_name));
-        if dst.exists() {
+        if tokio::fs::try_exists(&dst).await.unwrap_or(false) {
             return Err(CoreError::Conflict(format!("file [{new_name}] exists")));
         }
         tokio::fs::rename(&src, &dst)
@@ -651,17 +651,25 @@ impl StorageProvider for LocalStorageProvider {
                         break;
                     }
                     let name = item.file_name().to_string_lossy().to_string();
-                    let p = item.path();
-                    let Ok(meta) = item.metadata() else {
+                    let matches_name = name.to_ascii_lowercase().contains(&needle);
+                    let is_dir = item.file_type().map(|ft| ft.is_dir()).unwrap_or(false);
+                    if !matches_name && !(is_dir && depth < 5) {
                         continue;
-                    };
-                    if name.to_ascii_lowercase().contains(&needle) {
-                        results.push(metadata_to_entry(name, fs_path_to_local_virtual(&p), &meta));
-                        if results.len() >= limit {
-                            break;
+                    }
+                    let p = item.path();
+                    if matches_name {
+                        if let Ok(meta) = item.metadata() {
+                            results.push(metadata_to_entry(
+                                name,
+                                fs_path_to_local_virtual(&p),
+                                &meta,
+                            ));
+                            if results.len() >= limit {
+                                break;
+                            }
                         }
                     }
-                    if meta.is_dir() && depth < 5 {
+                    if is_dir && depth < 5 {
                         queue.push_back((p, depth + 1));
                     }
                 }

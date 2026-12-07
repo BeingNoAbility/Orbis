@@ -1,9 +1,6 @@
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
-import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
@@ -53,6 +50,7 @@ class MobileInlineServersView extends ConsumerWidget {
             child: AppTheme.frostedPanel(
               context,
               borderRadius: AppTheme.radiusLg,
+              enableBlur: false,
               child: ListTile(
                 contentPadding: const EdgeInsets.symmetric(
                   horizontal: 14,
@@ -132,6 +130,7 @@ class MobileInlineServersView extends ConsumerWidget {
             child: AppTheme.frostedPanel(
               context,
               borderRadius: AppTheme.radiusLg,
+              enableBlur: false,
               child: ListTile(
                 contentPadding: const EdgeInsets.symmetric(
                   horizontal: 14,
@@ -255,125 +254,4 @@ class MobileOnboardingEmptyState extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Bottom sheet site picker for Mobile shell.
-Future<void> showMobileSitesSheet(BuildContext context, AppStrings strings) {
-  return showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (ctx) => Consumer(
-      builder: (ctx, sheetRef, _) {
-        final servers = sheetRef.watch(serverListProvider).value ?? const [];
-        final activeId = sheetRef.watch(activeServerIdProvider);
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  strings.sitesTooltip,
-                  style: Theme.of(ctx).textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 8),
-                if (servers.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Text(
-                      strings.isZh ? '还没有添加任何站点' : 'No sites added yet',
-                      textAlign: TextAlign.center,
-                    ),
-                  )
-                else
-                  for (final server in servers)
-                    ListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                      leading: Icon(
-                        switch (server.serverType) {
-                          ServerType.openList => Icons.cloud_outlined,
-                          ServerType.webDav => Icons.dns_outlined,
-                        },
-                        color: server.id == activeId
-                            ? Theme.of(ctx).colorScheme.primary
-                            : null,
-                      ),
-                      title: Text(
-                        server.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontWeight: server.id == activeId
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                        ),
-                      ),
-                      subtitle: Text(
-                        server.baseUrl,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: strings.editSite,
-                            icon: const Icon(Icons.edit_outlined, size: 18),
-                            onPressed: () async {
-                              Navigator.of(ctx).pop();
-                              await ServerFormDialog.show(
-                                context,
-                                existing: server,
-                              );
-                            },
-                          ),
-                          IconButton(
-                            tooltip: strings.deleteSite,
-                            icon: Icon(
-                              Icons.delete_outline,
-                              size: 18,
-                              color: Theme.of(ctx).colorScheme.error,
-                            ),
-                            onPressed: () async {
-                              await sheetRef
-                                  .read(serverListProvider.notifier)
-                                  .remove(server.id);
-                            },
-                          ),
-                        ],
-                      ),
-                      onTap: () {
-                        sheetRef
-                            .read(activeServerIdProvider.notifier)
-                            .select(server.id);
-                        unawaited(
-                          sheetRef
-                              .read(browserProvider.notifier)
-                              .navigateTo('/'),
-                        );
-                        Navigator.of(ctx).pop();
-                      },
-                    ),
-                const SizedBox(height: 10),
-                FilledButton.icon(
-                  onPressed: () async {
-                    Navigator.of(ctx).pop();
-                    await ServerFormDialog.show(context);
-                  },
-                  icon: const Icon(Icons.add_rounded),
-                  label: Text(strings.addSite),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    ),
-  );
 }

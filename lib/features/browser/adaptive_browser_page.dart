@@ -74,7 +74,6 @@ class _AdaptiveBrowserPageState extends ConsumerState<AdaptiveBrowserPage> {
     final onboardingCompleted = ref.watch(
       appSettingsProvider.select((s) => s.onboardingCompleted),
     );
-    final serversAsync = ref.watch(serverListProvider);
     final width = MediaQuery.sizeOf(context).width;
     final formFactor =
         override ??
@@ -94,6 +93,7 @@ class _AdaptiveBrowserPageState extends ConsumerState<AdaptiveBrowserPage> {
       if (_wizardInProgress) {
         return const OnboardingWizardPage();
       }
+      final serversAsync = ref.watch(serverListProvider);
       if (serversAsync.isLoading && !serversAsync.hasValue) {
         return Scaffold(
           backgroundColor: formFactor == AppFormFactor.tv

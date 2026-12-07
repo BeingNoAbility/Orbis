@@ -1,13 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
-import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -274,30 +272,5 @@ Future<String?> showDesktopBlankContextMenu({
     entries: entries,
     minWidth: 224,
     maxWidth: 280,
-  );
-}
-
-/// Lifecycle-safe bilingual single-line text input dialog for Rename / New Folder /
-/// Move / Speed Limit.
-Future<String?> promptDesktopTextDialog(
-  BuildContext context, {
-  required String title,
-  required String label,
-  String initial = '',
-  AppStrings? strings,
-}) {
-  final effectiveStrings =
-      strings ??
-      AppStrings(
-        Localizations.maybeLocaleOf(context)?.languageCode == 'en'
-            ? AppLanguage.en
-            : AppLanguage.zh,
-      );
-  return showOrbisTextDialog(
-    context: context,
-    strings: effectiveStrings,
-    title: title,
-    label: label,
-    initial: initial,
   );
 }

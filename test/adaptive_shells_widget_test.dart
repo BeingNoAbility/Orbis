@@ -89,9 +89,9 @@ void main() {
       expect(find.text('Size'), findsOneWidget);
       expect(find.text('Modified'), findsOneWidget);
 
-      // Transfer drawer is closed initially, opens on toggle.
+      // Transfer drawer is closed initially, opens via unified sidebar Transfers entry.
       expect(find.byType(TransfersPanel), findsNothing);
-      await tester.tap(find.byTooltip('Transfers'));
+      await tester.tap(find.text('Transfers'));
       await tester.pumpAndSettle();
       expect(find.byType(TransfersPanel), findsOneWidget);
       expect(find.text('No transfers yet'), findsOneWidget);

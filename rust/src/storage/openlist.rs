@@ -5,9 +5,6 @@
 //! * an empty directory returns `content: null` (not `[]`);
 //! * `code` mirrors HTTP semantics even when the HTTP status is `200`.
 
-use std::collections::HashMap;
-use std::sync::Arc;
-
 use async_trait::async_trait;
 use serde::Deserialize;
 use tokio::sync::{Mutex, RwLock};
@@ -163,6 +160,7 @@ struct TokenState {
 pub struct OpenListProvider {
     config: ServerConfig,
     base_url: String,
+    root_prefix: String,
     http: reqwest::Client,
     token: RwLock<TokenState>,
     /// Cached `/api/me` effective account permissions.
@@ -182,25 +180,11 @@ impl std::fmt::Debug for OpenListProvider {
 impl OpenListProvider {
     /// Builds a driver from a stored site configuration.
     pub fn new(config: ServerConfig) -> CoreResult<Self> {
-        let config = config.normalized();
-        let base_url = normalize_base_url(&config.base_url);
-        if base_url.is_empty() {
-            return Err(CoreError::InvalidArgument(
-                "OpenList base_url must not be empty".to_string(),
-            ));
-        }
         let http = build_http_client(config.allow_insecure_tls)?;
-        Ok(Self {
-            config,
-            base_url,
-            http,
-            token: RwLock::new(TokenState::default()),
-            cached_permissions: RwLock::new(None),
-            auth_refresh_lock: Mutex::new(()),
-        })
+        Self::with_client(config, http)
     }
 
-    /// Builds a driver around an injected HTTP client (used by tests).
+    /// Builds a driver around an injected HTTP client (used by `AppCore` and tests).
     pub fn with_client(config: ServerConfig, http: reqwest::Client) -> CoreResult<Self> {
         let config = config.normalized();
         let base_url = normalize_base_url(&config.base_url);
@@ -209,9 +193,16 @@ impl OpenListProvider {
                 "OpenList base_url must not be empty".to_string(),
             ));
         }
+        let norm_root = normalize_virtual_path(&config.root_path);
+        let root_prefix = if norm_root == "/" {
+            String::new()
+        } else {
+            norm_root
+        };
         Ok(Self {
             config,
             base_url,
+            root_prefix,
             http,
             token: RwLock::new(TokenState::default()),
             cached_permissions: RwLock::new(None),
@@ -311,37 +302,51 @@ impl OpenListProvider {
         Ok(token)
     }
 
-    /// Sends one authenticated HTTP GET and decodes the `data` envelope.
-    pub(crate) async fn get_json<T: for<'de> Deserialize<'de>>(&self, path: &str) -> CoreResult<T> {
+    /// Executes one authenticated OpenList call with singleflight 401 token refresh retry.
+    async fn with_auth_retry<T, F, Fut>(&self, mut op: F) -> CoreResult<T>
+    where
+        F: FnMut(Option<String>) -> Fut,
+        Fut: std::future::Future<Output = CoreResult<T>>,
+    {
         let (token, epoch) = self.ensure_token().await?;
-        match self.get_json_once::<T>(path, token.as_deref()).await {
+        match op(token).await {
             Err(CoreError::Auth(_)) if !self.anonymous() => {
                 let (fresh, _) = self.refresh_token_singleflight(Some(epoch)).await?;
-                self.get_json_once::<T>(path, fresh.as_deref()).await
+                op(fresh).await
             }
             other => other,
         }
     }
 
-    async fn get_json_once<T: for<'de> Deserialize<'de>>(
+    async fn send_api<T: for<'de> Deserialize<'de>>(
         &self,
-        path: &str,
-        token: Option<&str>,
-    ) -> CoreResult<T> {
-        let mut req = self.http.get(self.endpoint(path));
-        if let Some(token) = token {
-            req = req.header(reqwest::header::AUTHORIZATION, token);
-        }
+        req: reqwest::RequestBuilder,
+        token: Option<String>,
+        error_path: &str,
+    ) -> CoreResult<Option<T>> {
+        let req = match token {
+            Some(tok) => req.header(reqwest::header::AUTHORIZATION, tok),
+            None => req,
+        };
         let resp = req.send().await?;
-        let parsed: ApiResp<T> = decode_api_response(resp, path).await?;
-        match (parsed.code, parsed.data) {
-            (200, Some(data)) => Ok(data),
-            (200, None) => Err(CoreError::Upstream {
-                status: 200,
-                message: format!("{path}: empty data payload"),
-            }),
-            (code, _) => Err(map_code(code, &parsed.message, path)),
+        let parsed: ApiResp<T> = decode_api_response(resp, error_path).await?;
+        match parsed.code {
+            200 => Ok(parsed.data),
+            code => Err(map_code(code, &parsed.message, error_path)),
         }
+    }
+
+    /// Sends one authenticated HTTP GET and decodes the `data` envelope.
+    pub(crate) async fn get_json<T: for<'de> Deserialize<'de>>(&self, path: &str) -> CoreResult<T> {
+        self.with_auth_retry(|token| async move {
+            self.send_api::<T>(self.http.get(self.endpoint(path)), token, path)
+                .await?
+                .ok_or_else(|| CoreError::Upstream {
+                    status: 200,
+                    message: format!("{path}: empty data payload"),
+                })
+        })
+        .await
     }
 
     /// Sends an authenticated HTTP GET whose `data` payload may legitimately be JSON `null`.
@@ -349,64 +354,26 @@ impl OpenListProvider {
         &self,
         path: &str,
     ) -> CoreResult<Option<T>> {
-        let (token, epoch) = self.ensure_token().await?;
-        match self.get_json_opt_once::<T>(path, token.as_deref()).await {
-            Err(CoreError::Auth(_)) if !self.anonymous() => {
-                let (fresh, _) = self.refresh_token_singleflight(Some(epoch)).await?;
-                self.get_json_opt_once::<T>(path, fresh.as_deref()).await
-            }
-            other => other,
-        }
-    }
-
-    async fn get_json_opt_once<T: for<'de> Deserialize<'de>>(
-        &self,
-        path: &str,
-        token: Option<&str>,
-    ) -> CoreResult<Option<T>> {
-        let mut req = self.http.get(self.endpoint(path));
-        if let Some(token) = token {
-            req = req.header(reqwest::header::AUTHORIZATION, token);
-        }
-        let resp = req.send().await?;
-        let parsed: ApiResp<T> = decode_api_response(resp, path).await?;
-        match parsed.code {
-            200 => Ok(parsed.data),
-            code => Err(map_code(code, &parsed.message, path)),
-        }
+        self.with_auth_retry(|token| async move {
+            self.send_api::<T>(self.http.get(self.endpoint(path)), token, path)
+                .await
+        })
+        .await
     }
 
     /// Sends an authenticated POST without body (e.g. task cancel/delete/retry with query params).
     async fn post_query_mutation(&self, path_and_query: &str) -> CoreResult<()> {
-        let (token, epoch) = self.ensure_token().await?;
-        match self
-            .post_query_mutation_once(path_and_query, token.as_deref())
-            .await
-        {
-            Err(CoreError::Auth(_)) if !self.anonymous() => {
-                let (fresh, _) = self.refresh_token_singleflight(Some(epoch)).await?;
-                self.post_query_mutation_once(path_and_query, fresh.as_deref())
-                    .await
-            }
-            other => other,
-        }
-    }
-
-    async fn post_query_mutation_once(
-        &self,
-        path_and_query: &str,
-        token: Option<&str>,
-    ) -> CoreResult<()> {
-        let mut req = self.http.post(self.endpoint(path_and_query));
-        if let Some(token) = token {
-            req = req.header(reqwest::header::AUTHORIZATION, token);
-        }
-        let resp = req.send().await?;
-        let parsed: ApiResp<serde_json::Value> = decode_api_response(resp, path_and_query).await?;
-        if parsed.code == 200 {
-            return Ok(());
-        }
-        Err(map_code(parsed.code, &parsed.message, path_and_query))
+        self.with_auth_retry(|token| async move {
+            let _ = self
+                .send_api::<serde_json::Value>(
+                    self.http.post(self.endpoint(path_and_query)),
+                    token,
+                    path_and_query,
+                )
+                .await?;
+            Ok(())
+        })
+        .await
     }
 
     /// Sends one authenticated JSON POST and decodes the `data` envelope.
@@ -416,41 +383,20 @@ impl OpenListProvider {
         body: serde_json::Value,
         password_path: &str,
     ) -> CoreResult<T> {
-        let (token, epoch) = self.ensure_token().await?;
-        match self
-            .post_once::<T>(path, &body, password_path, token.as_deref())
-            .await
-        {
-            Err(CoreError::Auth(_)) if !self.anonymous() => {
-                let (fresh, _) = self.refresh_token_singleflight(Some(epoch)).await?;
-                self.post_once::<T>(path, &body, password_path, fresh.as_deref())
-                    .await
-            }
-            other => other,
-        }
-    }
-
-    async fn post_once<T: for<'de> Deserialize<'de>>(
-        &self,
-        path: &str,
-        body: &serde_json::Value,
-        password_path: &str,
-        token: Option<&str>,
-    ) -> CoreResult<T> {
-        let mut req = self.http.post(self.endpoint(path)).json(body);
-        if let Some(token) = token {
-            req = req.header(reqwest::header::AUTHORIZATION, token);
-        }
-        let resp = req.send().await?;
-        let parsed: ApiResp<T> = decode_api_response(resp, password_path).await?;
-        match (parsed.code, parsed.data) {
-            (200, Some(data)) => Ok(data),
-            (200, None) => Err(CoreError::Upstream {
+        let body_ref = &body;
+        self.with_auth_retry(|token| async move {
+            self.send_api::<T>(
+                self.http.post(self.endpoint(path)).json(body_ref),
+                token,
+                password_path,
+            )
+            .await?
+            .ok_or_else(|| CoreError::Upstream {
                 status: 200,
                 message: format!("{path}: empty data payload"),
-            }),
-            (code, _) => Err(map_code(code, &parsed.message, password_path)),
-        }
+            })
+        })
+        .await
     }
 
     /// Sends an authenticated JSON POST whose success payload is `data: null`.
@@ -460,46 +406,22 @@ impl OpenListProvider {
         body: serde_json::Value,
         password_path: &str,
     ) -> CoreResult<()> {
-        let (token, epoch) = self.ensure_token().await?;
-        match self
-            .post_mutation_once(path, &body, password_path, token.as_deref())
-            .await
-        {
-            Err(CoreError::Auth(_)) if !self.anonymous() => {
-                let (fresh, _) = self.refresh_token_singleflight(Some(epoch)).await?;
-                self.post_mutation_once(path, &body, password_path, fresh.as_deref())
-                    .await
-            }
-            other => other,
-        }
+        let body_ref = &body;
+        self.with_auth_retry(|token| async move {
+            let _ = self
+                .send_api::<serde_json::Value>(
+                    self.http.post(self.endpoint(path)).json(body_ref),
+                    token,
+                    password_path,
+                )
+                .await?;
+            Ok(())
+        })
+        .await
     }
 
-    async fn post_mutation_once(
-        &self,
-        path: &str,
-        body: &serde_json::Value,
-        password_path: &str,
-        token: Option<&str>,
-    ) -> CoreResult<()> {
-        let mut req = self.http.post(self.endpoint(path)).json(body);
-        if let Some(token) = token {
-            req = req.header(reqwest::header::AUTHORIZATION, token);
-        }
-        let resp = req.send().await?;
-        let parsed: ApiResp<serde_json::Value> = decode_api_response(resp, password_path).await?;
-        if parsed.code == 200 {
-            return Ok(());
-        }
-        Err(map_code(parsed.code, &parsed.message, password_path))
-    }
-
-    fn root_prefix(&self) -> String {
-        let root = normalize_virtual_path(&self.config.root_path);
-        if root == "/" {
-            String::new()
-        } else {
-            root
-        }
+    fn root_prefix(&self) -> &str {
+        &self.root_prefix
     }
 
     /// Maps a virtual path into the path the server expects (root_path applied).
@@ -509,7 +431,7 @@ impl OpenListProvider {
         if prefix.is_empty() {
             normalized
         } else if normalized == "/" {
-            prefix
+            prefix.to_string()
         } else {
             format!("{prefix}{normalized}")
         }
@@ -525,7 +447,7 @@ impl OpenListProvider {
         if remote == prefix {
             return "/".to_string();
         }
-        match remote.strip_prefix(&prefix) {
+        match remote.strip_prefix(prefix) {
             Some(rest) if rest.starts_with('/') => rest.to_string(),
             _ => remote,
         }
@@ -1086,15 +1008,4 @@ impl StorageProvider for OpenListProvider {
         self.post_query_mutation("/api/task/offline_download/clear_done")
             .await
     }
-}
-
-/// Convenience alias so callers can hold the driver behind an `Arc`.
-pub type SharedOpenListProvider = Arc<OpenListProvider>;
-
-/// Re-exported for tests that need to build raw request maps.
-pub fn json_header_map(pairs: &[HeaderPair]) -> HashMap<String, String> {
-    pairs
-        .iter()
-        .map(|pair| (pair.name.clone(), pair.value.clone()))
-        .collect()
 }

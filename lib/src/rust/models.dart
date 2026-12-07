@@ -228,6 +228,75 @@ class DirUpdatedEvent {
           updatedAt == other.updatedAt;
 }
 
+/// Resolved external-app launch metadata for smart direct-passthrough vs download fallback.
+class ExternalLaunchTarget {
+  /// Local OS file path when `is_local == true`, otherwise the upstream direct URL.
+  final String url;
+
+  /// Required HTTP headers (e.g. `Authorization`, `Referer`, `User-Agent`) when non-empty.
+  final List<HeaderPair> headers;
+
+  /// True when the item is already a local OS file (`LOCAL_SERVER_ID`).
+  final bool isLocal;
+
+  /// True when an external player can stream `url` directly with zero custom headers & zero proxy.
+  final bool isDirectPassthrough;
+
+  /// True when `headers` includes `Authorization` (e.g. authenticated WebDAV).
+  final bool requiresAuth;
+
+  /// Inferred MIME type (e.g. `"video/*"`, `"audio/*"`, `"application/pdf"`).
+  final String mimeType;
+
+  /// Optional loopback proxy URL registered on-demand (safe Desktop fallback when headers are required).
+  final String? fallbackProxyUrl;
+
+  /// File size in bytes when known (`0` if unknown).
+  final PlatformInt64 size;
+
+  /// Human-readable protocol label (`"Local"`, `"OpenList"`, `"WebDAV"`).
+  final String providerLabel;
+
+  const ExternalLaunchTarget({
+    required this.url,
+    required this.headers,
+    required this.isLocal,
+    required this.isDirectPassthrough,
+    required this.requiresAuth,
+    required this.mimeType,
+    this.fallbackProxyUrl,
+    required this.size,
+    required this.providerLabel,
+  });
+
+  @override
+  int get hashCode =>
+      url.hashCode ^
+      headers.hashCode ^
+      isLocal.hashCode ^
+      isDirectPassthrough.hashCode ^
+      requiresAuth.hashCode ^
+      mimeType.hashCode ^
+      fallbackProxyUrl.hashCode ^
+      size.hashCode ^
+      providerLabel.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExternalLaunchTarget &&
+          runtimeType == other.runtimeType &&
+          url == other.url &&
+          headers == other.headers &&
+          isLocal == other.isLocal &&
+          isDirectPassthrough == other.isDirectPassthrough &&
+          requiresAuth == other.requiresAuth &&
+          mimeType == other.mimeType &&
+          fallbackProxyUrl == other.fallbackProxyUrl &&
+          size == other.size &&
+          providerLabel == other.providerLabel;
+}
+
 /// A single directory entry as exposed to Flutter.
 class FileEntry {
   final String name;
@@ -291,6 +360,165 @@ enum FileType {
   archive,
   text,
   other,
+}
+
+/// Extra HTTP header required to consume a resolved stream.
+class HeaderPair {
+  final String name;
+  final String value;
+
+  const HeaderPair({required this.name, required this.value});
+
+  @override
+  int get hashCode => name.hashCode ^ value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HeaderPair &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          value == other.value;
+}
+
+/// Partial configuration update for the Desktop Local OpenList sidecar engine.
+class LocalOpenListConfigPatch {
+  final int? preferredPort;
+  final bool? bindLan;
+  final bool? autoStart;
+  final String? mirrorPrefix;
+
+  const LocalOpenListConfigPatch({
+    this.preferredPort,
+    this.bindLan,
+    this.autoStart,
+    this.mirrorPrefix,
+  });
+
+  @override
+  int get hashCode =>
+      preferredPort.hashCode ^
+      bindLan.hashCode ^
+      autoStart.hashCode ^
+      mirrorPrefix.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LocalOpenListConfigPatch &&
+          runtimeType == other.runtimeType &&
+          preferredPort == other.preferredPort &&
+          bindLan == other.bindLan &&
+          autoStart == other.autoStart &&
+          mirrorPrefix == other.mirrorPrefix;
+}
+
+/// Result returned when starting the Desktop Local OpenList sidecar engine.
+class LocalOpenListStartResult {
+  final LocalOpenListStatus status;
+
+  /// Returned ONLY during first-time initialization so Flutter stores it in OS Keychain.
+  final String? initialAdminPassword;
+
+  const LocalOpenListStartResult({
+    required this.status,
+    this.initialAdminPassword,
+  });
+
+  @override
+  int get hashCode => status.hashCode ^ initialAdminPassword.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LocalOpenListStartResult &&
+          runtimeType == other.runtimeType &&
+          status == other.status &&
+          initialAdminPassword == other.initialAdminPassword;
+}
+
+/// Live status snapshot of the Desktop Local OpenList sidecar engine.
+class LocalOpenListStatus {
+  final bool supported;
+  final SidecarPhase phase;
+  final bool installed;
+  final String installedVersion;
+  final String binaryPath;
+  final String dataDir;
+  final int port;
+  final bool bindLan;
+  final bool autoStart;
+  final String localUrl;
+  final String lanUrl;
+  final String mirrorPrefix;
+  final bool existing5244Detected;
+  final String? lastError;
+  final List<String> recentLogs;
+  final PlatformInt64 downloadDoneBytes;
+  final PlatformInt64 downloadTotalBytes;
+
+  const LocalOpenListStatus({
+    required this.supported,
+    required this.phase,
+    required this.installed,
+    required this.installedVersion,
+    required this.binaryPath,
+    required this.dataDir,
+    required this.port,
+    required this.bindLan,
+    required this.autoStart,
+    required this.localUrl,
+    required this.lanUrl,
+    required this.mirrorPrefix,
+    required this.existing5244Detected,
+    this.lastError,
+    required this.recentLogs,
+    required this.downloadDoneBytes,
+    required this.downloadTotalBytes,
+  });
+
+  @override
+  int get hashCode =>
+      supported.hashCode ^
+      phase.hashCode ^
+      installed.hashCode ^
+      installedVersion.hashCode ^
+      binaryPath.hashCode ^
+      dataDir.hashCode ^
+      port.hashCode ^
+      bindLan.hashCode ^
+      autoStart.hashCode ^
+      localUrl.hashCode ^
+      lanUrl.hashCode ^
+      mirrorPrefix.hashCode ^
+      existing5244Detected.hashCode ^
+      lastError.hashCode ^
+      recentLogs.hashCode ^
+      downloadDoneBytes.hashCode ^
+      downloadTotalBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LocalOpenListStatus &&
+          runtimeType == other.runtimeType &&
+          supported == other.supported &&
+          phase == other.phase &&
+          installed == other.installed &&
+          installedVersion == other.installedVersion &&
+          binaryPath == other.binaryPath &&
+          dataDir == other.dataDir &&
+          port == other.port &&
+          bindLan == other.bindLan &&
+          autoStart == other.autoStart &&
+          localUrl == other.localUrl &&
+          lanUrl == other.lanUrl &&
+          mirrorPrefix == other.mirrorPrefix &&
+          existing5244Detected == other.existing5244Detected &&
+          lastError == other.lastError &&
+          recentLogs == other.recentLogs &&
+          downloadDoneBytes == other.downloadDoneBytes &&
+          downloadTotalBytes == other.downloadTotalBytes;
 }
 
 /// Quick-access local folder or mounted disk volume discovered on the host OS.
@@ -531,6 +759,17 @@ class ShareLinkInfo {
           requiresAuth == other.requiresAuth &&
           providerLabel == other.providerLabel &&
           warning == other.warning;
+}
+
+/// Lifecycle phase of the Desktop on-demand Local OpenList sidecar engine.
+enum SidecarPhase {
+  notInstalled,
+  downloading,
+  extracting,
+  stopped,
+  starting,
+  running,
+  error,
 }
 
 enum TransferDirection { download, upload, relay }

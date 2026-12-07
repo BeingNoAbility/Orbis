@@ -11,7 +11,14 @@ class IoHttpReader {
       ..connectionTimeout = const Duration(seconds: 15);
     try {
       final request = await client.getUrl(uri);
+      if (maxBytes > 0) {
+        request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-${maxBytes - 1}');
+      }
       final response = await request.close();
+      if (response.statusCode == HttpStatus.requestedRangeNotSatisfiable) {
+        await response.drain<void>();
+        return const <int>[];
+      }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         await response.drain<void>();
         throw HttpException(

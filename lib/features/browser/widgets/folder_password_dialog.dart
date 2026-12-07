@@ -1,18 +1,27 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/theme/app_theme.dart';
 
 /// Prompts for the password of a protected OpenList directory.
 class FolderPasswordDialog extends StatefulWidget {
   /// Creates the dialog.
-  const FolderPasswordDialog({required this.path, super.key});
+  const FolderPasswordDialog({required this.path, this.strings, super.key});
 
   /// Path that answered `[PASSWORD_REQUIRED]`.
   final String path;
 
+  /// Optional localized strings bundle (falls back to English when omitted).
+  final AppStrings? strings;
+
   /// Shows the dialog and resolves to the entered password (or `null`).
-  static Future<String?> show(BuildContext context, {required String path}) {
+  static Future<String?> show(
+    BuildContext context, {
+    required String path,
+    AppStrings? strings,
+  }) {
     return showDialog<String>(
       context: context,
-      builder: (context) => FolderPasswordDialog(path: path),
+      builder: (context) => FolderPasswordDialog(path: path, strings: strings),
     );
   }
 
@@ -38,8 +47,23 @@ class _FolderPasswordDialogState extends State<FolderPasswordDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final strings = widget.strings ?? const AppStrings(AppLanguage.en);
     return AlertDialog(
-      title: const Text('Password required'),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+      ),
+      title: Row(
+        children: [
+          Icon(
+            Icons.lock_outline_rounded,
+            color: Theme.of(context).colorScheme.primary,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(strings.isZh ? '需要目录访问密码' : 'Password required'),
+          ),
+        ],
+      ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -51,7 +75,7 @@ class _FolderPasswordDialogState extends State<FolderPasswordDialog> {
             autofocus: true,
             obscureText: _obscure,
             decoration: InputDecoration(
-              labelText: 'Directory password',
+              labelText: strings.isZh ? '目录访问密码' : 'Directory password',
               suffixIcon: IconButton(
                 onPressed: () => setState(() => _obscure = !_obscure),
                 icon: Icon(
@@ -69,9 +93,12 @@ class _FolderPasswordDialogState extends State<FolderPasswordDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(strings.cancel),
         ),
-        FilledButton(onPressed: _submit, child: const Text('Unlock')),
+        FilledButton(
+          onPressed: _submit,
+          child: Text(strings.isZh ? '解锁进入' : 'Unlock'),
+        ),
       ],
     );
   }

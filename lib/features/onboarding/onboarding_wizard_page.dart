@@ -7,14 +7,18 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/platform/form_factor.dart';
+import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
+import 'package:orbis/core/providers/local_openlist_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/browser/shells/tv_directory_helpers.dart';
 import 'package:orbis/features/browser/widgets/scannable_qr_code.dart';
 import 'package:orbis/features/preview/player_backend.dart';
+import 'package:orbis/features/servers/local_openlist_dialog.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/features/servers/site_connection_form.dart';
 import 'package:orbis/src/rust/models.dart';
@@ -46,6 +50,22 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
   Timer? _tvPairingPollTimer;
   int _initialServerCount = 0;
 
+  // Deterministic TV wizard focus graph (zero escape, zero layout jitter).
+  final FocusNode _tvSkipNode = FocusNode(debugLabel: 'tv-wiz-skip');
+  final FocusNode _tvStep0CtaNode = FocusNode(debugLabel: 'tv-wiz-s0-cta');
+  final FocusNode _tvStep0LangNode = FocusNode(debugLabel: 'tv-wiz-s0-lang');
+  final FocusNode _tvStep0EngineNode = FocusNode(
+    debugLabel: 'tv-wiz-s0-engine',
+  );
+  final FocusNode _tvStep1BackNode = FocusNode(debugLabel: 'tv-wiz-s1-back');
+  final FocusNode _tvStep1ManualNode = FocusNode(
+    debugLabel: 'tv-wiz-s1-manual',
+  );
+  final FocusNode _tvStep1LaterNode = FocusNode(debugLabel: 'tv-wiz-s1-later');
+  final FocusNode _tvStep2LaunchNode = FocusNode(
+    debugLabel: 'tv-wiz-s2-launch',
+  );
+
   @override
   void initState() {
     super.initState();
@@ -55,7 +75,30 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
   @override
   void dispose() {
     _tvPairingPollTimer?.cancel();
+    _tvSkipNode.dispose();
+    _tvStep0CtaNode.dispose();
+    _tvStep0LangNode.dispose();
+    _tvStep0EngineNode.dispose();
+    _tvStep1BackNode.dispose();
+    _tvStep1ManualNode.dispose();
+    _tvStep1LaterNode.dispose();
+    _tvStep2LaunchNode.dispose();
     super.dispose();
+  }
+
+  void _setTvStep(int nextStep) {
+    setState(() => _step = nextStep);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final target = switch (nextStep) {
+        0 => _tvStep0CtaNode,
+        1 => _tvStep1ManualNode,
+        _ => _tvStep2LaunchNode,
+      };
+      if (target.context != null) {
+        target.requestFocus();
+      }
+    });
   }
 
   void _complete({bool loadRoot = false}) {
@@ -104,10 +147,8 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
           await ref.read(serverListProvider.notifier).reload();
           if (!mounted) return;
           final list = ref.read(serverListProvider).value ?? raw;
-          setState(() {
-            _connectedSite = list.isNotEmpty ? list.last : raw.last;
-            _step = 2;
-          });
+          _connectedSite = list.isNotEmpty ? list.last : raw.last;
+          _setTvStep(2);
         }
       } catch (_) {
         // Ignore transient poll errors while waiting for phone submission.
@@ -320,6 +361,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                   child: AppTheme.frostedPanel(
                     context,
                     elevated: true,
+                    enableBlur: false,
                     borderRadius: 20,
                     child: Padding(
                       padding: const EdgeInsets.all(20),
@@ -477,6 +519,58 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                 _step = 2;
               }),
             ),
+            if (!isMobile &&
+                PlatformCapabilities.resolve(
+                  formFactor: AppFormFactor.desktop,
+                  platform: Theme.of(context).platform,
+                ).supportsLocalOpenListSidecar) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: scheme.primary.withValues(alpha: 0.24),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.hub_rounded, size: 20, color: scheme.primary),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        strings.isZh
+                            ? '还没有 OpenList 服务？一键启动本机聚合引擎，通过浏览器 WebUI 挂载 40+ 网盘。'
+                            : 'No OpenList server yet? Launch the Local Engine and mount 40+ storages via WebUI.',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    FilledButton.tonal(
+                      onPressed: () async {
+                        final started = await LocalOpenListDialog.show(context);
+                        if (!mounted || started != true) return;
+                        final servers =
+                            ref.read(serverListProvider).value ??
+                            const <ServerConfig>[];
+                        final localSite = servers
+                            .where((s) => s.id == kLocalOpenListServerId)
+                            .firstOrNull;
+                        setState(() {
+                          _connectedSite = localSite;
+                          _step = 2;
+                        });
+                      },
+                      child: Text(strings.isZh ? '一键启用' : 'Launch'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       );
@@ -675,48 +769,64 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      AppTheme.brandLogo(size: 42),
-                      const SizedBox(width: 14),
-                      const Text(
-                        'Orbis TV',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppTheme.focusRing.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: AppTheme.focusRing.withValues(alpha: 0.4),
+                  // Fixed 52dp top bar prevents any vertical shift when Skip gains focus.
+                  SizedBox(
+                    height: 52,
+                    child: Row(
+                      children: [
+                        AppTheme.brandLogo(size: 42),
+                        const SizedBox(width: 14),
+                        const Text(
+                          'Orbis TV',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 24,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
-                        child: Text(
-                          strings.isZh
-                              ? '首次启动向导 · 第 ${_step + 1} / 3 步'
-                              : 'Setup Wizard · Step ${_step + 1} of 3',
-                          style: const TextStyle(
-                            color: AppTheme.focusRing,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
+                        const SizedBox(width: 16),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.focusRing.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: AppTheme.focusRing.withValues(alpha: 0.4),
+                            ),
+                          ),
+                          child: Text(
+                            strings.isZh
+                                ? '首次启动向导 · 第 ${_step + 1} / 3 步'
+                                : 'Setup Wizard · Step ${_step + 1} of 3',
+                            style: const TextStyle(
+                              color: AppTheme.focusRing,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
-                      ),
-                      const Spacer(),
-                      _TvWizardButton(
-                        label: strings.isZh ? '跳过向导' : 'Skip',
-                        onPressed: () => _complete(),
-                      ),
-                    ],
+                        const Spacer(),
+                        _TvWizardButton(
+                          focusNode: _tvSkipNode,
+                          label: strings.isZh ? '跳过向导' : 'Skip',
+                          clampUp: true,
+                          clampLeft: true,
+                          clampRight: true,
+                          onMoveDown: () {
+                            final target = switch (_step) {
+                              0 => _tvStep0LangNode,
+                              1 => _tvStep1LaterNode,
+                              _ => _tvStep2LaunchNode,
+                            };
+                            target.requestFocus();
+                          },
+                          onPressed: () => _complete(),
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 24),
                   Expanded(
@@ -783,14 +893,19 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               ),
               const SizedBox(height: 28),
               _TvWizardButton(
+                focusNode: _tvStep0CtaNode,
                 label: strings.isZh
                     ? '开始扫码连接媒体库  →'
                     : 'Next: Pair with Phone  →',
                 primary: true,
                 autofocus: true,
                 icon: Icons.qr_code_scanner_rounded,
+                clampLeft: true,
+                clampDown: true,
+                onMoveUp: () => _tvSkipNode.requestFocus(),
+                onMoveRight: () => _tvStep0LangNode.requestFocus(),
                 onPressed: () {
-                  setState(() => _step = 1);
+                  _setTvStep(1);
                   unawaited(_ensureTvPairingStarted());
                 },
               ),
@@ -804,10 +919,15 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               _TvWizardOptionTile(
+                focusNode: _tvStep0LangNode,
                 icon: Icons.translate_rounded,
                 title: strings.languageLabel,
                 subtitle: strings.isZh ? '按确认键切换界面语言' : 'Press OK to cycle',
                 value: langLabel,
+                clampRight: true,
+                onMoveUp: () => _tvSkipNode.requestFocus(),
+                onMoveLeft: () => _tvStep0CtaNode.requestFocus(),
+                onMoveDown: () => _tvStep0EngineNode.requestFocus(),
                 onPressed: () {
                   const vals = AppLanguagePreference.values;
                   final next =
@@ -818,12 +938,17 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               ),
               const SizedBox(height: 14),
               _TvWizardOptionTile(
+                focusNode: _tvStep0EngineNode,
                 icon: Icons.video_settings_rounded,
                 title: strings.playerEngineTitle,
                 subtitle: strings.isZh
                     ? '自动模式将在电视上优先启用 Media3 硬解，避免 4K 10bit 花屏'
                     : 'Auto prefers Media3 HW decode on TV for smooth 4K HDR',
                 value: engineLabel,
+                clampRight: true,
+                clampDown: true,
+                onMoveUp: () => _tvStep0LangNode.requestFocus(),
+                onMoveLeft: () => _tvStep0CtaNode.requestFocus(),
                 onPressed: () {
                   const vals = PlayerEnginePreference.values;
                   final next = vals[(vals.indexOf(engine) + 1) % vals.length];
@@ -947,26 +1072,39 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                   runSpacing: 10,
                   children: [
                     _TvWizardButton(
+                      focusNode: _tvStep1BackNode,
                       label: strings.isZh ? '上一步' : 'Back',
-                      onPressed: () => setState(() => _step = 0),
+                      clampLeft: true,
+                      clampDown: true,
+                      onMoveUp: () => _tvSkipNode.requestFocus(),
+                      onMoveRight: () => _tvStep1ManualNode.requestFocus(),
+                      onPressed: () => _setTvStep(0),
                     ),
                     _TvWizardButton(
+                      focusNode: _tvStep1ManualNode,
                       label: strings.isZh ? '改用遥控器手动输入' : 'Enter Manually',
                       autofocus: true,
                       icon: Icons.keyboard_outlined,
+                      clampDown: true,
+                      onMoveUp: () => _tvSkipNode.requestFocus(),
+                      onMoveLeft: () => _tvStep1BackNode.requestFocus(),
+                      onMoveRight: () => _tvStep1LaterNode.requestFocus(),
                       onPressed: () async {
                         final saved = await ServerFormDialog.show(context);
                         if (mounted && saved != null) {
-                          setState(() {
-                            _connectedSite = saved;
-                            _step = 2;
-                          });
+                          _connectedSite = saved;
+                          _setTvStep(2);
                         }
                       },
                     ),
                     _TvWizardButton(
+                      focusNode: _tvStep1LaterNode,
                       label: strings.isZh ? '稍后再配对' : 'Pair Later',
-                      onPressed: () => setState(() => _step = 2),
+                      clampRight: true,
+                      clampDown: true,
+                      onMoveUp: () => _tvSkipNode.requestFocus(),
+                      onMoveLeft: () => _tvStep1ManualNode.requestFocus(),
+                      onPressed: () => _setTvStep(2),
                     ),
                   ],
                 ),
@@ -1021,10 +1159,15 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               ),
               const SizedBox(height: 26),
               _TvWizardButton(
+                focusNode: _tvStep2LaunchNode,
                 label: strings.isZh ? '立即进入大屏媒体库' : 'Launch Media Library',
                 primary: true,
                 autofocus: true,
                 icon: Icons.play_arrow_rounded,
+                clampLeft: true,
+                clampRight: true,
+                clampDown: true,
+                onMoveUp: () => _tvSkipNode.requestFocus(),
                 onPressed: () => _complete(loadRoot: _connectedSite != null),
               ),
             ],
@@ -1090,104 +1233,107 @@ class _DesktopStepPill extends StatelessWidget {
   }
 }
 
-class _TvWizardButton extends StatefulWidget {
+class _TvWizardButton extends StatelessWidget {
   const _TvWizardButton({
     required this.label,
     required this.onPressed,
+    this.focusNode,
     this.primary = false,
     this.autofocus = false,
     this.icon,
+    this.onMoveUp,
+    this.onMoveDown,
+    this.onMoveLeft,
+    this.onMoveRight,
+    this.clampUp = false,
+    this.clampDown = false,
+    this.clampLeft = false,
+    this.clampRight = false,
   });
 
   final String label;
   final VoidCallback onPressed;
+  final FocusNode? focusNode;
   final bool primary;
   final bool autofocus;
   final IconData? icon;
-
-  @override
-  State<_TvWizardButton> createState() => _TvWizardButtonState();
-}
-
-class _TvWizardButtonState extends State<_TvWizardButton> {
-  bool _focused = false;
+  final VoidCallback? onMoveUp;
+  final VoidCallback? onMoveDown;
+  final VoidCallback? onMoveLeft;
+  final VoidCallback? onMoveRight;
+  final bool clampUp;
+  final bool clampDown;
+  final bool clampLeft;
+  final bool clampRight;
 
   @override
   Widget build(BuildContext context) {
-    return Focus(
-      autofocus: widget.autofocus,
-      onFocusChange: (f) => setState(() => _focused = f),
-      onKeyEvent: (node, event) {
-        if (event is KeyDownEvent &&
-            (event.logicalKey == LogicalKeyboardKey.select ||
-                event.logicalKey == LogicalKeyboardKey.enter ||
-                event.logicalKey == LogicalKeyboardKey.gameButtonA)) {
-          widget.onPressed();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: InkWell(
-        canRequestFocus: false,
-        onTap: widget.onPressed,
-        borderRadius: BorderRadius.circular(14),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
-          decoration: BoxDecoration(
-            color: widget.primary
-                ? (_focused ? const Color(0xFF56C2FF) : AppTheme.focusRing)
-                : (_focused
-                      ? AppTheme.focusRing.withValues(alpha: 0.24)
-                      : Colors.white.withValues(alpha: 0.08)),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: _focused
-                  ? Colors.white
-                  : widget.primary
-                  ? AppTheme.focusRing
-                  : Colors.white.withValues(alpha: 0.16),
-              width: _focused ? 2.4 : 1,
+    return TvFocusableSurface(
+      focusNode: focusNode,
+      autofocus: autofocus,
+      onPressed: onPressed,
+      onMoveUp: onMoveUp,
+      onMoveDown: onMoveDown,
+      onMoveLeft: onMoveLeft,
+      onMoveRight: onMoveRight,
+      clampUp: clampUp,
+      clampDown: clampDown,
+      clampLeft: clampLeft,
+      clampRight: clampRight,
+      borderRadius: 14,
+      borderWidth: 2.2,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      backgroundColor: primary
+          ? AppTheme.focusRing
+          : Colors.white.withValues(alpha: 0.08),
+      focusedBackgroundColor: primary
+          ? const Color(0xFF56C2FF)
+          : AppTheme.focusRing.withValues(alpha: 0.24),
+      borderColor: primary
+          ? AppTheme.focusRing
+          : Colors.white.withValues(alpha: 0.16),
+      focusedBorderColor: Colors.white,
+      focusedGlow: false,
+      builder: (context, focused) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(
+              icon,
+              size: 19,
+              color: primary
+                  ? const Color(0xFF07111F)
+                  : (focused ? Colors.white : Colors.white70),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              color: primary ? const Color(0xFF07111F) : Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
             ),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (widget.icon != null) ...[
-                Icon(
-                  widget.icon,
-                  size: 19,
-                  color: widget.primary
-                      ? const Color(0xFF07111F)
-                      : (_focused ? Colors.white : Colors.white70),
-                ),
-                const SizedBox(width: 8),
-              ],
-              Text(
-                widget.label,
-                style: TextStyle(
-                  color: widget.primary
-                      ? const Color(0xFF07111F)
-                      : Colors.white,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
-          ),
-        ),
+        ],
       ),
     );
   }
 }
 
-class _TvWizardOptionTile extends StatefulWidget {
+class _TvWizardOptionTile extends StatelessWidget {
   const _TvWizardOptionTile({
     required this.icon,
     required this.title,
     required this.subtitle,
     required this.value,
     required this.onPressed,
+    this.focusNode,
+    this.onMoveUp,
+    this.onMoveDown,
+    this.onMoveLeft,
+    this.clampDown = false,
+    this.clampRight = false,
   });
 
   final IconData icon;
@@ -1195,97 +1341,75 @@ class _TvWizardOptionTile extends StatefulWidget {
   final String subtitle;
   final String value;
   final VoidCallback onPressed;
-
-  @override
-  State<_TvWizardOptionTile> createState() => _TvWizardOptionTileState();
-}
-
-class _TvWizardOptionTileState extends State<_TvWizardOptionTile> {
-  bool _focused = false;
+  final FocusNode? focusNode;
+  final VoidCallback? onMoveUp;
+  final VoidCallback? onMoveDown;
+  final VoidCallback? onMoveLeft;
+  final bool clampDown;
+  final bool clampRight;
 
   @override
   Widget build(BuildContext context) {
-    return Focus(
-      onFocusChange: (f) => setState(() => _focused = f),
-      onKeyEvent: (node, event) {
-        if (event is KeyDownEvent &&
-            (event.logicalKey == LogicalKeyboardKey.select ||
-                event.logicalKey == LogicalKeyboardKey.enter ||
-                event.logicalKey == LogicalKeyboardKey.gameButtonA)) {
-          widget.onPressed();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: InkWell(
-        canRequestFocus: false,
-        onTap: widget.onPressed,
-        borderRadius: BorderRadius.circular(18),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: _focused
-                ? const Color(0xFF1A2842)
-                : const Color(0xFF11192B).withValues(alpha: 0.9),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: _focused
-                  ? AppTheme.focusRing
-                  : Colors.white.withValues(alpha: 0.1),
-              width: _focused ? 2.2 : 1,
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return TvFocusableSurface(
+      focusNode: focusNode,
+      onPressed: onPressed,
+      onMoveUp: onMoveUp,
+      onMoveDown: onMoveDown,
+      onMoveLeft: onMoveLeft,
+      clampDown: clampDown,
+      clampRight: clampRight,
+      borderRadius: 18,
+      borderWidth: 2.2,
+      padding: const EdgeInsets.all(18),
+      backgroundColor: const Color(0xFF11192B).withValues(alpha: 0.9),
+      focusedBackgroundColor: const Color(0xFF1A2842),
+      borderColor: Colors.white.withValues(alpha: 0.1),
+      focusedBorderColor: AppTheme.focusRing,
+      builder: (context, focused) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Icon(
-                    widget.icon,
-                    size: 20,
-                    color: _focused ? AppTheme.focusRing : Colors.white70,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      widget.title,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
+              Icon(
+                icon,
+                size: 20,
+                color: focused ? AppTheme.focusRing : Colors.white70,
               ),
-              const SizedBox(height: 6),
-              Text(
-                widget.subtitle,
-                style: const TextStyle(color: Colors.white54, fontSize: 12),
-              ),
-              const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: AppTheme.focusRing.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(8),
-                ),
+              const SizedBox(width: 10),
+              Expanded(
                 child: Text(
-                  widget.value,
+                  title,
                   style: const TextStyle(
-                    color: AppTheme.focusRing,
-                    fontSize: 13,
+                    color: Colors.white,
+                    fontSize: 16,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
             ],
           ),
-        ),
+          const SizedBox(height: 6),
+          Text(
+            subtitle,
+            style: const TextStyle(color: Colors.white54, fontSize: 12),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: AppTheme.focusRing.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              value,
+              style: const TextStyle(
+                color: AppTheme.focusRing,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

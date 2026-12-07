@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/features/preview/player_backend.dart';
@@ -26,6 +28,7 @@ class Media3Backend implements PlayerBackend {
   Media3Backend._(this._channel, this._eventChannel, this._engineConfig)
     : _status = PlaybackStatus(
         hardwareDecode: _engineConfig.hwdecMode != HwdecMode.disabled,
+        supportsSubtitleDelay: false,
       );
 
   final MethodChannel _channel;
@@ -34,6 +37,7 @@ class Media3Backend implements PlayerBackend {
   final StreamController<PlaybackStatus> _controller =
       StreamController<PlaybackStatus>.broadcast();
   final ValueNotifier<int?> _textureId = ValueNotifier<int?>(null);
+  final ValueNotifier<bool> _useSurfaceView = ValueNotifier<bool>(false);
   final ValueNotifier<Size> _videoSize = ValueNotifier<Size>(
     const Size(1280, 720),
   );
@@ -48,6 +52,9 @@ class Media3Backend implements PlayerBackend {
 
   /// Native Flutter GPU texture ID produced by `TextureRegistry.SurfaceProducer`.
   ValueListenable<int?> get textureIdListenable => _textureId;
+
+  /// True when the Android host registered native HDR `SurfaceView` PlatformView.
+  ValueListenable<bool> get useSurfaceViewListenable => _useSurfaceView;
 
   /// Latest video frame dimensions reported by ExoPlayer.
   ValueListenable<Size> get videoSizeListenable => _videoSize;
@@ -201,8 +208,12 @@ class Media3Backend implements PlayerBackend {
       });
       if (res is Map<Object?, Object?>) {
         final texId = (res['textureId'] as num?)?.toInt();
-        if (texId != null && !_disposed) {
-          _textureId.value = texId;
+        final sv = res['useSurfaceView'] as bool? ?? false;
+        if (!_disposed) {
+          _useSurfaceView.value = sv;
+          if (texId != null) {
+            _textureId.value = texId;
+          }
         }
       }
       if (!_disposed && _status.state == PlaybackState.opening) {
@@ -271,6 +282,10 @@ class Media3Backend implements PlayerBackend {
       );
       if (res is Map<Object?, Object?> && !_disposed) {
         final texId = (res['textureId'] as num?)?.toInt();
+        final sv = res['useSurfaceView'] as bool?;
+        if (sv != null) {
+          _useSurfaceView.value = sv;
+        }
         if (texId != null) {
           _textureId.value = texId;
         }
@@ -345,19 +360,12 @@ class Media3Backend implements PlayerBackend {
     String? title,
     String? language,
   }) async {
-    final existing = _status.subtitleTracks.any((t) => t.id == uri);
-    final updatedList = existing
-        ? _status.subtitleTracks
-        : <MediaTrackInfo>[
-            ..._status.subtitleTracks,
-            MediaTrackInfo(
-              id: uri,
-              title: title ?? 'External subtitle',
-              language: language,
-              isExternal: true,
-              uri: uri,
-            ),
-          ];
+    final updatedList = appendExternalSubtitleTrack(
+      _status.subtitleTracks,
+      uri: uri,
+      title: title,
+      language: language,
+    );
     _emit(
       _status.copyWith(subtitleTracks: updatedList, activeSubtitleTrackId: uri),
     );
@@ -373,11 +381,16 @@ class Media3Backend implements PlayerBackend {
 
   @override
   Future<void> setSubtitleDelay(Duration delay) async {
-    _emit(_status.copyWith(subtitleDelay: delay));
     try {
-      await _channel.invokeMethod<void>('setSubtitleDelay', <String, Object>{
-        'delayMs': delay.inMilliseconds,
-      });
+      final applied =
+          await _channel.invokeMethod<bool>(
+            'setSubtitleDelay',
+            <String, Object>{'delayMs': delay.inMilliseconds},
+          ) ??
+          false;
+      if (applied) {
+        _emit(_status.copyWith(subtitleDelay: delay));
+      }
     } on MissingPluginException {
       // Ignored on non-Android hosts.
     }
@@ -386,6 +399,13 @@ class Media3Backend implements PlayerBackend {
   @override
   Future<void> setFitMode(VideoFitMode mode) async {
     _emit(_status.copyWith(fitMode: mode));
+    try {
+      await _channel.invokeMethod<void>('setFitMode', <String, Object>{
+        'mode': mode.name,
+      });
+    } on MissingPluginException {
+      // Ignored on non-Android hosts.
+    }
   }
 
   @override
@@ -406,6 +426,7 @@ class Media3Backend implements PlayerBackend {
     }
     _textureId.value = null;
     _textureId.dispose();
+    _useSurfaceView.dispose();
     _videoSize.dispose();
     _subtitleCue.dispose();
     await _controller.close();
@@ -441,11 +462,7 @@ class Media3VideoSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final boxFit = switch (fitMode) {
-      VideoFitMode.contain => BoxFit.contain,
-      VideoFitMode.cover => BoxFit.cover,
-      VideoFitMode.fill => BoxFit.fill,
-    };
+    final boxFit = boxFitForVideoMode(fitMode);
     final bottomFraction = ((100 - subtitlePos).clamp(0, 25)) / 100.0;
 
     return ColoredBox(
@@ -453,30 +470,69 @@ class Media3VideoSurface extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          ValueListenableBuilder<int?>(
-            valueListenable: backend.textureIdListenable,
-            builder: (context, textureId, _) {
-              if (textureId == null) {
-                return const Center(
-                  child: CircularProgressIndicator(color: Colors.white54),
+          ValueListenableBuilder<bool>(
+            valueListenable: backend.useSurfaceViewListenable,
+            builder: (context, useSurfaceView, _) {
+              if (useSurfaceView &&
+                  !kIsWeb &&
+                  defaultTargetPlatform == TargetPlatform.android) {
+                // Native Android SurfaceView rendered via Hybrid Composition so
+                // 10-bit HDR10 / HLG / Dolby Vision passes directly to HWC
+                // without 8-bit SDR GPU texture washout.
+                return IgnorePointer(
+                  child: PlatformViewLink(
+                    viewType: 'com.orbis.orbis/media3_surface',
+                    surfaceFactory: (context, controller) {
+                      return AndroidViewSurface(
+                        controller: controller as AndroidViewController,
+                        gestureRecognizers:
+                            const <Factory<OneSequenceGestureRecognizer>>{},
+                        hitTestBehavior:
+                            PlatformViewHitTestBehavior.transparent,
+                      );
+                    },
+                    onCreatePlatformView: (params) {
+                      return PlatformViewsService.initExpensiveAndroidView(
+                          id: params.id,
+                          viewType: 'com.orbis.orbis/media3_surface',
+                          layoutDirection: TextDirection.ltr,
+                          creationParamsCodec: const StandardMessageCodec(),
+                          onFocus: () => params.onFocusChanged(true),
+                        )
+                        ..addOnPlatformViewCreatedListener(
+                          params.onPlatformViewCreated,
+                        )
+                        ..create();
+                    },
+                  ),
                 );
               }
-              return ValueListenableBuilder<Size>(
-                valueListenable: backend.videoSizeListenable,
-                builder: (context, size, _) {
-                  final safeWidth = size.width > 0 ? size.width : 1280.0;
-                  final safeHeight = size.height > 0 ? size.height : 720.0;
-                  return FittedBox(
-                    fit: boxFit,
-                    clipBehavior: Clip.hardEdge,
-                    child: SizedBox(
-                      width: safeWidth,
-                      height: safeHeight,
-                      child: Texture(
-                        textureId: textureId,
-                        filterQuality: FilterQuality.medium,
-                      ),
-                    ),
+              return ValueListenableBuilder<int?>(
+                valueListenable: backend.textureIdListenable,
+                builder: (context, textureId, _) {
+                  if (textureId == null) {
+                    return const Center(
+                      child: CircularProgressIndicator(color: Colors.white54),
+                    );
+                  }
+                  return ValueListenableBuilder<Size>(
+                    valueListenable: backend.videoSizeListenable,
+                    builder: (context, size, _) {
+                      final safeWidth = size.width > 0 ? size.width : 1280.0;
+                      final safeHeight = size.height > 0 ? size.height : 720.0;
+                      return FittedBox(
+                        fit: boxFit,
+                        clipBehavior: Clip.hardEdge,
+                        child: SizedBox(
+                          width: safeWidth,
+                          height: safeHeight,
+                          child: Texture(
+                            textureId: textureId,
+                            filterQuality: FilterQuality.medium,
+                          ),
+                        ),
+                      );
+                    },
                   );
                 },
               );
@@ -540,6 +596,3 @@ class Media3VideoSurface extends StatelessWidget {
     );
   }
 }
-
-/// Factory function matching [PlayerBackendFactory].
-PlayerBackend createMedia3Backend() => Media3Backend();

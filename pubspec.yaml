@@ -2,7 +2,7 @@ name: orbis
 description: "Orbis — High-Performance OpenList & WebDAV Client"
 publish_to: 'none'
 
-version: 2.3.0+4
+version: 2.4.0+5
 
 environment:
   sdk: ^3.14.0
@@ -22,7 +22,6 @@ dependencies:
   path_provider: ^2.1.5
   path: ^1.9.1
   url_launcher: ^6.3.1
-  intl: ^0.20.2
   pdfrx: ^3.2.0
   flutter_secure_storage: ^11.2.0
   qr: ^4.0.1
@@ -43,4 +42,13 @@ flutter:
         - asset: assets/fonts/Nunito-Variable.ttf
     - family: OrbisRoundedCJK
       fonts:
-        - asset: assets/fonts/SweiGothicCJKsc-Regular.ttf
+        - asset: assets/fonts/ChillRoundM.ttf
+          weight: 400
+        - asset: assets/fonts/ChillRoundM.ttf
+          weight: 500
+        - asset: assets/fonts/ChillRoundM.ttf
+          weight: 600
+        - asset: assets/fonts/ChillRoundM.ttf
+          weight: 700
+        - asset: assets/fonts/ChillRoundM.ttf
+          weight: 800

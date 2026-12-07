@@ -71,6 +71,10 @@ class Win32Window {
   // Called when Destroy is called.
   virtual void OnDestroy();
 
+  // Marks that the app explicitly manages title-bar dark/light styling so OS
+  // accent/colorization broadcasts do not clobber the user's chosen theme.
+  void SetCustomTitleBarTheme(bool enabled) { custom_title_bar_theme_ = enabled; }
+
  private:
   friend class WindowClassRegistrar;
 
@@ -91,6 +95,7 @@ class Win32Window {
   static void UpdateTheme(HWND const window);
 
   bool quit_on_close_ = false;
+  bool custom_title_bar_theme_ = false;
 
   // window handle for top level window.
   HWND window_handle_ = nullptr;

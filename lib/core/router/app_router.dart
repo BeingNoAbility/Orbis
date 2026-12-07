@@ -10,7 +10,6 @@ import 'package:orbis/features/preview/media_player_page.dart';
 import 'package:orbis/features/preview/pdf_preview_page.dart';
 import 'package:orbis/features/preview/text_preview_page.dart';
 import 'package:orbis/features/settings/settings_page.dart';
-import 'package:orbis/features/transfers/transfers_page.dart';
 
 /// The application router.
 final appRouterProvider = Provider<GoRouter>((ref) {
@@ -25,10 +24,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/onboarding',
         builder: (context, state) =>
             const OnboardingWizardPage(fromSettings: true),
-      ),
-      GoRoute(
-        path: '/transfers',
-        builder: (context, state) => const TransfersPage(),
       ),
       GoRoute(
         path: '/settings',

@@ -257,7 +257,17 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
 
   @override
   Widget build(BuildContext context) {
-    final inlinePreview = ref.watch(appSettingsProvider).gridInlinePreview;
+    ref.listen<bool>(appSettingsProvider.select((s) => s.gridInlinePreview), (
+      prev,
+      next,
+    ) {
+      if (prev == false && next == true && _resolvedUrl == null) {
+        _scheduleResolve();
+      }
+    });
+    final inlinePreview = ref.watch(
+      appSettingsProvider.select((s) => s.gridInlinePreview),
+    );
     final url =
         widget.entry.thumbUrl ??
         ((widget.entry.isDir || inlinePreview) ? _resolvedUrl : null);

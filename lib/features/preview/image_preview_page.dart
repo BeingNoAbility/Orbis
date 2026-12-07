@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
@@ -31,6 +33,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
   late final PageController _pageController;
   final Map<int, String> _resolvedUrls = <int, String>{};
   final Map<int, String> _errors = <int, String>{};
+  final Set<int> _inFlight = <int>{};
   int _currentIndex = 0;
 
   @override
@@ -63,7 +66,13 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
       _currentIndex = 0;
     }
     _pageController = PageController(initialPage: _currentIndex);
-    _resolveIndex(_currentIndex);
+    _prefetchWindow(_currentIndex);
+  }
+
+  void _prefetchWindow(int index) {
+    unawaited(_resolveIndex(index));
+    if (index + 1 < _images.length) unawaited(_resolveIndex(index + 1));
+    if (index - 1 >= 0) unawaited(_resolveIndex(index - 1));
   }
 
   @override
@@ -74,12 +83,15 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
 
   Future<void> _resolveIndex(int index) async {
     if (index < 0 || index >= _images.length) return;
-    if (_resolvedUrls.containsKey(index)) return;
+    if (_resolvedUrls.containsKey(index) || _inFlight.contains(index)) return;
     final serverId = ref.read(activeServerIdProvider);
     if (serverId == null) {
-      setState(() => _errors[index] = 'No server selected');
+      if (mounted) {
+        setState(() => _errors[index] = 'No server selected');
+      }
       return;
     }
+    _inFlight.add(index);
     try {
       final url = await ref
           .read(coreRepositoryProvider)
@@ -92,6 +104,8 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _errors[index] = error.toString());
+    } finally {
+      _inFlight.remove(index);
     }
   }
 
@@ -135,10 +149,9 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
             itemCount: _images.length,
             onPageChanged: (index) {
               setState(() => _currentIndex = index);
-              _resolveIndex(index);
-              if (index + 1 < _images.length) _resolveIndex(index + 1);
+              _prefetchWindow(index);
             },
-            itemBuilder: (context, index) => _buildPage(index),
+            itemBuilder: (context, index) => _buildPage(context, index),
           ),
           if (hasMultiple && _currentIndex > 0)
             Positioned(
@@ -171,7 +184,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
     );
   }
 
-  Widget _buildPage(int index) {
+  Widget _buildPage(BuildContext context, int index) {
     final error = _errors[index];
     if (error != null) {
       return Center(
@@ -183,15 +196,24 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
     }
     final url = _resolvedUrls[index];
     if (url == null) {
-      _resolveIndex(index);
+      if (!_inFlight.contains(index)) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_resolveIndex(index));
+        });
+      }
       return const Center(child: CircularProgressIndicator());
     }
+    final widthPx =
+        MediaQuery.sizeOf(context).width *
+        MediaQuery.devicePixelRatioOf(context);
+    final cacheWidth = widthPx.round().clamp(1080, 2560);
     return InteractiveViewer(
       minScale: 0.5,
       maxScale: 6,
       child: Center(
         child: Image.network(
           url,
+          cacheWidth: cacheWidth,
           fit: BoxFit.contain,
           loadingBuilder: (context, child, progress) {
             if (progress == null) return child;

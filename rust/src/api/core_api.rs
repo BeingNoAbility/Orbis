@@ -57,10 +57,6 @@ fn core_or_ffi() -> Result<Arc<AppCore>, String> {
     core().map_err(|e| e.to_ffi_string())
 }
 
-fn to_ffi<T>(result: CoreResult<T>) -> Result<T, String> {
-    result.map_err(|e| e.to_ffi_string())
-}
-
 fn require_id(value: &str, label: &str) -> CoreResult<()> {
     if value.trim().is_empty() {
         return Err(CoreError::InvalidArgument(format!(
@@ -70,15 +66,36 @@ fn require_id(value: &str, label: &str) -> CoreResult<()> {
     Ok(())
 }
 
-fn detect_lan_ip() -> String {
-    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
-        if sock.connect("8.8.8.8:80").is_ok() {
-            if let Ok(addr) = sock.local_addr() {
-                return addr.ip().to_string();
+/// Forwards a Tokio broadcast channel into an FRB `StreamSink` with single-active cancellation.
+fn forward_broadcast_to_sink<T>(
+    runtime: &tokio::runtime::Handle,
+    mut receiver: tokio::sync::broadcast::Receiver<T>,
+    mut cancel_rx: tokio::sync::watch::Receiver<bool>,
+    sink: StreamSink<T>,
+) where
+    T: Clone + Send + 'static + crate::frb_generated::SseEncode,
+{
+    runtime.spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = cancel_rx.changed() => {
+                    if *cancel_rx.borrow() {
+                        break;
+                    }
+                }
+                recv = receiver.recv() => match recv {
+                    Ok(event) => {
+                        if sink.add(event).is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
             }
         }
-    }
-    "127.0.0.1".to_string()
+    });
 }
 
 // ---------------------------------------------------------------- bootstrap
@@ -150,8 +167,11 @@ pub async fn clear_server_secret(server_id: String) -> Result<(), String> {
 
 /// Verifies connectivity/credentials of a candidate configuration.
 pub async fn test_server_connection(config: ServerConfig) -> Result<Capabilities, String> {
-    let provider = ffi(AppCore::build_provider(&config))?;
     ffi_async(async move {
+        let provider = match AppCore::global() {
+            Ok(c) => c.build_provider(&config)?,
+            Err(_) => crate::storage::build_provider(&config)?,
+        };
         provider.test_connection().await?;
         Ok(provider.capabilities())
     })
@@ -332,26 +352,23 @@ pub async fn list_directory(
             let cache_satisfies = |row: &crate::db::repository::DirCacheRow| -> bool {
                 per_page > 0 || (row.entries.len() as i64) >= row.total
             };
+            // Single SQLite read (avoids double-reading large JSON payloads on stale cache hits).
             if let Some(row) =
-                core.db
-                    .get_dir_cache(&server_id, &normalized, now, Some(DIR_CACHE_TTL_MS))?
-            {
-                if cache_satisfies(&row) {
-                    return Ok(row.to_dir_page(page, per_page));
-                }
-            }
-            if let Some(stale) =
                 core.db
                     .get_dir_cache(&server_id, &normalized, now, Some(DIR_CACHE_STALE_TTL_MS))?
             {
-                if cache_satisfies(&stale) {
+                if cache_satisfies(&row) {
+                    let age = now.saturating_sub(row.fetched_at);
+                    if age <= DIR_CACHE_TTL_MS {
+                        return Ok(row.to_dir_page(page, per_page));
+                    }
                     if core.try_start_swr(&server_id, &normalized).await {
                         let core_bg = Arc::clone(&core);
                         let sid = server_id.clone();
                         let dir = normalized.clone();
                         let pwd = effective_password.clone();
-                        let swr_per_page = if (stale.entries.len() as i64) >= stale.total
-                            && stale.total > i64::from(per_page.max(1))
+                        let swr_per_page = if (row.entries.len() as i64) >= row.total
+                            && row.total > i64::from(per_page.max(1))
                         {
                             0
                         } else {
@@ -387,7 +404,7 @@ pub async fn list_directory(
                             core_bg.finish_swr(&sid, &dir).await;
                         });
                     }
-                    return Ok(stale.to_dir_page(page, per_page));
+                    return Ok(row.to_dir_page(page, per_page));
                 }
             }
         }
@@ -434,29 +451,12 @@ pub async fn list_directory(
 /// Streams SWR background directory refresh events to Flutter.
 pub fn subscribe_dir_updates(sink: StreamSink<DirUpdatedEvent>) -> Result<(), String> {
     let core = core_or_ffi()?;
-    let mut receiver = core.subscribe_dir_updates();
-    let mut cancel_rx = core.reset_dir_stream_cancel();
-    core.runtime.spawn(async move {
-        loop {
-            tokio::select! {
-                biased;
-                _ = cancel_rx.changed() => {
-                    if *cancel_rx.borrow() {
-                        break;
-                    }
-                }
-                recv = receiver.recv() => match recv {
-                    Ok(event) => {
-                        if sink.add(event).is_err() {
-                            break;
-                        }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        }
-    });
+    forward_broadcast_to_sink(
+        &core.runtime,
+        core.subscribe_dir_updates(),
+        core.reset_dir_stream_cancel(),
+        sink,
+    );
     Ok(())
 }
 
@@ -594,6 +594,48 @@ pub async fn move_items(
 
 // ---------------------------------------------------------------- playback & proxy
 
+async fn resolve_proxied_url_inner(
+    server_id: String,
+    path: String,
+    password: Option<String>,
+    passthrough: bool,
+) -> CoreResult<String> {
+    require_id(&server_id, "server_id")?;
+    let core = core()?;
+    let normalized = normalize_virtual_path(&path);
+    let effective_password = match password.filter(|p| !p.is_empty()) {
+        Some(pwd) => Some(pwd),
+        None => core
+            .db
+            .get_folder_password_for_path(&server_id, &normalized)?,
+    };
+    let allow_insecure_tls = core
+        .db
+        .get_server(&server_id)?
+        .map(|s| s.allow_insecure_tls)
+        .unwrap_or(false);
+    let provider = core.provider_for(&server_id).await?;
+    let resolved = provider
+        .resolve_stream(&normalized, effective_password.as_deref())
+        .await?;
+    let resolver = Arc::new(ProviderStreamResolver {
+        provider,
+        path: normalized,
+        password: effective_password,
+    });
+    if passthrough {
+        Ok(core
+            .proxy
+            .register_passthrough_stream(resolved, Some(resolver), allow_insecure_tls)
+            .await)
+    } else {
+        Ok(core
+            .proxy
+            .register_resolvable_stream_with_tls(resolved, resolver, allow_insecure_tls)
+            .await)
+    }
+}
+
 /// Resolves a playable loopback URL for a media file with transparent 401/403/410
 /// link re-resolution and sliding-window read-ahead caching.
 pub async fn resolve_playback_url(
@@ -601,36 +643,7 @@ pub async fn resolve_playback_url(
     path: String,
     password: Option<String>,
 ) -> Result<String, String> {
-    ffi_async(async move {
-        require_id(&server_id, "server_id")?;
-        let core = core()?;
-        let normalized = normalize_virtual_path(&path);
-        let effective_password = match password.filter(|p| !p.is_empty()) {
-            Some(pwd) => Some(pwd),
-            None => core
-                .db
-                .get_folder_password_for_path(&server_id, &normalized)?,
-        };
-        let allow_insecure_tls = core
-            .db
-            .get_server(&server_id)?
-            .map(|s| s.allow_insecure_tls)
-            .unwrap_or(false);
-        let provider = core.provider_for(&server_id).await?;
-        let resolved = provider
-            .resolve_stream(&normalized, effective_password.as_deref())
-            .await?;
-        let resolver = Arc::new(ProviderStreamResolver {
-            provider,
-            path: normalized,
-            password: effective_password,
-        });
-        Ok(core
-            .proxy
-            .register_resolvable_stream_with_tls(resolved, resolver, allow_insecure_tls)
-            .await)
-    })
-    .await
+    ffi_async(resolve_proxied_url_inner(server_id, path, password, false)).await
 }
 
 /// Resolves a lightweight zero-cache loopback URL for thumbnails, inline gallery
@@ -641,36 +654,7 @@ pub async fn resolve_passthrough_url(
     path: String,
     password: Option<String>,
 ) -> Result<String, String> {
-    ffi_async(async move {
-        require_id(&server_id, "server_id")?;
-        let core = core()?;
-        let normalized = normalize_virtual_path(&path);
-        let effective_password = match password.filter(|p| !p.is_empty()) {
-            Some(pwd) => Some(pwd),
-            None => core
-                .db
-                .get_folder_password_for_path(&server_id, &normalized)?,
-        };
-        let allow_insecure_tls = core
-            .db
-            .get_server(&server_id)?
-            .map(|s| s.allow_insecure_tls)
-            .unwrap_or(false);
-        let provider = core.provider_for(&server_id).await?;
-        let resolved = provider
-            .resolve_stream(&normalized, effective_password.as_deref())
-            .await?;
-        let resolver = Arc::new(ProviderStreamResolver {
-            provider,
-            path: normalized,
-            password: effective_password,
-        });
-        Ok(core
-            .proxy
-            .register_passthrough_stream(resolved, Some(resolver), allow_insecure_tls)
-            .await)
-    })
-    .await
+    ffi_async(resolve_proxied_url_inner(server_id, path, password, true)).await
 }
 
 /// Configures the local proxy's per-session RingBuffer memory cap (e.g. 16 MiB on TV).
@@ -791,7 +775,7 @@ pub async fn start_tv_pairing() -> Result<PairingSessionInfo, String> {
     ffi_async(async move {
         let core = core()?;
         let server = Arc::new(PairingServer::start(&core.runtime, "0.0.0.0:0").await?);
-        let lan_ip = detect_lan_ip();
+        let lan_ip = crate::storage::detect_lan_ip();
         let info = PairingSessionInfo {
             url: server.pairing_url(&lan_ip),
             pin: server.pin().to_string(),
@@ -876,8 +860,8 @@ pub async fn enqueue_upload(
 
 /// Pauses an active transfer while preserving `.part` and SQLite chunk checkpoints.
 pub async fn pause_transfer(task_id: String) -> Result<(), String> {
-    to_ffi(require_id(&task_id, "task_id"))?;
-    to_ffi(core_or_ffi()?.transfers.pause_task(&task_id))
+    ffi(require_id(&task_id, "task_id"))?;
+    ffi(core_or_ffi()?.transfers.pause_task(&task_id))
 }
 
 /// Resumes a paused or failed transfer respecting its direction (download or upload).
@@ -915,56 +899,43 @@ pub async fn list_transfers() -> Result<Vec<TransferTask>, String> {
 
 /// Cancels a queued or running transfer.
 pub async fn cancel_transfer(task_id: String) -> Result<(), String> {
-    to_ffi(require_id(&task_id, "task_id"))?;
-    to_ffi(core_or_ffi()?.transfers.cancel_task(&task_id))
+    ffi(require_id(&task_id, "task_id"))?;
+    ffi(core_or_ffi()?.transfers.cancel_task(&task_id))
 }
 
 /// Deletes one transfer record from the queue/history (cancelling if active).
 pub async fn remove_transfer(task_id: String) -> Result<(), String> {
-    to_ffi(require_id(&task_id, "task_id"))?;
-    to_ffi(core_or_ffi()?.transfers.remove_task(&task_id))
+    ffi(require_id(&task_id, "task_id"))?;
+    ffi(core_or_ffi()?.transfers.remove_task(&task_id))
 }
 
 /// Clears all completed, failed, and cancelled transfer records.
 pub async fn clear_transfers() -> Result<(), String> {
-    to_ffi(core_or_ffi()?.transfers.clear_terminal_tasks())
+    ffi(core_or_ffi()?.transfers.clear_terminal_tasks())
 }
 
 /// Streams progress events to Dart.
 pub fn subscribe_transfer_progress(sink: StreamSink<TransferProgressEvent>) -> Result<(), String> {
     let core = core_or_ffi()?;
-    let mut receiver = core.transfers.subscribe();
-    let mut cancel_rx = core.reset_transfer_stream_cancel();
-    core.runtime.spawn(async move {
-        loop {
-            tokio::select! {
-                biased;
-                _ = cancel_rx.changed() => {
-                    if *cancel_rx.borrow() {
-                        break;
-                    }
-                }
-                recv = receiver.recv() => match recv {
-                    Ok(event) => {
-                        if sink.add(event).is_err() {
-                            break;
-                        }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        }
-    });
+    forward_broadcast_to_sink(
+        &core.runtime,
+        core.transfers.subscribe(),
+        core.reset_transfer_stream_cancel(),
+        sink,
+    );
     Ok(())
 }
 
 // -------------------------------------------------------- playback progress
 
 /// Discovers quick-access local folders and mounted drives/volumes on the host OS.
+/// Returns the background-warmed cache from `AppCore` so the Flutter UI thread never blocks.
 #[flutter_rust_bridge::frb(sync)]
 pub fn list_local_roots() -> Vec<LocalRootEntry> {
-    crate::storage::local::list_local_roots()
+    match AppCore::global() {
+        Ok(c) => c.local_roots(),
+        Err(_) => crate::storage::local::list_local_roots(),
+    }
 }
 
 /// Unified 4-way Copy / Move router across Local, Same-Site, and Cross-Site storage:
@@ -1028,23 +999,28 @@ pub async fn transfer_items(
         }
 
         // Collect flattened (src_file_vpath, dst_file_vpath) pairs while creating
-        // any mirrored destination directories first.
+        // any mirrored destination directories first. Track `known_is_dir` from
+        // `list_dir` children so recursive folder expansion avoids N+1 `stat()` calls.
         let src_provider = core.provider_for(&src_server_id).await?;
         let dst_provider = core.provider_for(&dst_server_id).await?;
         let mut file_pairs: Vec<(String, String)> = Vec::new();
-        let mut stack: Vec<(String, String)> = names
+        let mut stack: Vec<(String, String, Option<bool>)> = names
             .iter()
             .map(|n| {
                 (
                     join_virtual_path(&src_norm, n),
                     join_virtual_path(&dst_norm, n),
+                    None,
                 )
             })
             .collect();
 
-        while let Some((cur_src, cur_dst)) = stack.pop() {
-            let meta = src_provider.stat(&cur_src, None).await?;
-            if meta.is_dir {
+        while let Some((cur_src, cur_dst, known_is_dir)) = stack.pop() {
+            let is_dir = match known_is_dir {
+                Some(flag) => flag,
+                None => src_provider.stat(&cur_src, None).await?.is_dir,
+            };
+            if is_dir {
                 let _ = dst_provider.mkdir(&cur_dst).await;
                 let mut page = 1;
                 loop {
@@ -1052,7 +1028,11 @@ pub async fn transfer_items(
                         .list_dir(&cur_src, page, 200, false, None)
                         .await?;
                     for child in listing.entries {
-                        stack.push((child.path, join_virtual_path(&cur_dst, &child.name)));
+                        stack.push((
+                            child.path,
+                            join_virtual_path(&cur_dst, &child.name),
+                            Some(child.is_dir),
+                        ));
                     }
                     if !listing.has_more {
                         break;
@@ -1141,7 +1121,7 @@ pub async fn transfer_items(
 
 /// Persists the resume position of a file.
 pub async fn save_playback_progress(progress: PlaybackProgress) -> Result<(), String> {
-    to_ffi(require_id(&progress.server_id, "server_id"))?;
+    ffi(require_id(&progress.server_id, "server_id"))?;
     if progress.server_id == LOCAL_SERVER_ID {
         return Ok(());
     }
@@ -1149,7 +1129,7 @@ pub async fn save_playback_progress(progress: PlaybackProgress) -> Result<(), St
     if progress.updated_at <= 0 {
         progress.updated_at = now_ms();
     }
-    to_ffi(core_or_ffi()?.db.save_playback_progress(&progress))
+    ffi(core_or_ffi()?.db.save_playback_progress(&progress))
 }
 
 /// Reads the resume position of a file.
@@ -1157,15 +1137,13 @@ pub async fn get_playback_progress(
     server_id: String,
     remote_path: String,
 ) -> Result<Option<PlaybackProgress>, String> {
-    to_ffi(require_id(&server_id, "server_id"))?;
+    ffi(require_id(&server_id, "server_id"))?;
     if server_id == LOCAL_SERVER_ID {
         return Ok(None);
     }
-    to_ffi(
-        core_or_ffi()?
-            .db
-            .get_playback_progress(&server_id, &normalize_virtual_path(&remote_path)),
-    )
+    ffi(core_or_ffi()?
+        .db
+        .get_playback_progress(&server_id, &normalize_virtual_path(&remote_path)))
 }
 
 /// Sorts file entries using Windows Explorer-style natural + locale-aware
@@ -1206,6 +1184,9 @@ pub async fn resolve_folder_cover(
         require_id(&server_id, "server_id")?;
         let norm_path = normalize_virtual_path(&dir_path);
         let core = core()?;
+        if core.has_recent_cover_miss(&server_id, &norm_path).await {
+            return Ok(None);
+        }
 
         let provider = core.provider_for(&server_id).await?;
         let folder_pw = if server_id == LOCAL_SERVER_ID {
@@ -1284,6 +1265,7 @@ pub async fn resolve_folder_cover(
         }
 
         let Some(cover) = cover_entry else {
+            core.record_cover_miss(&server_id, &norm_path).await;
             return Ok(None);
         };
         let allow_insecure_tls = if server_id == LOCAL_SERVER_ID {
@@ -1303,19 +1285,14 @@ pub async fn resolve_folder_cover(
                 return Ok(Some(thumb.clone()));
             }
         }
-        let cover_pw = if server_id == LOCAL_SERVER_ID {
-            None
-        } else {
-            core.db
-                .get_folder_password_for_path(&server_id, &cover.path)?
-        };
+        // Cover lives directly inside `norm_path`, so reuse `folder_pw` without a 2nd DB query.
         let resolved = provider
-            .resolve_stream(&cover.path, cover_pw.as_deref())
+            .resolve_stream(&cover.path, folder_pw.as_deref())
             .await?;
         let resolver = Arc::new(ProviderStreamResolver {
             provider,
             path: cover.path.clone(),
-            password: cover_pw,
+            password: folder_pw,
         });
         let url = core
             .proxy
@@ -1358,4 +1335,196 @@ pub async fn clear_archive_cache() -> Result<i64, String> {
         Ok(core.clear_archive_cache().await)
     })
     .await
+}
+
+// -------------------------------------------------- smart external app launch
+
+/// Resolves the optimal external-app launch strategy for `(server_id, path)`:
+/// - Local files (`LOCAL_SERVER_ID`) return the native OS filesystem path directly.
+/// - Remote OpenList / WebDAV items resolve the upstream stream URL + required headers,
+///   marking `is_direct_passthrough = headers.is_empty()` so external video/audio players
+///   can stream directly without downloading or fragile background proxying.
+/// - Registers an on-demand `fallback_proxy_url` ONLY when headers/auth are required
+///   (safe for Desktop external players where the OS does not freeze background processes).
+pub async fn resolve_external_launch_target(
+    server_id: String,
+    path: String,
+    password: Option<String>,
+) -> Result<ExternalLaunchTarget, String> {
+    ffi_async(async move {
+        require_id(&server_id, "server_id")?;
+        let normalized = normalize_virtual_path(&path);
+        let mime_type = infer_mime_type(&normalized);
+
+        if server_id == LOCAL_SERVER_ID {
+            let fs_path = crate::storage::local::local_virtual_to_fs_path(&normalized);
+            let size = tokio::fs::metadata(&fs_path)
+                .await
+                .map(|m| m.len() as i64)
+                .unwrap_or(0);
+            return Ok(ExternalLaunchTarget {
+                url: fs_path.to_string_lossy().to_string(),
+                headers: Vec::new(),
+                is_local: true,
+                is_direct_passthrough: true,
+                requires_auth: false,
+                mime_type,
+                fallback_proxy_url: None,
+                size,
+                provider_label: "Local".to_string(),
+            });
+        }
+
+        let core = core()?;
+        let server_cfg = core.db.get_server(&server_id)?;
+        let allow_insecure_tls = server_cfg
+            .as_ref()
+            .map(|s| s.allow_insecure_tls)
+            .unwrap_or(false);
+        let provider_label = match server_cfg.as_ref().map(|s| s.server_type) {
+            Some(ServerType::WebDav) => "WebDAV".to_string(),
+            _ => "OpenList".to_string(),
+        };
+        let effective_password = match password.filter(|p| !p.is_empty()) {
+            Some(pwd) => Some(pwd),
+            None => core
+                .db
+                .get_folder_password_for_path(&server_id, &normalized)?,
+        };
+        let provider = core.provider_for(&server_id).await?;
+        let resolved = provider
+            .resolve_stream(&normalized, effective_password.as_deref())
+            .await?;
+        let requires_auth = resolved
+            .headers
+            .iter()
+            .any(|h| h.name.eq_ignore_ascii_case("authorization"));
+        let is_direct_passthrough = resolved.headers.is_empty() && !allow_insecure_tls;
+        let size = resolved.content_length.unwrap_or(0).max(0);
+        let url = resolved.url.clone();
+        let headers = resolved.headers.clone();
+
+        let fallback_proxy_url = if is_direct_passthrough {
+            None
+        } else {
+            let resolver = Arc::new(ProviderStreamResolver {
+                provider,
+                path: normalized,
+                password: effective_password,
+            });
+            Some(
+                core.proxy
+                    .register_resolvable_stream_with_tls(resolved, resolver, allow_insecure_tls)
+                    .await,
+            )
+        };
+
+        Ok(ExternalLaunchTarget {
+            url,
+            headers,
+            is_local: false,
+            is_direct_passthrough,
+            requires_auth,
+            mime_type,
+            fallback_proxy_url,
+            size,
+            provider_label,
+        })
+    })
+    .await
+}
+
+// ----------------------------------------- desktop local openlist sidecar api
+
+/// Returns the live status of the Desktop on-demand Local OpenList sidecar engine.
+pub async fn get_local_openlist_status() -> Result<LocalOpenListStatus, String> {
+    ffi_async(async move {
+        let core = core()?;
+        Ok(core.sidecar.status().await)
+    })
+    .await
+}
+
+/// Downloads, verifies (MD5), and installs the official OpenList binary for this Desktop host.
+pub async fn install_local_openlist(
+    mirror_prefix: Option<String>,
+) -> Result<LocalOpenListStatus, String> {
+    ffi_async(async move {
+        let core = core()?;
+        core.sidecar.install(mirror_prefix).await
+    })
+    .await
+}
+
+/// Imports a user-supplied local `openlist` executable or `.tar.gz`/`.zip` release archive.
+pub async fn import_local_openlist_binary(
+    source_path: String,
+) -> Result<LocalOpenListStatus, String> {
+    ffi_async(async move {
+        let core = core()?;
+        core.sidecar.import_binary(&source_path).await
+    })
+    .await
+}
+
+/// Starts the managed Local OpenList sidecar (bootstrapping a random admin password on first run).
+pub async fn start_local_openlist() -> Result<LocalOpenListStartResult, String> {
+    ffi_async(async move {
+        let core = core()?;
+        core.sidecar.start().await
+    })
+    .await
+}
+
+/// Gracefully stops the running Local OpenList sidecar process.
+pub async fn stop_local_openlist() -> Result<LocalOpenListStatus, String> {
+    ffi_async(async move {
+        let core = core()?;
+        core.sidecar.stop().await
+    })
+    .await
+}
+
+/// Updates sidecar preferences (`preferred_port`, `bind_lan`, `auto_start`, `mirror_prefix`),
+/// smoothly restarting when network binding changes while running.
+pub async fn update_local_openlist_config(
+    patch: LocalOpenListConfigPatch,
+) -> Result<LocalOpenListStatus, String> {
+    ffi_async(async move {
+        let core = core()?;
+        core.sidecar.update_config(patch).await
+    })
+    .await
+}
+
+/// Resets the managed Local OpenList `admin` password and returns the fresh secret for OS Keychain.
+pub async fn reset_local_openlist_admin_password() -> Result<String, String> {
+    ffi_async(async move {
+        let core = core()?;
+        core.sidecar.reset_admin_password().await
+    })
+    .await
+}
+
+/// Stops and removes the managed Local OpenList binary (optionally clearing `data/`).
+pub async fn uninstall_local_openlist(remove_data: bool) -> Result<LocalOpenListStatus, String> {
+    ffi_async(async move {
+        let core = core()?;
+        core.sidecar.uninstall(remove_data).await
+    })
+    .await
+}
+
+/// Streams real-time sidecar lifecycle & download progress updates to Flutter.
+pub fn subscribe_local_openlist_events(
+    sink: StreamSink<LocalOpenListStatus>,
+) -> Result<(), String> {
+    let core = core_or_ffi()?;
+    forward_broadcast_to_sink(
+        &core.runtime,
+        core.sidecar.subscribe(),
+        core.reset_sidecar_stream_cancel(),
+        sink,
+    );
+    Ok(())
 }

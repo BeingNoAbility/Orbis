@@ -1275,3 +1275,82 @@ async fn openlist_500_object_not_found_maps_to_not_found() {
         "expected CoreError::NotFound, got {err:?}"
     );
 }
+
+#[tokio::test]
+async fn webdav_stat_returns_self_entry_with_depth_zero() {
+    let server = MockServer::start().await;
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response>
+    <d:href>/Movies/Demo.mkv</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getcontentlength>4096</d:getcontentlength>
+        <d:getlastmodified>Thu, 02 May 2024 11:30:00 GMT</d:getlastmodified>
+        <d:getetag>"etag-stat-1"</d:getetag>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+</d:multistatus>"#;
+
+    Mock::given(method("PROPFIND"))
+        .and(path("/Movies/Demo.mkv"))
+        .and(header("Depth", "0"))
+        .respond_with(ResponseTemplate::new(207).set_body_string(xml))
+        .mount(&server)
+        .await;
+
+    let entry = dav(&server.uri())
+        .stat("/Movies/Demo.mkv", None)
+        .await
+        .expect("Depth: 0 PROPFIND must return the target entry itself");
+
+    assert_eq!(entry.name, "Demo.mkv");
+    assert_eq!(entry.path, "/Movies/Demo.mkv");
+    assert!(!entry.is_dir);
+    assert_eq!(entry.size, 4096);
+    assert_eq!(entry.file_type, FileType::Video);
+    assert_eq!(entry.etag.as_deref(), Some("\"etag-stat-1\""));
+}
+
+#[tokio::test]
+async fn webdav_batch_delete_and_move_execute_all_items() {
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(5)
+        .mount(&server)
+        .await;
+    Mock::given(method("MOVE"))
+        .respond_with(ResponseTemplate::new(201))
+        .expect(4)
+        .mount(&server)
+        .await;
+
+    let d = dav(&server.uri());
+    d.delete(
+        "/a",
+        &[
+            "1.txt".into(),
+            "2.txt".into(),
+            "3.txt".into(),
+            "4.txt".into(),
+            "5.txt".into(),
+        ],
+    )
+    .await
+    .expect("batch delete");
+    d.move_items(
+        "/a",
+        "/b",
+        &[
+            "m1.mkv".into(),
+            "m2.mkv".into(),
+            "m3.mkv".into(),
+            "m4.mkv".into(),
+        ],
+    )
+    .await
+    .expect("batch move");
+}

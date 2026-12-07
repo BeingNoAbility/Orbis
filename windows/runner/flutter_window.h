@@ -41,7 +41,6 @@ class FlutterWindow : public Win32Window {
                              uint32_t text_rgb);
   bool OpenWithNativeApp(const std::string& path);
   bool RevealInFileManager(const std::string& path);
-  bool CopyFilesToClipboard(const std::vector<std::string>& paths);
   std::optional<std::string> PickSaveFile(const std::string& suggested_name,
                                           const std::string& title);
   std::vector<std::string> PickOpenFiles(const std::string& title,

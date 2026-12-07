@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 /// Preferred playback engine.
 enum PlayerEnginePreference {
@@ -161,6 +161,66 @@ class PlayerEngineConfig {
       blockedKeys: List<String>.unmodifiable(blocked),
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlayerEngineConfig &&
+          hwdecMode == other.hwdecMode &&
+          videoQualityProfile == other.videoQualityProfile &&
+          hdrToneMapping == other.hdrToneMapping &&
+          audioDownmixStereo == other.audioDownmixStereo &&
+          audioNightMode == other.audioNightMode &&
+          audioPassthrough == other.audioPassthrough &&
+          bufferMb == other.bufferMb &&
+          subtitleScale == other.subtitleScale &&
+          subtitlePos == other.subtitlePos &&
+          subtitleAssOverride == other.subtitleAssOverride &&
+          customMpvOptions == other.customMpvOptions;
+
+  @override
+  int get hashCode => Object.hash(
+    hwdecMode,
+    videoQualityProfile,
+    hdrToneMapping,
+    audioDownmixStereo,
+    audioNightMode,
+    audioPassthrough,
+    bufferMb,
+    subtitleScale,
+    subtitlePos,
+    subtitleAssOverride,
+    customMpvOptions,
+  );
+}
+
+/// Maps Orbis's [VideoFitMode] to Flutter's [BoxFit] (shared across backends).
+BoxFit boxFitForVideoMode(VideoFitMode mode) => switch (mode) {
+  VideoFitMode.contain => BoxFit.contain,
+  VideoFitMode.cover => BoxFit.cover,
+  VideoFitMode.fill => BoxFit.fill,
+};
+
+/// Appends an external subtitle track if its [uri] is not already present.
+List<MediaTrackInfo> appendExternalSubtitleTrack(
+  List<MediaTrackInfo> current, {
+  required String uri,
+  String? title,
+  String? language,
+}) {
+  if (current.any((t) => t.id == uri)) {
+    return current;
+  }
+  return <MediaTrackInfo>[
+    ...current,
+    MediaTrackInfo(
+      id: uri,
+      title: title ?? 'External subtitle',
+      language: language,
+      isExternal: true,
+      uri: uri,
+    ),
+  ];
 }
 
 /// Playback state exposed to the UI.
@@ -243,6 +303,7 @@ class PlaybackStatus {
     this.subtitleTracks = const <MediaTrackInfo>[],
     this.activeSubtitleTrackId,
     this.subtitleDelay = Duration.zero,
+    this.supportsSubtitleDelay = true,
     this.fitMode = VideoFitMode.contain,
   });
 
@@ -285,6 +346,9 @@ class PlaybackStatus {
   /// Subtitle timing offset.
   final Duration subtitleDelay;
 
+  /// Whether the active backend honors dynamic runtime subtitle timing offsets.
+  final bool supportsSubtitleDelay;
+
   /// Current viewport scaling mode.
   final VideoFitMode fitMode;
 
@@ -307,6 +371,7 @@ class PlaybackStatus {
     String? activeSubtitleTrackId,
     bool clearSubtitleTrack = false,
     Duration? subtitleDelay,
+    bool? supportsSubtitleDelay,
     VideoFitMode? fitMode,
   }) {
     return PlaybackStatus(
@@ -329,6 +394,8 @@ class PlaybackStatus {
           ? null
           : (activeSubtitleTrackId ?? this.activeSubtitleTrackId),
       subtitleDelay: subtitleDelay ?? this.subtitleDelay,
+      supportsSubtitleDelay:
+          supportsSubtitleDelay ?? this.supportsSubtitleDelay,
       fitMode: fitMode ?? this.fitMode,
     );
   }

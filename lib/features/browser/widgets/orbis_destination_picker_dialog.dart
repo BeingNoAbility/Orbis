@@ -6,6 +6,7 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
+import 'package:orbis/features/browser/widgets/local_root_meta.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/src/rust/models.dart';
@@ -145,31 +146,6 @@ class _OrbisDestinationPickerDialogState
     }
     return _targetServerId;
   }
-
-  String _localRootLabel(LocalRootEntry root, bool isZh) {
-    if (!isZh) return root.name == 'Home' ? 'Home Folder' : root.name;
-    return switch (root.name) {
-      'Home' => '主目录',
-      'Desktop' => '桌面',
-      'Downloads' || 'Download' => '下载',
-      'Documents' => '文档',
-      'Internal Storage' => '本机内部存储',
-      'DCIM' => '相册 (DCIM)',
-      'Movies' => '视频',
-      '/' => '根目录 (/)',
-      _ => root.name,
-    };
-  }
-
-  IconData _localRootIcon(String kind) => switch (kind) {
-    'home' => Icons.home_outlined,
-    'desktop' => Icons.desktop_windows_outlined,
-    'downloads' => Icons.download_outlined,
-    'documents' => Icons.description_outlined,
-    'dcim' => Icons.photo_library_outlined,
-    'drive' || 'volume' => Icons.storage_rounded,
-    _ => Icons.folder_outlined,
-  };
 
   Future<void> _loadFolders() async {
     setState(() {
@@ -717,14 +693,14 @@ class _OrbisDestinationPickerDialogState
             child: Row(
               children: [
                 Icon(
-                  _localRootIcon(root.kind),
+                  localRootIcon(root.kind),
                   size: 17,
                   color: selected ? scheme.primary : scheme.onSurfaceVariant,
                 ),
                 const SizedBox(width: 9),
                 Expanded(
                   child: Text(
-                    _localRootLabel(root, strings.isZh),
+                    localRootLabel(root, isZh: strings.isZh),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -812,7 +788,7 @@ class _OrbisDestinationPickerDialogState
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          _localRootIcon(r.kind),
+                          localRootIcon(r.kind),
                           size: 14,
                           color: active
                               ? scheme.primary
@@ -820,7 +796,7 @@ class _OrbisDestinationPickerDialogState
                         ),
                         const SizedBox(width: 5),
                         Text(
-                          _localRootLabel(r, strings.isZh),
+                          localRootLabel(r, isZh: strings.isZh),
                           style: Theme.of(context).textTheme.labelSmall
                               ?.copyWith(
                                 color: active

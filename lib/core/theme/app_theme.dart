@@ -23,10 +23,13 @@ abstract final class AppTheme {
 
   /// Unified Orbis brand emblem shared across Desktop, Mobile, and TV.
   static Widget brandLogo({double size = 32}) {
+    final decodePx = (size * 2).round().clamp(48, 256);
     return Image.asset(
       'assets/branding/orbis_logo.png',
       width: size,
       height: size,
+      cacheWidth: decodePx,
+      cacheHeight: decodePx,
       fit: BoxFit.contain,
       filterQuality: FilterQuality.high,
       errorBuilder: (_, _, _) =>
@@ -35,7 +38,19 @@ abstract final class AppTheme {
   }
 
   /// Desktop row height (comfortable Explorer density matching rounded typography).
-  static const double desktopRowHeight = 46;
+  static const double desktopRowHeight = 48;
+
+  /// Unified rounded CJK/Latin font fallback chain shared across all component themes.
+  static const List<String> roundedFontFallback = <String>[
+    'OrbisRoundedCJK',
+    'PingFang SC',
+    'HarmonyOS Sans SC',
+    'MiSans',
+    'Microsoft YaHei UI',
+    'Noto Sans CJK SC',
+    'Segoe UI',
+    'Roboto',
+  ];
 
   /// Gap used by shells between floating frosted panels.
   static const double gutter = 10;
@@ -45,9 +60,6 @@ abstract final class AppTheme {
   static const double radiusMd = 10;
   static const double radiusLg = 14;
   static const double radiusXl = 18;
-
-  /// Default corner radius shared by floating panels, cards and dialogs.
-  static const double radius = radiusLg;
 
   /// TV cinema deep stage background.
   static const Color tvCanvas = Color(0xFF080C14);
@@ -140,25 +152,48 @@ abstract final class AppTheme {
     );
   }
 
-  /// Floating frosted-glass shell panel (single-pass blur ONLY on static outer panes).
+  /// Floating frosted-glass shell panel.
+  ///
+  /// Static outer Desktop Mica panes pass `enableBlur: false` (since [micaBackdrop]
+  /// is already a smooth ambient mesh, skipping 4 full-window GPU `saveLayer`
+  /// passes with visually identical translucent depth), while floating popups,
+  /// context menus, and dialogs keep `enableBlur: true` over real content.
   static Widget frostedPanel(
     BuildContext context, {
     required Widget child,
     double borderRadius = radiusLg,
     double blurSigma = 16,
     bool elevated = false,
+    bool enableBlur = true,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fill = isDark
-        ? (elevated
-              ? const Color(0xFF182232).withValues(alpha: 0.78)
-              : const Color(0xFF141C29).withValues(alpha: 0.72))
-        : (elevated
-              ? Colors.white.withValues(alpha: 0.80)
-              : Colors.white.withValues(alpha: 0.68));
+    final fill = enableBlur
+        ? (isDark
+              ? (elevated
+                    ? const Color(0xFF182232).withValues(alpha: 0.78)
+                    : const Color(0xFF141C29).withValues(alpha: 0.72))
+              : (elevated
+                    ? Colors.white.withValues(alpha: 0.80)
+                    : Colors.white.withValues(alpha: 0.68)))
+        : (isDark
+              ? (elevated
+                    ? const Color(0xFF182232).withValues(alpha: 0.88)
+                    : const Color(0xFF141C29).withValues(alpha: 0.82))
+              : (elevated
+                    ? Colors.white.withValues(alpha: 0.88)
+                    : Colors.white.withValues(alpha: 0.78)));
     final borderColor = isDark
         ? Colors.white.withValues(alpha: 0.13)
         : Colors.white.withValues(alpha: 0.82);
+
+    final surface = DecoratedBox(
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: BorderRadius.circular(borderRadius),
+        border: Border.all(color: borderColor, width: 1),
+      ),
+      child: Material(type: MaterialType.transparency, child: child),
+    );
 
     return Container(
       decoration: BoxDecoration(
@@ -175,17 +210,12 @@ abstract final class AppTheme {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(borderRadius),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: fill,
-              borderRadius: BorderRadius.circular(borderRadius),
-              border: Border.all(color: borderColor, width: 1),
-            ),
-            child: Material(type: MaterialType.transparency, child: child),
-          ),
-        ),
+        child: enableBlur
+            ? BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+                child: surface,
+              )
+            : surface,
       ),
     );
   }
@@ -234,14 +264,6 @@ abstract final class AppTheme {
     );
   }
 
-  /// Translucent Fluent sidebar tint.
-  static Color sidebarSurface(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return isDark
-        ? const Color(0xFF141C29).withValues(alpha: 0.74)
-        : Colors.white.withValues(alpha: 0.62);
-  }
-
   /// Translucent Fluent toolbar / status bar tint.
   static Color chromeSurface(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -266,11 +288,14 @@ abstract final class AppTheme {
         : const Color(0xFF0F172A).withValues(alpha: 0.08);
   }
 
+  static final ThemeData _lightTheme = _build(Brightness.light);
+  static final ThemeData _darkTheme = _build(Brightness.dark);
+
   /// Light theme (Fluent Mica Frosted Light).
-  static ThemeData light() => _build(Brightness.light);
+  static ThemeData light() => _lightTheme;
 
   /// Dark theme (Fluent Obsidian Frosted Dark).
-  static ThemeData dark() => _build(Brightness.dark);
+  static ThemeData dark() => _darkTheme;
 
   static ThemeData _build(Brightness brightness) {
     final scheme = ColorScheme.fromSeed(
@@ -286,58 +311,70 @@ abstract final class AppTheme {
       visualDensity: VisualDensity.standard,
       splashFactory: InkSparkle.splashFactory,
       fontFamily: 'OrbisRounded',
-      fontFamilyFallback: const <String>[
-        'OrbisRoundedCJK',
-        'PingFang SC',
-        'HarmonyOS Sans SC',
-        'MiSans',
-        'Microsoft YaHei UI',
-        'Noto Sans CJK SC',
-        'Segoe UI',
-        'Roboto',
-      ],
+      fontFamilyFallback: roundedFontFallback,
     );
     final baseText = base.textTheme;
+    TextStyle? bump(
+      TextStyle? style, {
+      required double size,
+      required double height,
+      FontWeight? weight,
+      double? letterSpacing,
+    }) => style?.copyWith(
+      fontFamily: 'OrbisRounded',
+      fontFamilyFallback: roundedFontFallback,
+      fontSize: size,
+      height: height,
+      fontWeight: weight,
+      letterSpacing: letterSpacing,
+    );
     final roundedTextTheme = baseText.copyWith(
-      headlineMedium: baseText.headlineMedium?.copyWith(
-        fontSize: 28,
+      headlineMedium: bump(
+        baseText.headlineMedium,
+        size: 30,
         height: 1.25,
         letterSpacing: -0.2,
       ),
-      headlineSmall: baseText.headlineSmall?.copyWith(
-        fontSize: 24,
+      headlineSmall: bump(
+        baseText.headlineSmall,
+        size: 25,
         height: 1.28,
         letterSpacing: -0.1,
       ),
-      titleLarge: baseText.titleLarge?.copyWith(
-        fontSize: 21,
+      titleLarge: bump(
+        baseText.titleLarge,
+        size: 22,
         height: 1.3,
-        fontWeight: FontWeight.w700,
+        weight: FontWeight.w700,
       ),
-      titleMedium: baseText.titleMedium?.copyWith(
-        fontSize: 16.5,
+      titleMedium: bump(
+        baseText.titleMedium,
+        size: 17.5,
         height: 1.32,
-        fontWeight: FontWeight.w600,
+        weight: FontWeight.w600,
       ),
-      titleSmall: baseText.titleSmall?.copyWith(
-        fontSize: 15,
+      titleSmall: bump(
+        baseText.titleSmall,
+        size: 16,
         height: 1.32,
-        fontWeight: FontWeight.w600,
+        weight: FontWeight.w600,
       ),
-      bodyLarge: baseText.bodyLarge?.copyWith(fontSize: 16, height: 1.4),
-      bodyMedium: baseText.bodyMedium?.copyWith(fontSize: 14.5, height: 1.38),
-      bodySmall: baseText.bodySmall?.copyWith(fontSize: 13.5, height: 1.36),
-      labelLarge: baseText.labelLarge?.copyWith(
-        fontSize: 14,
+      bodyLarge: bump(baseText.bodyLarge, size: 17, height: 1.4),
+      bodyMedium: bump(baseText.bodyMedium, size: 15.5, height: 1.38),
+      bodySmall: bump(baseText.bodySmall, size: 14.5, height: 1.36),
+      labelLarge: bump(
+        baseText.labelLarge,
+        size: 15,
         height: 1.3,
-        fontWeight: FontWeight.w600,
+        weight: FontWeight.w600,
       ),
-      labelMedium: baseText.labelMedium?.copyWith(
-        fontSize: 13,
+      labelMedium: bump(
+        baseText.labelMedium,
+        size: 14,
         height: 1.3,
-        fontWeight: FontWeight.w600,
+        weight: FontWeight.w600,
       ),
-      labelSmall: baseText.labelSmall?.copyWith(fontSize: 12, height: 1.28),
+      labelSmall: bump(baseText.labelSmall, size: 13, height: 1.28),
     );
     return base.copyWith(
       textTheme: roundedTextTheme,
@@ -365,10 +402,19 @@ abstract final class AppTheme {
           color: scheme.onSurface,
         ),
       ),
-      listTileTheme: const ListTileThemeData(
-        dense: true,
-        minVerticalPadding: 6,
-        visualDensity: VisualDensity.compact,
+      listTileTheme: ListTileThemeData(
+        dense: false,
+        minVerticalPadding: 8,
+        visualDensity: const VisualDensity(horizontal: 0, vertical: -1),
+        titleTextStyle: roundedTextTheme.bodyMedium?.copyWith(
+          fontSize: 15.5,
+          fontWeight: FontWeight.w500,
+          color: scheme.onSurface,
+        ),
+        subtitleTextStyle: roundedTextTheme.bodySmall?.copyWith(
+          fontSize: 13.5,
+          color: scheme.onSurfaceVariant,
+        ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         isDense: true,
@@ -443,24 +489,6 @@ abstract final class AppTheme {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radiusMd),
         ),
-      ),
-    );
-  }
-
-  /// Performance-first 10-foot TV card decoration.
-  ///
-  /// Uses a crisp 2.5px focus ring and tinted surface instead of expensive
-  /// blurred `BoxShadow`s so low-end ARM TV boxes stay locked at 60fps.
-  static BoxDecoration focusableCard(
-    BuildContext context, {
-    required bool focused,
-  }) {
-    return BoxDecoration(
-      color: focused ? tvCardFocused : tvCard,
-      borderRadius: BorderRadius.circular(radiusLg),
-      border: Border.all(
-        color: focused ? focusRing : Colors.white.withValues(alpha: 0.10),
-        width: focused ? 2.5 : 1,
       ),
     );
   }

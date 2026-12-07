@@ -8,9 +8,6 @@ import 'package:orbis/features/preview/player_backend.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-/// Creates the production `libmpv`-backed player.
-PlayerBackend createMediaKitBackend() => MediaKitBackend();
-
 /// [PlayerBackend] implemented on top of `media_kit` (`libmpv`).
 class MediaKitBackend implements PlayerBackend {
   static bool _mediaKitInitialized = false;
@@ -55,7 +52,15 @@ class MediaKitBackend implements PlayerBackend {
         );
       }),
       _player.stream.position.listen((position) {
-        _emit(_status.copyWith(position: position));
+        final now = DateTime.now();
+        final jumped =
+            (position.inMilliseconds - _status.position.inMilliseconds).abs() >=
+            900;
+        if (jumped ||
+            now.difference(_lastPositionEmitAt).inMilliseconds >= 250) {
+          _lastPositionEmitAt = now;
+          _emit(_status.copyWith(position: position));
+        }
       }),
       _player.stream.duration.listen((duration) {
         _emit(_status.copyWith(duration: duration));
@@ -139,6 +144,7 @@ class MediaKitBackend implements PlayerBackend {
   late final Player _player;
   late final VideoController _controller;
   PlayerEngineConfig _engineConfig;
+  DateTime _lastPositionEmitAt = DateTime.fromMillisecondsSinceEpoch(0);
   final List<StreamSubscription<dynamic>> _subscriptions =
       <StreamSubscription<dynamic>>[];
   final StreamController<PlaybackStatus> _controllerStream =
@@ -245,6 +251,7 @@ class MediaKitBackend implements PlayerBackend {
 
   @override
   Future<void> setHardwareDecode({required bool enabled}) async {
+    final savedPos = _status.position;
     _emit(_status.copyWith(hardwareDecode: enabled));
     final platform = _player.platform;
     if (platform is NativePlayer) {
@@ -255,6 +262,13 @@ class MediaKitBackend implements PlayerBackend {
                   : _engineConfig.hwdecMode.mpvValue)
             : 'no';
         await platform.setProperty('hwdec', target);
+        if (savedPos > const Duration(seconds: 3)) {
+          await Future<void>.delayed(const Duration(milliseconds: 220));
+          if (!_controllerStream.isClosed &&
+              _player.state.position < const Duration(seconds: 2)) {
+            await _player.seek(savedPos);
+          }
+        }
       } catch (error) {
         _emit(_status.copyWith(errorMessage: error.toString()));
       }
@@ -308,19 +322,12 @@ class MediaKitBackend implements PlayerBackend {
   }) async {
     final track = SubtitleTrack.uri(uri, title: title, language: language);
     await _player.setSubtitleTrack(track);
-    final existing = _status.subtitleTracks.any((t) => t.id == uri);
-    final updatedList = existing
-        ? _status.subtitleTracks
-        : <MediaTrackInfo>[
-            ..._status.subtitleTracks,
-            MediaTrackInfo(
-              id: uri,
-              title: title ?? 'External subtitle',
-              language: language,
-              isExternal: true,
-              uri: uri,
-            ),
-          ];
+    final updatedList = appendExternalSubtitleTrack(
+      _status.subtitleTracks,
+      uri: uri,
+      title: title,
+      language: language,
+    );
     _emit(
       _status.copyWith(subtitleTracks: updatedList, activeSubtitleTrackId: uri),
     );
@@ -502,15 +509,10 @@ class MediaKitVideoSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final boxFit = switch (fitMode) {
-      VideoFitMode.contain => BoxFit.contain,
-      VideoFitMode.cover => BoxFit.cover,
-      VideoFitMode.fill => BoxFit.fill,
-    };
     return Video(
       controller: backend.videoController,
       controls: NoVideoControls,
-      fit: boxFit,
+      fit: boxFitForVideoMode(fitMode),
     );
   }
 }

@@ -6,6 +6,7 @@
 
 use async_trait::async_trait;
 use base64::Engine as _;
+use futures_util::stream::{self, StreamExt, TryStreamExt};
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -31,7 +32,6 @@ const SEGMENT_SAFE: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC
 
 /// WebDAV driver.
 pub struct WebDavProvider {
-    config: ServerConfig,
     base_url: String,
     base_path: String,
     http: reqwest::Client,
@@ -74,18 +74,12 @@ impl WebDavProvider {
             ))
         };
         Ok(Self {
-            config,
             base_url: origin,
             base_path,
             http,
             authorization,
             cached_permissions: tokio::sync::RwLock::new(None),
         })
-    }
-
-    /// The site configuration this driver was built from.
-    pub fn config(&self) -> &ServerConfig {
-        &self.config
     }
 
     /// Builds the absolute URL of a virtual path, encoding every segment.
@@ -179,7 +173,11 @@ impl WebDavProvider {
 
     /// Runs a `PROPFIND` with the given depth and parses the multistatus body.
     async fn propfind(&self, path: &str, depth: &str) -> CoreResult<Vec<DavEntry>> {
-        let url = self.url_for_dir(path);
+        let url = if depth == "0" && normalize_virtual_path(path) != "/" {
+            self.url_for(path)
+        } else {
+            self.url_for_dir(path)
+        };
         let body = r#"<?xml version="1.0" encoding="utf-8"?>
 <D:propfind xmlns:D="DAV:">
   <D:prop>
@@ -229,7 +227,40 @@ impl WebDavProvider {
             return Ok(Vec::new());
         }
         let xml = body_text;
-        parse_multistatus(&xml, &self.base_path, path)
+        let exclude_self = if depth == "0" { None } else { Some(path) };
+        parse_multistatus_inner(&xml, &self.base_path, exclude_self)
+    }
+
+    async fn transfer_dav_items(
+        &self,
+        verb: &str,
+        src_dir: &str,
+        dst_dir: &str,
+        names: &[String],
+    ) -> CoreResult<()> {
+        let src_parent = normalize_virtual_path(src_dir);
+        let dst_parent = normalize_virtual_path(dst_dir);
+        let method = custom_method(verb)?;
+        stream::iter(names.iter().cloned())
+            .map(|name| {
+                let src_parent = src_parent.clone();
+                let dst_parent = dst_parent.clone();
+                let method = method.clone();
+                async move {
+                    let src = join_virtual_path(&src_parent, &name);
+                    let dst = join_virtual_path(&dst_parent, &name);
+                    let src_url = self.url_for(&src);
+                    let dst_url = self.url_for(&dst);
+                    let req = self
+                        .authorize(self.http.request(method, &src_url))
+                        .header("Destination", dst_url)
+                        .header("Overwrite", "F");
+                    self.send_checked(req, &src, &[201, 204]).await
+                }
+            })
+            .buffer_unordered(4)
+            .try_for_each(|_| async { Ok(()) })
+            .await
     }
 }
 
@@ -446,49 +477,29 @@ impl StorageProvider for WebDavProvider {
 
     async fn delete(&self, dir_path: &str, names: &[String]) -> CoreResult<()> {
         let parent = normalize_virtual_path(dir_path);
-        for name in names {
-            let target = join_virtual_path(&parent, name);
-            let url = self.url_for(&target);
-            self.send_checked(self.authorize(self.http.delete(&url)), &target, &[200, 204])
-                .await?;
-        }
-        Ok(())
+        stream::iter(names.iter().cloned())
+            .map(|name| {
+                let parent = parent.clone();
+                async move {
+                    let target = join_virtual_path(&parent, &name);
+                    let url = self.url_for(&target);
+                    self.send_checked(self.authorize(self.http.delete(&url)), &target, &[200, 204])
+                        .await
+                }
+            })
+            .buffer_unordered(4)
+            .try_for_each(|_| async { Ok(()) })
+            .await
     }
 
     async fn copy_items(&self, src_dir: &str, dst_dir: &str, names: &[String]) -> CoreResult<()> {
-        let src_parent = normalize_virtual_path(src_dir);
-        let dst_parent = normalize_virtual_path(dst_dir);
-        let method = custom_method("COPY")?;
-        for name in names {
-            let src = join_virtual_path(&src_parent, name);
-            let dst = join_virtual_path(&dst_parent, name);
-            let src_url = self.url_for(&src);
-            let dst_url = self.url_for(&dst);
-            let req = self
-                .authorize(self.http.request(method.clone(), &src_url))
-                .header("Destination", dst_url)
-                .header("Overwrite", "F");
-            self.send_checked(req, &src, &[201, 204]).await?;
-        }
-        Ok(())
+        self.transfer_dav_items("COPY", src_dir, dst_dir, names)
+            .await
     }
 
     async fn move_items(&self, src_dir: &str, dst_dir: &str, names: &[String]) -> CoreResult<()> {
-        let src_parent = normalize_virtual_path(src_dir);
-        let dst_parent = normalize_virtual_path(dst_dir);
-        let method = custom_method("MOVE")?;
-        for name in names {
-            let src = join_virtual_path(&src_parent, name);
-            let dst = join_virtual_path(&dst_parent, name);
-            let src_url = self.url_for(&src);
-            let dst_url = self.url_for(&dst);
-            let req = self
-                .authorize(self.http.request(method.clone(), &src_url))
-                .header("Destination", dst_url)
-                .header("Overwrite", "F");
-            self.send_checked(req, &src, &[201, 204]).await?;
-        }
-        Ok(())
+        self.transfer_dav_items("MOVE", src_dir, dst_dir, names)
+            .await
     }
 
     async fn upload_stream(
@@ -538,16 +549,20 @@ pub struct DavEntry {
     pub is_collection: bool,
 }
 
+/// Zero-allocation XML local-name byte slice after the final `:` namespace prefix.
+#[inline]
+fn local_name_bytes(raw: &[u8]) -> &[u8] {
+    match raw.iter().rposition(|&b| b == b':') {
+        Some(idx) => &raw[idx + 1..],
+        None => raw,
+    }
+}
+
 /// Normalizes an XML tag name to its lowercased local name.
 ///
 /// `D:response`, `d:response` and `lp1:response` all become `response`.
 pub fn local_name(raw: &[u8]) -> String {
-    let name = String::from_utf8_lossy(raw);
-    let local = match name.rsplit_once(':') {
-        Some((_, local)) => local,
-        None => name.as_ref(),
-    };
-    local.to_ascii_lowercase()
+    String::from_utf8_lossy(local_name_bytes(raw)).to_ascii_lowercase()
 }
 
 /// Properties collected inside one `<propstat>` block until its `<status>` is checked.
@@ -597,6 +612,14 @@ pub fn parse_multistatus(
     base_path: &str,
     request_path: &str,
 ) -> CoreResult<Vec<DavEntry>> {
+    parse_multistatus_inner(xml, base_path, Some(request_path))
+}
+
+fn parse_multistatus_inner(
+    xml: &str,
+    base_path: &str,
+    exclude_request_path: Option<&str>,
+) -> CoreResult<Vec<DavEntry>> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
 
@@ -610,35 +633,37 @@ pub fn parse_multistatus(
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(event)) => {
-                let name = local_name(event.name().as_ref());
-                match name.as_str() {
-                    "response" => {
-                        current = Some(DavEntry::default());
-                        propstat = None;
+                let qname = event.name();
+                let tag = local_name_bytes(qname.as_ref());
+                if tag.eq_ignore_ascii_case(b"response") {
+                    current = Some(DavEntry::default());
+                    propstat = None;
+                } else if tag.eq_ignore_ascii_case(b"propstat") {
+                    propstat = Some(PropstatScratch::default());
+                } else if tag.eq_ignore_ascii_case(b"href") {
+                    capture = Some("href");
+                } else if tag.eq_ignore_ascii_case(b"displayname") {
+                    capture = Some("displayname");
+                } else if tag.eq_ignore_ascii_case(b"getcontentlength") {
+                    capture = Some("getcontentlength");
+                } else if tag.eq_ignore_ascii_case(b"getlastmodified") {
+                    capture = Some("getlastmodified");
+                } else if tag.eq_ignore_ascii_case(b"getetag") {
+                    capture = Some("getetag");
+                } else if tag.eq_ignore_ascii_case(b"status") {
+                    capture = Some("status");
+                } else if tag.eq_ignore_ascii_case(b"collection") {
+                    if let Some(ps) = propstat.as_mut() {
+                        ps.is_collection = true;
+                    } else if let Some(entry) = current.as_mut() {
+                        entry.is_collection = true;
                     }
-                    "propstat" => {
-                        propstat = Some(PropstatScratch::default());
-                    }
-                    "href" => capture = Some("href"),
-                    "displayname" => capture = Some("displayname"),
-                    "getcontentlength" => capture = Some("getcontentlength"),
-                    "getlastmodified" => capture = Some("getlastmodified"),
-                    "getetag" => capture = Some("getetag"),
-                    "status" => capture = Some("status"),
-                    "collection" => {
-                        if let Some(ps) = propstat.as_mut() {
-                            ps.is_collection = true;
-                        } else if let Some(entry) = current.as_mut() {
-                            entry.is_collection = true;
-                        }
-                    }
-                    _ => {}
                 }
                 buffer.clear();
             }
             Ok(Event::Empty(event)) => {
                 // `<D:collection/>` marks a directory without any text content.
-                if local_name(event.name().as_ref()) == "collection" {
+                if local_name_bytes(event.name().as_ref()).eq_ignore_ascii_case(b"collection") {
                     if let Some(ps) = propstat.as_mut() {
                         ps.is_collection = true;
                     } else if let Some(entry) = current.as_mut() {
@@ -658,81 +683,84 @@ pub fn parse_multistatus(
                 }
             }
             Ok(Event::End(event)) => {
-                let name = local_name(event.name().as_ref());
-                match name.as_str() {
-                    "href" | "displayname" | "getcontentlength" | "getlastmodified" | "getetag"
-                    | "status" => {
-                        if let Some(field) = capture {
-                            let value = buffer.trim().to_string();
-                            match field {
-                                "href" => {
-                                    if let Some(entry) = current.as_mut() {
-                                        if entry.href.is_empty() {
-                                            entry.href = value;
-                                        }
+                let qname = event.name();
+                let tag = local_name_bytes(qname.as_ref());
+                if tag.eq_ignore_ascii_case(b"href")
+                    || tag.eq_ignore_ascii_case(b"displayname")
+                    || tag.eq_ignore_ascii_case(b"getcontentlength")
+                    || tag.eq_ignore_ascii_case(b"getlastmodified")
+                    || tag.eq_ignore_ascii_case(b"getetag")
+                    || tag.eq_ignore_ascii_case(b"status")
+                {
+                    if let Some(field) = capture {
+                        let value = buffer.trim().to_string();
+                        match field {
+                            "href" => {
+                                if let Some(entry) = current.as_mut() {
+                                    if entry.href.is_empty() {
+                                        entry.href = value;
                                     }
                                 }
-                                "status" => {
-                                    if let Some(ps) = propstat.as_mut() {
-                                        ps.status_line = value;
-                                    }
-                                }
-                                "displayname" => {
-                                    let decoded =
-                                        percent_decode_str(&value).decode_utf8_lossy().to_string();
-                                    if let Some(ps) = propstat.as_mut() {
-                                        ps.display_name = Some(decoded);
-                                    } else if let Some(entry) = current.as_mut() {
-                                        entry.display_name = decoded;
-                                    }
-                                }
-                                "getcontentlength" => {
-                                    if let Ok(len) = value.parse::<i64>() {
-                                        if let Some(ps) = propstat.as_mut() {
-                                            ps.content_length = Some(len);
-                                        } else if let Some(entry) = current.as_mut() {
-                                            entry.content_length = len;
-                                        }
-                                    }
-                                }
-                                "getlastmodified" => {
-                                    let ts = parse_http_date(&value);
-                                    if let Some(ps) = propstat.as_mut() {
-                                        ps.modified_at = Some(ts);
-                                    } else if let Some(entry) = current.as_mut() {
-                                        entry.modified_at = ts;
-                                    }
-                                }
-                                "getetag" => {
-                                    let et = if value.is_empty() { None } else { Some(value) };
-                                    if let Some(ps) = propstat.as_mut() {
-                                        ps.etag = et;
-                                    } else if let Some(entry) = current.as_mut() {
-                                        entry.etag = et;
-                                    }
-                                }
-                                _ => {}
                             }
-                        }
-                        capture = None;
-                        buffer.clear();
-                    }
-                    "propstat" => {
-                        if let (Some(ps), Some(entry)) = (propstat.take(), current.as_mut()) {
-                            if ps.is_ok() {
-                                ps.apply_to(entry);
+                            "status" => {
+                                if let Some(ps) = propstat.as_mut() {
+                                    ps.status_line = value;
+                                }
                             }
+                            "displayname" => {
+                                let decoded =
+                                    percent_decode_str(&value).decode_utf8_lossy().to_string();
+                                if let Some(ps) = propstat.as_mut() {
+                                    ps.display_name = Some(decoded);
+                                } else if let Some(entry) = current.as_mut() {
+                                    entry.display_name = decoded;
+                                }
+                            }
+                            "getcontentlength" => {
+                                if let Ok(len) = value.parse::<i64>() {
+                                    if let Some(ps) = propstat.as_mut() {
+                                        ps.content_length = Some(len);
+                                    } else if let Some(entry) = current.as_mut() {
+                                        entry.content_length = len;
+                                    }
+                                }
+                            }
+                            "getlastmodified" => {
+                                let ts = parse_http_date(&value);
+                                if let Some(ps) = propstat.as_mut() {
+                                    ps.modified_at = Some(ts);
+                                } else if let Some(entry) = current.as_mut() {
+                                    entry.modified_at = ts;
+                                }
+                            }
+                            "getetag" => {
+                                let et = if value.is_empty() { None } else { Some(value) };
+                                if let Some(ps) = propstat.as_mut() {
+                                    ps.etag = et;
+                                } else if let Some(entry) = current.as_mut() {
+                                    entry.etag = et;
+                                }
+                            }
+                            _ => {}
                         }
                     }
-                    "response" => {
-                        if let Some(mut entry) = current.take() {
-                            entry.path = href_to_virtual_path(&entry.href, base_path);
-                            if !same_path(&entry.path, request_path) {
-                                entries.push(entry);
-                            }
+                    capture = None;
+                    buffer.clear();
+                } else if tag.eq_ignore_ascii_case(b"propstat") {
+                    if let (Some(ps), Some(entry)) = (propstat.take(), current.as_mut()) {
+                        if ps.is_ok() {
+                            ps.apply_to(entry);
                         }
                     }
-                    _ => {}
+                } else if tag.eq_ignore_ascii_case(b"response") {
+                    if let Some(mut entry) = current.take() {
+                        entry.path = href_to_virtual_path(&entry.href, base_path);
+                        let is_self = exclude_request_path
+                            .is_some_and(|req_path| same_path(&entry.path, req_path));
+                        if !is_self {
+                            entries.push(entry);
+                        }
+                    }
                 }
             }
             Ok(Event::Eof) => break,

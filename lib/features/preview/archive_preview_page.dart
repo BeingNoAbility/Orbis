@@ -223,7 +223,19 @@ class _LiveArchivePreviewPageState
     }
   }
 
+  static const int _maxExtractedTextPreviewBytes = 256 * 1024;
+
   Future<void> _showExtractedDialog(ArchiveItemView item, Uint8List bytes) {
+    final isTruncatedText =
+        !item.isImage && bytes.length > _maxExtractedTextPreviewBytes;
+    final previewText = item.isImage
+        ? null
+        : utf8.decode(
+            isTruncatedText
+                ? bytes.sublist(0, _maxExtractedTextPreviewBytes)
+                : bytes,
+            allowMalformed: true,
+          );
     return showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -233,14 +245,27 @@ class _LiveArchivePreviewPageState
           child: item.isImage
               ? Image.memory(
                   bytes,
+                  cacheWidth: 960,
                   fit: BoxFit.contain,
                   errorBuilder: (_, _, _) => Text(
                     'Extracted ${formatFileSize(bytes.length)} (image preview unavailable)',
                   ),
                 )
               : SingleChildScrollView(
-                  child: SelectableText(
-                    utf8.decode(bytes, allowMalformed: true),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isTruncatedText)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            'Showing first 256 KB of ${formatFileSize(bytes.length)}',
+                            style: Theme.of(context).textTheme.labelSmall,
+                          ),
+                        ),
+                      SelectableText(previewText!),
+                    ],
                   ),
                 ),
         ),
@@ -324,12 +349,17 @@ class _LiveArchivePreviewPageState
             if (bytes == null) {
               return const Center(child: CircularProgressIndicator());
             }
+            final widthPx =
+                MediaQuery.sizeOf(context).width *
+                MediaQuery.devicePixelRatioOf(context);
+            final cacheWidth = widthPx.round().clamp(1080, 2560);
             return InteractiveViewer(
               minScale: 0.7,
               maxScale: 4,
               child: Center(
                 child: Image.memory(
                   bytes,
+                  cacheWidth: cacheWidth,
                   fit: BoxFit.contain,
                   errorBuilder: (_, _, _) => Text(
                     'Page ${index + 1}: ${item.name} (${formatFileSize(bytes.length)})',
@@ -469,53 +499,63 @@ class ArchivePreviewPage extends StatelessWidget {
                   ),
                   const Divider(height: 1),
                   Expanded(
-                    child: ListView.separated(
+                    child: ListView.builder(
                       itemCount: entries.length,
-                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemExtent: 64,
                       itemBuilder: (context, index) {
                         final item = entries[index];
                         final isImage = item.isImage;
-                        return ListTile(
-                          dense: true,
-                          leading: Icon(
-                            item.isDir
-                                ? Icons.folder_rounded
-                                : isImage
-                                ? Icons.image_outlined
-                                : Icons.description_outlined,
-                            size: 20,
-                            color: item.isDir
-                                ? const Color(0xFFE0A93B)
-                                : isImage
-                                ? const Color(0xFF4FAE8B)
-                                : scheme.primary,
+                        return DecoratedBox(
+                          decoration: BoxDecoration(
+                            border: Border(
+                              bottom: BorderSide(
+                                color: theme.dividerColor,
+                                width: 0.5,
+                              ),
+                            ),
                           ),
-                          title: Text(
-                            item.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                          child: ListTile(
+                            dense: true,
+                            leading: Icon(
+                              item.isDir
+                                  ? Icons.folder_rounded
+                                  : isImage
+                                  ? Icons.image_outlined
+                                  : Icons.description_outlined,
+                              size: 20,
+                              color: item.isDir
+                                  ? const Color(0xFFE0A93B)
+                                  : isImage
+                                  ? const Color(0xFF4FAE8B)
+                                  : scheme.primary,
+                            ),
+                            title: Text(
+                              item.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: item.isDir
+                                ? null
+                                : Text(
+                                    '${formatFileSize(item.uncompressedSize)}  ·  '
+                                    '${item.methodLabel} (${formatFileSize(item.compressedSize)})',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                            trailing: item.isDir
+                                ? null
+                                : TextButton.icon(
+                                    onPressed: () => onExtractEntry?.call(item),
+                                    icon: Icon(
+                                      isImage
+                                          ? Icons.visibility_outlined
+                                          : Icons.download,
+                                      size: 16,
+                                    ),
+                                    label: Text(isImage ? 'Peek' : 'Extract'),
+                                  ),
                           ),
-                          subtitle: item.isDir
-                              ? null
-                              : Text(
-                                  '${formatFileSize(item.uncompressedSize)}  ·  '
-                                  '${item.methodLabel} (${formatFileSize(item.compressedSize)})',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                          trailing: item.isDir
-                              ? null
-                              : TextButton.icon(
-                                  onPressed: () => onExtractEntry?.call(item),
-                                  icon: Icon(
-                                    isImage
-                                        ? Icons.visibility_outlined
-                                        : Icons.download,
-                                    size: 16,
-                                  ),
-                                  label: Text(isImage ? 'Peek' : 'Extract'),
-                                ),
                         );
                       },
                     ),

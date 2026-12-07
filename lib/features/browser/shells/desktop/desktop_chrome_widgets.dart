@@ -108,10 +108,10 @@ class DesktopTabStrip extends ConsumerWidget {
                               tab.displayLabel(isZh: strings.isZh),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
+                              style: theme.textTheme.labelMedium?.copyWith(
                                 fontWeight: active
                                     ? FontWeight.w600
-                                    : FontWeight.w400,
+                                    : FontWeight.w500,
                               ),
                             ),
                           ),
@@ -231,7 +231,7 @@ class DesktopSortHeader extends ConsumerWidget {
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(
+                  style: theme.textTheme.labelMedium?.copyWith(
                     fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                     color: active
                         ? theme.colorScheme.primary
@@ -698,10 +698,7 @@ class DesktopStatusBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final transfers = ref.watch(transferListProvider).value ?? const [];
-    final runningCount = transfers
-        .where((t) => t.status == TransferStatus.running)
-        .length;
+    final runningCount = ref.watch(runningTransferCountProvider);
     final totalBytes = selected.fold<int>(
       0,
       (sum, e) => sum + (e.isDir ? 0 : e.size),

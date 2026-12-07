@@ -53,19 +53,12 @@ class AppStrings {
   String get sitesTooltip => isZh ? '切换站点' : 'Sites';
   String get displayName => isZh ? '显示名称' : 'Display name';
   String get baseUrl => isZh ? '服务器地址' : 'Base URL';
-  String get smbShareUrl => isZh ? 'SMB 共享地址' : 'SMB Share URL';
   String get username =>
       isZh ? '用户名（匿名可留空）' : 'Username (leave empty if anonymous)';
-  String get smbUsername =>
-      isZh ? '用户名（访客可留空）' : 'Username (leave empty for Guest)';
   String get password => isZh ? '密码' : 'Password';
   String get allowInsecureTls =>
       isZh ? '允许自签名 HTTPS 证书' : 'Allow self-signed TLS';
   String get testConnection => isZh ? '测试连接' : 'Test connection';
-  String get smbBetaLabel => isZh ? 'SMB（实验性）' : 'SMB (Beta)';
-  String get smbExperimentalHint => isZh
-      ? '实验性 SMB 3.1.1 驱动 · 支持局域网共享与本地滑窗流媒体代理'
-      : 'Experimental SMB 3.1.1 (Pure Rust) · LAN shares via sliding-window streaming proxy';
 
   // -- Toolbar & Context Menu --
   String get backToParent => isZh ? '返回上级目录' : 'Back to parent';
@@ -91,7 +84,6 @@ class AppStrings {
   String get colName => isZh ? '名称' : 'Name';
   String get colSize => isZh ? '大小' : 'Size';
   String get colModified => isZh ? '修改时间' : 'Modified';
-  String get speedUnlimited => isZh ? '不限速' : 'Unlimited';
 
   // -- Settings --
   String get settingsTitle => isZh ? '设置' : 'Settings';
@@ -127,13 +119,6 @@ class AppStrings {
       : 'Turn off to stop recording recently opened files and media';
   String get clearHistoryTitle => isZh ? '清空历史记录' : 'Clear History';
   String get historyCleared => isZh ? '已清空历史记录' : 'History cleared';
-
-  String get sortingSection => isZh ? '目录与排序' : 'Directory & Sorting';
-  String get naturalSortTitle =>
-      isZh ? '自然排序规则 (ICU4X)' : 'Natural Sort Locale (ICU4X)';
-  String get naturalSortSubtitle => isZh
-      ? '仿资源管理器自然数字与本地语言排序（支持拼音、笔画、假名等）'
-      : 'Explorer-style natural numbers and locale collation';
 
   String get playbackSection => isZh ? '播放与字幕' : 'Playback & Subtitles';
   String get subtitleEncodingTitle => isZh ? '字幕编码自动识别' : 'Subtitle Encoding';
@@ -213,14 +198,12 @@ class AppStrings {
   String get resetShortcuts => isZh ? '恢复默认按键' : 'Reset Defaults';
   String get pressNewKeyHint => isZh ? '请按下新的按键...' : 'Press a new key...';
 
-  String get securitySection => isZh ? '安全与流媒体' : 'Security & Streaming';
   String get credentialStorageTitle => isZh ? '凭据安全存储' : 'Credential Storage';
   String get localProxyTitle => isZh ? '本地回环流媒体代理' : 'Local Streaming Proxy';
   String get localProxySubtitle => isZh
       ? '滑窗环形预读缓存 · 403 自动续期 · 302 重定向鉴权头保留'
       : 'Sliding-window RingBuffer read-ahead · 403 auto-refresh · 302 header preservation';
 
-  String get aboutSection => isZh ? '关于' : 'About';
   String get aboutSubtitle => isZh
       ? '高性能跨平台 OpenList / WebDAV 客户端 · GPL-3.0'
       : 'High-Performance OpenList & WebDAV Client · GPL-3.0';

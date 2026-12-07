@@ -1,5 +1,8 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:orbis/app.dart';
 import 'package:orbis/core/bridge/rust_core_repository.dart';
 import 'package:orbis/core/platform/android_platform_bridge.dart';
@@ -14,18 +17,41 @@ import 'package:path_provider/path_provider.dart';
 /// playback so pure file-browsing launches stay fast and lean on desktop RAM.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await RustLib.init();
 
-  final supportDirectory = await getApplicationSupportDirectory();
+  // Run independent bootstrap steps concurrently to cut cold-start latency.
+  final (_, supportDirectory, isAndroidTv) = await (
+    RustLib.init(),
+    getApplicationSupportDirectory(),
+    AndroidPlatformBridge.isAndroidTv(),
+  ).wait;
+
+  // Tune decoded image cache budget per hardware class (prevents TV/mobile OOM).
+  final imageCache = PaintingBinding.instance.imageCache;
+  if (isAndroidTv) {
+    imageCache.maximumSize = 120;
+    imageCache.maximumSizeBytes = 40 * 1024 * 1024;
+  } else if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+    imageCache.maximumSize = 200;
+    imageCache.maximumSizeBytes = 64 * 1024 * 1024;
+  } else {
+    imageCache.maximumSize = 400;
+    imageCache.maximumSizeBytes = 128 * 1024 * 1024;
+  }
+
   final dataDir = '${supportDirectory.path}/orbis';
-  await const RustCoreRepository().initCore(dataDir);
-  final isAndroidTv = await AndroidPlatformBridge.isAndroidTv();
-  final preloadedSettings = await FileSettingsStorage().read();
+  final settingsStorage = FileSettingsStorage(
+    supportDirectory: supportDirectory,
+  );
+  final (_, preloadedSettings) = await (
+    const RustCoreRepository().initCore(dataDir),
+    settingsStorage.read(),
+  ).wait;
 
   runApp(
     ProviderScope(
       overrides: [
         nativeAndroidTvProvider.overrideWithValue(isAndroidTv),
+        settingsStorageProvider.overrideWithValue(settingsStorage),
         if (preloadedSettings != null)
           initialAppSettingsProvider.overrideWithValue(preloadedSettings),
       ],

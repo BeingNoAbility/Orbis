@@ -1082,6 +1082,267 @@ class FakeCoreRepository implements CoreRepository {
     return removed;
   }
 
+  /// Optional override for [resolveExternalLaunchTarget] in tests.
+  ExternalLaunchTarget Function({
+    required String serverId,
+    required String path,
+    String? password,
+  })?
+  externalLaunchTargetOverride;
+
+  int resolveExternalLaunchCalls = 0;
+
+  @override
+  Future<ExternalLaunchTarget> resolveExternalLaunchTarget({
+    required String serverId,
+    required String path,
+    String? password,
+  }) async {
+    _guard();
+    resolveExternalLaunchCalls += 1;
+    final override = externalLaunchTargetOverride;
+    if (override != null) {
+      return override(serverId: serverId, path: path, password: password);
+    }
+    if (serverId == '__local__') {
+      return ExternalLaunchTarget(
+        url: path,
+        headers: const <HeaderPair>[],
+        isLocal: true,
+        isDirectPassthrough: true,
+        requiresAuth: false,
+        mimeType: 'application/octet-stream',
+        fallbackProxyUrl: null,
+        size: 1024,
+        providerLabel: 'Local',
+      );
+    }
+    final srv = _servers.where((s) => s.id == serverId).firstOrNull;
+    final isWebDav = srv?.serverType == ServerType.webDav;
+    final lower = path.toLowerCase();
+    final mime =
+        lower.endsWith('.mkv') ||
+            lower.endsWith('.mp4') ||
+            lower.endsWith('.mov')
+        ? 'video/mp4'
+        : lower.endsWith('.mp3') || lower.endsWith('.flac')
+        ? 'audio/mpeg'
+        : lower.endsWith('.pdf')
+        ? 'application/pdf'
+        : 'application/octet-stream';
+    final entry = _tree.values
+        .expand((l) => l)
+        .where((e) => e.path == path)
+        .firstOrNull;
+    return ExternalLaunchTarget(
+      url: isWebDav
+          ? 'https://demo.example.invalid/dav$path'
+          : 'https://demo.example.invalid/d$path?sign=fake-direct',
+      headers: isWebDav
+          ? const <HeaderPair>[
+              HeaderPair(name: 'Authorization', value: 'Basic ZGVtbzpkZW1v'),
+            ]
+          : const <HeaderPair>[],
+      isLocal: false,
+      isDirectPassthrough: !isWebDav,
+      requiresAuth: isWebDav,
+      mimeType: mime,
+      fallbackProxyUrl: isWebDav ? 'http://127.0.0.1:41234/stream/fake' : null,
+      size: entry?.size ?? 0,
+      providerLabel: isWebDav ? 'WebDAV' : 'OpenList',
+    );
+  }
+
+  final StreamController<LocalOpenListStatus> _sidecarEvents =
+      StreamController<LocalOpenListStatus>.broadcast();
+
+  /// Seeded in-memory Local OpenList sidecar state for Desktop UI & provider tests.
+  LocalOpenListStatus fakeSidecarStatus = const LocalOpenListStatus(
+    supported: true,
+    phase: SidecarPhase.notInstalled,
+    installed: false,
+    installedVersion: '',
+    binaryPath: '/tmp/orbis_fake/sidecar/openlist/bin/openlist',
+    dataDir: '/tmp/orbis_fake/sidecar/openlist/data',
+    port: 15244,
+    bindLan: false,
+    autoStart: true,
+    localUrl: 'http://127.0.0.1:15244',
+    lanUrl: '',
+    mirrorPrefix: '',
+    existing5244Detected: false,
+    lastError: null,
+    recentLogs: <String>[],
+    downloadDoneBytes: 0,
+    downloadTotalBytes: 0,
+  );
+  bool _sidecarInitialized = false;
+  int sidecarStartCalls = 0;
+  int sidecarStopCalls = 0;
+  int sidecarInstallCalls = 0;
+
+  LocalOpenListStatus _copySidecar({
+    SidecarPhase? phase,
+    bool? installed,
+    String? installedVersion,
+    int? port,
+    bool? bindLan,
+    bool? autoStart,
+    String? mirrorPrefix,
+    List<String>? recentLogs,
+    int? downloadDoneBytes,
+    int? downloadTotalBytes,
+  }) {
+    final nextPort = port ?? fakeSidecarStatus.port;
+    final nextBindLan = bindLan ?? fakeSidecarStatus.bindLan;
+    return LocalOpenListStatus(
+      supported: fakeSidecarStatus.supported,
+      phase: phase ?? fakeSidecarStatus.phase,
+      installed: installed ?? fakeSidecarStatus.installed,
+      installedVersion: installedVersion ?? fakeSidecarStatus.installedVersion,
+      binaryPath: fakeSidecarStatus.binaryPath,
+      dataDir: fakeSidecarStatus.dataDir,
+      port: nextPort,
+      bindLan: nextBindLan,
+      autoStart: autoStart ?? fakeSidecarStatus.autoStart,
+      localUrl: 'http://127.0.0.1:$nextPort',
+      lanUrl: nextBindLan ? 'http://10.0.0.42:$nextPort' : '',
+      mirrorPrefix: mirrorPrefix ?? fakeSidecarStatus.mirrorPrefix,
+      existing5244Detected: fakeSidecarStatus.existing5244Detected,
+      lastError: null,
+      recentLogs: recentLogs ?? fakeSidecarStatus.recentLogs,
+      downloadDoneBytes:
+          downloadDoneBytes ?? fakeSidecarStatus.downloadDoneBytes,
+      downloadTotalBytes:
+          downloadTotalBytes ?? fakeSidecarStatus.downloadTotalBytes,
+    );
+  }
+
+  @override
+  Future<LocalOpenListStatus> getLocalOpenListStatus() async {
+    _guard();
+    return fakeSidecarStatus;
+  }
+
+  @override
+  Future<LocalOpenListStatus> installLocalOpenList({
+    String? mirrorPrefix,
+  }) async {
+    _guard();
+    sidecarInstallCalls += 1;
+    fakeSidecarStatus = _copySidecar(
+      phase: SidecarPhase.downloading,
+      mirrorPrefix: mirrorPrefix ?? fakeSidecarStatus.mirrorPrefix,
+      downloadDoneBytes: 500,
+      downloadTotalBytes: 1000,
+    );
+    _sidecarEvents.add(fakeSidecarStatus);
+    fakeSidecarStatus = _copySidecar(
+      phase: SidecarPhase.stopped,
+      installed: true,
+      installedVersion: 'v4.2.10',
+      downloadDoneBytes: 1000,
+      downloadTotalBytes: 1000,
+      recentLogs: const <String>['installed v4.2.10'],
+    );
+    _sidecarEvents.add(fakeSidecarStatus);
+    return fakeSidecarStatus;
+  }
+
+  @override
+  Future<LocalOpenListStatus> importLocalOpenListBinary(
+    String sourcePath,
+  ) async {
+    _guard();
+    fakeSidecarStatus = _copySidecar(
+      phase: SidecarPhase.stopped,
+      installed: true,
+      installedVersion: 'custom',
+      recentLogs: <String>['imported $sourcePath'],
+    );
+    _sidecarEvents.add(fakeSidecarStatus);
+    return fakeSidecarStatus;
+  }
+
+  @override
+  Future<LocalOpenListStartResult> startLocalOpenList() async {
+    _guard();
+    sidecarStartCalls += 1;
+    final initialPwd = _sidecarInitialized ? null : 'FakeInitPass12345678';
+    _sidecarInitialized = true;
+    fakeSidecarStatus = _copySidecar(
+      phase: SidecarPhase.running,
+      installed: true,
+      installedVersion: fakeSidecarStatus.installedVersion.isEmpty
+          ? 'v4.2.10'
+          : fakeSidecarStatus.installedVersion,
+      recentLogs: <String>[
+        ...fakeSidecarStatus.recentLogs,
+        'OpenList listening on ${fakeSidecarStatus.localUrl}',
+      ],
+    );
+    _sidecarEvents.add(fakeSidecarStatus);
+    return LocalOpenListStartResult(
+      status: fakeSidecarStatus,
+      initialAdminPassword: initialPwd,
+    );
+  }
+
+  @override
+  Future<LocalOpenListStatus> stopLocalOpenList() async {
+    _guard();
+    sidecarStopCalls += 1;
+    fakeSidecarStatus = _copySidecar(
+      phase: fakeSidecarStatus.installed
+          ? SidecarPhase.stopped
+          : SidecarPhase.notInstalled,
+    );
+    _sidecarEvents.add(fakeSidecarStatus);
+    return fakeSidecarStatus;
+  }
+
+  @override
+  Future<LocalOpenListStatus> updateLocalOpenListConfig(
+    LocalOpenListConfigPatch patch,
+  ) async {
+    _guard();
+    fakeSidecarStatus = _copySidecar(
+      port: patch.preferredPort,
+      bindLan: patch.bindLan,
+      autoStart: patch.autoStart,
+      mirrorPrefix: patch.mirrorPrefix,
+    );
+    _sidecarEvents.add(fakeSidecarStatus);
+    return fakeSidecarStatus;
+  }
+
+  @override
+  Future<String> resetLocalOpenListAdminPassword() async {
+    _guard();
+    _sidecarInitialized = true;
+    return 'ResetAdminPass987654';
+  }
+
+  @override
+  Future<LocalOpenListStatus> uninstallLocalOpenList({
+    bool removeData = false,
+  }) async {
+    _guard();
+    if (removeData) _sidecarInitialized = false;
+    fakeSidecarStatus = _copySidecar(
+      phase: SidecarPhase.notInstalled,
+      installed: false,
+      installedVersion: '',
+      recentLogs: const <String>[],
+    );
+    _sidecarEvents.add(fakeSidecarStatus);
+    return fakeSidecarStatus;
+  }
+
+  @override
+  Stream<LocalOpenListStatus> subscribeLocalOpenListEvents() =>
+      _sidecarEvents.stream;
+
   void _guard() {
     if (failEverything) {
       throw Exception('[ERROR] fake failure');

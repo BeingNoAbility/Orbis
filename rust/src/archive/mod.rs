@@ -17,6 +17,8 @@ const EOCD_SIGNATURE: u32 = 0x0605_4b50;
 const CD_HEADER_SIGNATURE: u32 = 0x0201_4b50;
 const LOCAL_HEADER_SIGNATURE: u32 = 0x0403_4b50;
 const TAIL_PROBE_BYTES: u64 = 65_536;
+/// Hard safety cap on a single extracted archive entry (64 MiB) to prevent OOM / zip bombs.
+pub const MAX_EXTRACT_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Metadata of a single file or directory inside a remote ZIP/CBZ archive.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -86,6 +88,14 @@ pub async fn extract_zip_entry(
     let comp_len = u64::try_from(entry.compressed_size)
         .map_err(|_| CoreError::InvalidArgument("negative compressed_size".to_string()))?;
 
+    let uncomp_len = u64::try_from(entry.uncompressed_size.max(0)).unwrap_or(u64::MAX);
+    if comp_len > MAX_EXTRACT_BYTES || uncomp_len > MAX_EXTRACT_BYTES {
+        return Err(CoreError::Unsupported(format!(
+            "archive entry exceeds maximum in-memory preview size ({} MiB)",
+            MAX_EXTRACT_BYTES / (1024 * 1024)
+        )));
+    }
+
     // Fetch local file header (30 bytes) + generous allowance for filename/extra + compressed data.
     let probe_end = local_off + 30 + entry.name.len() as u64 + 512 + comp_len;
     let total_len = resolve_total_len(http, stream).await?;
@@ -103,7 +113,7 @@ pub async fn extract_zip_entry(
     let data_end = data_start + comp_len as usize;
 
     let compressed = if data_end <= raw.len() {
-        &raw[data_start..data_end]
+        raw[data_start..data_end].to_vec()
     } else {
         return Err(CoreError::InvalidArgument(
             "ZIP local entry exceeded fetched range".to_string(),
@@ -111,14 +121,25 @@ pub async fn extract_zip_entry(
     };
 
     match entry.compression_method {
-        0 => Ok(compressed.to_vec()),
+        0 => Ok(compressed),
         8 => {
-            let mut decoder = DeflateDecoder::new(compressed);
-            let mut out = Vec::with_capacity(entry.uncompressed_size.max(0) as usize);
-            decoder
-                .read_to_end(&mut out)
-                .map_err(|e| CoreError::Io(format!("deflate decode failed: {e}")))?;
-            Ok(out)
+            let cap_hint = (uncomp_len.min(MAX_EXTRACT_BYTES)) as usize;
+            tokio::task::spawn_blocking(move || -> CoreResult<Vec<u8>> {
+                let mut decoder = DeflateDecoder::new(&compressed[..]).take(MAX_EXTRACT_BYTES + 1);
+                let mut out = Vec::with_capacity(cap_hint.min(4 * 1024 * 1024));
+                decoder
+                    .read_to_end(&mut out)
+                    .map_err(|e| CoreError::Io(format!("deflate decode failed: {e}")))?;
+                if (out.len() as u64) > MAX_EXTRACT_BYTES {
+                    return Err(CoreError::Unsupported(format!(
+                        "decompressed archive entry exceeds maximum preview size ({} MiB)",
+                        MAX_EXTRACT_BYTES / (1024 * 1024)
+                    )));
+                }
+                Ok(out)
+            })
+            .await
+            .map_err(|e| CoreError::Io(format!("deflate task panicked: {e}")))?
         }
         other => Err(CoreError::Unsupported(format!(
             "unsupported ZIP compression method {other}"

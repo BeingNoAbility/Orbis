@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -233,7 +234,22 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
         } catch (_) {}
       }
       if (tocTitles.isNotEmpty) {
-        metadata = parseOpfPackage(opfXml, opfEntry, tocTitles: tocTitles);
+        final enrichedChapters = List<EpubChapterRef>.unmodifiable([
+          for (final ch in metadata.chapters)
+            if ((tocTitles[ch.zipPath] ?? tocTitles[ch.href])
+                case final nextTitle?)
+              ch.withTitle(nextTitle)
+            else
+              ch,
+        ]);
+        metadata = EpubBookMetadata(
+          title: metadata.title,
+          author: metadata.author,
+          opfPath: metadata.opfPath,
+          chapters: enrichedChapters,
+          tocZipPath: metadata.tocZipPath,
+          navZipPath: metadata.navZipPath,
+        );
       }
 
       if (metadata.chapters.isEmpty) {
@@ -271,6 +287,13 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
     }
   }
 
+  Future<List<EpubTextBlock>> _parseChapterBlocks(String xhtml) {
+    if (xhtml.length < 32 * 1024) {
+      return Future<List<EpubTextBlock>>.value(parseXhtmlToBlocks(xhtml));
+    }
+    return Isolate.run(() => parseXhtmlToBlocks(xhtml));
+  }
+
   Future<void> _openChapter(int index) async {
     final book = _book;
     final serverId = ref.read(activeServerIdProvider);
@@ -301,7 +324,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
     try {
       final exactName = _resolveExactEntry(chapter.zipPath) ?? chapter.zipPath;
       final xhtml = await _extractUtf8(serverId, exactName);
-      final blocks = parseXhtmlToBlocks(xhtml);
+      final blocks = await _parseChapterBlocks(xhtml);
       if (!mounted) return;
       _cachePut(chapter.zipPath, blocks);
       setState(() {
@@ -331,8 +354,9 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
     try {
       final exactName = _resolveExactEntry(next.zipPath) ?? next.zipPath;
       final xhtml = await _extractUtf8(serverId, exactName);
+      final blocks = await _parseChapterBlocks(xhtml);
       if (!mounted) return;
-      _cachePut(next.zipPath, parseXhtmlToBlocks(xhtml));
+      _cachePut(next.zipPath, blocks);
     } catch (_) {}
   }
 
@@ -459,6 +483,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
               Flexible(
                 child: ListView.builder(
                   shrinkWrap: true,
+                  itemExtent: 44,
                   itemCount: book.chapters.length,
                   itemBuilder: (_, idx) {
                     final ch = book.chapters[idx];

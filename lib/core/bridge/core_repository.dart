@@ -260,4 +260,41 @@ abstract interface class CoreRepository {
 
   /// Clears all cached remote archive central directories from RAM.
   Future<int> clearArchiveCache();
+
+  /// Resolves smart external-app launch metadata (direct URL passthrough vs
+  /// desktop proxy fallback vs local file path).
+  Future<ExternalLaunchTarget> resolveExternalLaunchTarget({
+    required String serverId,
+    required String path,
+    String? password,
+  });
+
+  /// Returns the live status of the Desktop Local OpenList sidecar engine.
+  Future<LocalOpenListStatus> getLocalOpenListStatus();
+
+  /// Downloads, verifies (MD5), and installs the official OpenList binary.
+  Future<LocalOpenListStatus> installLocalOpenList({String? mirrorPrefix});
+
+  /// Imports a user-supplied local `openlist` executable or release archive.
+  Future<LocalOpenListStatus> importLocalOpenListBinary(String sourcePath);
+
+  /// Starts the managed Local OpenList sidecar (bootstrapping admin password on first run).
+  Future<LocalOpenListStartResult> startLocalOpenList();
+
+  /// Gracefully stops the running Local OpenList sidecar process.
+  Future<LocalOpenListStatus> stopLocalOpenList();
+
+  /// Updates sidecar settings (port, LAN bind, auto-start, mirror prefix).
+  Future<LocalOpenListStatus> updateLocalOpenListConfig(
+    LocalOpenListConfigPatch patch,
+  );
+
+  /// Resets the managed Local OpenList admin password and returns the new secret.
+  Future<String> resetLocalOpenListAdminPassword();
+
+  /// Stops and removes the managed Local OpenList binary (optionally clearing `data/`).
+  Future<LocalOpenListStatus> uninstallLocalOpenList({bool removeData = false});
+
+  /// Streams real-time sidecar lifecycle & download progress updates.
+  Stream<LocalOpenListStatus> subscribeLocalOpenListEvents();
 }

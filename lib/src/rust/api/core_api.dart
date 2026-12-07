@@ -422,3 +422,67 @@ Future<PlatformInt64> clearDirCache() =>
 /// Clears all cached remote archive central-directory entries from RAM.
 Future<PlatformInt64> clearArchiveCache() =>
     RustLib.instance.api.crateApiCoreApiClearArchiveCache();
+
+/// Resolves the optimal external-app launch strategy for `(server_id, path)`:
+/// - Local files (`LOCAL_SERVER_ID`) return the native OS filesystem path directly.
+/// - Remote OpenList / WebDAV items resolve the upstream stream URL + required headers,
+///   marking `is_direct_passthrough = headers.is_empty()` so external video/audio players
+///   can stream directly without downloading or fragile background proxying.
+/// - Registers an on-demand `fallback_proxy_url` ONLY when headers/auth are required
+///   (safe for Desktop external players where the OS does not freeze background processes).
+Future<ExternalLaunchTarget> resolveExternalLaunchTarget({
+  required String serverId,
+  required String path,
+  String? password,
+}) => RustLib.instance.api.crateApiCoreApiResolveExternalLaunchTarget(
+  serverId: serverId,
+  path: path,
+  password: password,
+);
+
+/// Returns the live status of the Desktop on-demand Local OpenList sidecar engine.
+Future<LocalOpenListStatus> getLocalOpenlistStatus() =>
+    RustLib.instance.api.crateApiCoreApiGetLocalOpenlistStatus();
+
+/// Downloads, verifies (MD5), and installs the official OpenList binary for this Desktop host.
+Future<LocalOpenListStatus> installLocalOpenlist({String? mirrorPrefix}) =>
+    RustLib.instance.api.crateApiCoreApiInstallLocalOpenlist(
+      mirrorPrefix: mirrorPrefix,
+    );
+
+/// Imports a user-supplied local `openlist` executable or `.tar.gz`/`.zip` release archive.
+Future<LocalOpenListStatus> importLocalOpenlistBinary({
+  required String sourcePath,
+}) => RustLib.instance.api.crateApiCoreApiImportLocalOpenlistBinary(
+  sourcePath: sourcePath,
+);
+
+/// Starts the managed Local OpenList sidecar (bootstrapping a random admin password on first run).
+Future<LocalOpenListStartResult> startLocalOpenlist() =>
+    RustLib.instance.api.crateApiCoreApiStartLocalOpenlist();
+
+/// Gracefully stops the running Local OpenList sidecar process.
+Future<LocalOpenListStatus> stopLocalOpenlist() =>
+    RustLib.instance.api.crateApiCoreApiStopLocalOpenlist();
+
+/// Updates sidecar preferences (`preferred_port`, `bind_lan`, `auto_start`, `mirror_prefix`),
+/// smoothly restarting when network binding changes while running.
+Future<LocalOpenListStatus> updateLocalOpenlistConfig({
+  required LocalOpenListConfigPatch patch,
+}) =>
+    RustLib.instance.api.crateApiCoreApiUpdateLocalOpenlistConfig(patch: patch);
+
+/// Resets the managed Local OpenList `admin` password and returns the fresh secret for OS Keychain.
+Future<String> resetLocalOpenlistAdminPassword() =>
+    RustLib.instance.api.crateApiCoreApiResetLocalOpenlistAdminPassword();
+
+/// Stops and removes the managed Local OpenList binary (optionally clearing `data/`).
+Future<LocalOpenListStatus> uninstallLocalOpenlist({
+  required bool removeData,
+}) => RustLib.instance.api.crateApiCoreApiUninstallLocalOpenlist(
+  removeData: removeData,
+);
+
+/// Streams real-time sidecar lifecycle & download progress updates to Flutter.
+Stream<LocalOpenListStatus> subscribeLocalOpenlistEvents() =>
+    RustLib.instance.api.crateApiCoreApiSubscribeLocalOpenlistEvents();

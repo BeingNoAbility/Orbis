@@ -279,6 +279,7 @@ jobs:
             --icon-file AppDir/usr/share/icons/hicolor/256x256/apps/orbis.png \
             --desktop-file AppDir/usr/share/applications/orbis.desktop \
             --output appimage
+          rm -f linuxdeploy-x86_64.AppImage
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -286,7 +287,7 @@ jobs:
           name: orbis-linux-x64
           path: |
             orbis-linux-x64.tar.gz
-            *.AppImage
+            Orbis-*.AppImage
 
   build-macos:
     name: macOS unsigned

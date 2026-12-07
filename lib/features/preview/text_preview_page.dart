@@ -31,7 +31,7 @@ class TextPreviewPage extends ConsumerStatefulWidget {
 }
 
 class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
-  String? _text;
+  List<String>? _lines;
   String? _error;
   bool _truncated = false;
   bool _looksBinary = false;
@@ -72,12 +72,14 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
       if (_containsBinaryBytes(bytes)) {
         setState(() {
           _looksBinary = true;
-          _text = '';
+          _lines = const <String>[];
         });
         return;
       }
+      final decoded = utf8.decode(bytes, allowMalformed: true);
+      final lines = const LineSplitter().convert(decoded);
       setState(() {
-        _text = utf8.decode(bytes, allowMalformed: true);
+        _lines = lines;
         _truncated = response.length > maxTextPreviewBytes;
       });
     } catch (error) {
@@ -145,19 +147,22 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
         ),
       );
     }
-    final text = _text;
-    if (text == null) {
+    final lines = _lines;
+    if (lines == null) {
       return const Center(child: CircularProgressIndicator());
     }
     return Scrollbar(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: SelectableText(
-          text,
-          style: const TextStyle(
-            fontFamily: 'monospace',
-            fontSize: 13,
-            height: 1.45,
+      child: SelectionArea(
+        child: ListView.builder(
+          padding: const EdgeInsets.all(16),
+          itemCount: lines.length,
+          itemBuilder: (_, index) => Text(
+            lines[index].isEmpty ? ' ' : lines[index],
+            style: const TextStyle(
+              fontFamily: 'monospace',
+              fontSize: 13,
+              height: 1.45,
+            ),
           ),
         ),
       ),

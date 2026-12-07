@@ -55,7 +55,8 @@ final nativeAndroidTvProvider = Provider<bool>((ref) => false);
 /// Persisted theme mode proxy (delegates to [appSettingsProvider]).
 class ThemeModeNotifier extends Notifier<ThemeMode> {
   @override
-  ThemeMode build() => ref.watch(appSettingsProvider).themeMode;
+  ThemeMode build() =>
+      ref.watch(appSettingsProvider.select((s) => s.themeMode));
 
   /// Updates the active theme mode and persists to disk.
   void select(ThemeMode mode) {
@@ -71,7 +72,8 @@ final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
 /// Resolved UI language proxy (delegates to [appSettingsProvider], auto-follows OS locale).
 class AppLanguageNotifier extends Notifier<AppLanguage> {
   @override
-  AppLanguage build() => ref.watch(appSettingsProvider).resolveLanguage();
+  AppLanguage build() =>
+      ref.watch(appSettingsProvider.select((s) => s.resolveLanguage()));
 
   /// Forces Simplified Chinese or English and persists to disk.
   void select(AppLanguage language) {
@@ -99,7 +101,7 @@ final appStringsProvider = Provider<AppStrings>(
 class PlayerEnginePreferenceNotifier extends Notifier<PlayerEnginePreference> {
   @override
   PlayerEnginePreference build() =>
-      ref.watch(appSettingsProvider).playerEnginePreference;
+      ref.watch(appSettingsProvider.select((s) => s.playerEnginePreference));
 
   /// Updates the active playback engine preference and persists to disk.
   void select(PlayerEnginePreference preference) {
@@ -119,7 +121,9 @@ final playerEnginePreferenceProvider =
 class SubtitleCodepageNotifier extends Notifier<SubtitleCodepagePreference> {
   @override
   SubtitleCodepagePreference build() {
-    final name = ref.watch(appSettingsProvider).subtitleCodepageName;
+    final name = ref.watch(
+      appSettingsProvider.select((s) => s.subtitleCodepageName),
+    );
     return SubtitleCodepagePreference.values.firstWhere(
       (p) => p.name == name,
       orElse: () => SubtitleCodepagePreference.auto,
@@ -143,7 +147,8 @@ final subtitleCodepageProvider =
 /// Preferred CJK fallback font family for `libass` / `libmpv` subtitles (especially Android TV).
 class SubtitleFontNotifier extends Notifier<String> {
   @override
-  String build() => ref.watch(appSettingsProvider).subtitleFont;
+  String build() =>
+      ref.watch(appSettingsProvider.select((s) => s.subtitleFont));
 
   /// Updates the subtitle fallback font family (`''` = system default) and persists.
   void select(String fontFamily) {
@@ -204,7 +209,9 @@ final defaultPlayerBackendFactoryProvider = Provider<PlayerBackendFactory>((
   final isAndroidTv = ref.watch(nativeAndroidTvProvider);
   final codepage = ref.watch(subtitleCodepageProvider);
   final font = ref.watch(subtitleFontProvider);
-  final engineConfig = ref.watch(appSettingsProvider).playerEngineConfig;
+  final engineConfig = ref.watch(
+    appSettingsProvider.select((s) => s.playerEngineConfig),
+  );
   if (shouldUseMedia3Backend(preference: pref, isAndroidTv: isAndroidTv)) {
     return () => Media3Backend(engineConfig: engineConfig);
   }

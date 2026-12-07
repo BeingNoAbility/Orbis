@@ -90,6 +90,7 @@ CREATE TABLE IF NOT EXISTS playback_progress (
 );
 
 CREATE INDEX IF NOT EXISTS idx_transfer_tasks_server ON transfer_tasks (server_id);
+CREATE INDEX IF NOT EXISTS idx_transfer_tasks_status_created ON transfer_tasks (status, created_at);
 CREATE INDEX IF NOT EXISTS idx_dir_cache_fetched_at ON dir_cache (server_id, fetched_at);
 "#;
 

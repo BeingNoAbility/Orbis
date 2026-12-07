@@ -1,14 +1,18 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
+import 'package:orbis/core/providers/local_openlist_provider.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/servers/config_sync_dialog.dart';
+import 'package:orbis/features/servers/local_openlist_dialog.dart';
 import 'package:orbis/features/settings/settings_shared.dart';
+import 'package:orbis/src/rust/models.dart';
 
 /// Desktop-dedicated Settings view:
 /// - Top 2 essential cards always visible (Appearance & Display, Browsing & Desktop).
@@ -30,6 +34,21 @@ class DesktopSettingsView extends ConsumerWidget {
     final library = ref.watch(libraryProvider);
     final subCodepage = ref.watch(subtitleCodepageProvider);
     final subFont = ref.watch(subtitleFontProvider);
+    final sidecarState = capabilities.supportsLocalOpenListSidecar
+        ? ref.watch(localOpenListProvider)
+        : null;
+    final sidecarStatus = sidecarState?.status;
+    final sidecarSummary = sidecarStatus == null
+        ? ''
+        : sidecarStatus.phase == SidecarPhase.running
+        ? (strings.isZh
+              ? '运行中 · ${sidecarStatus.localUrl}${sidecarStatus.installedVersion.isNotEmpty ? ' · ${sidecarStatus.installedVersion}' : ''}'
+              : 'Running · ${sidecarStatus.localUrl}${sidecarStatus.installedVersion.isNotEmpty ? ' · ${sidecarStatus.installedVersion}' : ''}')
+        : sidecarStatus.installed
+        ? (strings.isZh ? '已安装 · 已停止' : 'Installed · Stopped')
+        : (strings.isZh
+              ? '未安装 · 按需启用支持 40+ 网盘与存储协议'
+              : 'Not installed · On-demand 40+ cloud & protocol engine');
 
     return Center(
       child: ConstrainedBox(
@@ -147,6 +166,62 @@ class DesktopSettingsView extends ConsumerWidget {
             ),
             const SizedBox(height: 12),
 
+            // 2.5 Collapsible: Desktop Local OpenList Sidecar Engine (Desktop OS ONLY)
+            if (capabilities.supportsLocalOpenListSidecar &&
+                sidecarStatus != null) ...[
+              CollapsibleSettingsCard(
+                icon: Icons.hub_rounded,
+                title: strings.isZh
+                    ? '本机聚合引擎（OpenList Sidecar）'
+                    : 'Local Aggregation Engine (OpenList)',
+                subtitle: sidecarSummary,
+                children: [
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.tune_rounded),
+                    title: Text(
+                      strings.isZh ? '打开本机引擎控制台' : 'Open Local Engine Console',
+                    ),
+                    subtitle: Text(
+                      strings.isZh
+                          ? '一键下载 / 启停 / 打开 WebUI 挂载网盘 / 局域网扫码共享给手机与电视'
+                          : 'Download, start/stop, launch WebUI & LAN QR sharing',
+                    ),
+                    trailing: FilledButton.tonal(
+                      onPressed: () => LocalOpenListDialog.show(context),
+                      child: Text(strings.isZh ? '管理引擎' : 'Manage'),
+                    ),
+                    onTap: () => LocalOpenListDialog.show(context),
+                  ),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.power_settings_new_rounded),
+                    title: Text(
+                      strings.isZh ? '随 Orbis 启动自动运行' : 'Auto-start with Orbis',
+                    ),
+                    value: sidecarStatus.autoStart,
+                    onChanged: (v) => ref
+                        .read(localOpenListProvider.notifier)
+                        .updateConfig(autoStart: v),
+                  ),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.wifi_tethering_rounded),
+                    title: Text(
+                      strings.isZh
+                          ? '允许局域网访问（共享给手机 / 电视）'
+                          : 'Allow LAN Access (Mobile / TV)',
+                    ),
+                    value: sidecarStatus.bindLan,
+                    onChanged: (v) => ref
+                        .read(localOpenListProvider.notifier)
+                        .updateConfig(bindLan: v),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
+
             // 3. Collapsible: Playback & Video/Audio Engine Tuning (NO Media3 on Desktop)
             CollapsibleSettingsCard(
               icon: Icons.video_settings_outlined,
@@ -203,72 +278,57 @@ class DesktopSettingsView extends ConsumerWidget {
                   onSelected: settingsNotifier.setHwdecMode,
                 ),
                 const Divider(height: 1),
-                InlineAccordionSelector<VideoQualityProfile>(
-                  icon: Icons.high_quality_outlined,
-                  title: strings.videoQualityTitle,
-                  subtitle: strings.videoQualitySubtitle,
-                  currentLabel: videoQualityLabel(
-                    settings.videoQualityProfile,
-                    strings,
+                ...buildCommonPlaybackTuningTiles(
+                  context: context,
+                  ref: ref,
+                  strings: strings,
+                  settings: settings,
+                  settingsNotifier: settingsNotifier,
+                  includeAudioPassthrough: true,
+                  includeCustomMpv: false,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.open_in_new_rounded),
+                  title: Text(
+                    strings.isZh
+                        ? '外部播放器（直链透传）'
+                        : 'External Player (Direct Stream)',
                   ),
-                  selectedValue: settings.videoQualityProfile,
-                  options: VideoQualityProfile.values
-                      .map((q) => (q, videoQualityLabel(q, strings), null))
-                      .toList(growable: false),
-                  onSelected: settingsNotifier.setVideoQualityProfile,
-                ),
-                const Divider(height: 1),
-                InlineAccordionSelector<HdrToneMapping>(
-                  icon: Icons.hdr_on_outlined,
-                  title: strings.hdrToneMappingTitle,
-                  subtitle: strings.hdrToneMappingSubtitle,
-                  currentLabel: hdrToneMappingLabel(
-                    settings.hdrToneMapping,
-                    strings,
+                  subtitle: Text(
+                    settings.externalPlayerPath.trim().isEmpty
+                        ? (strings.isZh
+                              ? '自动探测（IINA / PotPlayer / mpv / VLC / 系统默认）'
+                              : 'Auto-detect (IINA / PotPlayer / mpv / VLC / OS default)')
+                        : settings.externalPlayerPath.trim(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  selectedValue: settings.hdrToneMapping,
-                  options: HdrToneMapping.values
-                      .map((h) => (h, hdrToneMappingLabel(h, strings), null))
-                      .toList(growable: false),
-                  onSelected: settingsNotifier.setHdrToneMapping,
-                ),
-                const Divider(height: 1),
-                InlineAccordionSelector<int>(
-                  icon: Icons.storage_outlined,
-                  title: strings.bufferSizeTitle,
-                  subtitle: strings.bufferSizeSubtitle,
-                  currentLabel: '${settings.playerBufferMb} MB',
-                  selectedValue: settings.playerBufferMb,
-                  options: const <(int, String, String?)>[
-                    (32, '32 MB', null),
-                    (128, '128 MB', null),
-                    (256, '256 MB', null),
-                  ],
-                  onSelected: settingsNotifier.setPlayerBufferMb,
-                ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  secondary: const Icon(Icons.headphones_outlined),
-                  title: Text(strings.audioDownmixTitle),
-                  subtitle: Text(strings.audioDownmixSubtitle),
-                  value: settings.audioDownmixStereo,
-                  onChanged: settingsNotifier.setAudioDownmixStereo,
-                ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  secondary: const Icon(Icons.nightlight_outlined),
-                  title: Text(strings.audioNightModeTitle),
-                  subtitle: Text(strings.audioNightModeSubtitle),
-                  value: settings.audioNightMode,
-                  onChanged: settingsNotifier.setAudioNightMode,
-                ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  secondary: const Icon(Icons.speaker_group_outlined),
-                  title: Text(strings.audioPassthroughTitle),
-                  subtitle: Text(strings.audioPassthroughSubtitle),
-                  value: settings.audioPassthrough,
-                  onChanged: settingsNotifier.setAudioPassthrough,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (settings.externalPlayerPath.trim().isNotEmpty)
+                        TextButton(
+                          onPressed: () =>
+                              settingsNotifier.setExternalPlayerPath(''),
+                          child: Text(strings.isZh ? '恢复自动' : 'Auto'),
+                        ),
+                      OutlinedButton(
+                        onPressed: () async {
+                          final picked =
+                              await NativeFileBridge.pickOpenFilePath(
+                                title: strings.isZh
+                                    ? '选择外部播放器可执行文件'
+                                    : 'Select External Media Player',
+                              );
+                          if (picked != null && picked.isNotEmpty) {
+                            settingsNotifier.setExternalPlayerPath(picked);
+                          }
+                        },
+                        child: Text(strings.isZh ? '选择…' : 'Choose…'),
+                      ),
+                    ],
+                  ),
                 ),
                 const Divider(height: 1),
                 ListTile(
@@ -405,8 +465,8 @@ class DesktopSettingsView extends ConsumerWidget {
                     strings,
                   ).entries) ...[
                     ListTile(
-                      dense: true,
-                      leading: const Icon(Icons.folder_outlined, size: 17),
+                      visualDensity: VisualDensity.compact,
+                      leading: const Icon(Icons.folder_outlined, size: 18),
                       title: Text(entry.value),
                       trailing: OutlinedButton(
                         style: OutlinedButton.styleFrom(
@@ -451,8 +511,8 @@ class DesktopSettingsView extends ConsumerWidget {
                     strings,
                   ).entries) ...[
                     ListTile(
-                      dense: true,
-                      leading: const Icon(Icons.play_circle_outline, size: 17),
+                      visualDensity: VisualDensity.compact,
+                      leading: const Icon(Icons.play_circle_outline, size: 18),
                       title: Text(entry.value),
                       trailing: OutlinedButton(
                         style: OutlinedButton.styleFrom(

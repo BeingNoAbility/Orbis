@@ -9,6 +9,7 @@
 //! - Directories always float to the top in both ascending and descending modes.
 
 use std::cmp::Ordering;
+use std::sync::OnceLock;
 
 use icu_collator::options::{CollatorOptions, Strength};
 use icu_collator::preferences::CollationNumericOrdering;
@@ -32,10 +33,11 @@ pub fn normalize_locale_tag(raw: Option<&str>) -> String {
     trimmed
 }
 
-/// Builds an ICU4X collator with natural numeric ordering enabled.
-fn build_collator(locale_tag: Option<&str>) -> CollatorBorrowed<'static> {
-    let normalized = normalize_locale_tag(locale_tag);
-    let locale = Locale::try_from_str(&normalized)
+static PINYIN_COLLATOR: OnceLock<CollatorBorrowed<'static>> = OnceLock::new();
+static EN_COLLATOR: OnceLock<CollatorBorrowed<'static>> = OnceLock::new();
+
+fn build_collator_uncached(normalized: &str) -> CollatorBorrowed<'static> {
+    let locale = Locale::try_from_str(normalized)
         .or_else(|_| Locale::try_from_str("zh-u-co-pinyin"))
         .unwrap_or(Locale::UNKNOWN);
 
@@ -52,6 +54,28 @@ fn build_collator(locale_tag: Option<&str>) -> CollatorBorrowed<'static> {
     })
 }
 
+fn default_pinyin_collator() -> &'static CollatorBorrowed<'static> {
+    PINYIN_COLLATOR.get_or_init(|| build_collator_uncached("zh-u-co-pinyin"))
+}
+
+/// Runs `f` with a cached ICU4X collator for common locales (`zh-u-co-pinyin`, `en`),
+/// avoiding per-sort collator allocations on the hot UI path.
+fn with_collator<R>(
+    locale_tag: Option<&str>,
+    f: impl FnOnce(&CollatorBorrowed<'static>) -> R,
+) -> R {
+    let normalized = normalize_locale_tag(locale_tag);
+    if normalized.eq_ignore_ascii_case("zh-u-co-pinyin") {
+        return f(default_pinyin_collator());
+    }
+    if normalized.eq_ignore_ascii_case("en") || normalized.eq_ignore_ascii_case("en-us") {
+        let coll = EN_COLLATOR.get_or_init(|| build_collator_uncached("en-US"));
+        return f(coll);
+    }
+    let coll = build_collator_uncached(&normalized);
+    f(&coll)
+}
+
 /// Sorts `entries` in place using Windows Explorer semantics:
 /// directories always first, then locale-aware natural comparison.
 pub fn sort_entries_in_place(
@@ -63,38 +87,38 @@ pub fn sort_entries_in_place(
     if entries.len() <= 1 {
         return;
     }
-    let collator = build_collator(locale_tag);
     let key = sort_by.trim().to_ascii_lowercase();
-
-    entries.sort_by(|a, b| {
-        // Directories always float to the top in both directions.
-        if a.is_dir != b.is_dir {
-            return if a.is_dir {
-                Ordering::Less
-            } else {
-                Ordering::Greater
-            };
-        }
-
-        let name_cmp = || {
-            collator
-                .compare(&a.name, &b.name)
-                .then_with(|| a.name.cmp(&b.name))
-        };
-
-        let cmp = match key.as_str() {
-            "size" => a.size.cmp(&b.size).then_with(name_cmp),
-            "modified" | "modified_at" | "modifiedat" => {
-                a.modified_at.cmp(&b.modified_at).then_with(name_cmp)
+    with_collator(locale_tag, |collator| {
+        entries.sort_by(|a, b| {
+            // Directories always float to the top in both directions.
+            if a.is_dir != b.is_dir {
+                return if a.is_dir {
+                    Ordering::Less
+                } else {
+                    Ordering::Greater
+                };
             }
-            _ => name_cmp(),
-        };
 
-        if ascending {
-            cmp
-        } else {
-            cmp.reverse()
-        }
+            let name_cmp = || {
+                collator
+                    .compare(&a.name, &b.name)
+                    .then_with(|| a.name.cmp(&b.name))
+            };
+
+            let cmp = match key.as_str() {
+                "size" => a.size.cmp(&b.size).then_with(name_cmp),
+                "modified" | "modified_at" | "modifiedat" => {
+                    a.modified_at.cmp(&b.modified_at).then_with(name_cmp)
+                }
+                _ => name_cmp(),
+            };
+
+            if ascending {
+                cmp
+            } else {
+                cmp.reverse()
+            }
+        });
     });
 }
 
@@ -282,20 +306,13 @@ fn classify_with(collator: &CollatorBorrowed<'static>, raw_name: &str) -> &'stat
     "#"
 }
 
-/// Classifies a single entry name into `'A'`..=`'Z'` (Latin, Chinese Pinyin,
-/// Japanese Kana Romaji) or `'#'` (digits/symbols/other).
-pub fn classify_initial_bucket(raw_name: &str) -> &'static str {
-    let collator = build_collator(Some("zh-u-co-pinyin"));
-    classify_with(&collator, raw_name)
-}
-
-/// Batch-classifies a slice of entry names into `'A'`..=`'Z'` or `'#'` using a
-/// single shared ICU4X `zh-u-co-pinyin` collator instance (< 1 ms for 2,000 items).
+/// Batch-classifies a slice of entry names into `'A'`..=`'Z'` or `'#'` using the
+/// process-wide cached ICU4X `zh-u-co-pinyin` collator instance.
 pub fn classify_entry_buckets(names: &[String]) -> Vec<String> {
-    let collator = build_collator(Some("zh-u-co-pinyin"));
+    let collator = default_pinyin_collator();
     names
         .iter()
-        .map(|n| classify_with(&collator, n).to_string())
+        .map(|n| classify_with(collator, n).to_string())
         .collect()
 }
 

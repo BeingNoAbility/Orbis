@@ -569,6 +569,7 @@ async fn transfer_manager_concurrent_range_chunks_match_byte_for_byte() {
             stall_timeout: Duration::from_secs(5),
             max_chunk_retries: 3,
             base_backoff: Duration::from_millis(10),
+            ..TransferConfig::default()
         },
     );
     let mut rx = manager.subscribe();
@@ -647,6 +648,7 @@ async fn transfer_manager_aimd_429_backoff_recovers_and_completes() {
             stall_timeout: Duration::from_secs(5),
             max_chunk_retries: 5,
             base_backoff: Duration::from_millis(10),
+            ..TransferConfig::default()
         },
     );
     let mut rx = manager.subscribe();
@@ -763,6 +765,7 @@ async fn transfer_manager_resumes_matching_etag_and_restarts_on_mismatch() {
             stall_timeout: Duration::from_secs(5),
             max_chunk_retries: 3,
             base_backoff: Duration::from_millis(10),
+            ..TransferConfig::default()
         },
     );
     let mut rx = manager.subscribe();
@@ -1281,6 +1284,7 @@ async fn transfer_manager_pause_preserves_part_and_speed_limit_throttles() {
             stall_timeout: Duration::from_secs(5),
             max_chunk_retries: 3,
             base_backoff: Duration::from_millis(10),
+            ..TransferConfig::default()
         },
     );
     // Throttle to 64 KiB/s so we have a clean window to pause mid-transfer.
@@ -1738,5 +1742,195 @@ async fn resume_task_on_upload_reuploads_instead_of_downloading() {
     assert!(
         done,
         "resumed upload task must complete via PUT, not fail trying to download"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn buffered_multichunk_download_preserves_exact_bytes_across_256k_flushes() {
+    use rust_lib_orbis::transfer::manager::TransferConfig;
+    use wiremock::Respond;
+
+    struct RangeFileResponder {
+        data: Arc<Vec<u8>>,
+    }
+
+    impl Respond for RangeFileResponder {
+        fn respond(&self, req: &wiremock::Request) -> ResponseTemplate {
+            if let Some(range) = req.headers.get("range").and_then(|v| v.to_str().ok()) {
+                if let Some(spec) = range.strip_prefix("bytes=") {
+                    if let Some((s, e)) = spec.split_once('-') {
+                        if let (Ok(start), Ok(end)) = (s.parse::<usize>(), e.parse::<usize>()) {
+                            let end = end.min(self.data.len() - 1);
+                            let slice = self.data[start..=end].to_vec();
+                            return ResponseTemplate::new(206)
+                                .insert_header("accept-ranges", "bytes")
+                                .insert_header(
+                                    "content-range",
+                                    format!("bytes {start}-{end}/{}", self.data.len()).as_str(),
+                                )
+                                .set_body_bytes(slice);
+                        }
+                    }
+                }
+            }
+            ResponseTemplate::new(200)
+                .insert_header("accept-ranges", "bytes")
+                .set_body_bytes((*self.data).clone())
+        }
+    }
+
+    // 700 KiB payload (> 2 * 256 KiB flush threshold + partial tail) split over multiple chunks.
+    let payload: Vec<u8> = (0..(700 * 1024))
+        .map(|i| ((i * 31 + 17) & 0xFF) as u8)
+        .collect();
+    let upstream = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/large.bin"))
+        .respond_with(RangeFileResponder {
+            data: Arc::new(payload.clone()),
+        })
+        .mount(&upstream)
+        .await;
+
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let cfg = server_config("srv-buf");
+    db.upsert_server(&cfg).unwrap();
+
+    let manager = TransferManager::with_config(
+        Arc::clone(&db),
+        http_client(),
+        TransferConfig {
+            min_chunk_size: 300 * 1024, // Multi-chunk >= 2 chunks -> exercises 256 KiB flush + partial tail flush
+            ..TransferConfig::default()
+        },
+    );
+    let provider: Arc<dyn StorageProvider> = Arc::new(StubProvider {
+        resolved: ResolvedStream {
+            url: format!("{}/large.bin", upstream.uri()),
+            headers: vec![],
+            content_length: Some(payload.len() as i64),
+            accept_ranges: true,
+            expires_at: None,
+        },
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("large.bin");
+    let task = manager
+        .enqueue_download(
+            &tokio::runtime::Handle::current(),
+            &cfg,
+            provider,
+            "/large.bin".to_string(),
+            local.to_string_lossy().to_string(),
+        )
+        .unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut final_status = TransferStatus::Pending;
+    while tokio::time::Instant::now() < deadline {
+        final_status = db.get_transfer_task(&task.id).unwrap().unwrap().status;
+        if final_status.is_terminal() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(final_status, TransferStatus::Completed);
+    let downloaded = std::fs::read(&local).unwrap();
+    assert_eq!(downloaded.len(), payload.len());
+    assert_eq!(downloaded, payload);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transfer_manager_enforces_global_max_concurrent_tasks_cap() {
+    use rust_lib_orbis::transfer::manager::TransferConfig;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use wiremock::Respond;
+
+    struct ConcurrencyProbe {
+        in_flight: Arc<AtomicUsize>,
+        peak: Arc<AtomicUsize>,
+    }
+
+    impl Respond for ConcurrencyProbe {
+        fn respond(&self, _req: &wiremock::Request) -> ResponseTemplate {
+            let cur = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            self.peak.fetch_max(cur, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(120));
+            self.in_flight.fetch_sub(1, Ordering::SeqCst);
+            ResponseTemplate::new(200).set_body_bytes(vec![0x42u8; 4096])
+        }
+    }
+
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+    let upstream = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ConcurrencyProbe {
+            in_flight: Arc::clone(&in_flight),
+            peak: Arc::clone(&peak),
+        })
+        .mount(&upstream)
+        .await;
+
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let cfg = server_config("srv-cap");
+    db.upsert_server(&cfg).unwrap();
+
+    let manager = TransferManager::with_config(
+        Arc::clone(&db),
+        http_client(),
+        TransferConfig {
+            max_concurrent_tasks: 2,
+            ..TransferConfig::default()
+        },
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut ids = Vec::new();
+    for i in 0..4 {
+        let provider: Arc<dyn StorageProvider> = Arc::new(StubProvider {
+            resolved: ResolvedStream {
+                url: format!("{}/file-{i}.bin", upstream.uri()),
+                headers: vec![],
+                content_length: None,
+                accept_ranges: false,
+                expires_at: None,
+            },
+        });
+        let local = dir.path().join(format!("file-{i}.bin"));
+        let task = manager
+            .enqueue_download(
+                &tokio::runtime::Handle::current(),
+                &cfg,
+                provider,
+                format!("/file-{i}.bin"),
+                local.to_string_lossy().to_string(),
+            )
+            .unwrap();
+        ids.push(task.id);
+    }
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while tokio::time::Instant::now() < deadline {
+        let all_done = ids.iter().all(|id| {
+            db.get_transfer_task(id).unwrap().unwrap().status == TransferStatus::Completed
+        });
+        if all_done {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+
+    for id in &ids {
+        assert_eq!(
+            db.get_transfer_task(id).unwrap().unwrap().status,
+            TransferStatus::Completed
+        );
+    }
+    assert!(
+        peak.load(Ordering::SeqCst) <= 2,
+        "peak concurrent tasks must be capped at 2, observed {}",
+        peak.load(Ordering::SeqCst)
     );
 }

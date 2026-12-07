@@ -124,15 +124,16 @@ String localizedTvPairingUrl(String rawUrl, {required bool isZh}) {
   return uri.replace(queryParameters: params).toString();
 }
 
+final RegExp _reTvTagPrefix = RegExp(
+  r'^(?:\[[^\]]+\]|【[^】]+】|「[^」]+」|『[^』]+』|\([^)]+\))\s*',
+);
+
 /// Strips leading fansub/release tags (`[ANi] `, `【字幕组】`, `(2024) `) and
 /// decorative brackets/punctuation before classifying a title's index bucket.
 String stripLeadingDecorations(String raw) {
   var s = raw.trim();
-  final tagPrefix = RegExp(
-    r'^(?:\[[^\]]+\]|【[^】]+】|「[^」]+」|『[^』]+』|\([^)]+\))\s*',
-  );
   while (true) {
-    final match = tagPrefix.firstMatch(s);
+    final match = _reTvTagPrefix.firstMatch(s);
     if (match == null) break;
     final remainder = s.substring(match.end).trim();
     if (remainder.isEmpty) break;

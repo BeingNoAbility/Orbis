@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/platform/android_platform_bridge.dart';
+import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -132,16 +133,28 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
 
   /// Cancels a task.
   Future<void> cancel(String taskId) async {
+    final existing = state.value?.where((t) => t.id == taskId).firstOrNull;
     final repository = ref.read(coreRepositoryProvider);
     await repository.cancelTransfer(taskId);
+    if (existing != null && existing.direction == TransferDirection.upload) {
+      unawaited(
+        NativeFileBridge.cleanupStagedUploads(<String>[existing.localPath]),
+      );
+    }
     if (!ref.mounted) return;
     _replaceStatus(taskId, TransferStatus.cancelled);
   }
 
   /// Removes a single transfer record (cancelling it first if active).
   Future<void> remove(String taskId) async {
+    final existing = state.value?.where((t) => t.id == taskId).firstOrNull;
     final repository = ref.read(coreRepositoryProvider);
     await repository.removeTransfer(taskId);
+    if (existing != null && existing.direction == TransferDirection.upload) {
+      unawaited(
+        NativeFileBridge.cleanupStagedUploads(<String>[existing.localPath]),
+      );
+    }
     if (!ref.mounted) return;
     final current = state.value ?? const <TransferTask>[];
     final next = current.where((t) => t.id != taskId).toList(growable: false);
@@ -203,11 +216,17 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
     final current = state.value;
     if (current == null) return;
     var matched = false;
+    String? completedUploadLocalPath;
     final next = <TransferTask>[
       for (final task in current)
         if (task.id == event.taskId)
           () {
             matched = true;
+            if (task.direction == TransferDirection.upload &&
+                !task.status.isTerminal &&
+                event.status.isTerminal) {
+              completedUploadLocalPath = task.localPath;
+            }
             return TransferTask(
               id: task.id,
               serverId: task.serverId,
@@ -230,6 +249,13 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
           task,
     ];
     if (!matched) return;
+    if (completedUploadLocalPath != null) {
+      unawaited(
+        NativeFileBridge.cleanupStagedUploads(<String>[
+          completedUploadLocalPath!,
+        ]),
+      );
+    }
     ref
         .read(transferSpeedsProvider.notifier)
         .update(event.taskId, event.speedBytesPerSec, event.status);
@@ -294,6 +320,25 @@ final transferListProvider =
     AsyncNotifierProvider<TransferListNotifier, List<TransferTask>>(
       TransferListNotifier.new,
     );
+
+/// Derived active transfer count (`running` + `pending`) so shell chrome
+/// (navigation badges, status bar, sidebar) never rebuilds on progress ticks.
+final runningTransferCountProvider = Provider<int>((ref) {
+  return ref.watch(
+    transferListProvider.select((value) {
+      final tasks = value.value;
+      if (tasks == null) return 0;
+      var count = 0;
+      for (final task in tasks) {
+        if (task.status == TransferStatus.running ||
+            task.status == TransferStatus.pending) {
+          count += 1;
+        }
+      }
+      return count;
+    }),
+  );
+});
 
 /// Terminal-state helper shared by the queue and the transfer panel.
 extension TransferStatusX on TransferStatus {

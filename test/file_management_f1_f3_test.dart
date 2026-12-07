@@ -82,11 +82,11 @@ void main() {
       expect(find.text('本机位置'), findsOneWidget);
       expect(find.text('主目录'), findsOneWidget);
 
-      // Opening Inspector then Transfers at 1366px switches mutually exclusively with 0 overflow.
+      // Opening Inspector then Transfers (via unified sidebar entry) at 1366px switches mutually exclusively with 0 overflow.
       await tester.tap(find.byIcon(Icons.info_outline));
       await tester.pumpAndSettle();
       expect(find.text('详情'), findsOneWidget);
-      await tester.tap(find.byTooltip('传输'));
+      await tester.tap(find.text('传输队列'));
       await tester.pumpAndSettle();
       expect(find.text('本地传输'), findsOneWidget);
       expect(find.text('云端离线'), findsOneWidget);

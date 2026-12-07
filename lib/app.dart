@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/platform/window_control_bridge.dart';
@@ -17,7 +19,9 @@ class OrbisApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(appRouterProvider);
     final themeMode = ref.watch(themeModeProvider);
-    final fontScale = ref.watch(appSettingsProvider).uiFontScale;
+    final fontScale = ref.watch(
+      appSettingsProvider.select((s) => s.uiFontScale),
+    );
     return MaterialApp.router(
       title: 'Orbis',
       debugShowCheckedModeBanner: false,
@@ -44,23 +48,48 @@ class OrbisApp extends ConsumerWidget {
   }
 }
 
-class _TitleBarThemeSync extends StatefulWidget {
+class _TitleBarThemeSync extends ConsumerStatefulWidget {
   const _TitleBarThemeSync({required this.isDark, required this.child});
 
   final bool isDark;
   final Widget child;
 
   @override
-  State<_TitleBarThemeSync> createState() => _TitleBarThemeSyncState();
+  ConsumerState<_TitleBarThemeSync> createState() => _TitleBarThemeSyncState();
 }
 
-class _TitleBarThemeSyncState extends State<_TitleBarThemeSync> {
+class _TitleBarThemeSyncState extends ConsumerState<_TitleBarThemeSync> {
   bool? _lastSyncedDark;
+  AppLifecycleListener? _lifecycleListener;
 
   @override
   void initState() {
     super.initState();
     _sync();
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.windows ||
+            defaultTargetPlatform == TargetPlatform.macOS ||
+            defaultTargetPlatform == TargetPlatform.linux)) {
+      _lifecycleListener = AppLifecycleListener(
+        onExitRequested: () async {
+          try {
+            await ref
+                .read(coreRepositoryProvider)
+                .stopLocalOpenList()
+                .timeout(const Duration(seconds: 2));
+          } catch (_) {
+            // Best-effort graceful shutdown; OS guard also ensures zero orphans.
+          }
+          return AppExitResponse.exit;
+        },
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _lifecycleListener?.dispose();
+    super.dispose();
   }
 
   @override
@@ -79,6 +108,11 @@ class _TitleBarThemeSyncState extends State<_TitleBarThemeSync> {
         isDark: widget.isDark,
         captionColorRgb: widget.isDark ? 0x151B28 : 0xF2F6FC,
         textColorRgb: widget.isDark ? 0xF0F4FA : 0x161E2E,
+      ),
+    );
+    unawaited(
+      WindowControlBridge.setCloseToTray(
+        enabled: ref.read(appSettingsProvider).closeToTray,
       ),
     );
   }

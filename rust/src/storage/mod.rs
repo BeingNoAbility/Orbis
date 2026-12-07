@@ -18,12 +18,81 @@ use self::openlist::OpenListProvider;
 use self::provider::StorageProvider;
 use self::webdav::WebDavProvider;
 
-/// Builds the driver matching `config.server_type`.
+/// Process-wide reusable HTTP client bundle (shared TLS root stores & keep-alive pools).
+#[derive(Debug, Clone)]
+pub struct HttpClients {
+    pub standard: reqwest::Client,
+    pub insecure: reqwest::Client,
+    pub no_redirect: reqwest::Client,
+    pub insecure_no_redirect: reqwest::Client,
+}
+
+impl HttpClients {
+    /// Constructs the 4 process-wide HTTP clients once during bootstrap.
+    pub fn new() -> CoreResult<Self> {
+        Ok(Self {
+            standard: build_http_client(false)?,
+            insecure: build_http_client(true)?,
+            no_redirect: crate::proxy::build_proxy_client(false),
+            insecure_no_redirect: crate::proxy::build_proxy_client(true),
+        })
+    }
+
+    /// Returns the shared standard client matching `allow_insecure_tls`.
+    pub fn for_tls(&self, allow_insecure_tls: bool) -> reqwest::Client {
+        if allow_insecure_tls {
+            self.insecure.clone()
+        } else {
+            self.standard.clone()
+        }
+    }
+
+    /// Returns the shared no-redirect client matching `allow_insecure_tls`.
+    pub fn no_redirect_for_tls(&self, allow_insecure_tls: bool) -> reqwest::Client {
+        if allow_insecure_tls {
+            self.insecure_no_redirect.clone()
+        } else {
+            self.no_redirect.clone()
+        }
+    }
+}
+
+/// Builds the driver matching `config.server_type` using a shared HTTP client pool.
+pub fn build_provider_with_clients(
+    config: &ServerConfig,
+    clients: &HttpClients,
+) -> CoreResult<Arc<dyn StorageProvider>> {
+    let client = clients.for_tls(config.allow_insecure_tls);
+    match config.server_type {
+        ServerType::OpenList => Ok(Arc::new(OpenListProvider::with_client(
+            config.clone(),
+            client,
+        )?)),
+        ServerType::WebDav => Ok(Arc::new(WebDavProvider::with_client(
+            config.clone(),
+            client,
+        )?)),
+    }
+}
+
+/// Builds the driver matching `config.server_type` (convenience entry point for tests).
 pub fn build_provider(config: &ServerConfig) -> CoreResult<Arc<dyn StorageProvider>> {
     match config.server_type {
         ServerType::OpenList => Ok(Arc::new(OpenListProvider::new(config.clone())?)),
         ServerType::WebDav => Ok(Arc::new(WebDavProvider::new(config.clone())?)),
     }
+}
+
+/// Detects the primary outbound LAN IPv4 address without sending network traffic.
+pub fn detect_lan_ip() -> String {
+    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = sock.local_addr() {
+                return addr.ip().to_string();
+            }
+        }
+    }
+    "127.0.0.1".to_string()
 }
 
 /// Shared HTTP client used by every driver and by the transfer engine.

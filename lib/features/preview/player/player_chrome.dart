@@ -1,10 +1,9 @@
-import 'dart:async';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/src/rust/models.dart';
@@ -34,6 +33,11 @@ class PlayerTopBar extends ConsumerWidget {
     required this.canOpenExternally,
     required this.onOpenExternally,
     this.engineLabel,
+    this.isTv = false,
+    this.backFocusNode,
+    this.externalFocusNode,
+    this.onMoveDown,
+    this.onFocusActivity,
     super.key,
   });
 
@@ -58,6 +62,21 @@ class PlayerTopBar extends ConsumerWidget {
   /// Optional active playback engine badge (`Media3` / `libmpv`) on Android.
   final String? engineLabel;
 
+  /// Disables live GPU BackdropFilter blur over 4K video on Android TV.
+  final bool isTv;
+
+  /// Focus node for the back button (Row 0 left).
+  final FocusNode? backFocusNode;
+
+  /// Focus node for the external-player button (Row 0 right).
+  final FocusNode? externalFocusNode;
+
+  /// Invoked when pressing `ArrowDown` on any top-bar button (jumps to SeekBar).
+  final VoidCallback? onMoveDown;
+
+  /// Resets HUD auto-hide timer when top-bar focus changes.
+  final VoidCallback? onFocusActivity;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = ref.watch(appStringsProvider);
@@ -68,64 +87,128 @@ class PlayerTopBar extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
         child: AppTheme.cinemaGlass(
           borderRadius: AppTheme.radiusLg,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: Row(
-            children: [
-              IconButton(
-                tooltip: strings.back,
-                color: Colors.white,
-                onPressed: () => Navigator.of(context).maybePop(),
-                icon: const Icon(Icons.arrow_back_rounded),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 15,
-                      ),
+          enableBlur: !isTv,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: SizedBox(
+            height: 44,
+            child: Row(
+              children: [
+                TvFocusableSurface(
+                  focusNode: backFocusNode,
+                  width: 40,
+                  height: 40,
+                  borderRadius: 10,
+                  borderWidth: 2.0,
+                  backgroundColor: Colors.transparent,
+                  focusedBackgroundColor: AppTheme.focusRing.withValues(
+                    alpha: 0.24,
+                  ),
+                  borderColor: Colors.transparent,
+                  focusedBorderColor: AppTheme.focusRing,
+                  tooltip: strings.back,
+                  clampUp: true,
+                  clampLeft: true,
+                  clampRight: !canOpenExternally,
+                  onMoveRight: canOpenExternally && externalFocusNode != null
+                      ? () => externalFocusNode!.requestFocus()
+                      : null,
+                  onMoveDown: onMoveDown,
+                  clampDown: true,
+                  onFocusChange: (f) {
+                    if (f) onFocusActivity?.call();
+                  },
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  builder: (_, focused) => Center(
+                    child: Icon(
+                      Icons.arrow_back_rounded,
+                      size: 22,
+                      color: focused ? AppTheme.focusRing : Colors.white,
                     ),
-                    Row(
-                      children: [
-                        if (engineLabel != null) ...[
-                          PlayerTopChip(label: engineLabel!, accent: true),
-                          const SizedBox(width: 6),
-                        ],
-                        if (playlistLength > 1 && playlistIndex >= 0)
-                          PlayerTopChip(
-                            label: '${playlistIndex + 1} / $playlistLength',
-                          ),
-                        if (hasActiveSub) ...[
-                          const SizedBox(width: 6),
-                          const PlayerTopChip(label: 'SUB', accent: true),
-                        ],
-                        if (status.rate != 1.0) ...[
-                          const SizedBox(width: 6),
-                          PlayerTopChip(
-                            label: '${formatPlayerRate(status.rate)}x',
-                            accent: true,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-              IconButton(
-                tooltip: strings.openExternalApp,
-                color: Colors.white,
-                onPressed: canOpenExternally ? onOpenExternally : null,
-                icon: const Icon(Icons.open_in_new_rounded, size: 20),
-              ),
-            ],
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15,
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          if (engineLabel != null) ...[
+                            PlayerTopChip(label: engineLabel!, accent: true),
+                            const SizedBox(width: 6),
+                          ],
+                          if (playlistLength > 1 && playlistIndex >= 0)
+                            PlayerTopChip(
+                              label: '${playlistIndex + 1} / $playlistLength',
+                            ),
+                          if (hasActiveSub) ...[
+                            const SizedBox(width: 6),
+                            const PlayerTopChip(label: 'SUB', accent: true),
+                          ],
+                          if (status.rate != 1.0) ...[
+                            const SizedBox(width: 6),
+                            PlayerTopChip(
+                              label: '${formatPlayerRate(status.rate)}x',
+                              accent: true,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                TvFocusableSurface(
+                  focusNode: externalFocusNode,
+                  enabled: canOpenExternally,
+                  width: 40,
+                  height: 40,
+                  borderRadius: 10,
+                  borderWidth: 2.0,
+                  backgroundColor: Colors.transparent,
+                  focusedBackgroundColor: AppTheme.focusRing.withValues(
+                    alpha: 0.24,
+                  ),
+                  borderColor: Colors.transparent,
+                  focusedBorderColor: AppTheme.focusRing,
+                  tooltip: strings.openExternalApp,
+                  clampUp: true,
+                  clampRight: true,
+                  clampLeft: backFocusNode == null,
+                  onMoveLeft: backFocusNode != null
+                      ? () => backFocusNode!.requestFocus()
+                      : null,
+                  onMoveDown: onMoveDown,
+                  clampDown: true,
+                  onFocusChange: (f) {
+                    if (f) onFocusActivity?.call();
+                  },
+                  onPressed: canOpenExternally ? onOpenExternally : null,
+                  builder: (_, focused) => Center(
+                    child: Icon(
+                      Icons.open_in_new_rounded,
+                      size: 20,
+                      color: !canOpenExternally
+                          ? Colors.white30
+                          : focused
+                          ? AppTheme.focusRing
+                          : Colors.white,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -297,9 +380,10 @@ class _CenterCircleButton extends StatelessWidget {
 ///
 /// Adapts across Mobile (`< 640dp`, compact 1-row dock paired with
 /// [PlayerCenterTransportOverlay]) and Desktop / TV (`>= 640dp`, balanced
-/// 2-cluster 1-row transport + quick pills + `More` overflow sheet) so buttons
-/// never crowd or wrap awkwardly.
-class PlayerBottomDock extends ConsumerWidget {
+/// 2-cluster 1-row transport + quick pills + `More` overflow sheet) with a
+/// unified deterministic D-pad focus graph across SeekBar ↔ Left/Right clusters
+/// so focus never escapes into empty space or gets trapped on the slider.
+class PlayerBottomDock extends ConsumerStatefulWidget {
   /// Creates the bottom dock.
   const PlayerBottomDock({
     required this.backend,
@@ -317,17 +401,19 @@ class PlayerBottomDock extends ConsumerWidget {
     required this.onOpenSubtitles,
     required this.onOpenAudio,
     required this.onOpenSpeed,
-    required this.onCycleFitMode,
-    required this.onToggleHwdec,
+    required this.onOpenMore,
     required this.onToggleFullscreen,
     this.seekSeconds = 10,
+    this.isTv = false,
     this.onSeekBackward,
     this.onSeekForward,
-    this.onOpenMore,
+    this.onStepSeek,
     this.activeEngineLabel,
     this.switchingEngine = false,
     this.onHotSwitchEngine,
     this.playPauseFocusNode,
+    this.seekBarFocusNode,
+    this.onSeekMoveUp,
     this.onUserActivity,
     super.key,
   });
@@ -347,359 +433,519 @@ class PlayerBottomDock extends ConsumerWidget {
   final VoidCallback onOpenSubtitles;
   final VoidCallback onOpenAudio;
   final VoidCallback onOpenSpeed;
-  final VoidCallback onCycleFitMode;
-  final ValueChanged<bool> onToggleHwdec;
+  final VoidCallback onOpenMore;
   final VoidCallback onToggleFullscreen;
   final int seekSeconds;
+  final bool isTv;
   final VoidCallback? onSeekBackward;
   final VoidCallback? onSeekForward;
-  final VoidCallback? onOpenMore;
+  final ValueChanged<int>? onStepSeek;
   final String? activeEngineLabel;
   final bool switchingEngine;
   final VoidCallback? onHotSwitchEngine;
   final FocusNode? playPauseFocusNode;
+  final FocusNode? seekBarFocusNode;
+  final VoidCallback? onSeekMoveUp;
   final VoidCallback? onUserActivity;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PlayerBottomDock> createState() => _PlayerBottomDockState();
+}
+
+class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
+  final FocusNode _internalSeekBarNode = FocusNode(
+    debugLabel: 'orbis-player-seekbar-internal',
+  );
+  final FocusNode _internalPlayPauseNode = FocusNode(
+    debugLabel: 'orbis-player-play-internal',
+  );
+  final Map<String, FocusNode> _dockNodes = <String, FocusNode>{};
+  String _lastFocusedDockKey = 'playPause';
+
+  FocusNode get _seekNode => widget.seekBarFocusNode ?? _internalSeekBarNode;
+  FocusNode get _playNode =>
+      widget.playPauseFocusNode ?? _internalPlayPauseNode;
+
+  FocusNode _nodeForKey(String key) {
+    if (key == 'playPause') return _playNode;
+    return _dockNodes.putIfAbsent(
+      key,
+      () => FocusNode(debugLabel: 'orbis-dock-$key'),
+    );
+  }
+
+  void _focusRememberedDockControl(List<String> activeKeys) {
+    final targetKey = activeKeys.contains(_lastFocusedDockKey)
+        ? _lastFocusedDockKey
+        : (activeKeys.contains('playPause')
+              ? 'playPause'
+              : (activeKeys.isNotEmpty ? activeKeys.first : null));
+    if (targetKey == null) return;
+    TvLinearFocusHelper.focusAndReveal(_nodeForKey(targetKey));
+  }
+
+  @override
+  void dispose() {
+    _internalSeekBarNode.dispose();
+    _internalPlayPauseNode.dispose();
+    for (final node in _dockNodes.values) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
-    final total = status.duration.inMilliseconds;
-    final position = status.position.inMilliseconds.clamp(
+    final total = widget.status.duration.inMilliseconds;
+    final position = widget.status.position.inMilliseconds.clamp(
       0,
       total == 0 ? 1 : total,
     );
-    final playing = status.state == PlaybackState.playing;
+    final playing = widget.status.state == PlaybackState.playing;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       child: AppTheme.cinemaGlass(
         borderRadius: AppTheme.radiusLg,
+        enableBlur: !widget.isTv,
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Text(
-                  formatPlayerDuration(status.position),
-                  style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 12.5,
-                    fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
-                  ),
-                ),
-                Expanded(
-                  child: SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 3.5,
-                      activeTrackColor: AppTheme.focusRing,
-                      inactiveTrackColor: Colors.white.withValues(alpha: 0.2),
-                      thumbColor: Colors.white,
-                      overlayColor: AppTheme.focusRing.withValues(alpha: 0.22),
-                      thumbShape: const RoundSliderThumbShape(
-                        enabledThumbRadius: 6,
-                      ),
-                    ),
-                    child: Slider(
-                      value: total == 0 ? 0 : position.toDouble(),
-                      max: total == 0 ? 1 : total.toDouble(),
-                      onChanged: (value) =>
-                          onSeek(Duration(milliseconds: value.round())),
-                    ),
-                  ),
-                ),
-                Text(
-                  formatPlayerDuration(status.duration),
-                  style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 12.5,
-                    fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
-                  ),
-                ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final isCompact = constraints.maxWidth < 640;
+
+            // Compute active ordered dock keys upfront so SeekBar ArrowDown
+            // and unified Left/Right row traversal share one deterministic list.
+            final activeDockKeys = <String>[
+              if (!isCompact) ...[
+                if (widget.playlistLength > 1 && widget.hasPrevEpisode) 'prev',
+                if (widget.onSeekBackward != null) 'seekBack',
+                'playPause',
+                if (widget.onSeekForward != null) 'seekForward',
+                if (widget.playlistLength > 1 && widget.hasNextEpisode) 'next',
               ],
-            ),
-            const SizedBox(height: 4),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final isCompact = constraints.maxWidth < 640;
+              if (widget.playlistLength > 1) 'episodes',
+              if (!widget.isAudio) 'subtitles',
+              'audio',
+              'speed',
+              if (!isCompact &&
+                  widget.activeEngineLabel != null &&
+                  widget.onHotSwitchEngine != null)
+                'engine',
+              'more',
+              if (!widget.isTv) 'fullscreen',
+            ];
+            final activeDockNodes = activeDockKeys
+                .map(_nodeForKey)
+                .toList(growable: false);
 
-                if (isCompact) {
-                  // Mobile single-row clean dock: transport lives in
-                  // PlayerCenterTransportOverlay while secondary tools live in
-                  // the More sheet — zero wrapping or crowding.
-                  final compactPills = <Widget>[
-                    if (playlistLength > 1)
-                      PlayerDockPill(
-                        icon: Icons.playlist_play_rounded,
-                        label: strings.episodes,
-                        compact: true,
-                        onTap: onOpenPlaylist,
-                        onFocusActivity: onUserActivity,
-                      ),
-                    if (!isAudio)
-                      PlayerDockPill(
-                        icon: Icons.subtitles_outlined,
-                        label: strings.subtitles,
-                        compact: true,
-                        active: status.activeSubtitleTrackId != null,
-                        onTap: onOpenSubtitles,
-                        onFocusActivity: onUserActivity,
-                      ),
-                    PlayerDockPill(
-                      icon: Icons.audiotrack_outlined,
-                      label: strings.audioTrack,
-                      compact: true,
-                      active: status.audioTracks.length > 1,
-                      onTap: onOpenAudio,
-                      onFocusActivity: onUserActivity,
-                    ),
-                    PlayerDockPill(
-                      icon: Icons.speed_rounded,
-                      label: '${formatPlayerRate(status.rate)}x',
-                      compact: true,
-                      active: status.rate != 1.0,
-                      onTap: onOpenSpeed,
-                      onFocusActivity: onUserActivity,
-                    ),
-                    if (onOpenMore != null)
-                      PlayerDockPill(
-                        icon: Icons.tune_rounded,
-                        label: strings.isZh ? '更多' : 'More',
-                        compact: true,
-                        onTap: onOpenMore!,
-                        onFocusActivity: onUserActivity,
-                      ),
-                  ];
-                  return Row(
-                    children: [
-                      Expanded(
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              for (var i = 0; i < compactPills.length; i++) ...[
-                                if (i > 0) const SizedBox(width: 4),
-                                compactPills[i],
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      PlayerDockPill(
-                        icon: isFullscreen
-                            ? Icons.fullscreen_exit_rounded
-                            : Icons.fullscreen_rounded,
-                        label: '',
-                        compact: true,
-                        active: isFullscreen,
-                        tooltip: isFullscreen
-                            ? strings.exitFullscreen
-                            : strings.fullscreen,
-                        onTap: onToggleFullscreen,
-                        onFocusActivity: onUserActivity,
-                      ),
-                    ],
-                  );
-                }
+            KeyEventResult dockKeyHandler(String key, KeyEvent event) {
+              return TvLinearFocusHelper.handleRowKey(
+                event,
+                current: _nodeForKey(key),
+                nodes: activeDockNodes,
+                onMoveUp: () {
+                  widget.onUserActivity?.call();
+                  _seekNode.requestFocus();
+                },
+                clampHorizontal: true,
+                clampUp: true,
+                clampDown: true,
+              );
+            }
 
-                // Wide Desktop / TV balanced 2-cluster 1-row dock:
-                // Left: [Prev] [-Ns] [Play/Pause] [+Ns] [Next]
-                // Right: [Episodes] [Subtitles] [Audio] [Speed] [Engine] [More] [Fullscreen]
-                final tightWide = constraints.maxWidth < 940;
-                final pillGap = tightWide ? 4.0 : 7.0;
-                final leftCluster = <Widget>[
-                  if (playlistLength > 1)
-                    IconButton(
-                      padding: tightWide ? EdgeInsets.zero : null,
-                      constraints: tightWide
-                          ? const BoxConstraints(minWidth: 32, minHeight: 32)
-                          : null,
-                      visualDensity: VisualDensity.compact,
-                      tooltip: strings.isZh ? '上一集' : 'Previous episode',
-                      color: hasPrevEpisode ? Colors.white : Colors.white30,
-                      onPressed: hasPrevEpisode ? onPrevEpisode : null,
-                      icon: Icon(
+            void onDockFocused(String key) {
+              _lastFocusedDockKey = key;
+              widget.onUserActivity?.call();
+            }
+
+            Widget dockRow;
+            if (isCompact) {
+              // Mobile single-row clean dock: transport lives in
+              // PlayerCenterTransportOverlay while secondary tools live in
+              // the More sheet — zero wrapping or crowding.
+              final compactPills = <Widget>[
+                if (widget.playlistLength > 1)
+                  PlayerDockPill(
+                    focusNode: _nodeForKey('episodes'),
+                    icon: Icons.playlist_play_rounded,
+                    label: strings.episodes,
+                    compact: true,
+                    onTap: widget.onOpenPlaylist,
+                    onFocusActivity: () => onDockFocused('episodes'),
+                    onDirectionalKey: (e) => dockKeyHandler('episodes', e),
+                  ),
+                if (!widget.isAudio)
+                  PlayerDockPill(
+                    focusNode: _nodeForKey('subtitles'),
+                    icon: Icons.subtitles_outlined,
+                    label: strings.subtitles,
+                    compact: true,
+                    active: widget.status.activeSubtitleTrackId != null,
+                    onTap: widget.onOpenSubtitles,
+                    onFocusActivity: () => onDockFocused('subtitles'),
+                    onDirectionalKey: (e) => dockKeyHandler('subtitles', e),
+                  ),
+                PlayerDockPill(
+                  focusNode: _nodeForKey('audio'),
+                  icon: Icons.audiotrack_outlined,
+                  label: strings.audioTrack,
+                  compact: true,
+                  active: widget.status.audioTracks.length > 1,
+                  onTap: widget.onOpenAudio,
+                  onFocusActivity: () => onDockFocused('audio'),
+                  onDirectionalKey: (e) => dockKeyHandler('audio', e),
+                ),
+                PlayerDockPill(
+                  focusNode: _nodeForKey('speed'),
+                  icon: Icons.speed_rounded,
+                  label: '${formatPlayerRate(widget.status.rate)}x',
+                  compact: true,
+                  active: widget.status.rate != 1.0,
+                  onTap: widget.onOpenSpeed,
+                  onFocusActivity: () => onDockFocused('speed'),
+                  onDirectionalKey: (e) => dockKeyHandler('speed', e),
+                ),
+                PlayerDockPill(
+                  focusNode: _nodeForKey('more'),
+                  icon: Icons.tune_rounded,
+                  label: strings.isZh ? '更多' : 'More',
+                  compact: true,
+                  onTap: widget.onOpenMore,
+                  onFocusActivity: () => onDockFocused('more'),
+                  onDirectionalKey: (e) => dockKeyHandler('more', e),
+                ),
+              ];
+              dockRow = Row(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (var i = 0; i < compactPills.length; i++) ...[
+                            if (i > 0) const SizedBox(width: 4),
+                            compactPills[i],
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (!widget.isTv) ...[
+                    const SizedBox(width: 4),
+                    PlayerDockPill(
+                      focusNode: _nodeForKey('fullscreen'),
+                      icon: widget.isFullscreen
+                          ? Icons.fullscreen_exit_rounded
+                          : Icons.fullscreen_rounded,
+                      label: '',
+                      compact: true,
+                      active: widget.isFullscreen,
+                      tooltip: widget.isFullscreen
+                          ? strings.exitFullscreen
+                          : strings.fullscreen,
+                      onTap: widget.onToggleFullscreen,
+                      onFocusActivity: () => onDockFocused('fullscreen'),
+                      onDirectionalKey: (e) => dockKeyHandler('fullscreen', e),
+                    ),
+                  ],
+                ],
+              );
+            } else {
+              // Wide Desktop / TV balanced 2-cluster 1-row dock:
+              // Left: [Prev] [-Ns] [Play/Pause] [+Ns] [Next]
+              // Right: [Episodes] [Subtitles] [Audio] [Speed] [Engine] [More] [Fullscreen]
+              // Unified deterministic horizontal traversal spans BOTH clusters!
+              final tightWide = constraints.maxWidth < 940;
+              final pillGap = tightWide ? 4.0 : 7.0;
+              final leftCluster = <Widget>[
+                if (widget.playlistLength > 1) ...[
+                  TvFocusableSurface(
+                    focusNode: widget.hasPrevEpisode
+                        ? _nodeForKey('prev')
+                        : null,
+                    enabled: widget.hasPrevEpisode,
+                    width: tightWide ? 32 : 38,
+                    height: tightWide ? 32 : 38,
+                    borderRadius: AppTheme.radiusMd,
+                    borderWidth: 1.8,
+                    backgroundColor: Colors.transparent,
+                    focusedBackgroundColor: AppTheme.focusRing.withValues(
+                      alpha: 0.24,
+                    ),
+                    borderColor: Colors.transparent,
+                    focusedBorderColor: AppTheme.focusRing,
+                    tooltip: strings.isZh ? '上一集' : 'Previous episode',
+                    onFocusChange: (f) {
+                      if (f) onDockFocused('prev');
+                    },
+                    onDirectionalKey: (e) => dockKeyHandler('prev', e),
+                    onPressed: widget.hasPrevEpisode
+                        ? widget.onPrevEpisode
+                        : null,
+                    builder: (_, focused) => Center(
+                      child: Icon(
                         Icons.skip_previous_rounded,
                         size: tightWide ? 20 : 24,
+                        color: !widget.hasPrevEpisode
+                            ? Colors.white30
+                            : focused
+                            ? AppTheme.focusRing
+                            : Colors.white,
                       ),
                     ),
-                  if (onSeekBackward != null) ...[
-                    PlayerDockPill(
-                      icon: Icons.replay_rounded,
-                      label: '-${seekSeconds}s',
-                      compact: tightWide,
-                      tooltip: strings.isZh
-                          ? '快退 $seekSeconds 秒'
-                          : 'Seek back ${seekSeconds}s',
-                      onTap: onSeekBackward!,
-                      onFocusActivity: onUserActivity,
-                    ),
-                    SizedBox(width: pillGap),
-                  ],
-                  _PlayerPlayPauseButton(
-                    playing: playing,
-                    compact: tightWide,
-                    focusNode: playPauseFocusNode,
-                    onTap: onTogglePlayPause,
-                    onFocusChange: (focused) {
-                      if (focused) onUserActivity?.call();
-                    },
                   ),
-                  if (onSeekForward != null) ...[
-                    SizedBox(width: pillGap),
-                    PlayerDockPill(
-                      icon: Icons.forward_rounded,
-                      label: '+${seekSeconds}s',
-                      compact: tightWide,
-                      tooltip: strings.isZh
-                          ? '快进 $seekSeconds 秒'
-                          : 'Seek forward ${seekSeconds}s',
-                      onTap: onSeekForward!,
-                      onFocusActivity: onUserActivity,
+                  SizedBox(width: pillGap),
+                ],
+                if (widget.onSeekBackward != null) ...[
+                  PlayerDockPill(
+                    focusNode: _nodeForKey('seekBack'),
+                    icon: Icons.replay_rounded,
+                    label: '-${widget.seekSeconds}s',
+                    compact: tightWide,
+                    tooltip: strings.isZh
+                        ? '快退 ${widget.seekSeconds} 秒'
+                        : 'Seek back ${widget.seekSeconds}s',
+                    onTap: widget.onSeekBackward!,
+                    onFocusActivity: () => onDockFocused('seekBack'),
+                    onDirectionalKey: (e) => dockKeyHandler('seekBack', e),
+                  ),
+                  SizedBox(width: pillGap),
+                ],
+                _PlayerPlayPauseButton(
+                  playing: playing,
+                  compact: tightWide,
+                  focusNode: _playNode,
+                  onTap: widget.onTogglePlayPause,
+                  onFocusChange: (focused) {
+                    if (focused) onDockFocused('playPause');
+                  },
+                  onDirectionalKey: (e) => dockKeyHandler('playPause', e),
+                ),
+                if (widget.onSeekForward != null) ...[
+                  SizedBox(width: pillGap),
+                  PlayerDockPill(
+                    focusNode: _nodeForKey('seekForward'),
+                    icon: Icons.forward_rounded,
+                    label: '+${widget.seekSeconds}s',
+                    compact: tightWide,
+                    tooltip: strings.isZh
+                        ? '快进 ${widget.seekSeconds} 秒'
+                        : 'Seek forward ${widget.seekSeconds}s',
+                    onTap: widget.onSeekForward!,
+                    onFocusActivity: () => onDockFocused('seekForward'),
+                    onDirectionalKey: (e) => dockKeyHandler('seekForward', e),
+                  ),
+                ],
+                if (widget.playlistLength > 1) ...[
+                  SizedBox(width: pillGap),
+                  TvFocusableSurface(
+                    focusNode: widget.hasNextEpisode
+                        ? _nodeForKey('next')
+                        : null,
+                    enabled: widget.hasNextEpisode,
+                    width: tightWide ? 32 : 38,
+                    height: tightWide ? 32 : 38,
+                    borderRadius: AppTheme.radiusMd,
+                    borderWidth: 1.8,
+                    backgroundColor: Colors.transparent,
+                    focusedBackgroundColor: AppTheme.focusRing.withValues(
+                      alpha: 0.24,
                     ),
-                  ],
-                  if (playlistLength > 1)
-                    IconButton(
-                      padding: tightWide ? EdgeInsets.zero : null,
-                      constraints: tightWide
-                          ? const BoxConstraints(minWidth: 32, minHeight: 32)
-                          : null,
-                      visualDensity: VisualDensity.compact,
-                      tooltip: strings.isZh ? '下一集' : 'Next episode',
-                      color: hasNextEpisode ? Colors.white : Colors.white30,
-                      onPressed: hasNextEpisode ? onNextEpisode : null,
-                      icon: Icon(
+                    borderColor: Colors.transparent,
+                    focusedBorderColor: AppTheme.focusRing,
+                    tooltip: strings.isZh ? '下一集' : 'Next episode',
+                    onFocusChange: (f) {
+                      if (f) onDockFocused('next');
+                    },
+                    onDirectionalKey: (e) => dockKeyHandler('next', e),
+                    onPressed: widget.hasNextEpisode
+                        ? widget.onNextEpisode
+                        : null,
+                    builder: (_, focused) => Center(
+                      child: Icon(
                         Icons.skip_next_rounded,
                         size: tightWide ? 20 : 24,
+                        color: !widget.hasNextEpisode
+                            ? Colors.white30
+                            : focused
+                            ? AppTheme.focusRing
+                            : Colors.white,
                       ),
                     ),
-                ];
+                  ),
+                ],
+              ];
 
-                final rightCluster = <Widget>[
-                  if (playlistLength > 1)
-                    PlayerDockPill(
-                      icon: Icons.playlist_play_rounded,
-                      label: strings.episodes,
-                      compact: tightWide,
-                      onTap: onOpenPlaylist,
-                      onFocusActivity: onUserActivity,
-                    ),
-                  if (!isAudio)
-                    PlayerDockPill(
-                      icon: Icons.subtitles_outlined,
-                      label: strings.subtitles,
-                      compact: tightWide,
-                      active: status.activeSubtitleTrackId != null,
-                      onTap: onOpenSubtitles,
-                      onFocusActivity: onUserActivity,
-                    ),
+              final rightCluster = <Widget>[
+                if (widget.playlistLength > 1)
                   PlayerDockPill(
-                    icon: Icons.audiotrack_outlined,
-                    label: strings.audioTrack,
+                    focusNode: _nodeForKey('episodes'),
+                    icon: Icons.playlist_play_rounded,
+                    label: strings.episodes,
                     compact: tightWide,
-                    active: status.audioTracks.length > 1,
-                    onTap: onOpenAudio,
-                    onFocusActivity: onUserActivity,
+                    onTap: widget.onOpenPlaylist,
+                    onFocusActivity: () => onDockFocused('episodes'),
+                    onDirectionalKey: (e) => dockKeyHandler('episodes', e),
                   ),
+                if (!widget.isAudio)
                   PlayerDockPill(
-                    icon: Icons.speed_rounded,
-                    label: '${formatPlayerRate(status.rate)}x',
+                    focusNode: _nodeForKey('subtitles'),
+                    icon: Icons.subtitles_outlined,
+                    label: strings.subtitles,
                     compact: tightWide,
-                    active: status.rate != 1.0,
-                    onTap: onOpenSpeed,
-                    onFocusActivity: onUserActivity,
+                    active: widget.status.activeSubtitleTrackId != null,
+                    onTap: widget.onOpenSubtitles,
+                    onFocusActivity: () => onDockFocused('subtitles'),
+                    onDirectionalKey: (e) => dockKeyHandler('subtitles', e),
                   ),
-                  if (activeEngineLabel != null && onHotSwitchEngine != null)
-                    PlayerDockPill(
-                      icon: Icons.swap_horiz_rounded,
-                      label: switchingEngine ? '…' : activeEngineLabel!,
-                      compact: tightWide,
-                      active: activeEngineLabel == 'Media3',
-                      tooltip: strings.isZh ? '热切播放引擎（Media3 / libmpv，保留当前进度）' : 'Hot-switch engine (Media3 / libmpv, keeps position)',
-                      onTap: switchingEngine ? () {} : onHotSwitchEngine!,
-                      onFocusActivity: onUserActivity,
-                    ),
-                  if (onOpenMore != null)
-                    PlayerDockPill(
-                      icon: Icons.tune_rounded,
-                      label: tightWide ? '' : (strings.isZh ? '更多' : 'More'),
-                      compact: tightWide,
-                      tooltip: strings.isZh
-                          ? '画幅比例 / 硬件解码 / 快进秒数'
-                          : 'Aspect Ratio / HW Decode / Seek Step',
-                      onTap: onOpenMore!,
-                      onFocusActivity: onUserActivity,
-                    )
-                  else ...[
-                    if (!isAudio)
-                      PlayerDockPill(
-                        icon: Icons.aspect_ratio_rounded,
-                        label: switch (status.fitMode) {
-                          VideoFitMode.contain => strings.fitContain,
-                          VideoFitMode.cover => strings.fitCover,
-                          VideoFitMode.fill => strings.fitStretch,
-                        },
-                        compact: tightWide,
-                        onTap: onCycleFitMode,
-                        onFocusActivity: onUserActivity,
-                      ),
-                    PlayerDockPill(
-                      icon: Icons.memory_rounded,
-                      label: status.hardwareDecode ? 'HW' : 'SW',
-                      compact: tightWide,
-                      active: status.hardwareDecode,
-                      onTap: () {
-                        final next = !status.hardwareDecode;
-                        unawaited(backend.setHardwareDecode(enabled: next));
-                        onToggleHwdec(next);
-                      },
-                      onFocusActivity: onUserActivity,
-                    ),
-                  ],
+                PlayerDockPill(
+                  focusNode: _nodeForKey('audio'),
+                  icon: Icons.audiotrack_outlined,
+                  label: strings.audioTrack,
+                  compact: tightWide,
+                  active: widget.status.audioTracks.length > 1,
+                  onTap: widget.onOpenAudio,
+                  onFocusActivity: () => onDockFocused('audio'),
+                  onDirectionalKey: (e) => dockKeyHandler('audio', e),
+                ),
+                PlayerDockPill(
+                  focusNode: _nodeForKey('speed'),
+                  icon: Icons.speed_rounded,
+                  label: '${formatPlayerRate(widget.status.rate)}x',
+                  compact: tightWide,
+                  active: widget.status.rate != 1.0,
+                  onTap: widget.onOpenSpeed,
+                  onFocusActivity: () => onDockFocused('speed'),
+                  onDirectionalKey: (e) => dockKeyHandler('speed', e),
+                ),
+                if (widget.activeEngineLabel != null &&
+                    widget.onHotSwitchEngine != null)
                   PlayerDockPill(
-                    icon: isFullscreen
+                    focusNode: _nodeForKey('engine'),
+                    icon: Icons.swap_horiz_rounded,
+                    label: widget.switchingEngine
+                        ? '…'
+                        : widget.activeEngineLabel!,
+                    compact: tightWide,
+                    active: widget.activeEngineLabel == 'Media3',
+                    tooltip: strings.isZh
+                        ? '热切播放引擎（Media3 / libmpv，保留当前进度）'
+                        : 'Hot-switch engine (Media3 / libmpv, keeps position)',
+                    onTap: widget.switchingEngine
+                        ? () {}
+                        : widget.onHotSwitchEngine!,
+                    onFocusActivity: () => onDockFocused('engine'),
+                    onDirectionalKey: (e) => dockKeyHandler('engine', e),
+                  ),
+                PlayerDockPill(
+                  focusNode: _nodeForKey('more'),
+                  icon: Icons.tune_rounded,
+                  label: tightWide ? '' : (strings.isZh ? '更多' : 'More'),
+                  compact: tightWide,
+                  tooltip: strings.isZh
+                      ? '画幅比例 / 硬件解码 / 快进秒数'
+                      : 'Aspect Ratio / HW Decode / Seek Step',
+                  onTap: widget.onOpenMore,
+                  onFocusActivity: () => onDockFocused('more'),
+                  onDirectionalKey: (e) => dockKeyHandler('more', e),
+                ),
+                if (!widget.isTv)
+                  PlayerDockPill(
+                    focusNode: _nodeForKey('fullscreen'),
+                    icon: widget.isFullscreen
                         ? Icons.fullscreen_exit_rounded
                         : Icons.fullscreen_rounded,
-                    label: isFullscreen
+                    label: widget.isFullscreen
                         ? strings.exitFullscreen
                         : strings.fullscreen,
                     compact: tightWide,
-                    active: isFullscreen,
-                    tooltip: isFullscreen
+                    active: widget.isFullscreen,
+                    tooltip: widget.isFullscreen
                         ? strings.exitFullscreen
                         : strings.fullscreen,
-                    onTap: onToggleFullscreen,
-                    onFocusActivity: onUserActivity,
+                    onTap: widget.onToggleFullscreen,
+                    onFocusActivity: () => onDockFocused('fullscreen'),
+                    onDirectionalKey: (e) => dockKeyHandler('fullscreen', e),
                   ),
-                ];
+              ];
 
-                return Row(
-                  children: [
-                    Row(mainAxisSize: MainAxisSize.min, children: leftCluster),
-                    SizedBox(width: tightWide ? 6 : 12),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (var i = 0; i < rightCluster.length; i++) ...[
-                                if (i > 0) SizedBox(width: pillGap),
-                                rightCluster[i],
-                              ],
+              dockRow = Row(
+                children: [
+                  Row(mainAxisSize: MainAxisSize.min, children: leftCluster),
+                  SizedBox(width: tightWide ? 6 : 12),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (var i = 0; i < rightCluster.length; i++) ...[
+                              if (i > 0) SizedBox(width: pillGap),
+                              rightCluster[i],
                             ],
-                          ),
+                          ],
                         ),
                       ),
                     ),
+                  ),
+                ],
+              );
+            }
+
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      formatPlayerDuration(widget.status.position),
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12.5,
+                        fontFeatures: <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TvSeekBar(
+                        focusNode: _seekNode,
+                        value: total == 0 ? 0 : position.toDouble(),
+                        max: total == 0 ? 1 : total.toDouble(),
+                        seekSeconds: widget.seekSeconds,
+                        onStepSeek: widget.onStepSeek,
+                        onTogglePlayPause: widget.onTogglePlayPause,
+                        onFocusActivity: widget.onUserActivity,
+                        onMoveUp: widget.onSeekMoveUp,
+                        onMoveDown: () =>
+                            _focusRememberedDockControl(activeDockKeys),
+                        onChanged: (value) => widget.onSeek(
+                          Duration(milliseconds: value.round()),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      formatPlayerDuration(widget.status.duration),
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12.5,
+                        fontFeatures: <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
+                    ),
                   ],
-                );
-              },
-            ),
-          ],
+                ),
+                const SizedBox(height: 4),
+                dockRow,
+              ],
+            );
+          },
         ),
       ),
     );
@@ -724,6 +970,7 @@ class PlayerGestureHudPill extends StatelessWidget {
   Widget build(BuildContext context) {
     return AppTheme.cinemaGlass(
       borderRadius: AppTheme.radiusXl,
+      enableBlur: false,
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 120, maxWidth: 240),
@@ -894,6 +1141,7 @@ class _PlayerPlayPauseButton extends StatefulWidget {
     this.compact = false,
     this.focusNode,
     this.onFocusChange,
+    this.onDirectionalKey,
   });
 
   final bool playing;
@@ -901,6 +1149,7 @@ class _PlayerPlayPauseButton extends StatefulWidget {
   final bool compact;
   final FocusNode? focusNode;
   final ValueChanged<bool>? onFocusChange;
+  final KeyEventResult Function(KeyEvent event)? onDirectionalKey;
 
   @override
   State<_PlayerPlayPauseButton> createState() => _PlayerPlayPauseButtonState();
@@ -918,11 +1167,13 @@ class _PlayerPlayPauseButtonState extends State<_PlayerPlayPauseButton> {
         widget.onFocusChange?.call(focused);
       },
       onKeyEvent: (node, event) {
-        if (event is KeyDownEvent &&
-            (event.logicalKey == LogicalKeyboardKey.select ||
-                event.logicalKey == LogicalKeyboardKey.enter)) {
+        if (event is KeyDownEvent && isTvSelectKey(event.logicalKey)) {
           widget.onTap();
           return KeyEventResult.handled;
+        }
+        final dir = widget.onDirectionalKey?.call(event);
+        if (dir != null && dir != KeyEventResult.ignored) {
+          return dir;
         }
         return KeyEventResult.ignored;
       },
@@ -966,20 +1217,24 @@ class PlayerDockPill extends StatefulWidget {
     required this.icon,
     required this.label,
     required this.onTap,
+    this.focusNode,
     this.active = false,
     this.compact = false,
     this.tooltip,
     this.onFocusActivity,
+    this.onDirectionalKey,
     super.key,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final FocusNode? focusNode;
   final bool active;
   final bool compact;
   final String? tooltip;
   final VoidCallback? onFocusActivity;
+  final KeyEventResult Function(KeyEvent event)? onDirectionalKey;
 
   @override
   State<PlayerDockPill> createState() => _PlayerDockPillState();
@@ -992,16 +1247,19 @@ class _PlayerDockPillState extends State<PlayerDockPill> {
   Widget build(BuildContext context) {
     final highlighted = _focused || widget.active;
     final pill = Focus(
+      focusNode: widget.focusNode,
       onFocusChange: (focused) {
         if (mounted) setState(() => _focused = focused);
         if (focused) widget.onFocusActivity?.call();
       },
       onKeyEvent: (node, event) {
-        if (event is KeyDownEvent &&
-            (event.logicalKey == LogicalKeyboardKey.select ||
-                event.logicalKey == LogicalKeyboardKey.enter)) {
+        if (event is KeyDownEvent && isTvSelectKey(event.logicalKey)) {
           widget.onTap();
           return KeyEventResult.handled;
+        }
+        final dir = widget.onDirectionalKey?.call(event);
+        if (dir != null && dir != KeyEventResult.ignored) {
+          return dir;
         }
         return KeyEventResult.ignored;
       },
@@ -1103,6 +1361,7 @@ class PlayerSeekPreviewBar extends StatelessWidget {
       constraints: const BoxConstraints(maxWidth: 420),
       child: AppTheme.cinemaGlass(
         borderRadius: AppTheme.radiusLg,
+        enableBlur: false,
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
         child: Column(
           mainAxisSize: MainAxisSize.min,

@@ -33,6 +33,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<LocalOpenListStatus>
+  dco_decode_StreamSink_local_open_list_status_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<TransferProgressEvent>
   dco_decode_StreamSink_transfer_progress_event_Sse(dynamic raw);
 
@@ -47,6 +51,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_i_32(dynamic raw);
+
+  @protected
+  LocalOpenListConfigPatch dco_decode_box_autoadd_local_open_list_config_patch(
+    dynamic raw,
+  );
 
   @protected
   PlaybackProgress dco_decode_box_autoadd_playback_progress(dynamic raw);
@@ -67,6 +82,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DirUpdatedEvent dco_decode_dir_updated_event(dynamic raw);
 
   @protected
+  ExternalLaunchTarget dco_decode_external_launch_target(dynamic raw);
+
+  @protected
   double dco_decode_f_64(dynamic raw);
 
   @protected
@@ -74,6 +92,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FileType dco_decode_file_type(dynamic raw);
+
+  @protected
+  HeaderPair dco_decode_header_pair(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -91,6 +112,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FileEntry> dco_decode_list_file_entry(dynamic raw);
 
   @protected
+  List<HeaderPair> dco_decode_list_header_pair(dynamic raw);
+
+  @protected
   List<LocalRootEntry> dco_decode_list_local_root_entry(dynamic raw);
 
   @protected
@@ -106,6 +130,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TransferTask> dco_decode_list_transfer_task(dynamic raw);
 
   @protected
+  LocalOpenListConfigPatch dco_decode_local_open_list_config_patch(dynamic raw);
+
+  @protected
+  LocalOpenListStartResult dco_decode_local_open_list_start_result(dynamic raw);
+
+  @protected
+  LocalOpenListStatus dco_decode_local_open_list_status(dynamic raw);
+
+  @protected
   LocalRootEntry dco_decode_local_root_entry(dynamic raw);
 
   @protected
@@ -113,6 +146,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
 
   @protected
   PlaybackProgress? dco_decode_opt_box_autoadd_playback_progress(dynamic raw);
@@ -131,6 +170,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ShareLinkInfo dco_decode_share_link_info(dynamic raw);
+
+  @protected
+  SidecarPhase dco_decode_sidecar_phase(dynamic raw);
 
   @protected
   TransferDirection dco_decode_transfer_direction(dynamic raw);
@@ -159,6 +201,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<LocalOpenListStatus>
+  sse_decode_StreamSink_local_open_list_status_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<TransferProgressEvent>
   sse_decode_StreamSink_transfer_progress_event_Sse(
     SseDeserializer deserializer,
@@ -177,6 +225,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
+  LocalOpenListConfigPatch sse_decode_box_autoadd_local_open_list_config_patch(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PlaybackProgress sse_decode_box_autoadd_playback_progress(
@@ -201,6 +260,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DirUpdatedEvent sse_decode_dir_updated_event(SseDeserializer deserializer);
 
   @protected
+  ExternalLaunchTarget sse_decode_external_launch_target(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
@@ -208,6 +272,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FileType sse_decode_file_type(SseDeserializer deserializer);
+
+  @protected
+  HeaderPair sse_decode_header_pair(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -225,6 +292,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<FileEntry> sse_decode_list_file_entry(SseDeserializer deserializer);
+
+  @protected
+  List<HeaderPair> sse_decode_list_header_pair(SseDeserializer deserializer);
 
   @protected
   List<LocalRootEntry> sse_decode_list_local_root_entry(
@@ -250,6 +320,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  LocalOpenListConfigPatch sse_decode_local_open_list_config_patch(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LocalOpenListStartResult sse_decode_local_open_list_start_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LocalOpenListStatus sse_decode_local_open_list_status(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   LocalRootEntry sse_decode_local_root_entry(SseDeserializer deserializer);
 
   @protected
@@ -259,6 +344,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
 
   @protected
   PlaybackProgress? sse_decode_opt_box_autoadd_playback_progress(
@@ -281,6 +372,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ShareLinkInfo sse_decode_share_link_info(SseDeserializer deserializer);
+
+  @protected
+  SidecarPhase sse_decode_sidecar_phase(SseDeserializer deserializer);
 
   @protected
   TransferDirection sse_decode_transfer_direction(SseDeserializer deserializer);
@@ -315,6 +409,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_local_open_list_status_Sse(
+    RustStreamSink<LocalOpenListStatus> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_transfer_progress_event_Sse(
     RustStreamSink<TransferProgressEvent> self,
     SseSerializer serializer,
@@ -337,6 +437,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_local_open_list_config_patch(
+    LocalOpenListConfigPatch self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_playback_progress(
@@ -366,6 +478,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_external_launch_target(
+    ExternalLaunchTarget self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
@@ -373,6 +491,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_file_type(FileType self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_header_pair(HeaderPair self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -392,6 +513,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_file_entry(
     List<FileEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_header_pair(
+    List<HeaderPair> self,
     SseSerializer serializer,
   );
 
@@ -426,6 +553,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_local_open_list_config_patch(
+    LocalOpenListConfigPatch self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_local_open_list_start_result(
+    LocalOpenListStartResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_local_open_list_status(
+    LocalOpenListStatus self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_local_root_entry(
     LocalRootEntry self,
     SseSerializer serializer,
@@ -439,6 +584,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_playback_progress(
@@ -466,6 +617,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_share_link_info(ShareLinkInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sidecar_phase(SidecarPhase self, SseSerializer serializer);
 
   @protected
   void sse_encode_transfer_direction(

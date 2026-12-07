@@ -22,15 +22,22 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
+import java.lang.ref.WeakReference
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     companion object {
         private const val REQ_PICK_FILES = 4101
         private const val REQ_ALL_FILES_ACCESS = 4102
         private const val REQ_LEGACY_STORAGE = 4103
+        private const val STALE_UPLOAD_MAX_AGE_MS = 12L * 60L * 60L * 1000L
     }
 
     private var media3Controller: Media3PlayerController? = null
+    private var transferChannel: MethodChannel? = null
+    private var nativeFileChannel: MethodChannel? = null
+    private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingStoragePermResult: MethodChannel.Result? = null
 
@@ -38,16 +45,30 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
-        // 1. Real AndroidX Media3 (ExoPlayer) + SurfaceProducer GPU Texture bridge.
+        // 1. Real AndroidX Media3 (ExoPlayer) + native SurfaceView HDR passthrough
+        //    (with SurfaceProducer GPU Texture fallback).
         media3Controller?.destroy()
-        media3Controller = Media3PlayerController(
+        val controller = Media3PlayerController(
             context = applicationContext,
             textureRegistry = flutterEngine.renderer,
             messenger = messenger,
+            activity = this,
+            surfaceViewSupported = true,
+        )
+        media3Controller = controller
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            Media3PlayerController.SURFACE_VIEW_TYPE,
+            controller.createSurfaceViewFactory(),
         )
 
+        // Prune stale SAF upload staging copies (>12h) in background so cache never balloons.
+        val appCacheDir = applicationContext.cacheDir
+        ioExecutor.execute { pruneStaleStagedUploads(appCacheDir) }
+
         // 2. Foreground Service bridge (`dataSync`) + Android TV detection + Full Storage Permission.
-        MethodChannel(messenger, "com.orbis.orbis/transfer_service").setMethodCallHandler { call, result ->
+        transferChannel?.setMethodCallHandler(null)
+        transferChannel = MethodChannel(messenger, "com.orbis.orbis/transfer_service").also { ch ->
+            ch.setMethodCallHandler { call, result ->
             when (call.method) {
                 "update" -> {
                     val title = call.argument<String>("title") ?: "Orbis Transfers"
@@ -120,10 +141,13 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+            }
         }
 
         // 3. Native Android File Picker (SAF multi-select) + Native Share Sheet (`ACTION_SEND`).
-        MethodChannel(messenger, "com.orbis.orbis/native_file").setMethodCallHandler { call, result ->
+        nativeFileChannel?.setMethodCallHandler(null)
+        nativeFileChannel = MethodChannel(messenger, "com.orbis.orbis/native_file").also { ch ->
+            ch.setMethodCallHandler { call, result ->
             when (call.method) {
                 "pickFiles" -> {
                     val allowMultiple = call.argument<Boolean>("allowMultiple") ?: true
@@ -139,7 +163,30 @@ class MainActivity : FlutterActivity() {
                     val mimeType = call.argument<String>("mimeType")
                     result.success(launchShareFile(path, mimeType))
                 }
+                "openExternalUrl" -> {
+                    val url = call.argument<String>("url") ?: ""
+                    val mimeType = call.argument<String>("mimeType") ?: "video/*"
+                    val title = call.argument<String>("title")
+                    @Suppress("UNCHECKED_CAST")
+                    val headers = call.argument<Map<String, String>>("headers")
+                    @Suppress("UNCHECKED_CAST")
+                    val subtitles = call.argument<List<Map<String, Any?>>>("subtitles")
+                    result.success(launchExternalUrl(url, mimeType, title, headers, subtitles))
+                }
+                "openLocalFile" -> {
+                    val path = call.argument<String>("path") ?: ""
+                    val mimeType = call.argument<String>("mimeType")
+                    result.success(launchOpenLocalFile(path, mimeType))
+                }
+                "cleanupStagedUploads" -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val paths = call.argument<List<String>>("paths").orEmpty()
+                    val appCache = applicationContext.cacheDir
+                    ioExecutor.execute { deleteStagedUploads(appCache, paths) }
+                    result.success(null)
+                }
                 else -> result.notImplemented()
+            }
             }
         }
     }
@@ -231,19 +278,24 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun launchShareFile(localPath: String, explicitMime: String?): Boolean {
+    private fun resolveLocalFileUriAndMime(
+        localPath: String,
+        explicitMime: String?,
+    ): Triple<File, Uri, String>? {
         val file = File(localPath)
-        if (!file.exists() || !file.isFile) return false
+        if (!file.exists() || !file.isFile) return null
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+        val ext = file.extension.lowercase()
+        val mime = explicitMime?.takeIf { it.isNotBlank() }
+            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            ?: "*/*"
+        return Triple(file, uri, mime)
+    }
+
+    private fun launchShareFile(localPath: String, explicitMime: String?): Boolean {
         return try {
-            val uri = FileProvider.getUriForFile(
-                this,
-                "$packageName.fileprovider",
-                file,
-            )
-            val ext = file.extension.lowercase()
-            val mime = explicitMime
-                ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
-                ?: "*/*"
+            val (file, uri, mime) = resolveLocalFileUriAndMime(localPath, explicitMime)
+                ?: return false
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = mime
                 putExtra(Intent.EXTRA_STREAM, uri)
@@ -256,9 +308,131 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun materializeContentUri(uri: Uri): String? {
-        var displayName = "upload_${System.currentTimeMillis()}"
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+    private fun launchExternalUrl(
+        url: String,
+        mimeType: String,
+        title: String?,
+        headers: Map<String, String>?,
+        subtitles: List<Map<String, Any?>>? = null,
+    ): Boolean {
+        if (url.isBlank()) return false
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(Uri.parse(url), mimeType.ifBlank { "*/*" })
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (!title.isNullOrBlank()) {
+                    putExtra("title", title)
+                    putExtra(Intent.EXTRA_TITLE, title)
+                }
+                if (!headers.isNullOrEmpty()) {
+                    // Standard MX Player / Nova / Kodi / VLC compatible header array `[k1, v1, k2, v2]`.
+                    val flat = ArrayList<String>(headers.size * 2)
+                    headers.forEach { (k, v) ->
+                        flat.add(k)
+                        flat.add(v)
+                    }
+                    putExtra("headers", flat.toTypedArray())
+                    headers.entries.firstOrNull { it.key.equals("user-agent", ignoreCase = true) }?.let {
+                        putExtra("user_agent", it.value)
+                    }
+                }
+                if (!subtitles.isNullOrEmpty()) {
+                    val subUris = ArrayList<Uri>(subtitles.size)
+                    val subTitles = ArrayList<String>(subtitles.size)
+                    var hasLocalGrant = false
+                    for (sub in subtitles) {
+                        val raw = (sub["uri"] as? String)?.trim().orEmpty()
+                        if (raw.isEmpty()) continue
+                        val subTitle = (sub["title"] as? String)?.trim().orEmpty()
+                        val isLocal = sub["isLocalFile"] as? Boolean ?: false
+                        val uri = if (isLocal) {
+                            val f = File(raw)
+                            if (!f.exists() || !f.isFile) continue
+                            hasLocalGrant = true
+                            FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", f)
+                        } else {
+                            Uri.parse(raw)
+                        }
+                        subUris.add(uri)
+                        subTitles.add(subTitle.ifEmpty { "Subtitle ${subUris.size}" })
+                    }
+                    if (subUris.isNotEmpty()) {
+                        if (hasLocalGrant) {
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        // MX Player / Nova Video Player / JustPlayer / mpv-android standard extras.
+                        putExtra("subs", subUris.toTypedArray())
+                        putExtra("subs.name", subTitles.toTypedArray())
+                        putExtra("subs.enable", arrayOf(subUris.first()))
+                        // VLC Android compatible primary external subtitle extra.
+                        putExtra("subtitles_location", subUris.first().toString())
+                    }
+                }
+            }
+            val chooserTitle = title?.takeIf { it.isNotBlank() } ?: "Orbis"
+            startActivity(Intent.createChooser(intent, chooserTitle))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun launchOpenLocalFile(localPath: String, explicitMime: String?): Boolean {
+        return try {
+            val (file, uri, mime) = resolveLocalFileUriAndMime(localPath, explicitMime)
+                ?: return false
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(Intent.createChooser(viewIntent, file.name))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun pruneStaleStagedUploads(baseCacheDir: File) {
+        val stageDir = File(baseCacheDir, "orbis_uploads")
+        if (!stageDir.exists() || !stageDir.isDirectory) return
+        val cutoff = System.currentTimeMillis() - STALE_UPLOAD_MAX_AGE_MS
+        stageDir.listFiles()?.forEach { child ->
+            try {
+                if (child.lastModified() < cutoff) {
+                    child.deleteRecursively()
+                }
+            } catch (_: Throwable) {
+                // Ignore best-effort cleanup errors.
+            }
+        }
+    }
+
+    private fun deleteStagedUploads(baseCacheDir: File, paths: List<String>) {
+        val stageRoot = try {
+            File(baseCacheDir, "orbis_uploads").canonicalFile
+        } catch (_: Throwable) {
+            return
+        }
+        for (raw in paths) {
+            try {
+                val target = File(raw).canonicalFile
+                if (target.path.startsWith(stageRoot.path + File.separator)) {
+                    target.delete()
+                    val parent = target.parentFile
+                    if (parent != null && parent != stageRoot && parent.list()?.isEmpty() == true) {
+                        parent.delete()
+                    }
+                }
+            } catch (_: Throwable) {
+                // Ignore best-effort cleanup errors.
+            }
+        }
+    }
+
+    private fun materializeContentUri(appContext: Context, uri: Uri, batchId: Long, index: Int): String? {
+        var displayName = "upload_${batchId}_$index"
+        appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
                 val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 if (idx >= 0) {
@@ -269,16 +443,20 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
-        val stageDir = File(cacheDir, "orbis_uploads").apply { mkdirs() }
+        // Unique per-batch subdirectory prevents filename collisions while preserving original displayName.
+        val stageDir = File(File(appContext.cacheDir, "orbis_uploads"), "${batchId}_$index").apply {
+            mkdirs()
+        }
         val dst = File(stageDir, displayName)
         return try {
-            contentResolver.openInputStream(uri)?.use { input ->
+            appContext.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(dst).use { output ->
                     input.copyTo(output, bufferSize = 64 * 1024)
                 }
             } ?: return null
             dst.absolutePath
         } catch (_: Exception) {
+            dst.delete()
             null
         }
     }
@@ -303,11 +481,16 @@ class MainActivity : FlutterActivity() {
                 } else {
                     data.data?.let(uris::add)
                 }
-                // Copy picked SAF streams off the main thread so large files never ANR.
-                Thread {
-                    val paths = uris.mapNotNull(::materializeContentUri)
-                    runOnUiThread { callback.success(paths) }
-                }.start()
+                // Copy picked SAF streams off the main thread without leaking the Activity.
+                val appCtx = applicationContext
+                val weakActivity = WeakReference(this)
+                val batchId = System.currentTimeMillis()
+                ioExecutor.execute {
+                    val paths = uris.mapIndexedNotNull { idx, u ->
+                        materializeContentUri(appCtx, u, batchId, idx)
+                    }
+                    weakActivity.get()?.runOnUiThread { callback.success(paths) }
+                }
             }
             REQ_ALL_FILES_ACCESS -> {
                 val callback = pendingStoragePermResult ?: return
@@ -331,6 +514,11 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        transferChannel?.setMethodCallHandler(null)
+        transferChannel = null
+        nativeFileChannel?.setMethodCallHandler(null)
+        nativeFileChannel = null
+        ioExecutor.shutdown()
         media3Controller?.destroy()
         media3Controller = null
         super.onDestroy()

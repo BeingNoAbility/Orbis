@@ -19,19 +19,13 @@ class TransferForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
         val activeCount = intent?.getIntExtra(EXTRA_ACTIVE_COUNT, 1) ?: 1
         val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
             ?: "Orbis Transfers"
         val progress = intent?.getIntExtra(EXTRA_PROGRESS, -1) ?: -1
 
-        ensureChannel()
-        val notification = buildNotification(title, activeCount, progress)
+        ensureChannel(this)
+        val notification = buildNotification(this, title, activeCount, progress)
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -43,77 +37,110 @@ class TransferForegroundService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            serviceRunning = true
         } catch (_: Throwable) {
             // Android 12+ may reject background FGS starts if the activity already left foreground.
+            serviceRunning = false
             stopSelf()
         }
 
         return START_NOT_STICKY
     }
 
-    private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Orbis File Transfers",
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = "Keeps active downloads and uploads running in the background"
-            setShowBadge(false)
-        }
-        manager.createNotificationChannel(channel)
-    }
-
-    private fun buildNotification(title: String, activeCount: Int, progress: Int): Notification {
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
-        val contentIntent = PendingIntent.getActivity(this, 0, launchIntent, pendingFlags)
-
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
-
-        val subtitle = if (progress in 0..100) {
-            "$activeCount active · $progress%"
-        } else {
-            "$activeCount active transfer(s)"
-        }
-
-        builder
-            .setContentTitle(title)
-            .setContentText(subtitle)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setContentIntent(contentIntent)
-
-        if (progress in 0..100) {
-            builder.setProgress(100, progress, false)
-        } else {
-            builder.setProgress(0, 0, true)
-        }
-        return builder.build()
+    override fun onDestroy() {
+        serviceRunning = false
+        super.onDestroy()
     }
 
     companion object {
         const val CHANNEL_ID = "orbis_transfer_channel"
         const val NOTIFICATION_ID = 4102
         const val ACTION_UPDATE = "com.orbis.orbis.ACTION_TRANSFER_UPDATE"
-        const val ACTION_STOP = "com.orbis.orbis.ACTION_TRANSFER_STOP"
         const val EXTRA_ACTIVE_COUNT = "activeCount"
         const val EXTRA_TITLE = "title"
         const val EXTRA_PROGRESS = "progress"
 
+        @Volatile
+        private var serviceRunning: Boolean = false
+
+        private fun ensureChannel(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+            if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Orbis File Transfers",
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "Keeps active downloads and uploads running in the background"
+                setShowBadge(false)
+            }
+            manager.createNotificationChannel(channel)
+        }
+
+        private fun buildNotification(
+            context: Context,
+            title: String,
+            activeCount: Int,
+            progress: Int,
+        ): Notification {
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+            val contentIntent = PendingIntent.getActivity(context, 0, launchIntent, pendingFlags)
+
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(context, CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(context)
+            }
+
+            val subtitle = if (progress in 0..100) {
+                "$activeCount active · $progress%"
+            } else {
+                "$activeCount active transfer(s)"
+            }
+
+            builder
+                .setContentTitle(title)
+                .setContentText(subtitle)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(contentIntent)
+
+            if (progress in 0..100) {
+                builder.setProgress(100, progress, false)
+            } else {
+                builder.setProgress(0, 0, true)
+            }
+            return builder.build()
+        }
+
         fun update(context: Context, title: String, activeCount: Int, progress: Int) {
+            // Once foreground service is active, update the notification in-place via
+            // NotificationManager.notify() instead of invoking startForegroundService()
+            // every 500ms (which risks ForegroundServiceStartNotAllowedException on Android 12+).
+            if (serviceRunning) {
+                try {
+                    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
+                        as? NotificationManager
+                    if (manager != null) {
+                        ensureChannel(context)
+                        manager.notify(
+                            NOTIFICATION_ID,
+                            buildNotification(context, title, activeCount, progress),
+                        )
+                        return
+                    }
+                } catch (_: Throwable) {
+                    // Fall through to service start below if notification update fails.
+                }
+            }
             val intent = Intent(context, TransferForegroundService::class.java).apply {
                 action = ACTION_UPDATE
                 putExtra(EXTRA_TITLE, title)
@@ -132,11 +159,9 @@ class TransferForegroundService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, TransferForegroundService::class.java).apply {
-                action = ACTION_STOP
-            }
+            serviceRunning = false
             try {
-                context.stopService(intent)
+                context.stopService(Intent(context, TransferForegroundService::class.java))
             } catch (_: Throwable) {
                 // Non-fatal.
             }

@@ -549,14 +549,16 @@ class OrbisStorageSelector extends ConsumerWidget {
 }
 
 /// Unified Orbis 2B frosted-glass modal shell replacing opaque stock `AlertDialog`
-/// for rich pickers and dialogs.
-class OrbisFrostedDialog extends StatelessWidget {
+/// for rich pickers and dialogs. Automatically disables `BackdropFilter` on
+/// Android TV to maintain locked 60fps on low-end ARM TV GPUs.
+class OrbisFrostedDialog extends ConsumerWidget {
   /// Creates a frosted dialog.
   const OrbisFrostedDialog({
     required this.child,
     this.maxWidth = 680,
     this.maxHeight = 560,
     this.padding = const EdgeInsets.all(20),
+    this.enableBlur,
     super.key,
   });
 
@@ -565,9 +567,16 @@ class OrbisFrostedDialog extends StatelessWidget {
   final double maxHeight;
   final EdgeInsetsGeometry padding;
 
+  /// Optional explicit blur override (`null` = enabled on Desktop/Mobile, off on TV).
+  final bool? enableBlur;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final screen = MediaQuery.sizeOf(context);
+    final isTv =
+        const bool.fromEnvironment('ORBIS_FORCE_TV') ||
+        ref.watch(nativeAndroidTvProvider);
+    final blur = enableBlur ?? !isTv;
     return Dialog(
       backgroundColor: Colors.transparent,
       elevation: 0,
@@ -584,6 +593,7 @@ class OrbisFrostedDialog extends StatelessWidget {
           borderRadius: AppTheme.radiusXl,
           blurSigma: 22,
           elevated: true,
+          enableBlur: blur,
           child: Padding(padding: padding, child: child),
         ),
       ),

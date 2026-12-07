@@ -188,12 +188,6 @@ Map<String, String> playerShortcutLabels(AppStrings strings) =>
       'cycleFitMode': strings.isZh ? '切换画面比例' : 'Cycle Aspect Ratio',
     };
 
-/// Localized labels for all customizable desktop keyboard shortcuts.
-Map<String, String> shortcutLabels(AppStrings strings) => <String, String>{
-  ...fileManagerShortcutLabels(strings),
-  ...playerShortcutLabels(strings),
-};
-
 /// Human-readable label for [PlayerVerticalSwipeAction].
 String verticalSwipeActionLabel(
   PlayerVerticalSwipeAction action,
@@ -223,26 +217,6 @@ Future<void> promptCustomSeekSecondsDialog(
   final parsed = int.tryParse(raw.trim());
   if (parsed == null || parsed <= 0) return;
   ref.read(appSettingsProvider.notifier).setPlayerSeekSeconds(parsed);
-}
-
-/// Supported ICU4X natural sort locale options (`''` = system auto).
-List<(String, String)> sortLocaleOptions(AppStrings strings) =>
-    <(String, String)>[
-      ('', strings.isZh ? '自动跟随系统' : 'Auto (System)'),
-      ('zh-u-co-pinyin', strings.isZh ? '中文拼音' : 'Chinese (Pinyin)'),
-      ('zh-u-co-stroke', strings.isZh ? '中文笔画' : 'Chinese (Stroke)'),
-      ('en', 'English (US)'),
-      ('ja', '日本語'),
-      ('ko', '한국어'),
-    ];
-
-/// Human-readable label for an ICU4X sort locale tag (`null` or `''` = auto).
-String sortLocaleLabel(String? tag, AppStrings strings) {
-  final key = tag ?? '';
-  for (final (id, label) in sortLocaleOptions(strings)) {
-    if (id == key) return label;
-  }
-  return strings.isZh ? '自动跟随系统' : 'Auto (System)';
 }
 
 /// Human-readable label for [HwdecMode].
@@ -461,69 +435,6 @@ Future<void> editCustomMpvOptionsDialog(
   }
 }
 
-/// Native mobile bottom-sheet single-choice picker (eliminates cramped wrapping controls).
-Future<T?> showOptionBottomSheet<T>({
-  required BuildContext context,
-  required String title,
-  required List<(T, String, String?)> options,
-  required T selected,
-}) {
-  return showModalBottomSheet<T>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (ctx) {
-      final theme = Theme.of(ctx);
-      return SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-                child: Text(
-                  title,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              const Divider(height: 1),
-              for (final (value, label, subtitle) in options)
-                ListTile(
-                  title: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: subtitle == null
-                      ? null
-                      : Text(
-                          subtitle,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                  trailing: value == selected
-                      ? Icon(
-                          Icons.check_rounded,
-                          color: theme.colorScheme.primary,
-                        )
-                      : null,
-                  onTap: () => Navigator.of(ctx).pop(value),
-                ),
-            ],
-          ),
-        ),
-      );
-    },
-  );
-}
-
 /// Unified inline collapsible single-select tile shared across Desktop and
 /// Mobile settings. Replaces OS-mismatched dropdown popups and bottom sheets
 /// with a smooth in-place accordion that matches Orbis's frosted design system.
@@ -685,7 +596,7 @@ class _InlineAccordionSelectorState<T>
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 14,
+                      fontSize: 15.5,
                       fontWeight: active ? FontWeight.w600 : FontWeight.w400,
                       color: active ? scheme.primary : scheme.onSurface,
                     ),
@@ -697,7 +608,7 @@ class _InlineAccordionSelectorState<T>
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: 13.5,
                         color: scheme.onSurfaceVariant,
                       ),
                     ),
@@ -714,6 +625,136 @@ class _InlineAccordionSelectorState<T>
   }
 }
 
+/// Shared advanced video/audio/buffer tuning rows reused by Desktop and Mobile
+/// Settings views so both shells stay behaviorally identical with minimal duplication.
+List<Widget> buildCommonPlaybackTuningTiles({
+  required BuildContext context,
+  required WidgetRef ref,
+  required AppStrings strings,
+  required AppSettingsState settings,
+  required AppSettingsNotifier settingsNotifier,
+  bool showSubtitles = true,
+  bool includeAudioPassthrough = false,
+  bool includeAssOverride = false,
+  bool includeCustomMpv = true,
+  List<int> bufferChoices = const <int>[32, 128, 256],
+}) {
+  return <Widget>[
+    InlineAccordionSelector<VideoQualityProfile>(
+      icon: Icons.high_quality_outlined,
+      title: strings.videoQualityTitle,
+      subtitle: showSubtitles ? strings.videoQualitySubtitle : null,
+      currentLabel: videoQualityLabel(settings.videoQualityProfile, strings),
+      selectedValue: settings.videoQualityProfile,
+      options: VideoQualityProfile.values
+          .map((q) => (q, videoQualityLabel(q, strings), null))
+          .toList(growable: false),
+      onSelected: settingsNotifier.setVideoQualityProfile,
+    ),
+    const Divider(height: 1),
+    InlineAccordionSelector<HdrToneMapping>(
+      icon: Icons.hdr_on_outlined,
+      title: strings.hdrToneMappingTitle,
+      subtitle: showSubtitles ? strings.hdrToneMappingSubtitle : null,
+      currentLabel: hdrToneMappingLabel(settings.hdrToneMapping, strings),
+      selectedValue: settings.hdrToneMapping,
+      options: HdrToneMapping.values
+          .map((h) => (h, hdrToneMappingLabel(h, strings), null))
+          .toList(growable: false),
+      onSelected: settingsNotifier.setHdrToneMapping,
+    ),
+    const Divider(height: 1),
+    InlineAccordionSelector<int>(
+      icon: Icons.storage_outlined,
+      title: strings.bufferSizeTitle,
+      subtitle: showSubtitles ? strings.bufferSizeSubtitle : null,
+      currentLabel: '${settings.playerBufferMb} MB',
+      selectedValue: settings.playerBufferMb,
+      options: bufferChoices
+          .map((mb) => (mb, '$mb MB', null))
+          .toList(growable: false),
+      onSelected: settingsNotifier.setPlayerBufferMb,
+    ),
+    const Divider(height: 1),
+    SwitchListTile(
+      secondary: const Icon(Icons.headphones_outlined),
+      title: Text(
+        strings.audioDownmixTitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: showSubtitles ? Text(strings.audioDownmixSubtitle) : null,
+      value: settings.audioDownmixStereo,
+      onChanged: settingsNotifier.setAudioDownmixStereo,
+    ),
+    const Divider(height: 1),
+    SwitchListTile(
+      secondary: const Icon(Icons.nightlight_outlined),
+      title: Text(
+        strings.audioNightModeTitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: showSubtitles ? Text(strings.audioNightModeSubtitle) : null,
+      value: settings.audioNightMode,
+      onChanged: settingsNotifier.setAudioNightMode,
+    ),
+    if (includeAudioPassthrough) ...[
+      const Divider(height: 1),
+      SwitchListTile(
+        secondary: const Icon(Icons.speaker_group_outlined),
+        title: Text(strings.audioPassthroughTitle),
+        subtitle: showSubtitles ? Text(strings.audioPassthroughSubtitle) : null,
+        value: settings.audioPassthrough,
+        onChanged: settingsNotifier.setAudioPassthrough,
+      ),
+    ],
+    if (includeAssOverride) ...[
+      const Divider(height: 1),
+      SwitchListTile(
+        secondary: const Icon(Icons.text_format_rounded),
+        title: Text(
+          strings.subtitleAssOverrideTitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitle: showSubtitles
+            ? Text(strings.subtitleAssOverrideSubtitle)
+            : null,
+        value: settings.subtitleAssOverride,
+        onChanged: settingsNotifier.setSubtitleAssOverride,
+      ),
+    ],
+    if (includeCustomMpv) ...[
+      const Divider(height: 1),
+      ListTile(
+        leading: const Icon(Icons.tune_outlined),
+        title: Text(
+          strings.customMpvTitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitle: showSubtitles
+            ? Text(
+                settings.customMpvOptions.trim().isEmpty
+                    ? strings.customMpvSubtitle
+                    : settings.customMpvOptions.trim().replaceAll('\n', ' · '),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              )
+            : null,
+        trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+        onTap: () => editCustomMpvOptionsDialog(
+          context,
+          ref,
+          strings,
+          settings.customMpvOptions,
+        ),
+      ),
+    ],
+  ];
+}
+
 /// Shared unified cache directory selector & granular cache manager (Desktop + Mobile).
 class TempCacheDirSettingsTile extends ConsumerWidget {
   /// Creates the tile.
@@ -721,11 +762,11 @@ class TempCacheDirSettingsTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final settings = ref.watch(appSettingsProvider);
+    final tempCacheDir = ref.watch(
+      appSettingsProvider.select((s) => s.tempCacheDir),
+    );
     final strings = ref.watch(appStringsProvider);
-    final currentPath = NativeFileBridge.effectiveCacheDir(
-      settings.tempCacheDir,
-    ).path;
+    final currentPath = NativeFileBridge.effectiveCacheDirPath(tempCacheDir);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -773,7 +814,7 @@ class TempCacheDirSettingsTile extends ConsumerWidget {
                 },
                 child: Text(strings.isZh ? '更改' : 'Change'),
               ),
-              if (settings.tempCacheDir.isNotEmpty)
+              if (tempCacheDir.isNotEmpty)
                 IconButton(
                   tooltip: strings.isZh ? '恢复默认' : 'Reset to default',
                   icon: const Icon(Icons.restore_rounded, size: 18),

@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 /// (`LocalStorageProvider`), never persisted in SQLite `servers`.
 pub const LOCAL_SERVER_ID: &str = "__local__";
 
+/// Deterministic server ID for the Desktop managed Local OpenList sidecar site.
+pub const LOCAL_OPENLIST_SERVER_ID: &str = "__orbis_local_openlist__";
+
 /// Quick-access local folder or mounted disk volume discovered on the host OS.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LocalRootEntry {
@@ -408,6 +411,126 @@ pub struct CacheStats {
     pub dir_cache_entries: i64,
     pub dir_cache_bytes: i64,
     pub archive_cache_entries: i64,
+}
+
+/// Resolved external-app launch metadata for smart direct-passthrough vs download fallback.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ExternalLaunchTarget {
+    /// Local OS file path when `is_local == true`, otherwise the upstream direct URL.
+    pub url: String,
+    /// Required HTTP headers (e.g. `Authorization`, `Referer`, `User-Agent`) when non-empty.
+    pub headers: Vec<HeaderPair>,
+    /// True when the item is already a local OS file (`LOCAL_SERVER_ID`).
+    pub is_local: bool,
+    /// True when an external player can stream `url` directly with zero custom headers & zero proxy.
+    pub is_direct_passthrough: bool,
+    /// True when `headers` includes `Authorization` (e.g. authenticated WebDAV).
+    pub requires_auth: bool,
+    /// Inferred MIME type (e.g. `"video/*"`, `"audio/*"`, `"application/pdf"`).
+    pub mime_type: String,
+    /// Optional loopback proxy URL registered on-demand (safe Desktop fallback when headers are required).
+    pub fallback_proxy_url: Option<String>,
+    /// File size in bytes when known (`0` if unknown).
+    pub size: i64,
+    /// Human-readable protocol label (`"Local"`, `"OpenList"`, `"WebDAV"`).
+    pub provider_label: String,
+}
+
+/// Lifecycle phase of the Desktop on-demand Local OpenList sidecar engine.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum SidecarPhase {
+    NotInstalled,
+    Downloading,
+    Extracting,
+    Stopped,
+    Starting,
+    Running,
+    Error,
+}
+
+/// Live status snapshot of the Desktop Local OpenList sidecar engine.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LocalOpenListStatus {
+    pub supported: bool,
+    pub phase: SidecarPhase,
+    pub installed: bool,
+    pub installed_version: String,
+    pub binary_path: String,
+    pub data_dir: String,
+    pub port: i32,
+    pub bind_lan: bool,
+    pub auto_start: bool,
+    pub local_url: String,
+    pub lan_url: String,
+    pub mirror_prefix: String,
+    pub existing_5244_detected: bool,
+    pub last_error: Option<String>,
+    pub recent_logs: Vec<String>,
+    pub download_done_bytes: i64,
+    pub download_total_bytes: i64,
+}
+
+/// Partial configuration update for the Desktop Local OpenList sidecar engine.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LocalOpenListConfigPatch {
+    pub preferred_port: Option<i32>,
+    pub bind_lan: Option<bool>,
+    pub auto_start: Option<bool>,
+    pub mirror_prefix: Option<String>,
+}
+
+/// Result returned when starting the Desktop Local OpenList sidecar engine.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LocalOpenListStartResult {
+    pub status: LocalOpenListStatus,
+    /// Returned ONLY during first-time initialization so Flutter stores it in OS Keychain.
+    pub initial_admin_password: Option<String>,
+}
+
+/// Infers a clean MIME type from a virtual file path or filename.
+pub fn infer_mime_type(name: &str) -> String {
+    let ext = match name.rsplit_once('.') {
+        Some((_, e)) => e.to_ascii_lowercase(),
+        None => return "application/octet-stream".to_string(),
+    };
+    match ext.as_str() {
+        "mp4" | "m4v" => "video/mp4",
+        "mkv" => "video/x-matroska",
+        "webm" => "video/webm",
+        "avi" => "video/x-msvideo",
+        "mov" => "video/quicktime",
+        "ts" | "m2ts" => "video/mp2t",
+        "flv" => "video/x-flv",
+        "wmv" => "video/x-ms-wmv",
+        "3gp" => "video/3gpp",
+        "rmvb" | "rm" | "mpg" | "mpeg" | "vob" => "video/*",
+        "mp3" => "audio/mpeg",
+        "flac" => "audio/flac",
+        "wav" => "audio/wav",
+        "aac" | "m4a" => "audio/mp4",
+        "ogg" | "opus" => "audio/ogg",
+        "ape" | "alac" | "wma" => "audio/*",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "avif" => "image/avif",
+        "heic" | "heif" => "image/heic",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "epub" => "application/epub+zip",
+        "zip" | "cbz" => "application/zip",
+        "txt" | "md" | "log" | "json" | "yaml" | "yml" | "toml" | "xml" | "csv" => "text/plain",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        _ => "application/octet-stream",
+    }
+    .to_string()
 }
 
 /// Collapses `\\`, repeated `/` and trailing slashes into an absolute virtual path.

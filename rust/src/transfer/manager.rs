@@ -2,20 +2,20 @@
 //! controls, shared global rate limiting, and progress broadcasts.
 
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, Semaphore};
 
 use crate::db::Database;
 use crate::error::{CoreError, CoreResult};
 use crate::models::{
-    file_name_of, infer_file_type, parent_virtual_path, DirUpdatedEvent, ServerConfig,
-    TransferDirection, TransferProgressEvent, TransferStatus, TransferTask,
+    file_name_of, parent_virtual_path, DirUpdatedEvent, ServerConfig, TransferDirection,
+    TransferProgressEvent, TransferStatus, TransferTask,
 };
 use crate::proxy::build_proxy_client;
 use crate::storage::provider::StorageProvider;
+use crate::storage::HttpClients;
 use crate::transfer::aimd::TaskControl;
 use crate::transfer::downloader::run_download;
 use crate::transfer::limiter::SharedRateLimiter;
@@ -36,6 +36,8 @@ pub struct TransferConfig {
     pub max_chunk_retries: usize,
     /// Base backoff duration when 429 omits `Retry-After` or a chunk stalls.
     pub base_backoff: Duration,
+    /// Maximum number of active file transfers executing concurrently (default: 3).
+    pub max_concurrent_tasks: usize,
 }
 
 impl Default for TransferConfig {
@@ -45,6 +47,7 @@ impl Default for TransferConfig {
             stall_timeout: Duration::from_secs(15),
             max_chunk_retries: 5,
             base_backoff: Duration::from_millis(500),
+            max_concurrent_tasks: 3,
         }
     }
 }
@@ -55,6 +58,7 @@ pub struct TransferManager {
     http_no_redirect: reqwest::Client,
     insecure_http_no_redirect: reqwest::Client,
     config: TransferConfig,
+    task_semaphore: Arc<Semaphore>,
     controls: Arc<Mutex<HashMap<String, Arc<TaskControl>>>>,
     rate_limiter: Arc<SharedRateLimiter>,
     tx: broadcast::Sender<TransferProgressEvent>,
@@ -73,14 +77,33 @@ impl TransferManager {
         Self::with_config(db, http, TransferConfig::default())
     }
 
-    /// Builds a manager with custom chunking / timeout / backoff settings.
+    /// Builds a manager using shared process-wide HTTP clients (zero duplicate TLS stores).
+    pub fn with_clients(db: Arc<Database>, clients: &HttpClients, config: TransferConfig) -> Self {
+        let (tx, _rx) = broadcast::channel(256);
+        let permits = config.max_concurrent_tasks.max(1);
+        Self {
+            db,
+            http_no_redirect: clients.no_redirect.clone(),
+            insecure_http_no_redirect: clients.insecure_no_redirect.clone(),
+            config,
+            task_semaphore: Arc::new(Semaphore::new(permits)),
+            controls: Arc::new(Mutex::new(HashMap::new())),
+            rate_limiter: Arc::new(SharedRateLimiter::new()),
+            tx,
+            dir_updates: None,
+        }
+    }
+
+    /// Builds a manager with custom chunking / timeout / backoff settings (used by tests).
     pub fn with_config(db: Arc<Database>, _http: reqwest::Client, config: TransferConfig) -> Self {
         let (tx, _rx) = broadcast::channel(256);
+        let permits = config.max_concurrent_tasks.max(1);
         Self {
             db,
             http_no_redirect: build_proxy_client(false),
             insecure_http_no_redirect: build_proxy_client(true),
             config,
+            task_semaphore: Arc::new(Semaphore::new(permits)),
             controls: Arc::new(Mutex::new(HashMap::new())),
             rate_limiter: Arc::new(SharedRateLimiter::new()),
             tx,
@@ -244,6 +267,7 @@ impl TransferManager {
         };
         let controls = Arc::clone(&self.controls);
         let rate_limiter = Arc::clone(&self.rate_limiter);
+        let task_semaphore = Arc::clone(&self.task_semaphore);
         let tx = self.tx.clone();
         let dir_updates = self.dir_updates.clone();
         let src_server_id = src_server.id.clone();
@@ -252,36 +276,58 @@ impl TransferManager {
         let dst_path = task.remote_path.clone();
 
         runtime.spawn(async move {
-            let outcome = run_streaming_relay(
-                &db,
-                &http,
-                src_provider,
-                dst_provider,
-                &task_id,
-                &src_path,
-                &dst_path,
-                move_source,
-                &control,
-                &rate_limiter,
-                &tx,
-            )
-            .await;
+            let permit = acquire_task_permit(&task_semaphore, &control).await;
+            let outcome = match permit {
+                Some(_permit) => {
+                    run_streaming_relay(
+                        &db,
+                        &http,
+                        src_provider,
+                        dst_provider,
+                        &task_id,
+                        &src_path,
+                        &dst_path,
+                        move_source,
+                        &control,
+                        &rate_limiter,
+                        &tx,
+                    )
+                    .await
+                }
+                None => Err(CoreError::Cancelled),
+            };
 
             if let Ok(mut map) = controls.lock() {
                 map.remove(&task_id);
             }
 
-            let (status, message) = match outcome {
-                Ok(()) => (TransferStatus::Completed, None),
-                Err(CoreError::Cancelled) if control.is_paused() => (TransferStatus::Paused, None),
-                Err(CoreError::Cancelled) => (TransferStatus::Cancelled, None),
-                Err(err) => (TransferStatus::Failed, Some(err.to_ffi_string())),
+            let (status, message, final_counts) = match outcome {
+                Ok(counts) => (TransferStatus::Completed, None, Some(counts)),
+                Err(CoreError::Cancelled) if control.is_paused() => {
+                    (TransferStatus::Paused, None, None)
+                }
+                Err(CoreError::Cancelled) => (TransferStatus::Cancelled, None, None),
+                Err(err) => (TransferStatus::Failed, Some(err.to_ffi_string()), None),
             };
-            let snapshot = db.get_transfer_task(&task_id).ok().flatten();
-            let transferred = snapshot.as_ref().map(|t| t.transferred_bytes).unwrap_or(0);
-            let total = snapshot.as_ref().map(|t| t.total_bytes).unwrap_or(0);
+            let (transferred, total) = match final_counts {
+                Some(pair) => pair,
+                None => {
+                    let snapshot = db.get_transfer_task(&task_id).ok().flatten();
+                    (
+                        snapshot.as_ref().map(|t| t.transferred_bytes).unwrap_or(0),
+                        snapshot.as_ref().map(|t| t.total_bytes).unwrap_or(0),
+                    )
+                }
+            };
             let completed_at = now_ms();
-            let _ = db.update_transfer_status(&task_id, status, message.as_deref(), completed_at);
+            let _ = db.update_transfer_progress(
+                &task_id,
+                transferred,
+                total,
+                status,
+                message.as_deref(),
+                completed_at,
+            );
             if status == TransferStatus::Completed {
                 let dst_parent = parent_virtual_path(&dst_path);
                 let _ = db.invalidate_dir_cache(&dst_server_id, Some(&dst_parent));
@@ -433,6 +479,7 @@ impl TransferManager {
         let db = Arc::clone(&self.db);
         let controls = Arc::clone(&self.controls);
         let rate_limiter = Arc::clone(&self.rate_limiter);
+        let task_semaphore = Arc::clone(&self.task_semaphore);
         let tx = self.tx.clone();
         let dir_updates = self.dir_updates.clone();
         let server_id = task.server_id.clone();
@@ -442,33 +489,55 @@ impl TransferManager {
         let total_bytes = task.total_bytes;
 
         runtime.spawn(async move {
-            let outcome = run_streaming_upload(
-                &db,
-                provider,
-                &task_id,
-                &local_path,
-                &remote_path,
-                total_bytes,
-                &control,
-                &rate_limiter,
-                &tx,
-            )
-            .await;
+            let permit = acquire_task_permit(&task_semaphore, &control).await;
+            let outcome = match permit {
+                Some(_permit) => {
+                    run_streaming_upload(
+                        &db,
+                        provider,
+                        &task_id,
+                        &local_path,
+                        &remote_path,
+                        total_bytes,
+                        &control,
+                        &rate_limiter,
+                        &tx,
+                    )
+                    .await
+                }
+                None => Err(CoreError::Cancelled),
+            };
 
             if let Ok(mut map) = controls.lock() {
                 map.remove(&task_id);
             }
 
-            let (status, message) = match outcome {
-                Ok(()) => (TransferStatus::Completed, None),
-                Err(CoreError::Cancelled) if control.is_paused() => (TransferStatus::Paused, None),
-                Err(CoreError::Cancelled) => (TransferStatus::Cancelled, None),
-                Err(err) => (TransferStatus::Failed, Some(err.to_ffi_string())),
+            let (status, message, final_counts) = match outcome {
+                Ok(counts) => (TransferStatus::Completed, None, Some(counts)),
+                Err(CoreError::Cancelled) if control.is_paused() => {
+                    (TransferStatus::Paused, None, None)
+                }
+                Err(CoreError::Cancelled) => (TransferStatus::Cancelled, None, None),
+                Err(err) => (TransferStatus::Failed, Some(err.to_ffi_string()), None),
             };
-            let snapshot = db.get_transfer_task(&task_id).ok().flatten();
-            let transferred = snapshot.as_ref().map(|t| t.transferred_bytes).unwrap_or(0);
+            let transferred = match final_counts {
+                Some((t, _)) => t,
+                None => db
+                    .get_transfer_task(&task_id)
+                    .ok()
+                    .flatten()
+                    .map(|t| t.transferred_bytes)
+                    .unwrap_or(0),
+            };
             let completed_at = now_ms();
-            let _ = db.update_transfer_status(&task_id, status, message.as_deref(), completed_at);
+            let _ = db.update_transfer_progress(
+                &task_id,
+                transferred,
+                total_bytes,
+                status,
+                message.as_deref(),
+                completed_at,
+            );
             if status == TransferStatus::Completed {
                 if delete_source_on_complete {
                     let _ = tokio::fs::remove_file(&local_path).await;
@@ -520,38 +589,46 @@ impl TransferManager {
         let dir_updates = self.dir_updates.clone();
         let controls = Arc::clone(&self.controls);
         let rate_limiter = Arc::clone(&self.rate_limiter);
+        let task_semaphore = Arc::clone(&self.task_semaphore);
         let task_id = task.id.clone();
         let remote_path = task.remote_path.clone();
         let local_path = task.local_path.clone();
         let max_concurrency = server.max_concurrency.max(1);
-        let _ = infer_file_type(&task.file_name, false);
 
         runtime.spawn(async move {
-            let outcome = run_download(
-                &db,
-                &http,
-                &config,
-                Arc::clone(&provider),
-                &server_id,
-                &task_id,
-                &remote_path,
-                &local_path,
-                max_concurrency,
-                &control,
-                &rate_limiter,
-                &tx,
-            )
-            .await;
+            let permit = acquire_task_permit(&task_semaphore, &control).await;
+            let outcome = match permit {
+                Some(_permit) => {
+                    run_download(
+                        &db,
+                        &http,
+                        &config,
+                        Arc::clone(&provider),
+                        &server_id,
+                        &task_id,
+                        &remote_path,
+                        &local_path,
+                        max_concurrency,
+                        &control,
+                        &rate_limiter,
+                        &tx,
+                    )
+                    .await
+                }
+                None => Err(CoreError::Cancelled),
+            };
 
             if let Ok(mut map) = controls.lock() {
                 map.remove(&task_id);
             }
 
-            let (status, message) = match outcome {
-                Ok(()) => (TransferStatus::Completed, None),
-                Err(CoreError::Cancelled) if control.is_paused() => (TransferStatus::Paused, None),
-                Err(CoreError::Cancelled) => (TransferStatus::Cancelled, None),
-                Err(err) => (TransferStatus::Failed, Some(err.to_ffi_string())),
+            let (status, message, final_counts) = match outcome {
+                Ok(counts) => (TransferStatus::Completed, None, Some(counts)),
+                Err(CoreError::Cancelled) if control.is_paused() => {
+                    (TransferStatus::Paused, None, None)
+                }
+                Err(CoreError::Cancelled) => (TransferStatus::Cancelled, None, None),
+                Err(err) => (TransferStatus::Failed, Some(err.to_ffi_string()), None),
             };
             if status == TransferStatus::Completed && delete_source_on_complete {
                 let parent = parent_virtual_path(&remote_path);
@@ -581,10 +658,24 @@ impl TransferManager {
                     });
                 }
             }
-            let snapshot = db.get_transfer_task(&task_id).ok().flatten();
-            let transferred = snapshot.as_ref().map(|t| t.transferred_bytes).unwrap_or(0);
-            let total = snapshot.as_ref().map(|t| t.total_bytes).unwrap_or(0);
-            let _ = db.update_transfer_status(&task_id, status, message.as_deref(), now_ms());
+            let (transferred, total) = match final_counts {
+                Some(pair) => pair,
+                None => {
+                    let snapshot = db.get_transfer_task(&task_id).ok().flatten();
+                    (
+                        snapshot.as_ref().map(|t| t.transferred_bytes).unwrap_or(0),
+                        snapshot.as_ref().map(|t| t.total_bytes).unwrap_or(0),
+                    )
+                }
+            };
+            let _ = db.update_transfer_progress(
+                &task_id,
+                transferred,
+                total,
+                status,
+                message.as_deref(),
+                now_ms(),
+            );
             let _ = tx.send(TransferProgressEvent {
                 task_id: task_id.to_string(),
                 transferred_bytes: transferred,
@@ -609,7 +700,7 @@ impl TransferManager {
         };
         match control {
             Some(ctrl) => {
-                ctrl.pause.store(true, Ordering::SeqCst);
+                ctrl.request_pause();
                 Ok(())
             }
             None => {
@@ -639,7 +730,7 @@ impl TransferManager {
         };
         match control {
             Some(ctrl) => {
-                ctrl.cancel.store(true, Ordering::SeqCst);
+                ctrl.request_cancel();
                 Ok(())
             }
             None => {
@@ -666,12 +757,20 @@ impl TransferManager {
         map.insert(task_id.to_string(), control);
         Ok(())
     }
+}
 
-    /// Drops the control entry of a finished task (keeps the map bounded).
-    pub fn forget_task(&self, task_id: &str) {
-        if let Ok(mut map) = self.controls.lock() {
-            map.remove(task_id);
-        }
+/// Acquires one global concurrency slot while aborting immediately if paused or cancelled.
+async fn acquire_task_permit(
+    semaphore: &Arc<Semaphore>,
+    control: &TaskControl,
+) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    if control.is_stopped() {
+        return None;
+    }
+    tokio::select! {
+        biased;
+        _ = control.stopped() => None,
+        permit = Arc::clone(semaphore).acquire_owned() => permit.ok(),
     }
 }
 

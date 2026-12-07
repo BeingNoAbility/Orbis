@@ -296,98 +296,16 @@ class MobileSettingsView extends ConsumerWidget {
           title: strings.isZh ? '高级播放与音频调优' : 'Advanced Playback Tuning',
           subtitle:
               '${videoQualityLabel(settings.videoQualityProfile, strings)} · HDR ${hdrToneMappingLabel(settings.hdrToneMapping, strings)} · ${settings.playerBufferMb} MB',
-          children: [
-            InlineAccordionSelector<VideoQualityProfile>(
-              icon: Icons.high_quality_outlined,
-              title: strings.videoQualityTitle,
-              currentLabel: videoQualityLabel(
-                settings.videoQualityProfile,
-                strings,
-              ),
-              selectedValue: settings.videoQualityProfile,
-              options: VideoQualityProfile.values
-                  .map((q) => (q, videoQualityLabel(q, strings), null))
-                  .toList(growable: false),
-              onSelected: settingsNotifier.setVideoQualityProfile,
-            ),
-            const Divider(height: 1),
-            InlineAccordionSelector<HdrToneMapping>(
-              icon: Icons.hdr_on_rounded,
-              title: strings.hdrToneMappingTitle,
-              currentLabel: hdrToneMappingLabel(
-                settings.hdrToneMapping,
-                strings,
-              ),
-              selectedValue: settings.hdrToneMapping,
-              options: HdrToneMapping.values
-                  .map((h) => (h, hdrToneMappingLabel(h, strings), null))
-                  .toList(growable: false),
-              onSelected: settingsNotifier.setHdrToneMapping,
-            ),
-            const Divider(height: 1),
-            InlineAccordionSelector<int>(
-              icon: Icons.storage_rounded,
-              title: strings.bufferSizeTitle,
-              currentLabel: '${settings.playerBufferMb} MB',
-              selectedValue: settings.playerBufferMb,
-              options: const <(int, String, String?)>[
-                (32, '32 MB', null),
-                (64, '64 MB', null),
-                (128, '128 MB', null),
-                (256, '256 MB', null),
-              ],
-              onSelected: settingsNotifier.setPlayerBufferMb,
-            ),
-            const Divider(height: 1),
-            SwitchListTile(
-              secondary: const Icon(Icons.headphones_outlined),
-              title: Text(
-                strings.audioDownmixTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              value: settings.audioDownmixStereo,
-              onChanged: settingsNotifier.setAudioDownmixStereo,
-            ),
-            const Divider(height: 1),
-            SwitchListTile(
-              secondary: const Icon(Icons.nightlight_outlined),
-              title: Text(
-                strings.audioNightModeTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              value: settings.audioNightMode,
-              onChanged: settingsNotifier.setAudioNightMode,
-            ),
-            const Divider(height: 1),
-            SwitchListTile(
-              secondary: const Icon(Icons.text_format_rounded),
-              title: Text(
-                strings.subtitleAssOverrideTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              value: settings.subtitleAssOverride,
-              onChanged: settingsNotifier.setSubtitleAssOverride,
-            ),
-            const Divider(height: 1),
-            ListTile(
-              leading: const Icon(Icons.code_rounded, size: 22),
-              title: Text(
-                strings.customMpvTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              trailing: const Icon(Icons.chevron_right_rounded, size: 20),
-              onTap: () => editCustomMpvOptionsDialog(
-                context,
-                ref,
-                strings,
-                settings.customMpvOptions,
-              ),
-            ),
-          ],
+          children: buildCommonPlaybackTuningTiles(
+            context: context,
+            ref: ref,
+            strings: strings,
+            settings: settings,
+            settingsNotifier: settingsNotifier,
+            showSubtitles: false,
+            includeAssOverride: true,
+            bufferChoices: const <int>[32, 64, 128, 256],
+          ),
         ),
         const SizedBox(height: 12),
 
