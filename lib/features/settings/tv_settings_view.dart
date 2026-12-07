@@ -294,6 +294,16 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
                   ),
                   const SizedBox(height: 12),
                   _TvOptionCard(
+                    icon: Icons.cleaning_services_outlined,
+                    title: strings.isZh ? '分类清理应用缓存' : 'Manage App Cache',
+                    subtitle: strings.isZh
+                        ? '按类型清理目录列表、图片封面、暂存文件与压缩包索引缓存（保留站点配置）'
+                        : 'Selectively clear directory, artwork, staging & archive caches',
+                    valueLabel: strings.isZh ? '清理缓存' : 'Manage',
+                    onTap: () => showGranularCacheManagerDialog(context, ref),
+                  ),
+                  const SizedBox(height: 12),
+                  _TvOptionCard(
                     icon: Icons.sync_alt_rounded,
                     title: strings.isZh
                         ? '跨设备配置同步（导入 / 导出）'

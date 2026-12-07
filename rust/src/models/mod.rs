@@ -402,6 +402,14 @@ pub struct OfflineDownloadTask {
     pub creator: String,
 }
 
+/// Runtime cache occupancy counts exposed to Settings for granular clearing.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CacheStats {
+    pub dir_cache_entries: i64,
+    pub dir_cache_bytes: i64,
+    pub archive_cache_entries: i64,
+}
+
 /// Collapses `\\`, repeated `/` and trailing slashes into an absolute virtual path.
 pub fn normalize_virtual_path(raw: &str) -> String {
     let trimmed = raw.trim().replace('\\', "/");

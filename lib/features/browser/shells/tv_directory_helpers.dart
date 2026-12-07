@@ -183,3 +183,19 @@ List<FileEntry> filterEntriesByNaturalBuckets(
   }
   return out;
 }
+
+/// Formats a deep virtual path with middle-segment ellipsis so 10-foot TV
+/// headers always keep the top root segment AND the full trailing folder name
+/// visible (e.g. `/动画/…/Season 02`).
+String formatMiddleEllipsisPath(String path, {int maxChars = 36}) {
+  if (path.length <= maxChars) return path;
+  final segments = path.split('/').where((s) => s.isNotEmpty).toList();
+  if (segments.length <= 2) return path;
+  final first = segments.first;
+  final last = segments.last;
+  final candidate = '/$first/…/$last';
+  if (candidate.length <= maxChars || segments.length == 3) {
+    return candidate;
+  }
+  return '/…/$last';
+}

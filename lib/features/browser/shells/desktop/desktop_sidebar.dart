@@ -23,6 +23,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
     required this.onOpenPinned,
     this.section = DesktopContentSection.files,
     this.onSelectSection,
+    this.onOpenLocation,
     this.onToggleTransfers,
     this.transfersOpen = false,
     super.key,
@@ -42,6 +43,10 @@ class DesktopSiteSidebar extends ConsumerWidget {
 
   /// Invoked when the user picks All Locations / Favorites / History / Files.
   final ValueChanged<DesktopContentSection>? onSelectSection;
+
+  /// Optional unified handler for navigating to `(serverId, path)` so the
+  /// host shell records typed cross-site history cleanly.
+  final void Function(String serverId, String path)? onOpenLocation;
 
   /// Invoked when clicking the sidebar Transfer Queue entry.
   final VoidCallback? onToggleTransfers;
@@ -316,6 +321,10 @@ class DesktopSiteSidebar extends ConsumerWidget {
                       child: InkWell(
                         borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                         onTap: () {
+                          if (onOpenLocation != null) {
+                            onOpenLocation!(kLocalServerId, root.path);
+                            return;
+                          }
                           onSelectSection?.call(DesktopContentSection.files);
                           ref
                               .read(activeServerIdProvider.notifier)
@@ -463,6 +472,10 @@ class DesktopSiteSidebar extends ConsumerWidget {
           child: InkWell(
             borderRadius: BorderRadius.circular(AppTheme.radiusMd),
             onTap: () {
+              if (onOpenLocation != null) {
+                onOpenLocation!(server.id, '/');
+                return;
+              }
               onSelectSection?.call(DesktopContentSection.files);
               ref.read(activeServerIdProvider.notifier).select(server.id);
               ref.read(browserProvider.notifier).navigateTo('/');

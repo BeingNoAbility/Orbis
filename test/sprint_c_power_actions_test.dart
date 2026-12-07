@@ -68,12 +68,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Movies'), findsOneWidget);
 
-      // 2. Right-click Movies folder -> Pin to Quick Access.
+      // 2. Right-click Movies folder -> Add to Favorites (also pins to Quick Access).
       final moviesPos = tester.getCenter(find.text('Movies'));
       await tester.tapAt(moviesPos, buttons: kSecondaryMouseButton);
       await tester.pumpAndSettle();
-      expect(find.text('Pin to Quick Access'), findsOneWidget);
-      await tester.tap(find.text('Pin to Quick Access'));
+      expect(find.text('Add to Favorites'), findsOneWidget);
+      await tester.tap(find.text('Add to Favorites'));
       await tester.pumpAndSettle();
       expect(find.text('Quick Access'), findsOneWidget);
 

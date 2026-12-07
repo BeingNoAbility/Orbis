@@ -124,16 +124,10 @@ Future<String?> showDesktopEntryContextMenu({
     OrbisMenuAction(
       OrbisMenuItem(
         id: 'pin',
-        label: entry.isDir
-            ? (isStarred ? strings.unpinFromSidebar : strings.pinToQuickAccess)
-            : (isStarred
-                  ? (strings.isZh ? '取消收藏' : 'Remove from Favorites')
-                  : (strings.isZh ? '加入收藏夹' : 'Add to Favorites')),
-        icon: isStarred
-            ? Icons.star_rounded
-            : (entry.isDir
-                  ? Icons.push_pin_outlined
-                  : Icons.star_border_rounded),
+        label: isStarred
+            ? (strings.isZh ? '取消收藏' : 'Remove from Favorites')
+            : (strings.isZh ? '加入收藏夹' : 'Add to Favorites'),
+        icon: isStarred ? Icons.star_rounded : Icons.star_border_rounded,
       ),
     ),
     OrbisMenuAction(

@@ -91,6 +91,34 @@ class ArchiveEntryInfo {
           localHeaderOffset == other.localHeaderOffset;
 }
 
+/// Runtime cache occupancy counts exposed to Settings for granular clearing.
+class CacheStats {
+  final PlatformInt64 dirCacheEntries;
+  final PlatformInt64 dirCacheBytes;
+  final PlatformInt64 archiveCacheEntries;
+
+  const CacheStats({
+    required this.dirCacheEntries,
+    required this.dirCacheBytes,
+    required this.archiveCacheEntries,
+  });
+
+  @override
+  int get hashCode =>
+      dirCacheEntries.hashCode ^
+      dirCacheBytes.hashCode ^
+      archiveCacheEntries.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CacheStats &&
+          runtimeType == other.runtimeType &&
+          dirCacheEntries == other.dirCacheEntries &&
+          dirCacheBytes == other.dirCacheBytes &&
+          archiveCacheEntries == other.archiveCacheEntries;
+}
+
 /// Feature matrix advertised by a storage driver.
 class Capabilities {
   final bool supportsPagination;

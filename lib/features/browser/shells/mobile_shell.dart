@@ -52,6 +52,8 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   bool _gridView = false;
   bool _showServersOverview = false;
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _breadcrumbScrollController = ScrollController();
+  String _lastBreadcrumbPath = '/';
   final Set<String> _selectedPaths = <String>{};
   final GlobalKey _fabKey = GlobalKey();
   final GlobalKey _sortBtnKey = GlobalKey();
@@ -89,6 +91,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   @override
   void dispose() {
     _lifecycleListener.dispose();
+    _breadcrumbScrollController.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -660,41 +663,106 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     BrowserState state,
   ) {
     final notifier = ref.read(browserProvider.notifier);
+    final serverId = ref.watch(activeServerIdProvider);
     final segments = state.path
         .split('/')
         .where((s) => s.isNotEmpty)
         .toList(growable: false);
     final scheme = Theme.of(context).colorScheme;
+    if (_lastBreadcrumbPath != state.path) {
+      _lastBreadcrumbPath = state.path;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_breadcrumbScrollController.hasClients) return;
+        final max = _breadcrumbScrollController.position.maxScrollExtent;
+        if (max > 0) {
+          _breadcrumbScrollController.animateTo(
+            max,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      });
+    }
+    final canFavCurrentDir = serverId != null && segments.isNotEmpty;
+    final isCurrentDirFav =
+        canFavCurrentDir &&
+        ref.watch(libraryProvider).isFavorite(serverId, state.path);
+
     return SizedBox(
-      height: 42,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      height: 44,
+      child: Row(
         children: [
-          ActionChip(
-            visualDensity: VisualDensity.compact,
-            avatar: Icon(Icons.home_outlined, size: 15, color: scheme.primary),
-            label: Text(strings.home),
-            onPressed: () => notifier.navigateTo('/'),
+          Expanded(
+            child: ListView(
+              controller: _breadcrumbScrollController,
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
+              children: [
+                ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  avatar: Icon(
+                    Icons.home_outlined,
+                    size: 15,
+                    color: scheme.primary,
+                  ),
+                  label: Text(strings.home),
+                  onPressed: () => notifier.navigateTo('/'),
+                ),
+                for (var i = 0; i < segments.length; i++) ...[
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 2),
+                    child: Icon(Icons.chevron_right_rounded, size: 16),
+                  ),
+                  ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      segments[i],
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onPressed: () {
+                      final target = '/${segments.sublist(0, i + 1).join('/')}';
+                      notifier.navigateTo(target);
+                    },
+                  ),
+                ],
+              ],
+            ),
           ),
-          for (var i = 0; i < segments.length; i++) ...[
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 2),
-              child: Icon(Icons.chevron_right_rounded, size: 16),
-            ),
-            ActionChip(
-              visualDensity: VisualDensity.compact,
-              label: Text(
-                segments[i],
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+          if (canFavCurrentDir)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: IconButton(
+                tooltip: isCurrentDirFav
+                    ? (strings.isZh
+                          ? '取消收藏当前目录'
+                          : 'Remove folder from Favorites')
+                    : (strings.isZh ? '收藏当前目录' : 'Add folder to Favorites'),
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  isCurrentDirFav
+                      ? Icons.star_rounded
+                      : Icons.star_border_rounded,
+                  size: 20,
+                  color: isCurrentDirFav
+                      ? const Color(0xFFE5A42B)
+                      : scheme.onSurfaceVariant,
+                ),
+                onPressed: () {
+                  final entry = FileEntry(
+                    name: segments.last,
+                    path: state.path,
+                    isDir: true,
+                    size: 0,
+                    modifiedAt: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+                    fileType: FileType.directory,
+                  );
+                  ref
+                      .read(libraryProvider.notifier)
+                      .toggleFavorite(serverId: serverId, entry: entry);
+                },
               ),
-              onPressed: () {
-                final target = '/${segments.sublist(0, i + 1).join('/')}';
-                notifier.navigateTo(target);
-              },
             ),
-          ],
         ],
       ),
     );

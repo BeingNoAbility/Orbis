@@ -1244,3 +1244,34 @@ async fn openlist_permissions_does_not_cache_transient_failure() {
     assert_eq!(third, second);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn openlist_500_object_not_found_maps_to_not_found() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/auth/login"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200, "message": "success", "data": { "token": "jwt-ok" }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/fs/list"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 500,
+            "message": "failed get objs: failed get dir: failed to get obj: object not found",
+            "data": null
+        })))
+        .mount(&server)
+        .await;
+
+    let driver = OpenListProvider::new(openlist_config(&server.uri())).expect("ol");
+    let err = driver
+        .list_dir("/stale/cross-site/path", 1, 200, false, None)
+        .await
+        .expect_err("must map 500 object not found to NotFound");
+    assert!(
+        matches!(err, CoreError::NotFound(_)),
+        "expected CoreError::NotFound, got {err:?}"
+    );
+}

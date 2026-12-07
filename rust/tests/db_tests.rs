@@ -206,11 +206,16 @@ fn dir_cache_read_write_and_invalidation() {
     // Invalidate every directory of the server.
     db.put_dir_cache("s1", "/Music", &[], 0, 1_700_000_000_000)
         .expect("put music cache");
-    db.invalidate_dir_cache("s1", None).expect("invalidate all");
-    assert!(db
-        .get_dir_cache("s1", "/Music", 1_700_000_000_000, None)
-        .expect("music after invalidate")
-        .is_none());
+    let (count_before, bytes_before) = db.dir_cache_stats().expect("stats before");
+    assert_eq!(count_before, 1);
+    assert!(bytes_before >= 2);
+    let cleared = db.clear_all_dir_cache().expect("clear all dir cache");
+    assert_eq!(cleared, 1);
+    let (count_after, bytes_after) = db.dir_cache_stats().expect("stats after");
+    assert_eq!(count_after, 0);
+    assert_eq!(bytes_after, 0);
+    // Servers remain untouched after clearing directory cache.
+    assert!(db.get_server("s1").expect("get server").is_some());
 }
 
 #[test]

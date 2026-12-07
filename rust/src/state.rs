@@ -193,6 +193,19 @@ impl AppCore {
         }
     }
 
+    /// Returns the number of cached remote archive central directories in RAM.
+    pub async fn archive_cache_len(&self) -> i64 {
+        self.archive_cache.lock().await.len() as i64
+    }
+
+    /// Clears every cached remote archive central directory in RAM and returns the cleared count.
+    pub async fn clear_archive_cache(&self) -> i64 {
+        let mut guard = self.archive_cache.lock().await;
+        let len = guard.len() as i64;
+        guard.clear();
+        len
+    }
+
     /// Evicts a cached provider after its configuration or credentials change.
     pub async fn invalidate_provider(&self, server_id: &str) {
         self.providers.write().await.remove(server_id);

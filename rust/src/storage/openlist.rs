@@ -609,6 +609,14 @@ fn map_code(code: i32, message: &str, path: &str) -> CoreError {
         403 if lower.contains("exist") => CoreError::Conflict(message.to_string()),
         403 => CoreError::PermissionDenied(message.to_string()),
         404 => CoreError::NotFound(path.to_string()),
+        // OpenList often returns business code 500 with "object not found" /
+        // "no such file" when listing or stat-ing a missing/stale path.
+        500 if lower.contains("object not found")
+            || lower.contains("no such file")
+            || lower.contains("not found") =>
+        {
+            CoreError::NotFound(path.to_string())
+        }
         other => CoreError::Upstream {
             status: u16::try_from(other).unwrap_or(500),
             message: message.to_string(),

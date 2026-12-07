@@ -58,7 +58,10 @@ void _cachePut(String key, String? value) {
   }
 }
 
-/// Clears the in-memory artwork URL cache (used by tests or site switch).
+/// Number of folder cover / inline preview URL mappings currently cached in RAM.
+int get folderCoverCacheCount => _artworkUrlCache.length;
+
+/// Clears the in-memory artwork URL cache (used by tests, site switch, or Cache Manager).
 void clearFolderCoverCache() => _artworkUrlCache.clear();
 
 /// Performance-safe cover/poster artwork widget for files and directories.

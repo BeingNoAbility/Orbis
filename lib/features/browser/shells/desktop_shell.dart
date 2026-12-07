@@ -63,7 +63,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   final ScrollController _scrollController = ScrollController();
 
   DesktopViewMode _viewMode = DesktopViewMode.details;
-  DesktopContentSection _section = DesktopContentSection.files;
   double _gridTileExtent = 184;
   double? _dragSizeColWidth;
   double? _dragModifiedColWidth;
@@ -90,6 +89,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     }
     return _tabs[_activeTabIndex];
   }
+
+  DesktopContentSection get _section => _activeTab.section;
 
   Set<String> get _selectedPaths => _activeTab.selectedPaths;
 
@@ -149,6 +150,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   void _captureActiveTabState() {
     final tab = _activeTab;
+    if (tab.section != DesktopContentSection.files) return;
     final currentState = ref.read(browserProvider);
     tab.path = currentState.path;
     tab.serverId = ref.read(activeServerIdProvider);
@@ -165,6 +167,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final target = _activeTab;
     _lastPath = target.path;
     _search.text = target.searchText;
+    if (target.section != DesktopContentSection.files) return;
 
     final currentServerId = ref.read(activeServerIdProvider);
     if (target.serverId != null && target.serverId != currentServerId) {
@@ -187,6 +190,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   void _syncActiveTab(BrowserState state) {
     final active = _activeTab;
+    if (active.section != DesktopContentSection.files) return;
     active.path = state.path;
     active.serverId = ref.read(activeServerIdProvider);
     if (!state.isLoading) {
@@ -329,14 +333,101 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     });
   }
 
-  void _recordNavPath(String currentPath) {
+  void _syncNavHistory(BrowserState state) {
     final tab = _activeTab;
-    if (currentPath != tab.trackedNavPath) {
-      tab.navBackStack.add(tab.trackedNavPath);
+    final current = tab.section == DesktopContentSection.files
+        ? DesktopNavEntry(
+            section: DesktopContentSection.files,
+            serverId: ref.read(activeServerIdProvider),
+            path: state.path,
+          )
+        : DesktopNavEntry(section: tab.section);
+    final tracked = tab.trackedNavEntry;
+    if (tracked == null) {
+      tab.trackedNavEntry = current;
+      return;
+    }
+    if (current != tracked) {
+      tab.navBackStack.add(tracked);
       if (tab.navBackStack.length > 40) tab.navBackStack.removeAt(0);
       tab.navForwardStack.clear();
-      tab.trackedNavPath = currentPath;
+      tab.trackedNavEntry = current;
     }
+  }
+
+  void _applyNavEntry(DesktopNavEntry target, {required bool recordHistory}) {
+    final tab = _activeTab;
+    final current =
+        tab.trackedNavEntry ??
+        (tab.section == DesktopContentSection.files
+            ? DesktopNavEntry(
+                section: DesktopContentSection.files,
+                serverId: ref.read(activeServerIdProvider),
+                path: ref.read(browserProvider).path,
+              )
+            : DesktopNavEntry(section: tab.section));
+    if (target == current) return;
+
+    if (recordHistory) {
+      tab.navBackStack.add(current);
+      if (tab.navBackStack.length > 40) tab.navBackStack.removeAt(0);
+      tab.navForwardStack.clear();
+    }
+    tab.trackedNavEntry = target;
+    _clearFilterState();
+
+    setState(() {
+      tab.section = target.section;
+      tab.selectedPaths.clear();
+      tab.lastAnchorIndex = null;
+      if (target.section == DesktopContentSection.files) {
+        tab.path = target.path;
+        if (target.serverId != null) {
+          tab.serverId = target.serverId;
+        }
+      }
+    });
+
+    if (target.section == DesktopContentSection.files) {
+      final currentSid = ref.read(activeServerIdProvider);
+      final targetSid = target.serverId ?? currentSid;
+      final serverChanged = targetSid != null && targetSid != currentSid;
+      if (serverChanged) {
+        ref.read(activeServerIdProvider.notifier).select(targetSid);
+      }
+      final currentPath = ref.read(browserProvider).path;
+      if (serverChanged || currentPath != target.path) {
+        unawaited(ref.read(browserProvider.notifier).navigateTo(target.path));
+      }
+    }
+  }
+
+  void _openSection(DesktopContentSection next) {
+    if (next == DesktopContentSection.files) {
+      final sid = _activeTab.serverId ?? ref.read(activeServerIdProvider);
+      final path = _activeTab.path.isNotEmpty ? _activeTab.path : '/';
+      _applyNavEntry(
+        DesktopNavEntry(
+          section: DesktopContentSection.files,
+          serverId: sid,
+          path: path,
+        ),
+        recordHistory: true,
+      );
+      return;
+    }
+    _applyNavEntry(DesktopNavEntry(section: next), recordHistory: true);
+  }
+
+  void _openLocation(String serverId, String path) {
+    _applyNavEntry(
+      DesktopNavEntry(
+        section: DesktopContentSection.files,
+        serverId: serverId,
+        path: path,
+      ),
+      recordHistory: true,
+    );
   }
 
   void _clearFilterState() {
@@ -353,26 +444,48 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   }
 
   void _navigateBack() {
-    _clearFilterState();
     final tab = _activeTab;
     if (tab.navBackStack.isEmpty) {
-      ref.read(browserProvider.notifier).goUp();
+      if (tab.section != DesktopContentSection.files) {
+        _openSection(DesktopContentSection.files);
+      } else {
+        _clearFilterState();
+        final state = ref.read(browserProvider);
+        if (!state.isAtRoot) {
+          ref.read(browserProvider.notifier).goUp();
+        }
+      }
       return;
     }
+    final current =
+        tab.trackedNavEntry ??
+        (tab.section == DesktopContentSection.files
+            ? DesktopNavEntry(
+                section: DesktopContentSection.files,
+                serverId: ref.read(activeServerIdProvider),
+                path: ref.read(browserProvider).path,
+              )
+            : DesktopNavEntry(section: tab.section));
     final prev = tab.navBackStack.removeLast();
-    tab.navForwardStack.add(tab.trackedNavPath);
-    tab.trackedNavPath = prev;
-    ref.read(browserProvider.notifier).navigateTo(prev);
+    tab.navForwardStack.add(current);
+    _applyNavEntry(prev, recordHistory: false);
   }
 
   void _navigateForward() {
-    _clearFilterState();
     final tab = _activeTab;
     if (tab.navForwardStack.isEmpty) return;
+    final current =
+        tab.trackedNavEntry ??
+        (tab.section == DesktopContentSection.files
+            ? DesktopNavEntry(
+                section: DesktopContentSection.files,
+                serverId: ref.read(activeServerIdProvider),
+                path: ref.read(browserProvider).path,
+              )
+            : DesktopNavEntry(section: tab.section));
     final next = tab.navForwardStack.removeLast();
-    tab.navBackStack.add(tab.trackedNavPath);
-    tab.trackedNavPath = next;
-    ref.read(browserProvider.notifier).navigateTo(next);
+    tab.navBackStack.add(current);
+    _applyNavEntry(next, recordHistory: false);
   }
 
   Future<void> _showContextMenu(
@@ -466,13 +579,16 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final perms = ref.watch(activeDirectoryPermissionsProvider);
     _syncSelectionForState(state);
     _syncActiveTab(state);
-    _recordNavPath(state.path);
-    final selected = _selectedEntries(state);
-    final inspectedEntry = selected.length == 1
-        ? selected.first
-        : (selected.isEmpty && state.entries.isNotEmpty
-              ? state.entries.first
-              : null);
+    _syncNavHistory(state);
+    final inFiles = _section == DesktopContentSection.files;
+    final selected = inFiles ? _selectedEntries(state) : const <FileEntry>[];
+    final inspectedEntry = inFiles
+        ? (selected.length == 1
+              ? selected.first
+              : (selected.isEmpty && state.entries.isNotEmpty
+                    ? state.entries.first
+                    : null))
+        : null;
 
     final customShortcuts = ref.watch(appSettingsProvider).shortcuts;
     SingleActivator bind(String id, SingleActivator fallback) =>
@@ -503,16 +619,17 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           }
         },
         bind('refresh', const SingleActivator(LogicalKeyboardKey.f5)): () {
-          notifier.refresh();
+          if (_section == DesktopContentSection.files) {
+            notifier.refresh();
+          }
         },
         bind(
           'focusSearch',
           const SingleActivator(LogicalKeyboardKey.keyF, control: true),
         ): () {
-          if (_section != DesktopContentSection.files) {
-            setState(() => _section = DesktopContentSection.files);
+          if (_section == DesktopContentSection.files) {
+            _searchFocus.requestFocus();
           }
-          _searchFocus.requestFocus();
         },
         const SingleActivator(LogicalKeyboardKey.escape): () {
           if (_selectedPaths.isNotEmpty) {
@@ -551,7 +668,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                   // exclusively when width < 1480px.
                   final canShowBothSidePanes = constraints.maxWidth >= 1480;
                   final showSplit =
-                      _splitViewOpen && constraints.maxWidth >= 960;
+                      inFiles && _splitViewOpen && constraints.maxWidth >= 960;
                   final activeServerId = ref.watch(activeServerIdProvider);
                   final secondaryPerms = showSplit
                       ? (ref
@@ -577,9 +694,31 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                       drawerOpen &&
                       (!showSplit || constraints.maxWidth >= 1560);
                   final showInspector =
+                      inFiles &&
                       _inspectorOpen &&
                       !showSplit &&
                       (canShowBothSidePanes || !showTransfers);
+                  final serversList =
+                      ref.watch(serverListProvider).value ??
+                      const <ServerConfig>[];
+                  final localRootsList = ref.watch(localRootsProvider);
+                  final libraryState = ref.watch(libraryProvider);
+                  final strings = ref.watch(appStringsProvider);
+                  final statusCustomSummary = switch (_section) {
+                    DesktopContentSection.files => null,
+                    DesktopContentSection.hub =>
+                      strings.isZh
+                          ? '${serversList.length} 个云端站点 · ${localRootsList.length} 个本机位置'
+                          : '${serversList.length} cloud sites · ${localRootsList.length} local locations',
+                    DesktopContentSection.favorites =>
+                      strings.isZh
+                          ? '共 ${libraryState.favorites.length} 项收藏'
+                          : '${libraryState.favorites.length} favorites',
+                    DesktopContentSection.history =>
+                      strings.isZh
+                          ? '共 ${libraryState.history.length} 条访问记录'
+                          : '${libraryState.history.length} recent items',
+                  };
                   return Padding(
                     padding: const EdgeInsets.all(AppTheme.gutter),
                     child: Row(
@@ -591,25 +730,20 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                             child: DesktopSiteSidebar(
                               section: _section,
                               transfersOpen: drawerOpen,
-                              onSelectSection: (next) =>
-                                  setState(() => _section = next),
+                              onSelectSection: _openSection,
+                              onOpenLocation: _openLocation,
                               onToggleTransfers: _toggleTransferDrawer,
                               onOpenEntry: widget.onOpenEntry,
-                              pinnedFolders: ref
-                                  .watch(libraryProvider)
-                                  .favoritesFor(
-                                    ref.watch(activeServerIdProvider),
-                                  )
+                              pinnedFolders: libraryState
+                                  .favoritesFor(activeServerId)
                                   .where((f) => f.isDir)
                                   .map((f) => f.toFileEntry())
                                   .toList(growable: false),
                               onOpenPinned: (path) {
-                                setState(
-                                  () => _section = DesktopContentSection.files,
-                                );
-                                ref
-                                    .read(browserProvider.notifier)
-                                    .navigateTo(path);
+                                final sid = activeServerId;
+                                if (sid != null) {
+                                  _openLocation(sid, path);
+                                }
                               },
                             ),
                           ),
@@ -627,20 +761,22 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                   onSwitchTab: _switchTab,
                                   onCloseTab: _closeTab,
                                   onNewTab: _openNewTab,
-                                  splitViewOpen: _splitViewOpen,
-                                  onToggleSplitView: () {
-                                    setState(() {
-                                      _splitViewOpen = !_splitViewOpen;
-                                      if (_splitViewOpen) {
-                                        _inspectorOpen = false;
-                                      }
-                                    });
-                                  },
+                                  splitViewOpen: inFiles && _splitViewOpen,
+                                  onToggleSplitView: inFiles
+                                      ? () {
+                                          setState(() {
+                                            _splitViewOpen = !_splitViewOpen;
+                                            if (_splitViewOpen) {
+                                              _inspectorOpen = false;
+                                            }
+                                          });
+                                        }
+                                      : null,
                                 ),
                                 const Divider(height: 1),
                                 _toolbar(context),
                                 const Divider(height: 1),
-                                if (state.errorMessage != null)
+                                if (inFiles && state.errorMessage != null)
                                   _buildErrorBanner(
                                     context,
                                     state.errorMessage!,
@@ -705,6 +841,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                   state: state,
                                   selected: selected,
                                   speedLimitBps: _speedLimitBps,
+                                  customSummary: statusCustomSummary,
                                   onOpenTransfers: () => ref
                                       .read(transferDrawerProvider.notifier)
                                       .setOpen(true),
@@ -821,6 +958,23 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                           inspectedEntry,
                                         ),
                                       ),
+                                isFavorite:
+                                    inspectedEntry != null &&
+                                    activeServerId != null &&
+                                    libraryState.isFavorite(
+                                      activeServerId,
+                                      inspectedEntry.path,
+                                    ),
+                                onToggleFavorite:
+                                    inspectedEntry == null ||
+                                        activeServerId == null
+                                    ? null
+                                    : () => ref
+                                          .read(libraryProvider.notifier)
+                                          .toggleFavorite(
+                                            serverId: activeServerId,
+                                            entry: inspectedEntry,
+                                          ),
                                 onRename: inspectedEntry == null
                                     ? null
                                     : () => _promptRename(
@@ -891,6 +1045,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       _toggleTransferDrawer();
       return KeyEventResult.handled;
     }
+    if (_section != DesktopContentSection.files) {
+      return KeyEventResult.ignored;
+    }
     if (hit('toggleInspector', 'Ctrl+I')) {
       final next = !_inspectorOpen;
       setState(() => _inspectorOpen = next);
@@ -913,9 +1070,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             : DesktopViewMode.details;
       });
       return KeyEventResult.handled;
-    }
-    if (_section != DesktopContentSection.files) {
-      return KeyEventResult.ignored;
     }
 
     if (hit('selectAll', 'Ctrl+A')) {
@@ -964,7 +1118,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       if (!state.isAtRoot) {
         notifier.goUp();
       } else {
-        setState(() => _section = DesktopContentSection.hub);
+        _openSection(DesktopContentSection.hub);
       }
       return KeyEventResult.handled;
     }
@@ -1062,6 +1216,19 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         ? (strings.isZh ? '本机存储' : 'Local')
         : (activeServer?.name ?? (strings.isZh ? '根目录' : 'Home'));
     final inFiles = _section == DesktopContentSection.files;
+    final activeServerId = ref.watch(activeServerIdProvider);
+    final pathSegments = state.path
+        .split('/')
+        .where((s) => s.isNotEmpty)
+        .toList(growable: false);
+    final canFavoriteCurrentDir =
+        inFiles && activeServerId != null && pathSegments.isNotEmpty;
+    final isCurrentDirStarred =
+        canFavoriteCurrentDir &&
+        ref.watch(libraryProvider).isFavorite(activeServerId, state.path);
+    final canGoBack =
+        _activeTab.navBackStack.isNotEmpty || !inFiles || !state.isAtRoot;
+    final canGoForward = _activeTab.navForwardStack.isNotEmpty;
 
     return Container(
       height: caps.isTouchPrimary ? 60 : 54,
@@ -1070,20 +1237,28 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       child: Row(
         children: [
           IconButton(
-            tooltip: inFiles && state.isAtRoot
-                ? (strings.isZh ? '返回全部位置' : 'All Locations')
-                : strings.backToParent,
+            tooltip: strings.isZh ? '后退 (Alt+←)' : 'Back (Alt+Left)',
             visualDensity: density,
-            onPressed: !inFiles
-                ? () => setState(() => _section = DesktopContentSection.files)
-                : state.isAtRoot
-                ? () => setState(() => _section = DesktopContentSection.hub)
-                : notifier.goUp,
-            icon: Icon(
-              inFiles ? Icons.arrow_upward : Icons.arrow_back_rounded,
-              size: iconSize,
-            ),
+            onPressed: canGoBack ? _navigateBack : null,
+            icon: Icon(Icons.arrow_back_rounded, size: iconSize),
           ),
+          IconButton(
+            tooltip: strings.isZh ? '前进 (Alt+→)' : 'Forward (Alt+Right)',
+            visualDensity: density,
+            onPressed: canGoForward ? _navigateForward : null,
+            icon: Icon(Icons.arrow_forward_rounded, size: iconSize),
+          ),
+          if (inFiles)
+            IconButton(
+              tooltip: state.isAtRoot
+                  ? (strings.isZh ? '返回全部位置' : 'All Locations')
+                  : strings.backToParent,
+              visualDensity: density,
+              onPressed: state.isAtRoot
+                  ? () => _openSection(DesktopContentSection.hub)
+                  : notifier.goUp,
+              icon: Icon(Icons.arrow_upward, size: iconSize),
+            ),
           const SizedBox(width: 4),
           Expanded(
             flex: 3,
@@ -1091,11 +1266,37 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                 ? BreadcrumbBar(
                     path: state.path,
                     hubLabel: strings.isZh ? '全部位置' : 'All',
-                    onOpenHub: () =>
-                        setState(() => _section = DesktopContentSection.hub),
+                    onOpenHub: () => _openSection(DesktopContentSection.hub),
                     rootLabel: rootCrumbLabel,
                     onNavigate: notifier.navigateTo,
                     onRefresh: notifier.refresh,
+                    isFavorite: isCurrentDirStarred,
+                    favoriteTooltip: isCurrentDirStarred
+                        ? (strings.isZh
+                              ? '取消收藏当前目录'
+                              : 'Remove folder from Favorites')
+                        : (strings.isZh
+                              ? '将当前目录加入收藏夹'
+                              : 'Add folder to Favorites'),
+                    onToggleFavorite: canFavoriteCurrentDir
+                        ? () {
+                            final folderEntry = FileEntry(
+                              name: pathSegments.last,
+                              path: state.path,
+                              isDir: true,
+                              size: 0,
+                              modifiedAt:
+                                  DateTime.now().millisecondsSinceEpoch ~/ 1000,
+                              fileType: FileType.directory,
+                            );
+                            ref
+                                .read(libraryProvider.notifier)
+                                .toggleFavorite(
+                                  serverId: activeServerId,
+                                  entry: folderEntry,
+                                );
+                          }
+                        : null,
                   )
                 : Row(
                     children: [
@@ -1144,147 +1345,143 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
               ),
             ),
           ],
-          const SizedBox(width: 8),
-          Flexible(
-            flex: 2,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: 248,
-                minWidth: 120,
-                maxHeight: caps.isTouchPrimary ? 40 : 34,
-              ),
-              child: TextField(
-                controller: _search,
-                focusNode: _searchFocus,
-                decoration: InputDecoration(
-                  hintText: strings.isZh
-                      ? '过滤本页，回车全库搜索…'
-                      : 'Filter page · Enter to search all',
-                  prefixIcon: Icon(
-                    state.isSearching ? Icons.travel_explore : Icons.search,
-                    size: 16,
-                    color: state.isSearching ? scheme.primary : null,
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(vertical: 4),
-                  suffixIcon:
-                      (state.isSearching || _activeTab.localFilter.isNotEmpty)
-                      ? Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (_activeTab.localFilter.isNotEmpty &&
-                                !state.isSearching)
+          if (inFiles) ...[
+            const SizedBox(width: 8),
+            Flexible(
+              flex: 2,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: 248,
+                  minWidth: 120,
+                  maxHeight: caps.isTouchPrimary ? 40 : 34,
+                ),
+                child: TextField(
+                  controller: _search,
+                  focusNode: _searchFocus,
+                  decoration: InputDecoration(
+                    hintText: strings.isZh
+                        ? '过滤本页，回车全库搜索…'
+                        : 'Filter page · Enter to search all',
+                    prefixIcon: Icon(
+                      state.isSearching ? Icons.travel_explore : Icons.search,
+                      size: 16,
+                      color: state.isSearching ? scheme.primary : null,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(vertical: 4),
+                    suffixIcon:
+                        (state.isSearching || _activeTab.localFilter.isNotEmpty)
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_activeTab.localFilter.isNotEmpty &&
+                                  !state.isSearching)
+                                IconButton(
+                                  tooltip: strings.isZh
+                                      ? '回车执行服务端全库搜索'
+                                      : 'Search entire server (Enter)',
+                                  iconSize: 16,
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () =>
+                                      notifier.search(_search.text.trim()),
+                                  icon: const Icon(
+                                    Icons.keyboard_return_rounded,
+                                  ),
+                                ),
                               IconButton(
-                                tooltip: strings.isZh
-                                    ? '回车执行服务端全库搜索'
-                                    : 'Search entire server (Enter)',
+                                tooltip: strings.isZh ? '清除搜索' : 'Clear search',
                                 iconSize: 16,
                                 visualDensity: VisualDensity.compact,
-                                onPressed: () =>
-                                    notifier.search(_search.text.trim()),
-                                icon: const Icon(Icons.keyboard_return_rounded),
+                                onPressed: () {
+                                  _search.clear();
+                                  setState(() {
+                                    _activeTab.localFilter = '';
+                                    _activeTab.searchText = '';
+                                  });
+                                  notifier.clearSearch();
+                                },
+                                icon: const Icon(Icons.close),
                               ),
-                            IconButton(
-                              tooltip: strings.isZh ? '清除搜索' : 'Clear search',
-                              iconSize: 16,
-                              visualDensity: VisualDensity.compact,
-                              onPressed: () {
-                                _search.clear();
-                                setState(() {
-                                  _activeTab.localFilter = '';
-                                  _activeTab.searchText = '';
-                                });
-                                notifier.clearSearch();
-                              },
-                              icon: const Icon(Icons.close),
-                            ),
-                          ],
-                        )
-                      : null,
+                            ],
+                          )
+                        : null,
+                  ),
+                  onChanged: (value) => setState(() {
+                    _activeTab.localFilter = value.trim();
+                    _activeTab.searchText = value;
+                  }),
+                  onSubmitted: (query) => notifier.search(query),
                 ),
-                onChanged: (value) => setState(() {
-                  if (_section != DesktopContentSection.files) {
-                    _section = DesktopContentSection.files;
-                  }
-                  _activeTab.localFilter = value.trim();
-                  _activeTab.searchText = value;
-                }),
-                onSubmitted: (query) {
-                  if (_section != DesktopContentSection.files) {
-                    setState(() => _section = DesktopContentSection.files);
-                  }
-                  notifier.search(query);
-                },
               ),
             ),
-          ),
-          const SizedBox(width: 4),
-          IconButton(
-            tooltip: _viewMode == DesktopViewMode.details
-                ? strings.switchToGrid
-                : strings.switchToList,
-            visualDensity: density,
-            onPressed: () {
-              setState(() {
-                _viewMode = _viewMode == DesktopViewMode.details
-                    ? DesktopViewMode.grid
-                    : DesktopViewMode.details;
-              });
-            },
-            icon: Icon(
-              _viewMode == DesktopViewMode.details
-                  ? Icons.grid_view_outlined
-                  : Icons.view_list_outlined,
-              size: iconSize,
-            ),
-          ),
-          IconButton(
-            tooltip: strings.inspectorPane,
-            visualDensity: density,
-            onPressed: () {
-              final next = !_inspectorOpen;
-              setState(() => _inspectorOpen = next);
-              if (next && MediaQuery.sizeOf(context).width < 1480) {
-                ref.read(transferDrawerProvider.notifier).setOpen(false);
-              }
-            },
-            icon: Icon(
-              _inspectorOpen ? Icons.info : Icons.info_outline,
-              size: iconSize,
-              color: _inspectorOpen ? scheme.primary : null,
-            ),
-          ),
-          if (ref.watch(activeOfflineToolsProvider).isNotEmpty &&
-              perms.canOfflineDl)
+            const SizedBox(width: 4),
             IconButton(
-              tooltip: strings.isZh ? '云端离线下载' : 'Cloud Offline Download',
+              tooltip: _viewMode == DesktopViewMode.details
+                  ? strings.switchToGrid
+                  : strings.switchToList,
               visualDensity: density,
-              onPressed: () => showOfflineDownloadDialog(
-                context: context,
-                ref: ref,
-                targetPath: state.path,
+              onPressed: () {
+                setState(() {
+                  _viewMode = _viewMode == DesktopViewMode.details
+                      ? DesktopViewMode.grid
+                      : DesktopViewMode.details;
+                });
+              },
+              icon: Icon(
+                _viewMode == DesktopViewMode.details
+                    ? Icons.grid_view_outlined
+                    : Icons.view_list_outlined,
+                size: iconSize,
               ),
-              icon: Icon(Icons.cloud_download_outlined, size: iconSize),
             ),
-          IconButton(
-            tooltip: perms.canWrite
-                ? strings.uploadFile
-                : (strings.isZh ? '只读账号无法上传' : 'Read-only account'),
-            visualDensity: density,
-            onPressed: perms.canWrite
-                ? () => _promptUpload(context, ref, state.path)
-                : null,
-            icon: Icon(Icons.upload_file_outlined, size: iconSize),
-          ),
-          IconButton(
-            tooltip: perms.canWrite
-                ? strings.newFolder
-                : (strings.isZh ? '只读账号无法新建文件夹' : 'Read-only account'),
-            visualDensity: density,
-            onPressed: perms.canWrite
-                ? () => _promptNewFolder(context, ref)
-                : null,
-            icon: Icon(Icons.create_new_folder_outlined, size: iconSize),
-          ),
+            IconButton(
+              tooltip: strings.inspectorPane,
+              visualDensity: density,
+              onPressed: () {
+                final next = !_inspectorOpen;
+                setState(() => _inspectorOpen = next);
+                if (next && MediaQuery.sizeOf(context).width < 1480) {
+                  ref.read(transferDrawerProvider.notifier).setOpen(false);
+                }
+              },
+              icon: Icon(
+                _inspectorOpen ? Icons.info : Icons.info_outline,
+                size: iconSize,
+                color: _inspectorOpen ? scheme.primary : null,
+              ),
+            ),
+            if (ref.watch(activeOfflineToolsProvider).isNotEmpty &&
+                perms.canOfflineDl)
+              IconButton(
+                tooltip: strings.isZh ? '云端离线下载' : 'Cloud Offline Download',
+                visualDensity: density,
+                onPressed: () => showOfflineDownloadDialog(
+                  context: context,
+                  ref: ref,
+                  targetPath: state.path,
+                ),
+                icon: Icon(Icons.cloud_download_outlined, size: iconSize),
+              ),
+            IconButton(
+              tooltip: perms.canWrite
+                  ? strings.uploadFile
+                  : (strings.isZh ? '只读账号无法上传' : 'Read-only account'),
+              visualDensity: density,
+              onPressed: perms.canWrite
+                  ? () => _promptUpload(context, ref, state.path)
+                  : null,
+              icon: Icon(Icons.upload_file_outlined, size: iconSize),
+            ),
+            IconButton(
+              tooltip: perms.canWrite
+                  ? strings.newFolder
+                  : (strings.isZh ? '只读账号无法新建文件夹' : 'Read-only account'),
+              visualDensity: density,
+              onPressed: perms.canWrite
+                  ? () => _promptNewFolder(context, ref)
+                  : null,
+              icon: Icon(Icons.create_new_folder_outlined, size: iconSize),
+            ),
+          ],
           const SizedBox(width: 4),
           // Unambiguous frosted pill for the Transfer Queue drawer (replaces
           // the easily-confused bare download arrow icon).
@@ -1377,32 +1574,20 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
     if (_section == DesktopContentSection.hub) {
       return DesktopAllLocationsHubView(
-        onOpenSite: (server) {
-          setState(() => _section = DesktopContentSection.files);
-          ref.read(activeServerIdProvider.notifier).select(server.id);
-          notifier.navigateTo('/');
-        },
-        onOpenLocalRoot: (root) {
-          setState(() => _section = DesktopContentSection.files);
-          ref.read(activeServerIdProvider.notifier).select(kLocalServerId);
-          notifier.navigateTo(root.path);
-        },
+        onOpenSite: (server) => _openLocation(server.id, '/'),
+        onOpenLocalRoot: (root) => _openLocation(kLocalServerId, root.path),
       );
     }
     if (_section == DesktopContentSection.favorites ||
         _section == DesktopContentSection.history) {
       return DesktopLibraryView(
         activeTab: _section == DesktopContentSection.favorites ? 0 : 1,
-        onChangeTab: (tab) => setState(
-          () => _section = tab == 0
+        onChangeTab: (tab) => _openSection(
+          tab == 0
               ? DesktopContentSection.favorites
               : DesktopContentSection.history,
         ),
-        onOpenFolder: (serverId, path) {
-          setState(() => _section = DesktopContentSection.files);
-          ref.read(activeServerIdProvider.notifier).select(serverId);
-          notifier.navigateTo(path);
-        },
+        onOpenFolder: (serverId, path) => _openLocation(serverId, path),
         onOpenFile: (serverId, entry) {
           ref.read(activeServerIdProvider.notifier).select(serverId);
           widget.onOpenEntry(entry);

@@ -6,6 +6,7 @@ import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/src/rust/models.dart';
@@ -227,11 +228,17 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                 icon: const Icon(Icons.arrow_upward_rounded),
               ),
               Expanded(
-                child: Text(
-                  _path,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelMedium,
+                child: BreadcrumbBar(
+                  path: _path,
+                  rootLabel: _serverId == kLocalServerId
+                      ? (strings.isZh ? '本机存储' : 'Local')
+                      : (strings.isZh ? '根目录' : 'Home'),
+                  compact: true,
+                  allowEdit: false,
+                  onNavigate: (nextPath) {
+                    _path = nextPath;
+                    _load();
+                  },
                 ),
               ),
               IconButton(

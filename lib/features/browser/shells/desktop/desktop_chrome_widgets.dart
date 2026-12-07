@@ -96,7 +96,7 @@ class DesktopTabStrip extends ConsumerWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            Icons.folder_outlined,
+                            tab.icon,
                             size: 14,
                             color: active
                                 ? scheme.primary
@@ -105,9 +105,7 @@ class DesktopTabStrip extends ConsumerWidget {
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text(
-                              tab.path == '/'
-                                  ? (strings.isZh ? '根目录' : 'Home')
-                                  : tab.label,
+                              tab.displayLabel(isZh: strings.isZh),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.labelSmall?.copyWith(
@@ -674,6 +672,7 @@ class DesktopStatusBar extends ConsumerWidget {
     required this.speedLimitBps,
     required this.onSelectSpeedLimit,
     this.onOpenTransfers,
+    this.customSummary,
     super.key,
   });
 
@@ -691,6 +690,9 @@ class DesktopStatusBar extends ConsumerWidget {
 
   /// Called when user clicks the active transfers status pill.
   final VoidCallback? onOpenTransfers;
+
+  /// Optional override summary shown in non-file views (Hub / Favorites / History).
+  final String? customSummary;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -717,46 +719,55 @@ class DesktopStatusBar extends ConsumerWidget {
       color: AppTheme.chromeSurface(context),
       child: Row(
         children: [
-          Text(
-            strings.isZh
-                ? (state.total > state.entries.length
-                      ? '已加载 ${state.entries.length} / 共 ${state.total} 项'
-                      : '共 ${state.entries.length} 项')
-                : (state.total > state.entries.length
-                      ? '${state.entries.length} loaded of ${state.total}'
-                      : '${state.entries.length} items'),
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-          if (selected.isNotEmpty) ...[
-            const SizedBox(width: 12),
+          if (customSummary != null)
+            Text(
+              customSummary!,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            )
+          else ...[
             Text(
               strings.isZh
-                  ? '已选 ${selected.length} 项${totalBytes > 0 ? ' (${formatFileSize(totalBytes)})' : ''}'
-                  : '${selected.length} selected${totalBytes > 0 ? ' (${formatFileSize(totalBytes)})' : ''}',
+                  ? (state.total > state.entries.length
+                        ? '已加载 ${state.entries.length} / 共 ${state.total} 项'
+                        : '共 ${state.entries.length} 项')
+                  : (state.total > state.entries.length
+                        ? '${state.entries.length} loaded of ${state.total}'
+                        : '${state.entries.length} items'),
               style: theme.textTheme.labelSmall?.copyWith(
-                color: scheme.primary,
-                fontWeight: FontWeight.w600,
+                color: scheme.onSurfaceVariant,
               ),
             ),
-          ],
-          if (state.fromCache) ...[
-            const SizedBox(width: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              decoration: BoxDecoration(
-                color: scheme.primary.withValues(alpha: 0.10),
-                borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-              ),
-              child: Text(
-                strings.isZh ? '本地缓存' : 'SWR cache',
+            if (selected.isNotEmpty) ...[
+              const SizedBox(width: 12),
+              Text(
+                strings.isZh
+                    ? '已选 ${selected.length} 项${totalBytes > 0 ? ' (${formatFileSize(totalBytes)})' : ''}'
+                    : '${selected.length} selected${totalBytes > 0 ? ' (${formatFileSize(totalBytes)})' : ''}',
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: scheme.primary,
-                  fontWeight: FontWeight.w500,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-            ),
+            ],
+            if (state.fromCache) ...[
+              const SizedBox(width: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                ),
+                child: Text(
+                  strings.isZh ? '本地缓存' : 'SWR cache',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.primary,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
           ],
           const Spacer(),
           if (runningCount > 0) ...[

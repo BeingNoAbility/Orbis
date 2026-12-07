@@ -1041,6 +1041,47 @@ class FakeCoreRepository implements CoreRepository {
     return _progress['$serverId:$remotePath'];
   }
 
+  /// Seeded cache stats returned by [getCacheStats] in headless tests.
+  CacheStats fakeCacheStats = const CacheStats(
+    dirCacheEntries: 3,
+    dirCacheBytes: 12288,
+    archiveCacheEntries: 1,
+  );
+  int clearDirCacheCalls = 0;
+  int clearArchiveCacheCalls = 0;
+
+  @override
+  Future<CacheStats> getCacheStats() async {
+    _guard();
+    return fakeCacheStats;
+  }
+
+  @override
+  Future<int> clearDirCache() async {
+    _guard();
+    clearDirCacheCalls += 1;
+    final removed = fakeCacheStats.dirCacheEntries;
+    fakeCacheStats = CacheStats(
+      dirCacheEntries: 0,
+      dirCacheBytes: 0,
+      archiveCacheEntries: fakeCacheStats.archiveCacheEntries,
+    );
+    return removed;
+  }
+
+  @override
+  Future<int> clearArchiveCache() async {
+    _guard();
+    clearArchiveCacheCalls += 1;
+    final removed = fakeCacheStats.archiveCacheEntries;
+    fakeCacheStats = CacheStats(
+      dirCacheEntries: fakeCacheStats.dirCacheEntries,
+      dirCacheBytes: fakeCacheStats.dirCacheBytes,
+      archiveCacheEntries: 0,
+    );
+    return removed;
+  }
+
   void _guard() {
     if (failEverything) {
       throw Exception('[ERROR] fake failure');

@@ -251,4 +251,13 @@ abstract interface class CoreRepository {
     required String serverId,
     required String remotePath,
   });
+
+  /// Returns SQLite directory cache and in-memory archive cache statistics.
+  Future<CacheStats> getCacheStats();
+
+  /// Clears all SQLite `dir_cache` rows without touching sites, history, or transfers.
+  Future<int> clearDirCache();
+
+  /// Clears all cached remote archive central directories from RAM.
+  Future<int> clearArchiveCache();
 }

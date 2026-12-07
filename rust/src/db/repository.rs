@@ -229,6 +229,27 @@ impl Database {
         })
     }
 
+    /// Returns `(cached_directory_count, payload_bytes)` for `dir_cache`.
+    pub fn dir_cache_stats(&self) -> CoreResult<(i64, i64)> {
+        self.with_conn(|conn| {
+            let (count, bytes): (i64, i64) = conn.query_row(
+                "SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(entries_json AS BLOB))), 0) FROM dir_cache",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            Ok((count, bytes))
+        })
+    }
+
+    /// Clears every cached directory listing across all servers without touching
+    /// saved sites, folder passwords, playback progress, or transfer tasks.
+    pub fn clear_all_dir_cache(&self) -> CoreResult<i64> {
+        self.with_conn(|conn| {
+            let removed = conn.execute("DELETE FROM dir_cache", [])?;
+            Ok(removed as i64)
+        })
+    }
+
     // --------------------------------------------------------- folder passwords
 
     /// Remembers the password protecting a folder prefix.

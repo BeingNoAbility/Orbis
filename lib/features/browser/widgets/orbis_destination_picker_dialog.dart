@@ -5,6 +5,7 @@ import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/src/rust/models.dart';
@@ -906,13 +907,15 @@ class _OrbisDestinationPickerDialogState
                   icon: const Icon(Icons.arrow_upward_rounded),
                 ),
                 Expanded(
-                  child: Text(
-                    '$serverName · $_targetPath',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+                  child: BreadcrumbBar(
+                    path: _targetPath,
+                    rootLabel: serverName,
+                    compact: true,
+                    allowEdit: false,
+                    onNavigate: (nextPath) {
+                      _targetPath = nextPath;
+                      _loadFolders();
+                    },
                   ),
                 ),
                 IconButton(

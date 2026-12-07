@@ -7,9 +7,12 @@ import 'package:orbis/core/platform/shortcut_matcher.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/widgets/entry_artwork.dart';
+import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/preview/player_backend.dart';
+import 'package:orbis/src/rust/models.dart';
 
 /// Shared frosted card container for Settings sections.
 class SettingsGroupCard extends StatelessWidget {
@@ -711,7 +714,7 @@ class _InlineAccordionSelectorState<T>
   }
 }
 
-/// Shared temp cache directory selector & cleaner (Desktop + Mobile).
+/// Shared unified cache directory selector & granular cache manager (Desktop + Mobile).
 class TempCacheDirSettingsTile extends ConsumerWidget {
   /// Creates the tile.
   const TempCacheDirSettingsTile({super.key});
@@ -730,14 +733,14 @@ class TempCacheDirSettingsTile extends ConsumerWidget {
         ListTile(
           leading: const Icon(Icons.folder_special_outlined),
           title: Text(
-            strings.isZh ? '临时缓存目录' : 'Temp Cache Directory',
+            strings.isZh ? '应用缓存目录' : 'App Cache Directory',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
           subtitle: Text(
             strings.isZh
-                ? '外部打开与复制到电脑剪贴板时暂存文件的目录：$currentPath'
-                : 'Used for external open & OS clipboard copy: $currentPath',
+                ? '统一存放外部应用打开暂存、图片/封面缩略图与预览临时缓存：$currentPath'
+                : 'Unified cache for external-app staging, thumbnails & preview temp files: $currentPath',
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
@@ -748,42 +751,19 @@ class TempCacheDirSettingsTile extends ConsumerWidget {
                 onPressed: () async {
                   var picked = await NativeFileBridge.pickDirectoryPath(
                     title: strings.isZh
-                        ? '选择临时缓存目录'
-                        : 'Choose Temp Cache Directory',
+                        ? '选择应用缓存目录'
+                        : 'Choose App Cache Directory',
                   );
                   if (picked == null && context.mounted) {
-                    final ctrl = TextEditingController(text: currentPath);
-                    picked = await showDialog<String>(
+                    picked = await showOrbisTextDialog(
                       context: context,
-                      builder: (ctx) => AlertDialog(
-                        title: Text(
-                          strings.isZh
-                              ? '设置临时缓存目录'
-                              : 'Set Temp Cache Directory',
-                        ),
-                        content: TextField(
-                          controller: ctrl,
-                          autofocus: true,
-                          decoration: InputDecoration(
-                            labelText: strings.isZh
-                                ? '本地目录路径'
-                                : 'Local folder path',
-                          ),
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.of(ctx).pop(),
-                            child: Text(strings.cancel),
-                          ),
-                          FilledButton(
-                            onPressed: () =>
-                                Navigator.of(ctx).pop(ctrl.text.trim()),
-                            child: Text(strings.ok),
-                          ),
-                        ],
-                      ),
+                      strings: strings,
+                      title: strings.isZh
+                          ? '设置应用缓存目录'
+                          : 'Set App Cache Directory',
+                      label: strings.isZh ? '本地目录路径' : 'Local folder path',
+                      initial: currentPath,
                     );
-                    ctrl.dispose();
                   }
                   if (picked != null && picked.trim().isNotEmpty) {
                     ref
@@ -801,30 +781,369 @@ class TempCacheDirSettingsTile extends ConsumerWidget {
                       .read(appSettingsProvider.notifier)
                       .setTempCacheDir(''),
                 ),
-              IconButton(
-                tooltip: strings.isZh ? '清理临时缓存' : 'Clear temp cache',
-                icon: const Icon(Icons.cleaning_services_outlined, size: 18),
-                onPressed: () async {
-                  final count = await NativeFileBridge.clearTempCache(
-                    settings.tempCacheDir,
-                  );
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          strings.isZh
-                              ? '已清理 $count 个临时缓存文件'
-                              : 'Cleared $count cached files',
-                        ),
-                      ),
-                    );
-                  }
-                },
+              FilledButton.tonalIcon(
+                onPressed: () => showGranularCacheManagerDialog(context, ref),
+                icon: const Icon(Icons.cleaning_services_outlined, size: 16),
+                label: Text(strings.isZh ? '清理缓存' : 'Manage Cache'),
               ),
             ],
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Opens a frosted granular Cache Manager dialog shared by Desktop, Mobile, and TV.
+///
+/// Allows inspecting live occupancy and selectively clearing:
+/// - External-open & preview temp files
+/// - SQLite directory listing cache (`dir_cache`)
+/// - Image & cover thumbnail cache (RAM + disk `thumbnails/`)
+/// - Remote archive & index cache (Rust `archive_cache`)
+Future<void> showGranularCacheManagerDialog(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => _GranularCacheManagerDialog(parentRef: ref),
+  );
+}
+
+class _GranularCacheManagerDialog extends StatefulWidget {
+  const _GranularCacheManagerDialog({required this.parentRef});
+
+  final WidgetRef parentRef;
+
+  @override
+  State<_GranularCacheManagerDialog> createState() =>
+      _GranularCacheManagerDialogState();
+}
+
+class _GranularCacheManagerDialogState
+    extends State<_GranularCacheManagerDialog> {
+  bool _loading = true;
+  bool _clearing = false;
+  CacheDiskUsage _disk = const CacheDiskUsage();
+  CacheStats _coreStats = const CacheStats(
+    dirCacheEntries: 0,
+    dirCacheBytes: 0,
+    archiveCacheEntries: 0,
+  );
+  int _ramImages = 0;
+  int _ramCovers = 0;
+
+  bool _selExternal = true;
+  bool _selDirCache = true;
+  bool _selArtwork = true;
+  bool _selArchive = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshStats();
+  }
+
+  Future<void> _refreshStats() async {
+    setState(() => _loading = true);
+    final customDir = widget.parentRef.read(appSettingsProvider).tempCacheDir;
+    final repo = widget.parentRef.read(coreRepositoryProvider);
+    CacheDiskUsage disk = const CacheDiskUsage();
+    CacheStats stats = const CacheStats(
+      dirCacheEntries: 0,
+      dirCacheBytes: 0,
+      archiveCacheEntries: 0,
+    );
+    try {
+      disk = await NativeFileBridge.measureCacheDiskUsage(customDir);
+    } catch (_) {}
+    try {
+      stats = await repo.getCacheStats();
+    } catch (_) {}
+    final imgCache = PaintingBinding.instance.imageCache;
+    if (!mounted) return;
+    setState(() {
+      _disk = disk;
+      _coreStats = stats;
+      _ramImages = imgCache.currentSize;
+      _ramCovers = folderCoverCacheCount;
+      _loading = false;
+    });
+  }
+
+  Future<void> _runClear({
+    required bool clearExternal,
+    required bool clearDir,
+    required bool clearArtwork,
+    required bool clearArchive,
+  }) async {
+    if (_clearing) return;
+    setState(() => _clearing = true);
+    final customDir = widget.parentRef.read(appSettingsProvider).tempCacheDir;
+    final repo = widget.parentRef.read(coreRepositoryProvider);
+    final strings = widget.parentRef.read(appStringsProvider);
+    final clearedParts = <String>[];
+
+    if (clearExternal) {
+      final n = await NativeFileBridge.clearExternalOpenCache(customDir);
+      clearedParts.add(strings.isZh ? '暂存文件 $n 项' : '$n staged files');
+    }
+    if (clearDir) {
+      try {
+        final n = await repo.clearDirCache();
+        clearedParts.add(strings.isZh ? '目录缓存 $n 条' : '$n dir caches');
+      } catch (_) {}
+    }
+    if (clearArtwork) {
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+      clearFolderCoverCache();
+      await NativeFileBridge.clearThumbnailDiskCache(customDir);
+      clearedParts.add(strings.isZh ? '图片/封面缓存' : 'artwork cache');
+    }
+    if (clearArchive) {
+      try {
+        final n = await repo.clearArchiveCache();
+        clearedParts.add(strings.isZh ? '压缩包索引 $n 条' : '$n archive indexes');
+      } catch (_) {}
+    }
+
+    await _refreshStats();
+    if (!mounted) return;
+    setState(() => _clearing = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          strings.isZh
+              ? '已清理：${clearedParts.join(' · ')}'
+              : 'Cleared: ${clearedParts.join(' · ')}',
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = widget.parentRef.watch(appStringsProvider);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final imgCacheBytes = PaintingBinding.instance.imageCache.currentSizeBytes;
+    final hasAnySelected =
+        _selExternal || _selDirCache || _selArtwork || _selArchive;
+
+    return OrbisFrostedDialog(
+      maxWidth: 520,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                ),
+                child: Icon(
+                  Icons.cleaning_services_outlined,
+                  size: 19,
+                  color: scheme.primary,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      strings.isZh ? '分类清理应用缓存' : 'Manage App Cache',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      strings.isZh ? '按类型选择要清理的缓存，不会删除站点、收藏、历史与传输任务' : 'Choose cache types to clear. Sites, favorites, history & transfers stay safe.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: strings.isZh ? '关闭' : 'Close',
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 28),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else ...[
+            _CacheCategoryCheckTile(
+              icon: Icons.open_in_new_rounded,
+              title: strings.isZh
+                  ? '外部打开与预览暂存文件'
+                  : 'External-Open & Preview Staging',
+              subtitle: strings.isZh
+                  ? '${_disk.externalFiles} 个文件 · ${formatFileSize(_disk.externalBytes)}'
+                  : '${_disk.externalFiles} files · ${formatFileSize(_disk.externalBytes)}',
+              value: _selExternal,
+              onChanged: (v) => setState(() => _selExternal = v),
+            ),
+            const SizedBox(height: 6),
+            _CacheCategoryCheckTile(
+              icon: Icons.folder_copy_outlined,
+              title: strings.isZh ? '目录列表缓存' : 'Directory Listing Cache',
+              subtitle: strings.isZh
+                  ? '${_coreStats.dirCacheEntries} 个已缓存目录 · ${formatFileSize(_coreStats.dirCacheBytes)}'
+                  : '${_coreStats.dirCacheEntries} cached dirs · ${formatFileSize(_coreStats.dirCacheBytes)}',
+              value: _selDirCache,
+              onChanged: (v) => setState(() => _selDirCache = v),
+            ),
+            const SizedBox(height: 6),
+            _CacheCategoryCheckTile(
+              icon: Icons.image_outlined,
+              title: strings.isZh
+                  ? '图片与封面缩略图缓存'
+                  : 'Image & Cover Thumbnail Cache',
+              subtitle: strings.isZh
+                  ? '内存 $_ramImages 张 (${formatFileSize(imgCacheBytes)}) · 封面索引 $_ramCovers 条 · 磁盘 ${formatFileSize(_disk.thumbnailBytes)}'
+                  : 'RAM $_ramImages imgs (${formatFileSize(imgCacheBytes)}) · $_ramCovers covers · Disk ${formatFileSize(_disk.thumbnailBytes)}',
+              value: _selArtwork,
+              onChanged: (v) => setState(() => _selArtwork = v),
+            ),
+            const SizedBox(height: 6),
+            _CacheCategoryCheckTile(
+              icon: Icons.archive_outlined,
+              title: strings.isZh ? '压缩包与预读索引缓存' : 'Archive & Index Cache',
+              subtitle: strings.isZh
+                  ? '${_coreStats.archiveCacheEntries} 个已解析压缩包目录索引'
+                  : '${_coreStats.archiveCacheEntries} parsed archive central directories',
+              value: _selArchive,
+              onChanged: (v) => setState(() => _selArchive = v),
+            ),
+          ],
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              TextButton(
+                onPressed: _clearing
+                    ? null
+                    : () => _runClear(
+                        clearExternal: true,
+                        clearDir: true,
+                        clearArtwork: true,
+                        clearArchive: true,
+                      ),
+                child: Text(strings.isZh ? '全部清理' : 'Clear All'),
+              ),
+              const Spacer(),
+              TextButton(
+                onPressed: _clearing ? null : () => Navigator.of(context).pop(),
+                child: Text(strings.cancel),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: (_clearing || _loading || !hasAnySelected)
+                    ? null
+                    : () => _runClear(
+                        clearExternal: _selExternal,
+                        clearDir: _selDirCache,
+                        clearArtwork: _selArtwork,
+                        clearArchive: _selArchive,
+                      ),
+                child: Text(
+                  _clearing
+                      ? (strings.isZh ? '清理中…' : 'Clearing…')
+                      : (strings.isZh ? '清理所选' : 'Clear Selected'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CacheCategoryCheckTile extends StatelessWidget {
+  const _CacheCategoryCheckTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Material(
+      color: AppTheme.panelSurface(context).withValues(alpha: 0.65),
+      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        onTap: () => onChanged(!value),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            border: Border.all(
+              color: value
+                  ? scheme.primary.withValues(alpha: 0.35)
+                  : AppTheme.hairline(context),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, size: 18, color: scheme.primary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Checkbox(
+                value: value,
+                onChanged: (v) => onChanged(v ?? false),
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

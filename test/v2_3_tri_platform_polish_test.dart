@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,7 +21,9 @@ import 'package:orbis/features/browser/shells/desktop/desktop_hub_views.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_split_pane.dart';
 import 'package:orbis/features/browser/shells/desktop_shell.dart';
 import 'package:orbis/features/browser/shells/mobile_shell.dart';
+import 'package:orbis/features/browser/shells/tv_directory_helpers.dart';
 import 'package:orbis/features/browser/shells/tv_shell.dart';
+import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
 import 'package:orbis/features/browser/widgets/orbis_destination_picker_dialog.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/preview/media_player_page.dart';
@@ -28,6 +31,7 @@ import 'package:orbis/features/preview/player/player_chrome.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/settings/desktop_settings_view.dart';
 import 'package:orbis/features/settings/mobile_settings_view.dart';
+import 'package:orbis/features/settings/settings_shared.dart';
 import 'package:orbis/features/settings/tv_settings_view.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -694,4 +698,208 @@ void main() {
       );
     },
   );
+
+  group('v2.3.0 Post-Audit Fixes: Nav History, Deep Paths, Folder Favorites & Cache Manager', () {
+    testWidgets(
+      'Desktop typed history restores section + server + path on Mouse Back without cross-site leaks and isolates non-file toolbar',
+      (tester) async {
+        tester.view.physicalSize = const Size(1400, 860);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final repo = FakeCoreRepository();
+        addTearDown(repo.dispose);
+        repo.setDirectoryEntries('/home/demo', const <FileEntry>[
+          FileEntry(
+            name: 'local.txt',
+            path: '/home/demo/local.txt',
+            isDir: false,
+            size: 128,
+            modifiedAt: 1700000000,
+            fileType: FileType.text,
+          ),
+        ]);
+
+        final container = ProviderContainer(
+          overrides: [
+            coreRepositoryProvider.overrideWithValue(repo),
+            appStringsProvider.overrideWithValue(
+              const AppStrings(AppLanguage.zh),
+            ),
+            settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+            libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+          ],
+        );
+        addTearDown(container.dispose);
+        await container.read(serverListProvider.future);
+        container.read(activeServerIdProvider.notifier).select('srv-openlist');
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: DesktopShell(onOpenEntry: (_) {}),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Navigate to /Movies on OpenList, then switch to Favorites section.
+        await container.read(browserProvider.notifier).navigateTo('/Movies');
+        await tester.pumpAndSettle();
+        expect(find.byIcon(Icons.upload_file_outlined), findsOneWidget);
+
+        await tester.tap(find.text('收藏夹'));
+        await tester.pumpAndSettle();
+        expect(find.byType(DesktopLibraryView), findsOneWidget);
+        // File-only toolbar actions MUST be hidden while on Favorites!
+        expect(find.byIcon(Icons.upload_file_outlined), findsNothing);
+        expect(find.byIcon(Icons.create_new_folder_outlined), findsNothing);
+        expect(find.textContaining('共 0 项收藏'), findsOneWidget);
+
+        // 2. Press Mouse Back side button -> returns straight to /Movies on OpenList!
+        await tester.tapAt(const Offset(700, 400), buttons: kBackMouseButton);
+        await tester.pumpAndSettle();
+        expect(find.byType(DesktopLibraryView), findsNothing);
+        expect(container.read(browserProvider).path, '/Movies');
+        expect(container.read(activeServerIdProvider), 'srv-openlist');
+        expect(find.byIcon(Icons.upload_file_outlined), findsOneWidget);
+
+        // 3. Switch to Local Home (/home/demo), then switch back to OpenList (/),
+        // then Mouse Back -> restores kLocalServerId + /home/demo (never leaks /home/demo to OpenList!).
+        await tester.tap(find.text('主目录'));
+        await tester.pumpAndSettle();
+        expect(container.read(activeServerIdProvider), kLocalServerId);
+        expect(container.read(browserProvider).path, '/home/demo');
+
+        await tester.tap(find.text('Living Room NAS'));
+        await tester.pumpAndSettle();
+        expect(container.read(activeServerIdProvider), 'srv-openlist');
+        expect(container.read(browserProvider).path, '/');
+
+        await tester.tapAt(const Offset(700, 400), buttons: kBackMouseButton);
+        await tester.pumpAndSettle();
+        expect(container.read(activeServerIdProvider), kLocalServerId);
+        expect(container.read(browserProvider).path, '/home/demo');
+
+        // 4. Desktop address-bar star button favorites the current folder.
+        await tester.tap(find.byIcon(Icons.star_border_rounded));
+        await tester.pumpAndSettle();
+        expect(
+          container
+              .read(libraryProvider)
+              .isFavorite(kLocalServerId, '/home/demo'),
+          isTrue,
+        );
+      },
+    );
+
+    testWidgets(
+      'Deep BreadcrumbBar auto-scrolls to current folder, pans on wheel, and TV path uses middle ellipsis',
+      (tester) async {
+        expect(
+          formatMiddleEllipsisPath(
+            '/动画/超长番剧分类目录/2026春季新番/Season 02',
+            maxChars: 24,
+          ),
+          '/动画/…/Season 02',
+        );
+
+        var favToggled = false;
+        const deepPath =
+            '/Library/2026/Anime/LongSeriesName/SubfolderA/SubfolderB/Season_02_Final';
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: SizedBox(
+                width: 240,
+                child: BreadcrumbBar(
+                  path: deepPath,
+                  rootLabel: 'NAS',
+                  onNavigate: (_) {},
+                  isFavorite: false,
+                  onToggleFavorite: () => favToggled = true,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final scrollView = tester.widget<SingleChildScrollView>(
+          find.byType(SingleChildScrollView),
+        );
+        expect(scrollView.controller!.offset, greaterThan(0));
+
+        // Wheel scroll left (negative dy) shifts horizontal offset backward.
+        final before = scrollView.controller!.offset;
+        final center = tester.getCenter(find.byType(SingleChildScrollView));
+        tester.binding.handlePointerEvent(
+          PointerScrollEvent(
+            position: center,
+            scrollDelta: const Offset(0, -120),
+          ),
+        );
+        await tester.pump();
+        expect(scrollView.controller!.offset, lessThan(before));
+
+        await tester.tap(find.byIcon(Icons.star_border_rounded));
+        expect(favToggled, isTrue);
+      },
+    );
+
+    testWidgets(
+      'Granular Cache Manager updates description and selectively clears Rust dir & archive caches',
+      (tester) async {
+        tester.view.physicalSize = const Size(1024, 768);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final repo = FakeCoreRepository();
+        addTearDown(repo.dispose);
+        final container = ProviderContainer(
+          overrides: [
+            coreRepositoryProvider.overrideWithValue(repo),
+            appStringsProvider.overrideWithValue(
+              const AppStrings(AppLanguage.zh),
+            ),
+            settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const Scaffold(body: TempCacheDirSettingsTile()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('应用缓存目录'), findsOneWidget);
+        expect(find.textContaining('剪贴板'), findsNothing);
+
+        await tester.tap(find.text('清理缓存'));
+        await tester.pumpAndSettle();
+        expect(find.text('分类清理应用缓存'), findsOneWidget);
+        expect(find.text('外部打开与预览暂存文件'), findsOneWidget);
+        expect(find.text('目录列表缓存'), findsOneWidget);
+        expect(find.text('图片与封面缩略图缓存'), findsOneWidget);
+        expect(find.text('压缩包与预读索引缓存'), findsOneWidget);
+
+        await tester.tap(find.text('清理所选'));
+        await tester.pumpAndSettle();
+        expect(repo.clearDirCacheCalls, 1);
+        expect(repo.clearArchiveCacheCalls, 1);
+      },
+    );
+  });
 }

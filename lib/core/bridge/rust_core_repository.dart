@@ -361,4 +361,13 @@ class RustCoreRepository implements CoreRepository {
     required String serverId,
     required String remotePath,
   }) => rust.getPlaybackProgress(serverId: serverId, remotePath: remotePath);
+
+  @override
+  Future<CacheStats> getCacheStats() => rust.getCacheStats();
+
+  @override
+  Future<int> clearDirCache() => rust.clearDirCache();
+
+  @override
+  Future<int> clearArchiveCache() => rust.clearArchiveCache();
 }

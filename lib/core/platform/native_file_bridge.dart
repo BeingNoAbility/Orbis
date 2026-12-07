@@ -50,6 +50,35 @@ class NativePickerOutcome {
 ///   on Windows, `open -R` on macOS, `xdg-open` on Linux).
 /// - Opens native Open/Save/Directory-Picker dialogs (COM on Windows, AppleScript on macOS,
 ///   `zenity` on Linux, and Android SAF via `MainActivity`).
+/// Disk usage breakdown inside the unified Orbis cache directory.
+class CacheDiskUsage {
+  /// Creates a snapshot.
+  const CacheDiskUsage({
+    this.externalFiles = 0,
+    this.externalBytes = 0,
+    this.thumbnailFiles = 0,
+    this.thumbnailBytes = 0,
+  });
+
+  /// Number of external-open & preview temp files on disk.
+  final int externalFiles;
+
+  /// Total bytes used by external-open & preview temp files.
+  final int externalBytes;
+
+  /// Number of cached thumbnail/cover files on disk.
+  final int thumbnailFiles;
+
+  /// Total bytes used by cached thumbnail/cover files.
+  final int thumbnailBytes;
+
+  /// Combined file count across all cache subdirectories.
+  int get totalFiles => externalFiles + thumbnailFiles;
+
+  /// Combined disk bytes across all cache subdirectories.
+  int get totalBytes => externalBytes + thumbnailBytes;
+}
+
 abstract final class NativeFileBridge {
   static const MethodChannel _channel = MethodChannel(
     'com.orbis.orbis/window_control',
@@ -58,7 +87,16 @@ abstract final class NativeFileBridge {
     'com.orbis.orbis/native_file',
   );
 
-  /// Resolves the active local temp cache directory (user-configured or system temp).
+  static const String _kExternalOpenSubdir = 'external_open';
+  static const String _kThumbnailsSubdir = 'thumbnails';
+  static const String _kPreviewTempSubdir = 'preview_temp';
+
+  /// Resolves the unified Orbis cache root directory (user-configured or system temp).
+  ///
+  /// All regenerable disk caches live inside structured subdirectories here
+  /// (`external_open/`, `thumbnails/`, `preview_temp/`), while durable user
+  /// data (`orbis.sqlite3`, settings, Keychain secrets) remains safely in
+  /// platform application-support storage.
   static Directory effectiveCacheDir([String? customCacheDir]) {
     final trimmed = (customCacheDir ?? '').trim();
     final dir = trimmed.isNotEmpty
@@ -70,7 +108,34 @@ abstract final class NativeFileBridge {
     return dir;
   }
 
-  /// Returns a deterministic local temp path for caching [entry].
+  /// Subdirectory for external-app staged files.
+  static Directory externalOpenCacheDir([String? customCacheDir]) {
+    final dir = Directory(
+      p.join(effectiveCacheDir(customCacheDir).path, _kExternalOpenSubdir),
+    );
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    return dir;
+  }
+
+  /// Subdirectory for disk-cached image/cover thumbnails.
+  static Directory thumbnailCacheDir([String? customCacheDir]) {
+    final dir = Directory(
+      p.join(effectiveCacheDir(customCacheDir).path, _kThumbnailsSubdir),
+    );
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    return dir;
+  }
+
+  /// Subdirectory for temporary preview/extraction scratch files.
+  static Directory previewTempCacheDir([String? customCacheDir]) {
+    final dir = Directory(
+      p.join(effectiveCacheDir(customCacheDir).path, _kPreviewTempSubdir),
+    );
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    return dir;
+  }
+
+  /// Returns a deterministic local cache path for staging [entry] for external open.
   static String tempCachePathFor({
     required String serverId,
     required String remotePath,
@@ -81,23 +146,110 @@ abstract final class NativeFileBridge {
     final hash = (serverId.hashCode ^ remotePath.hashCode)
         .toUnsigned(32)
         .toRadixString(16);
-    final cacheDir = effectiveCacheDir(customCacheDir);
+    final cacheDir = externalOpenCacheDir(customCacheDir);
     return p.join(cacheDir.path, '${hash}_$safeName');
   }
 
-  /// Clears all cached files inside the active temp cache directory.
-  /// Returns the number of deleted files.
-  static Future<int> clearTempCache([String? customCacheDir]) async {
-    final dir = effectiveCacheDir(customCacheDir);
+  static (int, int) _measureDirSync(Directory dir) {
+    if (!dir.existsSync()) return (0, 0);
+    var files = 0;
+    var bytes = 0;
+    for (final entity in dir.listSync(recursive: true, followLinks: false)) {
+      if (entity is File) {
+        files += 1;
+        try {
+          bytes += entity.lengthSync();
+        } catch (_) {}
+      }
+    }
+    return (files, bytes);
+  }
+
+  /// Measures live disk occupancy across all regenerable cache categories.
+  static Future<CacheDiskUsage> measureCacheDiskUsage([
+    String? customCacheDir,
+  ]) async {
+    final root = effectiveCacheDir(customCacheDir);
+    if (!root.existsSync()) return const CacheDiskUsage();
+    var extFiles = 0;
+    var extBytes = 0;
+    var thumbFiles = 0;
+    var thumbBytes = 0;
+    for (final entity in root.listSync(followLinks: false)) {
+      final name = p.basename(entity.path);
+      if (entity is Directory && name == _kThumbnailsSubdir) {
+        final (c, b) = _measureDirSync(entity);
+        thumbFiles += c;
+        thumbBytes += b;
+      } else if (entity is Directory) {
+        final (c, b) = _measureDirSync(entity);
+        extFiles += c;
+        extBytes += b;
+      } else if (entity is File) {
+        // Legacy top-level cached files count as external/preview temp.
+        extFiles += 1;
+        try {
+          extBytes += entity.lengthSync();
+        } catch (_) {}
+      }
+    }
+    return CacheDiskUsage(
+      externalFiles: extFiles,
+      externalBytes: extBytes,
+      thumbnailFiles: thumbFiles,
+      thumbnailBytes: thumbBytes,
+    );
+  }
+
+  /// Clears external-open & preview temp files (including legacy top-level files)
+  /// without touching the `thumbnails/` cache.
+  static Future<int> clearExternalOpenCache([String? customCacheDir]) async {
+    final root = effectiveCacheDir(customCacheDir);
+    if (!root.existsSync()) return 0;
+    var removed = 0;
+    for (final entity in root.listSync(followLinks: false)) {
+      final name = p.basename(entity.path);
+      if (entity is Directory && name == _kThumbnailsSubdir) continue;
+      if (entity is Directory &&
+          (name == _kExternalOpenSubdir || name == _kPreviewTempSubdir)) {
+        for (final child in entity.listSync(followLinks: false)) {
+          try {
+            child.deleteSync(recursive: true);
+            removed += 1;
+          } catch (_) {}
+        }
+      } else {
+        try {
+          entity.deleteSync(recursive: true);
+          removed += 1;
+        } catch (_) {}
+      }
+    }
+    return removed;
+  }
+
+  /// Clears disk-cached thumbnails/covers inside `thumbnails/`.
+  static Future<int> clearThumbnailDiskCache([String? customCacheDir]) async {
+    final dir = Directory(
+      p.join(effectiveCacheDir(customCacheDir).path, _kThumbnailsSubdir),
+    );
     if (!dir.existsSync()) return 0;
     var removed = 0;
-    await for (final entity in dir.list(followLinks: false)) {
+    for (final entity in dir.listSync(followLinks: false)) {
       try {
-        await entity.delete(recursive: true);
+        entity.deleteSync(recursive: true);
         removed += 1;
       } catch (_) {}
     }
     return removed;
+  }
+
+  /// Clears all cached files inside the unified cache directory.
+  /// Returns the number of deleted entries.
+  static Future<int> clearTempCache([String? customCacheDir]) async {
+    final ext = await clearExternalOpenCache(customCacheDir);
+    final thumbs = await clearThumbnailDiskCache(customCacheDir);
+    return ext + thumbs;
   }
 
   /// Downloads [entry] into the local temp cache **tracked inside the visible

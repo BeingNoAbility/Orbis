@@ -18,6 +18,8 @@ class DesktopInspectorPane extends ConsumerWidget {
     this.onOpen,
     this.onDownload,
     this.onShare,
+    this.isFavorite = false,
+    this.onToggleFavorite,
     this.onRename,
     this.onDelete,
     this.onBatchDownload,
@@ -44,6 +46,12 @@ class DesktopInspectorPane extends ConsumerWidget {
 
   /// Shares the single entry.
   final VoidCallback? onShare;
+
+  /// Whether [entry] is starred in Favorites.
+  final bool isFavorite;
+
+  /// Toggles favorite status for [entry] (supports both files and folders).
+  final VoidCallback? onToggleFavorite;
 
   /// Renames the single entry.
   final VoidCallback? onRename;
@@ -192,6 +200,26 @@ class DesktopInspectorPane extends ConsumerWidget {
                             : strings.preview,
                       ),
                     ),
+                    if (onToggleFavorite != null) ...[
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: onToggleFavorite,
+                        icon: Icon(
+                          isFavorite
+                              ? Icons.star_rounded
+                              : Icons.star_border_rounded,
+                          size: 16,
+                          color: isFavorite ? const Color(0xFFE5A42B) : null,
+                        ),
+                        label: Text(
+                          isFavorite
+                              ? (strings.isZh
+                                    ? '取消收藏'
+                                    : 'Remove from Favorites')
+                              : (strings.isZh ? '加入收藏夹' : 'Add to Favorites'),
+                        ),
+                      ),
+                    ],
                     if (!item.isDir && onDownload != null) ...[
                       const SizedBox(height: 8),
                       OutlinedButton.icon(

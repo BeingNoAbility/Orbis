@@ -1,11 +1,33 @@
+import 'dart:ui';
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 
-/// Windows Explorer-style breadcrumb address bar:
+/// Custom scroll behavior enabling both touch swipe and desktop mouse-drag
+/// horizontal panning on deep-directory breadcrumb bars.
+class _BreadcrumbScrollBehavior extends MaterialScrollBehavior {
+  const _BreadcrumbScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const <PointerDeviceKind>{
+    PointerDeviceKind.touch,
+    PointerDeviceKind.mouse,
+    PointerDeviceKind.trackpad,
+    PointerDeviceKind.stylus,
+    PointerDeviceKind.invertedStylus,
+  };
+}
+
+/// Windows Explorer-style horizontally scrollable breadcrumb address bar:
+/// - Auto-scrolls to the trailing (current) folder whenever [path] changes so
+///   deep directories never hide the current folder name.
+/// - Converts desktop vertical mouse-wheel scrolling into smooth horizontal
+///   panning and supports mouse-drag scrolling, with subtle left/right edge
+///   fade masks whenever hidden ancestors exist.
 /// - Click any ancestor segment to jump directly to that directory.
-/// - Click the edit button (or empty trailing space) to type an absolute path
-///   directly and press Enter to navigate.
+/// - Optional one-click favorite star for the current folder + path editing.
 class BreadcrumbBar extends StatefulWidget {
   /// Creates the bar.
   const BreadcrumbBar({
@@ -15,6 +37,11 @@ class BreadcrumbBar extends StatefulWidget {
     this.rootLabel = 'Home',
     this.hubLabel,
     this.onOpenHub,
+    this.compact = false,
+    this.allowEdit = true,
+    this.isFavorite,
+    this.onToggleFavorite,
+    this.favoriteTooltip,
     super.key,
   });
 
@@ -36,13 +63,36 @@ class BreadcrumbBar extends StatefulWidget {
   /// Invoked when the user clicks [hubLabel].
   final VoidCallback? onOpenHub;
 
+  /// Renders a borderless compact strip suitable for Split View & Destination Picker.
+  final bool compact;
+
+  /// Whether direct text path editing is enabled.
+  final bool allowEdit;
+
+  /// Whether the current folder is starred in Favorites (used when [onToggleFavorite] is set).
+  final bool? isFavorite;
+
+  /// Optional callback to star/unstar the current folder right from the address bar.
+  final VoidCallback? onToggleFavorite;
+
+  /// Optional tooltip for the favorite star button.
+  final String? favoriteTooltip;
+
   @override
   State<BreadcrumbBar> createState() => _BreadcrumbBarState();
 }
 
 class _BreadcrumbBarState extends State<BreadcrumbBar> {
+  static const _BreadcrumbScrollBehavior _scrollBehavior =
+      _BreadcrumbScrollBehavior();
+
   bool _editing = false;
+  bool _showLeftFade = false;
+  bool _showRightFade = false;
+  bool _pendingScrollToEnd = true;
+  bool _pendingAnimateScroll = false;
   late final TextEditingController _controller;
+  late final ScrollController _scrollController;
   late final FocusNode _focusNode;
   late final FocusNode _escapeKeyNode;
 
@@ -50,30 +100,94 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
   void initState() {
     super.initState();
     _controller = TextEditingController(text: widget.path);
+    _scrollController = ScrollController()..addListener(_updateEdgeFades);
     _focusNode = FocusNode(debugLabel: 'address-bar');
     _escapeKeyNode = FocusNode(
       debugLabel: 'address-bar-escape',
       skipTraversal: true,
     );
     _focusNode.addListener(_onFocusChange);
+    _scheduleScrollToEnd(animate: false);
   }
 
   @override
   void didUpdateWidget(covariant BreadcrumbBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.path != widget.path && !_editing) {
-      _controller.text = widget.path;
+    if (oldWidget.path != widget.path) {
+      if (!_editing) {
+        _controller.text = widget.path;
+      }
+      _scheduleScrollToEnd(animate: true);
+    } else if (oldWidget.rootLabel != widget.rootLabel ||
+        oldWidget.hubLabel != widget.hubLabel) {
+      _scheduleScrollToEnd(animate: false);
     }
   }
 
   @override
   void dispose() {
+    _scrollController
+      ..removeListener(_updateEdgeFades)
+      ..dispose();
     _focusNode
       ..removeListener(_onFocusChange)
       ..dispose();
     _escapeKeyNode.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  void _scheduleScrollToEnd({required bool animate}) {
+    _pendingScrollToEnd = true;
+    _pendingAnimateScroll = animate;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _flushScrollToEnd());
+  }
+
+  void _flushScrollToEnd() {
+    if (!mounted || !_scrollController.hasClients) return;
+    final max = _scrollController.position.maxScrollExtent;
+    if (_pendingScrollToEnd && max > 0) {
+      final animate = _pendingAnimateScroll;
+      _pendingScrollToEnd = false;
+      _pendingAnimateScroll = false;
+      if (animate) {
+        _scrollController.animateTo(
+          max,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+        );
+      } else {
+        _scrollController.jumpTo(max);
+      }
+    }
+    _updateEdgeFades();
+  }
+
+  void _updateEdgeFades() {
+    if (!mounted || !_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    final left = pos.pixels > 2;
+    final right = pos.maxScrollExtent - pos.pixels > 2;
+    if (left != _showLeftFade || right != _showRightFade) {
+      setState(() {
+        _showLeftFade = left;
+        _showRightFade = right;
+      });
+    }
+  }
+
+  void _onPointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || !_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    if (pos.maxScrollExtent <= 0) return;
+    final delta = event.scrollDelta.dx.abs() > event.scrollDelta.dy.abs()
+        ? event.scrollDelta.dx
+        : event.scrollDelta.dy;
+    if (delta == 0) return;
+    final target = (pos.pixels + delta).clamp(0.0, pos.maxScrollExtent);
+    if (target != pos.pixels) {
+      _scrollController.jumpTo(target);
+    }
   }
 
   void _onFocusChange() {
@@ -83,6 +197,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
   }
 
   void _startEditing() {
+    if (!widget.allowEdit) return;
     _controller.text = widget.path;
     _controller.selection = TextSelection(
       baseOffset: 0,
@@ -105,7 +220,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    if (_editing) {
+    if (_editing && widget.allowEdit) {
       return KeyboardListener(
         focusNode: _escapeKeyNode,
         onKeyEvent: (event) {
@@ -115,7 +230,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
           }
         },
         child: SizedBox(
-          height: 34,
+          height: widget.compact ? 30 : 34,
           child: TextField(
             controller: _controller,
             focusNode: _focusNode,
@@ -183,6 +298,102 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
         );
     }
 
+    final Widget scrollStrip = ShaderMask(
+      shaderCallback: (bounds) => LinearGradient(
+        colors: [
+          _showLeftFade ? Colors.transparent : Colors.white,
+          Colors.white,
+          Colors.white,
+          _showRightFade ? Colors.transparent : Colors.white,
+        ],
+        stops: const [0.0, 0.06, 0.94, 1.0],
+      ).createShader(bounds),
+      blendMode: BlendMode.dstIn,
+      child: Listener(
+        onPointerSignal: _onPointerSignal,
+        child: ScrollConfiguration(
+          behavior: _scrollBehavior,
+          child: NotificationListener<ScrollMetricsNotification>(
+            onNotification: (_) {
+              if (_pendingScrollToEnd) {
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => _flushScrollToEnd(),
+                );
+              } else {
+                _updateEdgeFades();
+              }
+              return false;
+            },
+            child: SingleChildScrollView(
+              controller: _scrollController,
+              scrollDirection: Axis.horizontal,
+              physics: const ClampingScrollPhysics(),
+              child: Row(children: children),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final barContent = LayoutBuilder(
+      builder: (context, constraints) {
+        final showFavBtn =
+            widget.onToggleFavorite != null && constraints.maxWidth >= 140;
+        final showEditBtn = widget.allowEdit && constraints.maxWidth >= 104;
+        final showRefreshBtn =
+            widget.onRefresh != null && constraints.maxWidth >= 76;
+        final starred = widget.isFavorite ?? false;
+        return Row(
+          children: [
+            Expanded(
+              child: Tooltip(
+                message: widget.path,
+                waitDuration: const Duration(milliseconds: 500),
+                child: scrollStrip,
+              ),
+            ),
+            if (showFavBtn)
+              IconButton(
+                onPressed: widget.onToggleFavorite,
+                icon: Icon(
+                  starred ? Icons.star_rounded : Icons.star_border_rounded,
+                  size: 16,
+                  color: starred ? const Color(0xFFE5A42B) : null,
+                ),
+                tooltip:
+                    widget.favoriteTooltip ??
+                    (starred ? 'Remove from Favorites' : 'Favorite folder'),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                visualDensity: VisualDensity.compact,
+              ),
+            if (showEditBtn)
+              IconButton(
+                onPressed: _startEditing,
+                icon: const Icon(Icons.edit_outlined, size: 15),
+                tooltip: 'Edit path',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                visualDensity: VisualDensity.compact,
+              ),
+            if (showRefreshBtn)
+              IconButton(
+                onPressed: widget.onRefresh,
+                icon: const Icon(Icons.refresh, size: 17),
+                tooltip: 'Refresh',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                visualDensity: VisualDensity.compact,
+              ),
+          ],
+        );
+      },
+    );
+
+    if (widget.compact) {
+      return SizedBox(height: 30, child: barContent);
+    }
+
     return Container(
       height: 34,
       padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -191,47 +402,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
         borderRadius: BorderRadius.circular(AppTheme.radiusMd),
         border: Border.all(color: AppTheme.hairline(context)),
       ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final showEditBtn = constraints.maxWidth >= 104;
-          final showRefreshBtn =
-              widget.onRefresh != null && constraints.maxWidth >= 76;
-          return Row(
-            children: [
-              Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(children: children),
-                ),
-              ),
-              if (showEditBtn)
-                IconButton(
-                  onPressed: _startEditing,
-                  icon: const Icon(Icons.edit_outlined, size: 15),
-                  tooltip: 'Edit path',
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 26,
-                    minHeight: 26,
-                  ),
-                  visualDensity: VisualDensity.compact,
-                ),
-              if (showRefreshBtn)
-                IconButton(
-                  onPressed: widget.onRefresh,
-                  icon: const Icon(Icons.refresh, size: 17),
-                  tooltip: 'Refresh',
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 26,
-                    minHeight: 26,
-                  ),
-                  visualDensity: VisualDensity.compact,
-                ),
-            ],
-          );
-        },
-      ),
+      child: barContent,
     );
   }
 }
@@ -252,26 +423,25 @@ class _Crumb extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = isLast
-        ? theme.colorScheme.onSurface
-        : theme.colorScheme.primary;
     return InkWell(
-      onTap: isLast ? null : onTap,
       borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+      onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (icon != null) ...[
-              Icon(icon, size: 15, color: color),
+              Icon(icon, size: 14, color: theme.colorScheme.onSurfaceVariant),
               const SizedBox(width: 4),
             ],
             Text(
               label,
               style: theme.textTheme.bodySmall?.copyWith(
-                color: color,
                 fontWeight: isLast ? FontWeight.w600 : FontWeight.w400,
+                color: isLast
+                    ? theme.colorScheme.onSurface
+                    : theme.colorScheme.onSurfaceVariant,
               ),
             ),
           ],

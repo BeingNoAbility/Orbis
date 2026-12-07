@@ -668,7 +668,10 @@ class _TvShellState extends ConsumerState<TvShell> {
                                           : 'Search: ${state.searchKeyword}')
                                     : state.path == '/'
                                     ? (strings.isZh ? '根目录' : 'Home')
-                                    : state.path,
+                                    : formatMiddleEllipsisPath(
+                                        state.path,
+                                        maxChars: isWideTv ? 44 : 26,
+                                      ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.bodyMedium?.copyWith(

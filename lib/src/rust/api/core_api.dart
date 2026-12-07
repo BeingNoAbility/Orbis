@@ -409,3 +409,16 @@ Future<String?> resolveFolderCover({
   serverId: serverId,
   dirPath: dirPath,
 );
+
+/// Returns current occupancy statistics for SQLite directory cache and in-RAM archive index cache.
+Future<CacheStats> getCacheStats() =>
+    RustLib.instance.api.crateApiCoreApiGetCacheStats();
+
+/// Clears all cached directory listings from SQLite `dir_cache` (preserves sites, passwords,
+/// playback progress, and transfer history).
+Future<PlatformInt64> clearDirCache() =>
+    RustLib.instance.api.crateApiCoreApiClearDirCache();
+
+/// Clears all cached remote archive central-directory entries from RAM.
+Future<PlatformInt64> clearArchiveCache() =>
+    RustLib.instance.api.crateApiCoreApiClearArchiveCache();

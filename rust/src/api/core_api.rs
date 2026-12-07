@@ -1325,3 +1325,37 @@ pub async fn resolve_folder_cover(
     })
     .await
 }
+
+/// Returns current occupancy statistics for SQLite directory cache and in-RAM archive index cache.
+pub async fn get_cache_stats() -> Result<crate::models::CacheStats, String> {
+    ffi_async(async move {
+        let core = core()?;
+        let (dir_cache_entries, dir_cache_bytes) = core.db.dir_cache_stats()?;
+        let archive_cache_entries = core.archive_cache_len().await;
+        Ok(crate::models::CacheStats {
+            dir_cache_entries,
+            dir_cache_bytes,
+            archive_cache_entries,
+        })
+    })
+    .await
+}
+
+/// Clears all cached directory listings from SQLite `dir_cache` (preserves sites, passwords,
+/// playback progress, and transfer history).
+pub async fn clear_dir_cache() -> Result<i64, String> {
+    ffi_async(async move {
+        let core = core()?;
+        core.db.clear_all_dir_cache()
+    })
+    .await
+}
+
+/// Clears all cached remote archive central-directory entries from RAM.
+pub async fn clear_archive_cache() -> Result<i64, String> {
+    ffi_async(async move {
+        let core = core()?;
+        Ok(core.clear_archive_cache().await)
+    })
+    .await
+}

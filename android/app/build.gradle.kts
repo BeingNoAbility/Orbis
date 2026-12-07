@@ -8,10 +8,21 @@ plugins {
 
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
-val hasReleaseKeystore = keystorePropertiesFile.exists()
-if (hasReleaseKeystore) {
+val envKeystoreFile = System.getenv("ANDROID_KEYSTORE_FILE")?.trim().orEmpty()
+val envStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.trim().orEmpty()
+val envKeyAlias = System.getenv("ANDROID_KEY_ALIAS")?.trim().orEmpty()
+val envKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")?.trim().orEmpty()
+val hasEnvReleaseKeystore =
+    envKeystoreFile.isNotEmpty() &&
+    rootProject.file(envKeystoreFile).exists() &&
+    envStorePassword.isNotEmpty() &&
+    envKeyAlias.isNotEmpty() &&
+    envKeyPassword.isNotEmpty()
+val hasPropsReleaseKeystore = keystorePropertiesFile.exists()
+if (hasPropsReleaseKeystore) {
     keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
 }
+val hasReleaseKeystore = hasEnvReleaseKeystore || hasPropsReleaseKeystore
 
 android {
     namespace = "com.orbis.orbis"
@@ -34,10 +45,12 @@ android {
     signingConfigs {
         if (hasReleaseKeystore) {
             create("release") {
-                keyAlias = keystoreProperties.getProperty("keyAlias")
-                keyPassword = keystoreProperties.getProperty("keyPassword")
-                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
-                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = if (hasEnvReleaseKeystore) envKeyAlias else keystoreProperties.getProperty("keyAlias")
+                keyPassword = if (hasEnvReleaseKeystore) envKeyPassword else keystoreProperties.getProperty("keyPassword")
+                storeFile = rootProject.file(
+                    if (hasEnvReleaseKeystore) envKeystoreFile else keystoreProperties.getProperty("storeFile")
+                )
+                storePassword = if (hasEnvReleaseKeystore) envStorePassword else keystoreProperties.getProperty("storePassword")
             }
         }
     }

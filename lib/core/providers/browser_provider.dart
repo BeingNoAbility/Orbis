@@ -243,6 +243,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
       );
       if (!ref.mounted ||
           gen != _loadGeneration ||
+          _serverId != serverId ||
           state.path != targetPath ||
           state.isSearching) {
         return;
@@ -299,7 +300,9 @@ class BrowserNotifier extends Notifier<BrowserState> {
         refresh: refresh,
         password: password,
       );
-      if (!ref.mounted || gen != _loadGeneration) return;
+      if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
+        return;
+      }
       state = state.copyWith(
         path: page.path,
         entries: _sorted(page.entries),
@@ -313,7 +316,9 @@ class BrowserNotifier extends Notifier<BrowserState> {
         clearError: true,
       );
     } catch (error) {
-      if (!ref.mounted || gen != _loadGeneration) return;
+      if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
+        return;
+      }
       final message = error.toString();
       state = state.copyWith(
         isLoading: false,
@@ -350,7 +355,10 @@ class BrowserNotifier extends Notifier<BrowserState> {
               perPage: _pageSize,
               refresh: false,
             );
-      if (!ref.mounted || gen != _loadGeneration || state.path != targetPath) {
+      if (!ref.mounted ||
+          gen != _loadGeneration ||
+          _serverId != serverId ||
+          state.path != targetPath) {
         return;
       }
       final existingPaths = <String>{for (final e in state.entries) e.path};
@@ -399,7 +407,10 @@ class BrowserNotifier extends Notifier<BrowserState> {
         perPage: 0,
         refresh: false,
       );
-      if (!ref.mounted || gen != _loadGeneration || state.path != targetPath) {
+      if (!ref.mounted ||
+          gen != _loadGeneration ||
+          _serverId != serverId ||
+          state.path != targetPath) {
         return;
       }
       final existingPaths = <String>{for (final e in full.entries) e.path};

@@ -53,6 +53,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerConfig dco_decode_box_autoadd_server_config(dynamic raw);
 
   @protected
+  CacheStats dco_decode_cache_stats(dynamic raw);
+
+  @protected
   Capabilities dco_decode_capabilities(dynamic raw);
 
   @protected
@@ -182,6 +185,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerConfig sse_decode_box_autoadd_server_config(
     SseDeserializer deserializer,
   );
+
+  @protected
+  CacheStats sse_decode_cache_stats(SseDeserializer deserializer);
 
   @protected
   Capabilities sse_decode_capabilities(SseDeserializer deserializer);
@@ -341,6 +347,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     ServerConfig self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_cache_stats(CacheStats self, SseSerializer serializer);
 
   @protected
   void sse_encode_capabilities(Capabilities self, SseSerializer serializer);

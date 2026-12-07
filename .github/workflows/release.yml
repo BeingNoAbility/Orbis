@@ -171,14 +171,22 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then
-            echo "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > android/release.jks
-            cat << EOF > android/key.properties
-          storePassword=${ANDROID_KEYSTORE_PASSWORD}
-          keyPassword=${ANDROID_KEY_PASSWORD}
-          keyAlias=${ANDROID_KEY_ALIAS}
-          storeFile=release.jks
-          EOF
-            echo "Android release keystore configured."
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '[:space:]' | base64 --decode > android/release.jks
+            STORE_PW="$(printf '%s' "${ANDROID_KEYSTORE_PASSWORD}" | tr -d '\r\n')"
+            KEY_PW="$(printf '%s' "${ANDROID_KEY_PASSWORD}" | tr -d '\r\n')"
+            ALIAS_NAME="$(printf '%s' "${ANDROID_KEY_ALIAS}" | tr -d '\r\n')"
+            # Fail fast in 1s before 6-minute Rust compilation if secrets mismatch.
+            if ! keytool -list -keystore android/release.jks -storepass "${STORE_PW}" -alias "${ALIAS_NAME}" >/dev/null 2>&1; then
+              echo "::error::Android release keystore pre-flight check failed! Verify ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_PASSWORD, and ANDROID_KEY_ALIAS in GitHub Secrets."
+              exit 1
+            fi
+            {
+              echo "ANDROID_KEYSTORE_FILE=release.jks"
+              echo "ANDROID_KEYSTORE_PASSWORD=${STORE_PW}"
+              echo "ANDROID_KEY_ALIAS=${ALIAS_NAME}"
+              echo "ANDROID_KEY_PASSWORD=${KEY_PW}"
+            } >> "$GITHUB_ENV"
+            echo "Android release keystore verified and configured."
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not configured for this tagged release; falling back to debug signing. Configure ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD secrets for stable in-place APK upgrades."
           else
