@@ -50,12 +50,14 @@ Widget _cinemaSheetShell({
 String friendlyTrackLabel(MediaTrackInfo track, {required bool isZh}) {
   var label = track.displayLabel;
   final replacements = <RegExp, String>{
-    RegExp(r'\bAPPLICATION/PGS\b', caseSensitive: false):
-        AppStrings.l10nFor(isZh).bluRayPgs,
-    RegExp(r'\bAPPLICATION/VOBSUB\b', caseSensitive: false):
-        AppStrings.l10nFor(isZh).dvdVobsub,
-    RegExp(r'\bTEXT/X-SSA\b', caseSensitive: false):
-        AppStrings.l10nFor(isZh).assSsa,
+    RegExp(r'\bAPPLICATION/PGS\b', caseSensitive: false): AppStrings.l10nFor(
+      isZh,
+    ).bluRayPgs,
+    RegExp(r'\bAPPLICATION/VOBSUB\b', caseSensitive: false): AppStrings.l10nFor(
+      isZh,
+    ).dvdVobsub,
+    RegExp(r'\bTEXT/X-SSA\b', caseSensitive: false): AppStrings.l10nFor(isZh)
+        .assSsa,
     RegExp(r'\bAPPLICATION/X-SUBRIP\b', caseSensitive: false): 'SRT',
     RegExp(r'\bTEXT/VTT\b', caseSensitive: false): 'WebVTT',
     RegExp(r'\bAUDIO/VND\.DTS\.HD\b', caseSensitive: false): 'DTS-HD',
@@ -87,10 +89,7 @@ Future<void> _showCinemaModal({
       builder: (dialogCtx) => Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560, maxHeight: 500),
-          child: Material(
-            color: Colors.transparent,
-            child: builder(dialogCtx),
-          ),
+          child: Material(color: Colors.transparent, child: builder(dialogCtx)),
         ),
       ),
     );
@@ -133,43 +132,48 @@ class _CinemaOptionTile extends StatelessWidget {
           borderRadius: AppTheme.radiusMd,
           borderWidth: 2,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        backgroundColor: selected
-            ? AppTheme.seed.withValues(alpha: 0.22)
-            : Colors.white.withValues(alpha: 0.04),
-        focusedBackgroundColor: Colors.white.withValues(alpha: 0.16),
-        borderColor: selected
-            ? AppTheme.focusRing.withValues(alpha: 0.45)
-            : Colors.transparent,
-        focusedBorderColor: Colors.white,
-        onPressed: onTap,
-        builder: (context, focused) => Row(
-          children: [
-            Icon(
-              icon,
-              size: 20,
-              color: focused
-                  ? Colors.white
-                  : (iconColor ?? (selected ? AppTheme.focusRing : Colors.white70)),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: isTv ? 15 : 14,
-                  fontWeight: selected || focused
-                      ? FontWeight.w700
-                      : FontWeight.w500,
+          backgroundColor: selected
+              ? AppTheme.seed.withValues(alpha: 0.22)
+              : Colors.white.withValues(alpha: 0.04),
+          focusedBackgroundColor: Colors.white.withValues(alpha: 0.16),
+          borderColor: selected
+              ? AppTheme.focusRing.withValues(alpha: 0.45)
+              : Colors.transparent,
+          focusedBorderColor: Colors.white,
+          onPressed: onTap,
+          builder: (context, focused) => Row(
+            children: [
+              Icon(
+                icon,
+                size: 20,
+                color: focused
+                    ? Colors.white
+                    : (iconColor ??
+                          (selected ? AppTheme.focusRing : Colors.white70)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: isTv ? 15 : 14,
+                    fontWeight: selected || focused
+                        ? FontWeight.w700
+                        : FontWeight.w500,
+                  ),
                 ),
               ),
-            ),
-            if (selected)
-              const Icon(Icons.check_rounded, color: AppTheme.focusRing, size: 20),
-          ],
-        ),
+              if (selected)
+                const Icon(
+                  Icons.check_rounded,
+                  color: AppTheme.focusRing,
+                  size: 20,
+                ),
+            ],
+          ),
         ),
       ),
     );

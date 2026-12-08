@@ -21,6 +21,9 @@ enum NativePickerStatus {
 
   /// No native dialog utility was available on this host (safe to fall back).
   unavailable,
+
+  /// Selected file could not be staged because local cache lacks free space.
+  insufficientStorage,
 }
 
 /// Outcome returned by native file/save pickers.
@@ -107,8 +110,7 @@ class ExternalMediaLaunchResult {
   final String? endBy;
 
   /// True when the external player reported normal end-of-file completion.
-  bool get isCompleted =>
-      (endBy ?? '').toLowerCase() == 'playback_completion';
+  bool get isCompleted => (endBy ?? '').toLowerCase() == 'playback_completion';
 
   /// True when a usable resume position or completion signal was returned.
   bool get hasReturnedProgress =>
@@ -712,8 +714,7 @@ abstract final class NativeFileBridge {
     if (kIsWeb || trimmed.isEmpty) {
       return const ExternalMediaLaunchResult(launched: false);
     }
-    final startPos =
-        (startPosition != null && startPosition > Duration.zero)
+    final startPos = (startPosition != null && startPosition > Duration.zero)
         ? startPosition
         : null;
     debugExternalCompanionsObserver?.call(
@@ -748,29 +749,27 @@ abstract final class NativeFileBridge {
 
     try {
       if (Platform.isAndroid) {
-        final raw = await _androidFileChannel
-            .invokeMapMethod<Object?, Object?>(
-              'openExternalUrlForResult',
-              <String, Object?>{
-                'url': trimmed,
-                'mimeType': mimeType,
-                'title': title,
-                if (startPos != null)
-                  'startPositionMs': startPos.inMilliseconds,
-                'expectResult': expectResult,
-                if (headers.isNotEmpty) 'headers': headers,
-                if (subtitleTracks.isNotEmpty)
-                  'subtitles': subtitleTracks
-                      .map(
-                        (s) => <String, Object>{
-                          'uri': s.uriOrPath,
-                          'title': s.title,
-                          'isLocalFile': s.isLocalFile,
-                        },
-                      )
-                      .toList(growable: false),
-              },
-            );
+        final raw = await _androidFileChannel.invokeMapMethod<Object?, Object?>(
+          'openExternalUrlForResult',
+          <String, Object?>{
+            'url': trimmed,
+            'mimeType': mimeType,
+            'title': title,
+            if (startPos != null) 'startPositionMs': startPos.inMilliseconds,
+            'expectResult': expectResult,
+            if (headers.isNotEmpty) 'headers': headers,
+            if (subtitleTracks.isNotEmpty)
+              'subtitles': subtitleTracks
+                  .map(
+                    (s) => <String, Object>{
+                      'uri': s.uriOrPath,
+                      'title': s.title,
+                      'isLocalFile': s.isLocalFile,
+                    },
+                  )
+                  .toList(growable: false),
+          },
+        );
         final outcome = ExternalMediaLaunchResult.fromMap(raw);
         if (outcome.launched) return outcome;
         final fallbackOk = await launchUrl(
@@ -818,9 +817,11 @@ abstract final class NativeFileBridge {
           final parsedTarget = Uri.tryParse(trimmed);
           final hasSafeScheme =
               parsedTarget != null &&
-              const <String>{'http', 'https', 'file'}.contains(
-                parsedTarget.scheme.toLowerCase(),
-              );
+              const <String>{
+                'http',
+                'https',
+                'file',
+              }.contains(parsedTarget.scheme.toLowerCase());
           final isSafeLocalPath =
               !trimmed.startsWith('-') && File(trimmed).existsSync();
           if (!hasSafeScheme && !isSafeLocalPath) {
@@ -887,7 +888,9 @@ abstract final class NativeFileBridge {
               args.add('/seek=${_formatPotPlayerSeek(startPos)}');
             }
             if (subtitleTracks.isNotEmpty) {
-              args.add('/sub=${sanitizeCliValue(subtitleTracks.first.uriOrPath)}');
+              args.add(
+                '/sub=${sanitizeCliValue(subtitleTracks.first.uriOrPath)}',
+              );
             }
           } else {
             args.add('--');
@@ -920,8 +923,7 @@ abstract final class NativeFileBridge {
     if (kIsWeb || localPath.trim().isEmpty) {
       return const ExternalMediaLaunchResult(launched: false);
     }
-    final startPos =
-        (startPosition != null && startPosition > Duration.zero)
+    final startPos = (startPosition != null && startPosition > Duration.zero)
         ? startPosition
         : null;
     final resultHook = debugLocalMediaResultOpener;
@@ -940,17 +942,15 @@ abstract final class NativeFileBridge {
     }
     try {
       if (Platform.isAndroid) {
-        final raw = await _androidFileChannel
-            .invokeMapMethod<Object?, Object?>(
-              'openLocalFileForResult',
-              <String, Object?>{
-                'path': localPath,
-                'mimeType': mimeType,
-                if (startPos != null)
-                  'startPositionMs': startPos.inMilliseconds,
-                'expectResult': expectResult,
-              },
-            );
+        final raw = await _androidFileChannel.invokeMapMethod<Object?, Object?>(
+          'openLocalFileForResult',
+          <String, Object?>{
+            'path': localPath,
+            'mimeType': mimeType,
+            if (startPos != null) 'startPositionMs': startPos.inMilliseconds,
+            'expectResult': expectResult,
+          },
+        );
         return ExternalMediaLaunchResult.fromMap(raw);
       }
       final ok = await openWithNativeApp(localPath, mimeType: mimeType);
@@ -1202,21 +1202,30 @@ abstract final class NativeFileBridge {
     }
     try {
       if (Platform.isAndroid) {
-        final picked = await _androidFileChannel.invokeListMethod<String>(
-          'pickFiles',
-          <String, Object>{'title': title, 'allowMultiple': true},
-        );
-        if (picked == null || picked.isEmpty) {
-          return const NativePickerOutcome(
-            status: NativePickerStatus.cancelled,
+        try {
+          final picked = await _androidFileChannel.invokeListMethod<String>(
+            'pickFiles',
+            <String, Object>{'title': title, 'allowMultiple': true},
           );
+          if (picked == null || picked.isEmpty) {
+            return const NativePickerOutcome(
+              status: NativePickerStatus.cancelled,
+            );
+          }
+          return NativePickerOutcome(
+            status: NativePickerStatus.picked,
+            paths: picked
+                .where((e) => e.trim().isNotEmpty)
+                .toList(growable: false),
+          );
+        } on PlatformException catch (e) {
+          if (e.code == 'INSUFFICIENT_STORAGE') {
+            return const NativePickerOutcome(
+              status: NativePickerStatus.insufficientStorage,
+            );
+          }
+          rethrow;
         }
-        return NativePickerOutcome(
-          status: NativePickerStatus.picked,
-          paths: picked
-              .where((e) => e.trim().isNotEmpty)
-              .toList(growable: false),
-        );
       }
       if (Platform.isWindows || Platform.isMacOS) {
         try {

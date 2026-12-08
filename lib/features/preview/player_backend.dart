@@ -655,7 +655,9 @@ abstract final class PlayerErrorClassifier {
     if (lower.contains('av01') || lower.endsWith('/av01')) {
       return 'AV1';
     }
-    if (lower.contains('wmv') || lower.contains('vc1') || lower.contains('vc-1')) {
+    if (lower.contains('wmv') ||
+        lower.contains('vc1') ||
+        lower.contains('vc-1')) {
       return 'WMV / VC-1';
     }
     if (lower.contains('rv40') ||

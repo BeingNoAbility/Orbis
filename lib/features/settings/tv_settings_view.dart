@@ -87,10 +87,7 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
 
     final categories = <(IconData, String)>[
       (Icons.video_settings_rounded, strings.l10n.playback),
-      (
-        Icons.closed_caption_rounded,
-        strings.l10n.subtitlesAudio,
-      ),
+      (Icons.closed_caption_rounded, strings.l10n.subtitlesAudio),
       (Icons.palette_rounded, strings.l10n.browsingLook),
     ];
 
@@ -150,20 +147,9 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
       ],
       if (_selectedCategory == 1) ...[
         _TvSettingOptionSpec(
-          icon: Icons.speaker_group_outlined,
-          title: strings.audioPassthroughTitle,
-          subtitle: strings.audioPassthroughSubtitle,
-          valueLabel: settings.audioPassthrough
-              ? (strings.l10n.l10nOn)
-              : (strings.l10n.off),
-          highlighted: settings.audioPassthrough,
-          onTap: () =>
-              settingsNotifier.setAudioPassthrough(!settings.audioPassthrough),
-        ),
-        _TvSettingOptionSpec(
           icon: Icons.format_size_outlined,
           title: strings.subtitleScaleTitle,
-          subtitle: strings.l10n.androidSubtitlesAutoHint,
+          subtitle: strings.l10n.subtitleTextOnlyNote,
           valueLabel: '${(settings.subtitleScale * 100).round()}%',
           onTap: () {
             const scales = <double>[0.8, 1.0, 1.2, 1.4];
@@ -213,22 +199,6 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
                 order[(order.indexOf(settings.languagePreference) + 1) %
                     order.length];
             settingsNotifier.setLanguagePreference(next);
-          },
-        ),
-        _TvSettingOptionSpec(
-          icon: Icons.palette_outlined,
-          title: strings.themeModeLabel,
-          subtitle: strings.l10n.darkModeIsRecommendedFor,
-          valueLabel: switch (settings.themeMode) {
-            ThemeMode.system => strings.themeSystem,
-            ThemeMode.light => strings.themeLight,
-            ThemeMode.dark => strings.themeDark,
-          },
-          onTap: () {
-            const order = ThemeMode.values;
-            final next =
-                order[(order.indexOf(settings.themeMode) + 1) % order.length];
-            settingsNotifier.setThemeMode(next);
           },
         ),
         _TvSettingOptionSpec(
@@ -363,12 +333,15 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
               children: [
                 Padding(
                   padding: const EdgeInsets.only(left: 4, bottom: 14),
-                  child: Text(
-                    categories[_selectedCategory].$2,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      categories[_selectedCategory].$2,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                 ),
@@ -448,6 +421,7 @@ class _TvCategoryTile extends StatelessWidget {
     return TvFocusableSurface(
       focusNode: focusNode,
       autofocus: autofocus,
+      selected: selected,
       borderRadius: 14,
       borderWidth: 2.0,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
@@ -594,10 +568,8 @@ class _TvOptionCard extends StatelessWidget {
             ),
             child: Text(
               valueLabel,
-              style: TextStyle(
-                color: highlighted || focused
-                    ? AppTheme.focusRing
-                    : Colors.white,
+              style: const TextStyle(
+                color: Colors.white,
                 fontSize: 14,
                 fontWeight: FontWeight.w700,
               ),

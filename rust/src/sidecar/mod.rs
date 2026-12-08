@@ -1030,7 +1030,9 @@ mod desktop_impl {
             // 3. Refuse to download or execute any binary if no verified checksum exists.
             let mut expected_checksum: Option<ExpectedChecksum> = None;
             if let Some(ref raw_sha) = raw_sha256_url {
-                expected_checksum = self.fetch_checksum_from_url(raw_sha, asset_name, true).await;
+                expected_checksum = self
+                    .fetch_checksum_from_url(raw_sha, asset_name, true)
+                    .await;
                 if expected_checksum.is_none() && !mirror.trim().is_empty() {
                     let mirrored_sha = apply_mirror_prefix(raw_sha, mirror);
                     expected_checksum = self

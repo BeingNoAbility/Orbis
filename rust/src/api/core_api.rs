@@ -525,10 +525,7 @@ pub async fn install_local_openlist(
 pub async fn import_local_openlist_binary(
     source_path: String,
 ) -> Result<LocalOpenListStatus, String> {
-    ffi_async(async move {
-        AppCore::global()?.sidecar.import_binary(&source_path).await
-    })
-    .await
+    ffi_async(async move { AppCore::global()?.sidecar.import_binary(&source_path).await }).await
 }
 
 pub async fn start_local_openlist() -> Result<LocalOpenListStartResult, String> {

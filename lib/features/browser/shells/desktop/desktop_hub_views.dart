@@ -133,9 +133,7 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
                       FilledButton.icon(
                         onPressed: () => LocalOpenListDialog.show(context),
                         icon: const Icon(Icons.hub_rounded, size: 18),
-                        label: Text(
-                          strings.l10n.localCloudAggregationService,
-                        ),
+                        label: Text(strings.l10n.localCloudAggregationService),
                       ),
                       OutlinedButton.icon(
                         onPressed: () => ServerFormDialog.show(context),

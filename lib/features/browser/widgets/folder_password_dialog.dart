@@ -59,9 +59,7 @@ class _FolderPasswordDialogState extends State<FolderPasswordDialog> {
             color: Theme.of(context).colorScheme.primary,
           ),
           const SizedBox(width: 10),
-          Expanded(
-            child: Text(strings.l10n.passwordRequired),
-          ),
+          Expanded(child: Text(strings.l10n.passwordRequired)),
         ],
       ),
       content: Column(
@@ -98,10 +96,7 @@ class _FolderPasswordDialogState extends State<FolderPasswordDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: Text(strings.cancel),
         ),
-        FilledButton(
-          onPressed: _submit,
-          child: Text(strings.l10n.unlock),
-        ),
+        FilledButton(onPressed: _submit, child: Text(strings.l10n.unlock)),
       ],
     );
   }

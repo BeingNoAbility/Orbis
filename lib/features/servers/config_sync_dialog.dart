@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:orbis/core/l10n/app_strings.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -179,8 +181,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
       final parts = <String>[
         AppStrings.l10nFor(zh).added(result.added),
         AppStrings.l10nFor(zh).updated(result.updated),
-        if (result.skipped > 0)
-          AppStrings.l10nFor(zh).skipped(result.skipped),
+        if (result.skipped > 0) AppStrings.l10nFor(zh).skipped(result.skipped),
       ];
       setState(() {
         _importing = false;
@@ -196,7 +197,8 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
       setState(() {
         _importing = false;
         _importIsError = true;
-        _importFeedback = AppStrings.l10nFor(zh).importFailedInvalidBundle(error);
+        _importFeedback = AppStrings.l10nFor(zh)
+            .importFailedInvalidBundle(error);
       });
     }
   }
@@ -311,7 +313,8 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    AppStrings.l10nFor(zh).exportBundleCurrentlyContainsPlaintext,
+                    AppStrings.l10nFor(zh)
+                        .exportBundleCurrentlyContainsPlaintext,
                     style: const TextStyle(fontSize: 12),
                   ),
                 ),
@@ -346,8 +349,10 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
             Expanded(
               child: Text(
                 canQr
-                    ? (AppStrings.l10nFor(zh).payloadSizeBytesQrScan(_exportBytes))
-                    : (AppStrings.l10nFor(zh).payloadSizeBytesOver1(_exportBytes)),
+                    ? (AppStrings.l10nFor(zh)
+                          .payloadSizeBytesQrScan(_exportBytes))
+                    : (AppStrings.l10nFor(zh)
+                          .payloadSizeBytesOver1(_exportBytes)),
                 style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: scheme.onSurfaceVariant),
               ),

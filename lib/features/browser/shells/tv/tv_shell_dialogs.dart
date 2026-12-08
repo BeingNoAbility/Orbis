@@ -87,7 +87,6 @@ extension _TvShellDialogs on _TvShellState {
     }
   }
 
-
   Future<void> _openPairingDialog(
     BuildContext context,
     AppStrings strings,
@@ -118,11 +117,7 @@ extension _TvShellDialogs on _TvShellState {
     } catch (error) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            strings.l10n.couldNotStartPairingServer(error),
-          ),
-        ),
+        SnackBar(content: Text(strings.l10n.couldNotStartPairingServer(error))),
       );
     } finally {
       if (pairingStarted) {
@@ -225,7 +220,6 @@ extension _TvShellDialogs on _TvShellState {
       ),
     );
   }
-
 }
 
 /// Interactive LAN QR Pairing dialog displayed on Android TV.

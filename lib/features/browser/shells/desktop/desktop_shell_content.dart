@@ -109,9 +109,9 @@ extension _DesktopShellContent on _DesktopShellState {
                                       : strings.emptyFolder,
                                   style: Theme.of(context).textTheme.bodyMedium
                                       ?.copyWith(
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.onSurfaceVariant,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
                                       ),
                                 ),
                                 if (hiddenOnly) ...[
@@ -263,27 +263,20 @@ extension _DesktopShellContent on _DesktopShellState {
             }
             final entry = entries[index];
             final isSelected = _selectedPaths.contains(entry.path);
-            return CallbackShortcuts(
-              bindings: <ShortcutActivator, VoidCallback>{
-                const SingleActivator(LogicalKeyboardKey.enter): () =>
-                    _open(entry),
-                const SingleActivator(LogicalKeyboardKey.numpadEnter): () =>
-                    _open(entry),
-              },
-              child: GestureDetector(
-                onSecondaryTapDown: (details) =>
-                    _showContextMenu(context, details.globalPosition, entry),
-                child: FileListTile(
-                  entry: entry,
-                  strings: strings,
-                  tabular: true,
-                  touchFriendly: isTouchTablet,
-                  sizeColumnWidth: sizeColWidth,
-                  modifiedColumnWidth: modifiedColWidth,
-                  selected: isSelected,
-                  onTap: () => _handleRowTap(state, index, entry),
-                  onMorePressed: (pos) => _showContextMenu(context, pos, entry),
-                ),
+            return GestureDetector(
+              onSecondaryTapDown: (details) =>
+                  _showContextMenu(context, details.globalPosition, entry),
+              child: FileListTile(
+                entry: entry,
+                strings: strings,
+                tabular: true,
+                touchFriendly: isTouchTablet,
+                sizeColumnWidth: sizeColWidth,
+                modifiedColumnWidth: modifiedColWidth,
+                selected: isSelected,
+                onTap: () => _handleRowTap(state, index, entry),
+                onActivate: () => _open(entry),
+                onMorePressed: (pos) => _showContextMenu(context, pos, entry),
               ),
             );
           },
@@ -381,5 +374,4 @@ extension _DesktopShellContent on _DesktopShellState {
       ),
     );
   }
-
 }

@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:orbis/core/l10n/app_strings.dart';
+
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -352,10 +354,12 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                       const SizedBox(height: 6),
                       Text(
                         status.phase == SidecarPhase.extracting
-                            ? (AppStrings.l10nFor(zh).verifyingMd5AndExtractingOpenlist)
+                            ? (AppStrings.l10nFor(zh)
+                                  .verifyingMd5AndExtractingOpenlist)
                             : status.downloadTotalBytes > 0
                             ? '${formatFileSize(status.downloadDoneBytes)} / ${formatFileSize(status.downloadTotalBytes)} (${((downloadFrac ?? 0) * 100).round()}%)'
-                            : (AppStrings.l10nFor(zh).connectingToGithubReleases),
+                            : (AppStrings.l10nFor(zh)
+                                  .connectingToGithubReleases),
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
@@ -445,7 +449,8 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                 if (mounted) {
                                   setState(() {
                                     _cachedAdminPassword = pwd;
-                                    _notice = AppStrings.l10nFor(zh).localOpenlistStartedConnectedOpen;
+                                    _notice = AppStrings.l10nFor(zh)
+                                        .localOpenlistStartedConnectedOpen;
                                   });
                                 }
                               }
@@ -585,7 +590,8 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                   parsed < 1024 ||
                                   parsed > 65000) {
                                 setState(() {
-                                  _notice = AppStrings.l10nFor(zh).enterAValidPortBetween;
+                                  _notice = AppStrings.l10nFor(zh)
+                                      .enterAValidPortBetween;
                                 });
                                 return;
                               }
@@ -613,12 +619,8 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 secondary: const Icon(Icons.wifi_tethering_rounded),
-                title: Text(
-                  AppStrings.l10nFor(zh).allowLanAccessShareTo,
-                ),
-                subtitle: Text(
-                  AppStrings.l10nFor(zh).binds0000,
-                ),
+                title: Text(AppStrings.l10nFor(zh).allowLanAccessShareTo),
+                subtitle: Text(AppStrings.l10nFor(zh).binds0000),
                 value: status.bindLan,
                 onChanged: sidecar.busy
                     ? null
@@ -683,7 +685,8 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                 ),
                                 Expanded(
                                   child: Text(
-                                    AppStrings.l10nFor(zh).includeAdminPasswordInQr,
+                                    AppStrings.l10nFor(zh)
+                                        .includeAdminPasswordInQr,
                                     style: theme.textTheme.labelSmall,
                                   ),
                                 ),
@@ -696,7 +699,8 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                 );
                                 if (mounted) {
                                   setState(() {
-                                    _notice = AppStrings.l10nFor(zh).copiedLanUrl(status.lanUrl);
+                                    _notice = AppStrings.l10nFor(zh)
+                                        .copiedLanUrl(status.lanUrl);
                                   });
                                 }
                               },
@@ -733,7 +737,8 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                             controller: _mirrorCtrl,
                             decoration: InputDecoration(
                               isDense: true,
-                              labelText: AppStrings.l10nFor(zh).customGithubMirrorPrefixOptional,
+                              labelText: AppStrings.l10nFor(zh)
+                                  .customGithubMirrorPrefixOptional,
                               hintText: 'https://your-mirror.example/',
                             ),
                           ),
@@ -791,7 +796,8 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                     if (mounted) {
                                       setState(() {
                                         _cachedAdminPassword = pwd;
-                                        _notice = AppStrings.l10nFor(zh).adminPasswordResetSyncedTo;
+                                        _notice = AppStrings.l10nFor(zh)
+                                            .adminPasswordResetSyncedTo;
                                       });
                                     }
                                   },
@@ -810,7 +816,8 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                       Row(
                         children: [
                           Text(
-                            AppStrings.l10nFor(zh).recentLogs(status.recentLogs.length),
+                            AppStrings.l10nFor(zh)
+                                .recentLogs(status.recentLogs.length),
                             style: theme.textTheme.labelMedium?.copyWith(
                               fontWeight: FontWeight.w700,
                             ),
@@ -869,7 +876,8 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                           ),
                           Expanded(
                             child: Text(
-                              AppStrings.l10nFor(zh).alsoDeleteOpenlistDataDirectory,
+                              AppStrings.l10nFor(zh)
+                                  .alsoDeleteOpenlistDataDirectory,
                               style: theme.textTheme.bodySmall,
                             ),
                           ),

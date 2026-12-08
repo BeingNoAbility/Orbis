@@ -33,9 +33,7 @@ extension SecretStoreL10n on SecretStore {
   /// or are running in temporary session-memory fallback mode.
   String localizedBackendLabel({required bool isZh}) {
     if (!isZh) return backendLabel;
-    return isPersistent
-        ? '系统密钥库（硬件级加密托管）'
-        : '临时会话内存保护（未检测到系统密钥环）';
+    return isPersistent ? '系统密钥库（硬件级加密托管）' : '临时会话内存保护（未检测到系统密钥环）';
   }
 }
 

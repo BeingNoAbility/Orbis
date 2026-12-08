@@ -665,8 +665,17 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun materializeContentUri(appContext: Context, uri: Uri, batchId: Long, index: Int): String? {
-        resolveDirectFilePathIfReadable(uri)?.let { return it }
+    private enum class StageResultStatus { OK, INSUFFICIENT_SPACE, FAILED }
+
+    private data class StagedFileResult(
+        val status: StageResultStatus,
+        val path: String? = null,
+    )
+
+    private fun materializeContentUri(appContext: Context, uri: Uri, batchId: Long, index: Int): StagedFileResult {
+        resolveDirectFilePathIfReadable(uri)?.let {
+            return StagedFileResult(StageResultStatus.OK, it)
+        }
 
         var displayName = "upload_${batchId}_$index"
         var declaredSize = -1L
@@ -696,7 +705,7 @@ class MainActivity : FlutterActivity() {
             mkdirs()
         }
         if (declaredSize > 0 && stageDir.usableSpace < declaredSize + (16L * 1024L * 1024L)) {
-            return null
+            return StagedFileResult(StageResultStatus.INSUFFICIENT_SPACE)
         }
         val dst = File(stageDir, displayName)
         return try {
@@ -710,11 +719,11 @@ class MainActivity : FlutterActivity() {
                     }
                     output.flush()
                 }
-            } ?: return null
-            dst.absolutePath
+            } ?: return StagedFileResult(StageResultStatus.FAILED)
+            StagedFileResult(StageResultStatus.OK, dst.absolutePath)
         } catch (_: Exception) {
             dst.delete()
-            null
+            StagedFileResult(StageResultStatus.FAILED)
         }
     }
 
@@ -744,12 +753,23 @@ class MainActivity : FlutterActivity() {
                 val mainHandler = Handler(Looper.getMainLooper())
                 val batchId = System.currentTimeMillis()
                 ioExecutor.execute {
-                    val paths = uris.mapIndexedNotNull { idx, u ->
+                    val staged = uris.mapIndexed { idx, u ->
                         materializeContentUri(appCtx, u, batchId, idx)
                     }
+                    val paths = staged.mapNotNull { it.path }
+                    val hitSpaceLimit =
+                        paths.isEmpty() && staged.any { it.status == StageResultStatus.INSUFFICIENT_SPACE }
                     mainHandler.post {
                         try {
-                            callback.success(paths)
+                            if (hitSpaceLimit) {
+                                callback.error(
+                                    "INSUFFICIENT_STORAGE",
+                                    "Not enough free storage space to stage selected file",
+                                    null,
+                                )
+                            } else {
+                                callback.success(paths)
+                            }
                         } catch (_: Throwable) {
                             // Engine already detached; staged files will be cleaned on next launch.
                         }

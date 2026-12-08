@@ -55,7 +55,5 @@ String formatCoreError(
   if (lower.contains('connection failed') || lower.contains('timed out')) {
     return strings.l10n.networkConnectionFailedOrTimed;
   }
-  return raw.isEmpty
-      ? (strings.l10n.operationFailedPleaseRetry)
-      : raw;
+  return raw.isEmpty ? (strings.l10n.operationFailedPleaseRetry) : raw;
 }

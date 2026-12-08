@@ -51,6 +51,12 @@ class DesktopTabStrip extends ConsumerWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final strings = ref.watch(appStringsProvider);
+    final servers =
+        ref.watch(serverListProvider).value ?? const <ServerConfig>[];
+    final serverNameById = <String, String>{
+      kLocalServerId: strings.l10n.localStorage,
+      for (final s in servers) s.id: s.name,
+    };
     return Container(
       height: 36,
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
@@ -106,7 +112,12 @@ class DesktopTabStrip extends ConsumerWidget {
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text(
-                              tab.displayLabel(isZh: strings.isZh),
+                              tab.displayLabel(
+                                isZh: strings.isZh,
+                                serverName: tab.serverId == null
+                                    ? null
+                                    : serverNameById[tab.serverId!],
+                              ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.labelMedium?.copyWith(
@@ -118,17 +129,25 @@ class DesktopTabStrip extends ConsumerWidget {
                           ),
                           if (tabs.length > 1) ...[
                             const SizedBox(width: 4),
-                            InkWell(
-                              borderRadius: BorderRadius.circular(
-                                AppTheme.radiusSm,
-                              ),
-                              onTap: () => onCloseTab(index),
-                              child: Padding(
-                                padding: const EdgeInsets.all(2),
-                                child: Icon(
-                                  Icons.close,
-                                  size: 12,
-                                  color: scheme.onSurfaceVariant,
+                            Semantics(
+                              button: true,
+                              label: strings.l10n.closeTab,
+                              excludeSemantics: true,
+                              child: Tooltip(
+                                message: strings.l10n.closeTab,
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(
+                                    AppTheme.radiusSm,
+                                  ),
+                                  onTap: () => onCloseTab(index),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(2),
+                                    child: Icon(
+                                      Icons.close,
+                                      size: 12,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
@@ -490,9 +509,7 @@ class DesktopLoadMoreRow extends ConsumerWidget {
               )
             : TextButton(
                 onPressed: onLoadMore,
-                child: Text(
-                  ref.watch(appStringsProvider).l10n.loadMore,
-                ),
+                child: Text(ref.watch(appStringsProvider).l10n.loadMore),
               ),
       ),
     );
@@ -731,7 +748,10 @@ class DesktopStatusBar extends ConsumerWidget {
             if (selected.isNotEmpty) ...[
               const SizedBox(width: 12),
               Text(
-                strings.l10n.selected2(selected.length, totalBytes > 0 ? ' (${formatFileSize(totalBytes)})' : ''),
+                strings.l10n.selected2(
+                  selected.length,
+                  totalBytes > 0 ? ' (${formatFileSize(totalBytes)})' : '',
+                ),
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: scheme.primary,
                   fontWeight: FontWeight.w600,
@@ -800,9 +820,7 @@ class DesktopStatusBar extends ConsumerWidget {
                   minWidth: 176,
                   maxWidth: 220,
                   entries: <OrbisMenuEntry>[
-                    OrbisMenuHeader(
-                      strings.l10n.transferSpeedCap,
-                    ),
+                    OrbisMenuHeader(strings.l10n.transferSpeedCap),
                     OrbisMenuAction(
                       OrbisMenuItem(
                         id: '0',

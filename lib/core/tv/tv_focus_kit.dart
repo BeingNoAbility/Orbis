@@ -178,6 +178,7 @@ class TvFocusableSurface extends StatefulWidget {
     this.clampLeft = false,
     this.clampRight = false,
     this.tooltip,
+    this.selected,
     super.key,
   });
 
@@ -246,6 +247,9 @@ class TvFocusableSurface extends StatefulWidget {
 
   /// Optional tooltip text.
   final String? tooltip;
+
+  /// Optional semantic selected state exposed to screen readers.
+  final bool? selected;
 
   @override
   State<TvFocusableSurface> createState() => _TvFocusableSurfaceState();
@@ -318,6 +322,7 @@ class _TvFocusableSurfaceState extends State<TvFocusableSurface> {
     final surface = Semantics(
       button: true,
       enabled: widget.enabled,
+      selected: widget.selected,
       child: Focus(
         focusNode: widget.focusNode,
         autofocus: widget.autofocus && widget.enabled,

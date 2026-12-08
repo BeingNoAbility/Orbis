@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
@@ -228,7 +229,10 @@ class BrowserNotifier extends Notifier<BrowserState> {
       }
       if (next == null) {
         _loadGeneration++;
-        state = const BrowserState();
+        state = BrowserState(
+          sortField: state.sortField,
+          ascending: state.ascending,
+        );
         return;
       }
       // Clear stale previous-site entries immediately if switching from another site.
@@ -267,6 +271,11 @@ class BrowserNotifier extends Notifier<BrowserState> {
         _silentReloadFromCache();
       }
     });
+    final savedSettings = ref.read(appSettingsProvider);
+    final initialSortField = SortField.values.firstWhere(
+      (f) => f.name == savedSettings.browserSortField,
+      orElse: () => SortField.name,
+    );
     // Kick off the initial load without blocking the synchronous build,
     // unless an explicit load()/search() was already initiated before this microtask.
     Future<void>.microtask(() {
@@ -274,7 +283,10 @@ class BrowserNotifier extends Notifier<BrowserState> {
         load();
       }
     });
-    return const BrowserState();
+    return BrowserState(
+      sortField: initialSortField,
+      ascending: savedSettings.browserSortAscending,
+    );
   }
 
   String? get _serverId => ref.read(activeServerIdProvider);
@@ -337,7 +349,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
         page: 1,
         total: 0,
         hasMore: false,
-        errorMessage: 'No server selected',
+        clearError: true,
       );
       return;
     }
@@ -546,6 +558,9 @@ class BrowserNotifier extends Notifier<BrowserState> {
     final ascending = state.sortField == field ? !state.ascending : true;
     final gen = _loadGeneration;
     state = state.copyWith(sortField: field, ascending: ascending);
+    ref
+        .read(appSettingsProvider.notifier)
+        .setBrowserSort(field: field.name, ascending: ascending);
     final entriesSnapshot = state.entries;
     _sortedAsync(entriesSnapshot, field: field, ascending: ascending).then((
       sorted,

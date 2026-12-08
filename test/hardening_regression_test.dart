@@ -746,24 +746,15 @@ void main() {
       expect(find.text('Player Engine'), findsNothing);
 
       // Single arrowRight from left rail reaches Hardware Decode Mode card (no double-focus InkWell trap).
-      expect(
-        container.read(appSettingsProvider).hwdecMode,
-        HwdecMode.autoSafe,
-      );
+      expect(container.read(appSettingsProvider).hwdecMode, HwdecMode.autoSafe);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.select);
       await tester.pumpAndSettle();
-      expect(
-        container.read(appSettingsProvider).hwdecMode,
-        HwdecMode.disabled,
-      );
+      expect(container.read(appSettingsProvider).hwdecMode, HwdecMode.disabled);
       await tester.sendKeyEvent(LogicalKeyboardKey.select);
       await tester.pumpAndSettle();
-      expect(
-        container.read(appSettingsProvider).hwdecMode,
-        HwdecMode.autoSafe,
-      );
+      expect(container.read(appSettingsProvider).hwdecMode, HwdecMode.autoSafe);
     },
   );
 }

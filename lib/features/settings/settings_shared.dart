@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -148,26 +149,25 @@ class CollapsibleSettingsCard extends StatelessWidget {
 }
 
 /// Localized labels for customizable Desktop File Manager shortcuts (16 actions).
-Map<String, String> fileManagerShortcutLabels(
-  AppStrings strings,
-) => <String, String>{
-  'newTab': strings.l10n.newTab,
-  'closeTab': strings.l10n.closeTab,
-  'refresh': strings.l10n.refreshFolder,
-  'focusSearch': strings.l10n.focusSearch,
-  'goUp': strings.l10n.goToParentFolder,
-  'newFolder': strings.l10n.newFolder2,
-  'copy': strings.l10n.copySelection,
-  'cut': strings.l10n.cutSelection,
-  'paste': strings.l10n.pasteHere,
-  'rename': strings.l10n.rename,
-  'delete': strings.l10n.deleteSelection,
-  'selectAll': strings.l10n.selectAll2,
-  'toggleViewMode': strings.l10n.toggleListGridView,
-  'toggleSplitView': strings.l10n.toggleSplitView2,
-  'toggleTransfers': strings.l10n.toggleTransferQueue,
-  'toggleInspector': strings.l10n.toggleInspectorPane,
-};
+Map<String, String> fileManagerShortcutLabels(AppStrings strings) =>
+    <String, String>{
+      'newTab': strings.l10n.newTab,
+      'closeTab': strings.l10n.closeTab,
+      'refresh': strings.l10n.refreshFolder,
+      'focusSearch': strings.l10n.focusSearch,
+      'goUp': strings.l10n.goToParentFolder,
+      'newFolder': strings.l10n.newFolder2,
+      'copy': strings.l10n.copySelection,
+      'cut': strings.l10n.cutSelection,
+      'paste': strings.l10n.pasteHere,
+      'rename': strings.l10n.rename,
+      'delete': strings.l10n.deleteSelection,
+      'selectAll': strings.l10n.selectAll2,
+      'toggleViewMode': strings.l10n.toggleListGridView,
+      'toggleSplitView': strings.l10n.toggleSplitView2,
+      'toggleTransfers': strings.l10n.toggleTransferQueue,
+      'toggleInspector': strings.l10n.toggleInspectorPane,
+    };
 
 /// Localized labels for customizable Player shortcuts (14 actions).
 Map<String, String> playerShortcutLabels(AppStrings strings) =>
@@ -193,8 +193,7 @@ String verticalSwipeActionLabel(
   PlayerVerticalSwipeAction action,
   AppStrings strings,
 ) => switch (action) {
-  PlayerVerticalSwipeAction.brightness =>
-    strings.l10n.screenBrightness,
+  PlayerVerticalSwipeAction.brightness => strings.l10n.screenBrightness,
   PlayerVerticalSwipeAction.volume => strings.l10n.mediaVolume,
   PlayerVerticalSwipeAction.off => strings.l10n.disabled,
 };
@@ -498,6 +497,7 @@ class _InlineAccordionSelectorState<T>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final trailingMaxW = constraints.maxWidth < 460
@@ -506,59 +506,66 @@ class _InlineAccordionSelectorState<T>
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ListTile(
-              leading: Icon(widget.icon, size: 22),
-              title: Text(
-                widget.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: widget.subtitle == null
-                  ? null
-                  : Text(
-                      widget.subtitle!,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+            Semantics(
+              expanded: _expanded,
+              child: ListTile(
+                leading: Icon(widget.icon, size: 22),
+                title: Text(
+                  widget.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: widget.subtitle == null
+                    ? null
+                    : Text(
+                        widget.subtitle!,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: trailingMaxW),
+                      child: Text(
+                        widget.currentLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.end,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: _expanded
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                          fontWeight: _expanded
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                        ),
+                      ),
                     ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: trailingMaxW),
-                    child: Text(
-                      widget.currentLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.end,
-                      style: theme.textTheme.bodyMedium?.copyWith(
+                    const SizedBox(width: 4),
+                    AnimatedRotation(
+                      turns: _expanded ? 0.5 : 0.0,
+                      duration: reduceMotion
+                          ? Duration.zero
+                          : const Duration(milliseconds: 160),
+                      child: Icon(
+                        Icons.expand_more_rounded,
+                        size: 20,
                         color: _expanded
                             ? scheme.primary
                             : scheme.onSurfaceVariant,
-                        fontWeight: _expanded
-                            ? FontWeight.w600
-                            : FontWeight.w400,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  AnimatedRotation(
-                    turns: _expanded ? 0.5 : 0.0,
-                    duration: const Duration(milliseconds: 160),
-                    child: Icon(
-                      Icons.expand_more_rounded,
-                      size: 20,
-                      color: _expanded
-                          ? scheme.primary
-                          : scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
+                  ],
+                ),
+                onTap: () => setState(() => _expanded = !_expanded),
               ),
-              onTap: () => setState(() => _expanded = !_expanded),
             ),
             ClipRect(
               child: AnimatedSize(
-                duration: const Duration(milliseconds: 180),
+                duration: reduceMotion
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
                 curve: Curves.easeOutCubic,
                 alignment: Alignment.topCenter,
                 child: _expanded
@@ -608,48 +615,59 @@ class _InlineAccordionSelectorState<T>
   Widget _buildOptionRow(BuildContext context, (T, String, String?) opt) {
     final scheme = Theme.of(context).colorScheme;
     final active = opt.$1 == widget.selectedValue;
-    return InkWell(
-      borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-      onTap: () {
-        widget.onSelected(opt.$1);
-        setState(() => _expanded = false);
-      },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    opt.$2,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                      color: active ? scheme.primary : scheme.onSurface,
-                    ),
-                  ),
-                  if (opt.$3 != null) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      opt.$3!,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        color: scheme.onSurfaceVariant,
+    return Semantics(
+      button: true,
+      selected: active,
+      inMutuallyExclusiveGroup: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+        onTap: () {
+          widget.onSelected(opt.$1);
+          setState(() => _expanded = false);
+        },
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        opt.$2,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: active
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: active ? scheme.primary : scheme.onSurface,
+                        ),
                       ),
-                    ),
-                  ],
-                ],
-              ),
+                      if (opt.$3 != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          opt.$3!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (active)
+                  Icon(Icons.check_rounded, size: 18, color: scheme.primary),
+              ],
             ),
-            if (active)
-              Icon(Icons.check_rounded, size: 18, color: scheme.primary),
-          ],
+          ),
         ),
       ),
     );
@@ -680,6 +698,14 @@ List<Widget> buildCommonPlaybackTuningTiles({
     final normalizedHdr = settings.hdrToneMapping == HdrToneMapping.auto
         ? HdrToneMapping.auto
         : HdrToneMapping.bt2446a;
+    const media3Buffers = <int>[16, 32, 48];
+    final effectiveBufferMb = media3Buffers.reduce(
+      (a, b) =>
+          (a - settings.playerBufferMb.clamp(16, 48)).abs() <=
+              (b - settings.playerBufferMb.clamp(16, 48)).abs()
+          ? a
+          : b,
+    );
     return <Widget>[
       InlineAccordionSelector<HdrToneMapping>(
         icon: Icons.hdr_on_outlined,
@@ -697,26 +723,14 @@ List<Widget> buildCommonPlaybackTuningTiles({
       InlineAccordionSelector<int>(
         icon: Icons.storage_outlined,
         title: strings.bufferSizeTitle,
-        subtitle: showSubtitles ? strings.bufferSizeSubtitle : null,
-        currentLabel: '${settings.playerBufferMb} MB',
-        selectedValue: settings.playerBufferMb,
-        options: bufferChoices
+        subtitle: showSubtitles ? strings.l10n.media3BufferSubtitle : null,
+        currentLabel: '$effectiveBufferMb MB',
+        selectedValue: effectiveBufferMb,
+        options: media3Buffers
             .map((mb) => (mb, '$mb MB', null))
             .toList(growable: false),
         onSelected: settingsNotifier.setPlayerBufferMb,
       ),
-      if (includeAudioPassthrough) ...[
-        const Divider(height: 1),
-        SwitchListTile(
-          secondary: const Icon(Icons.speaker_group_outlined),
-          title: Text(strings.audioPassthroughTitle),
-          subtitle: showSubtitles
-              ? Text(strings.audioPassthroughSubtitle)
-              : null,
-          value: settings.audioPassthrough,
-          onChanged: settingsNotifier.setAudioPassthrough,
-        ),
-      ],
     ];
   }
   return <Widget>[
@@ -847,6 +861,10 @@ class TempCacheDirSettingsTile extends ConsumerWidget {
     );
     final strings = ref.watch(appStringsProvider);
     final currentPath = NativeFileBridge.effectiveCacheDirPath(tempCacheDir);
+    final platform = Theme.of(context).platform;
+    final isMobileOs =
+        !kIsWeb &&
+        (platform == TargetPlatform.android || platform == TargetPlatform.iOS);
 
     Future<void> pickCacheDir() async {
       var picked = await NativeFileBridge.pickDirectoryPath(
@@ -867,17 +885,16 @@ class TempCacheDirSettingsTile extends ConsumerWidget {
     }
 
     List<Widget> buildActionButtons() => <Widget>[
-      TextButton(
-        onPressed: pickCacheDir,
-        child: Text(strings.l10n.change),
-      ),
-      if (tempCacheDir.isNotEmpty)
-        IconButton(
-          tooltip: strings.l10n.resetToDefault,
-          icon: const Icon(Icons.restore_rounded, size: 18),
-          onPressed: () =>
-              ref.read(appSettingsProvider.notifier).setTempCacheDir(''),
-        ),
+      if (!isMobileOs) ...[
+        TextButton(onPressed: pickCacheDir, child: Text(strings.l10n.change)),
+        if (tempCacheDir.isNotEmpty)
+          IconButton(
+            tooltip: strings.l10n.resetToDefault,
+            icon: const Icon(Icons.restore_rounded, size: 18),
+            onPressed: () =>
+                ref.read(appSettingsProvider.notifier).setTempCacheDir(''),
+          ),
+      ],
       FilledButton.tonalIcon(
         onPressed: () => showGranularCacheManagerDialog(context, ref),
         icon: const Icon(Icons.cleaning_services_outlined, size: 16),
@@ -895,12 +912,16 @@ class TempCacheDirSettingsTile extends ConsumerWidget {
             ListTile(
               leading: const Icon(Icons.folder_special_outlined),
               title: Text(
-                strings.l10n.appCacheDirectory,
-                maxLines: 1,
+                isMobileOs
+                    ? strings.l10n.appCacheTitle
+                    : strings.l10n.appCacheDirectory,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
               subtitle: Text(
-                strings.l10n.unifiedCacheForExternalApp(currentPath),
+                isMobileOs
+                    ? strings.l10n.appCacheMobileSubtitle
+                    : strings.l10n.unifiedCacheForExternalApp(currentPath),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -1047,11 +1068,7 @@ class _GranularCacheManagerDialogState
     if (!mounted) return;
     setState(() => _clearing = false);
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          strings.l10n.cleared(clearedParts.join(' · ')),
-        ),
-      ),
+      SnackBar(content: Text(strings.l10n.cleared(clearedParts.join(' · ')))),
     );
   }
 
@@ -1122,7 +1139,10 @@ class _GranularCacheManagerDialogState
             _CacheCategoryCheckTile(
               icon: Icons.open_in_new_rounded,
               title: strings.l10n.externalOpenPreviewStaging,
-              subtitle: strings.l10n.files3(_disk.externalFiles, formatFileSize(_disk.externalBytes)),
+              subtitle: strings.l10n.files3(
+                _disk.externalFiles,
+                formatFileSize(_disk.externalBytes),
+              ),
               value: _selExternal,
               onChanged: (v) => setState(() => _selExternal = v),
             ),
@@ -1130,7 +1150,10 @@ class _GranularCacheManagerDialogState
             _CacheCategoryCheckTile(
               icon: Icons.folder_copy_outlined,
               title: strings.l10n.directoryListingCache,
-              subtitle: strings.l10n.cachedDirs(_coreStats.dirCacheEntries, formatFileSize(_coreStats.dirCacheBytes)),
+              subtitle: strings.l10n.cachedDirs(
+                _coreStats.dirCacheEntries,
+                formatFileSize(_coreStats.dirCacheBytes),
+              ),
               value: _selDirCache,
               onChanged: (v) => setState(() => _selDirCache = v),
             ),
@@ -1138,7 +1161,12 @@ class _GranularCacheManagerDialogState
             _CacheCategoryCheckTile(
               icon: Icons.image_outlined,
               title: strings.l10n.imageCoverThumbnailCache,
-              subtitle: strings.l10n.ramImgsCoversDisk(_ramImages, formatFileSize(imgCacheBytes), _ramCovers, formatFileSize(_disk.thumbnailBytes)),
+              subtitle: strings.l10n.ramImgsCoversDisk(
+                _ramImages,
+                formatFileSize(imgCacheBytes),
+                _ramCovers,
+                formatFileSize(_disk.thumbnailBytes),
+              ),
               value: _selArtwork,
               onChanged: (v) => setState(() => _selArtwork = v),
             ),
@@ -1146,7 +1174,9 @@ class _GranularCacheManagerDialogState
             _CacheCategoryCheckTile(
               icon: Icons.archive_outlined,
               title: strings.l10n.archiveIndexCache,
-              subtitle: strings.l10n.parsedArchiveCentralDirectories(_coreStats.archiveCacheEntries),
+              subtitle: strings.l10n.parsedArchiveCentralDirectories(
+                _coreStats.archiveCacheEntries,
+              ),
               value: _selArchive,
               onChanged: (v) => setState(() => _selArchive = v),
             ),
@@ -1213,54 +1243,64 @@ class _CacheCategoryCheckTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Material(
-      color: AppTheme.panelSurface(context).withValues(alpha: 0.65),
-      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-        onTap: () => onChanged(!value),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
+    return MergeSemantics(
+      child: Semantics(
+        checked: value,
+        button: true,
+        child: Material(
+          color: AppTheme.panelSurface(context).withValues(alpha: 0.65),
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          child: InkWell(
             borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            border: Border.all(
-              color: value
-                  ? scheme.primary.withValues(alpha: 0.35)
-                  : AppTheme.hairline(context),
-            ),
-          ),
-          child: Row(
-            children: [
-              Icon(icon, size: 18, color: scheme.primary),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
+            onTap: () => onChanged(!value),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                border: Border.all(
+                  color: value
+                      ? scheme.primary.withValues(alpha: 0.35)
+                      : AppTheme.hairline(context),
                 ),
               ),
-              Checkbox(
-                value: value,
-                onChanged: (v) => onChanged(v ?? false),
-                visualDensity: VisualDensity.compact,
+              child: Row(
+                children: [
+                  Icon(icon, size: 18, color: scheme.primary),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          subtitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ExcludeFocus(
+                    child: ExcludeSemantics(
+                      child: Checkbox(
+                        value: value,
+                        onChanged: (v) => onChanged(v ?? false),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),

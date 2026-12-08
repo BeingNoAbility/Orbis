@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/platform/form_factor.dart';
+import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
@@ -148,6 +149,16 @@ Future<void> _loadRealFonts() async {
     orElse: () => candidates.first,
   );
 
+  // Load the app's bundled primary Latin font (`OrbisRounded` = Nunito Variable)
+  // so Flutter widget tests render real glyphs instead of the Ahem test font.
+  final orbisRoundedFile = File('assets/fonts/Nunito-Variable.ttf');
+  if (orbisRoundedFile.existsSync()) {
+    final bytes = await orbisRoundedFile.readAsBytes();
+    final orbisRounded = FontLoader('OrbisRounded')
+      ..addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));
+    await orbisRounded.load();
+  }
+
   final roboto = FontLoader('Roboto');
   for (final name in <String>[
     'Roboto-Regular.ttf',
@@ -162,18 +173,39 @@ Future<void> _loadRealFonts() async {
   }
   await roboto.load();
 
-  for (final cjkPath in <String>[
+  // Register every CJK fallback family in `AppTheme.roundedFontFallback` so
+  // `flutter_tester` never resolves an unregistered name (like `PingFang SC`)
+  // to the built-in Ahem test font (which renders boxes for CJK chars like
+  // 一/中/文/本/正/确/当).
+  final droidCjk = File(
     '/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf',
-    '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
-    '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
-  ]) {
-    final cjk = File(cjkPath);
-    if (cjk.existsSync()) {
-      final bytes = await cjk.readAsBytes();
-      final loader = FontLoader('OrbisCjkFallback')
+  );
+  if (droidCjk.existsSync()) {
+    final bytes = await droidCjk.readAsBytes();
+    for (final family in const <String>[
+      'PingFang SC',
+      'HarmonyOS Sans SC',
+      'MiSans',
+      'Microsoft YaHei UI',
+      'Noto Sans CJK SC',
+      'Source Han Sans SC',
+      'OrbisCjkFallback',
+    ]) {
+      final loader = FontLoader(family)
         ..addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));
       await loader.load();
-      break;
+    }
+  }
+
+  // Load DejaVuSans into `'Segoe UI'` & `'sans-serif'` (remaining fallback
+  // entries in `AppTheme.roundedFontFallback`) to cover symbols like ← → ⋮.
+  final dejavu = File('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf');
+  if (dejavu.existsSync()) {
+    final bytes = await dejavu.readAsBytes();
+    for (final family in const <String>['Segoe UI', 'sans-serif']) {
+      final loader = FontLoader(family)
+        ..addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));
+      await loader.load();
     }
   }
 
@@ -562,4 +594,311 @@ void main() {
     tester.view.resetPhysicalSize();
     tester.view.resetDevicePixelRatio();
   });
+
+  final docsOutDir = Platform.environment['ORBIS_DOCS_SCREENSHOT_DIR'];
+
+  testWidgets(
+    'captures README docs/screenshots gallery when ORBIS_DOCS_SCREENSHOT_DIR is set',
+    (tester) async {
+      if (docsOutDir == null || docsOutDir.isEmpty) {
+        return;
+      }
+
+      await tester.binding.runAsync(_loadRealFonts);
+
+      final repo = FakeCoreRepository(
+        servers: const <ServerConfig>[
+          ServerConfig(
+            id: 'srv-nas',
+            name: '家庭 NAS',
+            serverType: ServerType.openList,
+            baseUrl: 'https://nas.example.com',
+            username: 'media',
+            password: 'redacted',
+            rootPath: '/',
+            allowInsecureTls: false,
+            maxConcurrency: 4,
+            createdAt: 1700000000000,
+            updatedAt: 1700000000000,
+          ),
+          ServerConfig(
+            id: 'srv-dav',
+            name: '私有云 WebDAV',
+            serverType: ServerType.webDav,
+            baseUrl: 'https://cloud.example.com/dav',
+            username: 'user',
+            password: 'redacted',
+            rootPath: '/',
+            allowInsecureTls: false,
+            maxConcurrency: 4,
+            createdAt: 1700000000000,
+            updatedAt: 1700000000000,
+          ),
+        ],
+        tree: const <String, List<FileEntry>>{
+          '/': <FileEntry>[
+            FileEntry(
+              name: '电影',
+              path: '/电影',
+              isDir: true,
+              size: 0,
+              modifiedAt: 1765000000,
+              fileType: FileType.directory,
+            ),
+            FileEntry(
+              name: '剧集',
+              path: '/剧集',
+              isDir: true,
+              size: 0,
+              modifiedAt: 1764900000,
+              fileType: FileType.directory,
+            ),
+            FileEntry(
+              name: '动画',
+              path: '/动画',
+              isDir: true,
+              size: 0,
+              modifiedAt: 1764800000,
+              fileType: FileType.directory,
+            ),
+            FileEntry(
+              name: '无损音乐',
+              path: '/无损音乐',
+              isDir: true,
+              size: 0,
+              modifiedAt: 1764700000,
+              fileType: FileType.directory,
+            ),
+            FileEntry(
+              name: 'Interstellar.2014.2160p.UHD.HDR10.mkv',
+              path: '/Interstellar.2014.2160p.UHD.HDR10.mkv',
+              isDir: false,
+              size: 28 * 1024 * 1024 * 1024,
+              modifiedAt: 1764600000,
+              fileType: FileType.video,
+            ),
+            FileEntry(
+              name: 'Dune.Part.Two.2024.2160p.TrueHD.mkv',
+              path: '/Dune.Part.Two.2024.2160p.TrueHD.mkv',
+              isDir: false,
+              size: 24 * 1024 * 1024 * 1024,
+              modifiedAt: 1764500000,
+              fileType: FileType.video,
+            ),
+            FileEntry(
+              name: 'Architecture_Notes.pdf',
+              path: '/Architecture_Notes.pdf',
+              isDir: false,
+              size: 14 * 1024 * 1024,
+              modifiedAt: 1764400000,
+              fileType: FileType.pdf,
+            ),
+            FileEntry(
+              name: 'Manga_Vol01.cbz',
+              path: '/Manga_Vol01.cbz',
+              isDir: false,
+              size: 215 * 1024 * 1024,
+              modifiedAt: 1764300000,
+              fileType: FileType.archive,
+            ),
+            FileEntry(
+              name: 'OST_Suite.flac',
+              path: '/OST_Suite.flac',
+              isDir: false,
+              size: 48 * 1024 * 1024,
+              modifiedAt: 1764200000,
+              fileType: FileType.audio,
+            ),
+          ],
+        },
+      );
+      repo.seedTransfers(const <TransferTask>[
+        TransferTask(
+          id: 't-1',
+          serverId: 'srv-nas',
+          direction: TransferDirection.download,
+          remotePath: '/Interstellar.2014.2160p.UHD.HDR10.mkv',
+          localPath: '/Downloads/Interstellar.mkv',
+          fileName: 'Interstellar.2014.2160p.UHD.HDR10.mkv',
+          totalBytes: 28 * 1024 * 1024 * 1024,
+          transferredBytes: 19 * 1024 * 1024 * 1024,
+          status: TransferStatus.running,
+          errorMessage: null,
+          etag: '"etag-1"',
+          createdAt: 1000,
+          updatedAt: 2000,
+        ),
+        TransferTask(
+          id: 't-2',
+          serverId: 'srv-nas',
+          direction: TransferDirection.upload,
+          remotePath: '/Manga_Vol01.cbz',
+          localPath: '/Uploads/Manga_Vol01.cbz',
+          fileName: 'Manga_Vol01.cbz',
+          totalBytes: 215 * 1024 * 1024,
+          transferredBytes: 215 * 1024 * 1024,
+          status: TransferStatus.completed,
+          errorMessage: null,
+          etag: '"etag-2"',
+          createdAt: 900,
+          updatedAt: 1500,
+        ),
+      ]);
+      await repo.savePlaybackProgress(
+        PlaybackProgress(
+          serverId: 'srv-nas',
+          remotePath: '/Interstellar.2014.2160p.UHD.HDR10.mkv',
+          positionMs: 38 * 60 * 1000 + 24 * 1000,
+          durationMs: 169 * 60 * 1000,
+          updatedAt: 1765000100000,
+        ),
+      );
+      await repo.savePlaybackProgress(
+        PlaybackProgress(
+          serverId: 'srv-nas',
+          remotePath: '/Dune.Part.Two.2024.2160p.TrueHD.mkv',
+          positionMs: 52 * 60 * 1000 + 10 * 1000,
+          durationMs: 166 * 60 * 1000,
+          updatedAt: 1765000050000,
+        ),
+      );
+
+      final vault = MemorySecretStore();
+
+      Future<void> captureDoc({
+        required String filename,
+        required Size size,
+        required ThemeData theme,
+        required AppFormFactor formFactor,
+        required TargetPlatform platform,
+        required Widget child,
+        Future<void> Function(ProviderContainer container)? afterPump,
+      }) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+
+        final key = GlobalKey();
+        final container = ProviderContainer(
+          overrides: [
+            coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(vault),
+            settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+            initialAppSettingsProvider.overrideWithValue(
+              const AppSettingsState(
+                languagePreference: AppLanguagePreference.zh,
+                themeMode: ThemeMode.system,
+                tempCacheDir: '~/.cache/orbis',
+                externalPlayerSyncProgress: true,
+              ),
+            ),
+            formFactorOverrideProvider.overrideWithValue(formFactor),
+            platformCapabilitiesOverrideProvider.overrideWithValue(
+              PlatformCapabilities.resolve(
+                formFactor: formFactor,
+                platform: platform,
+              ),
+            ),
+            playerBackendFactoryProvider.overrideWithValue(
+              () => _PreviewFakePlayerBackend(),
+            ),
+          ],
+        );
+        container.read(activeServerIdProvider.notifier).select('srv-nas');
+
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: key,
+            child: UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: theme.copyWith(platform: platform),
+                home: child,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.binding.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        );
+        await tester.pumpAndSettle();
+        if (afterPump != null) {
+          await afterPump(container);
+          await tester.pumpAndSettle();
+        }
+        await _capturePng(tester, key, docsOutDir, filename);
+        container.dispose();
+      }
+
+      await captureDoc(
+        filename: 'desktop_browser_light.png',
+        size: const Size(1360, 840),
+        theme: AppTheme.light(),
+        formFactor: AppFormFactor.desktop,
+        platform: TargetPlatform.linux,
+        child: DesktopShell(onOpenEntry: (_) {}),
+      );
+
+      await captureDoc(
+        filename: 'desktop_browser_dark.png',
+        size: const Size(1360, 840),
+        theme: AppTheme.dark(),
+        formFactor: AppFormFactor.desktop,
+        platform: TargetPlatform.linux,
+        child: DesktopShell(onOpenEntry: (_) {}),
+        afterPump: (container) async {
+          container.read(transferDrawerProvider.notifier).setOpen(true);
+        },
+      );
+
+      await captureDoc(
+        filename: 'desktop_settings.png',
+        size: const Size(1280, 860),
+        theme: AppTheme.light(),
+        formFactor: AppFormFactor.desktop,
+        platform: TargetPlatform.linux,
+        child: const SettingsPage(),
+      );
+
+      await captureDoc(
+        filename: 'mobile_browser.png',
+        size: const Size(412, 915),
+        theme: AppTheme.light(),
+        formFactor: AppFormFactor.mobile,
+        platform: TargetPlatform.android,
+        child: MobileShell(onOpenEntry: (_) {}),
+      );
+
+      await captureDoc(
+        filename: 'mobile_settings.png',
+        size: const Size(412, 915),
+        theme: AppTheme.light(),
+        formFactor: AppFormFactor.mobile,
+        platform: TargetPlatform.android,
+        child: const SettingsPage(),
+      );
+
+      await captureDoc(
+        filename: 'tv_cinema.png',
+        size: const Size(1920, 1080),
+        theme: AppTheme.dark(),
+        formFactor: AppFormFactor.tv,
+        platform: TargetPlatform.android,
+        child: TvShell(onOpenEntry: (_) {}),
+      );
+
+      await captureDoc(
+        filename: 'tv_settings.png',
+        size: const Size(1920, 1080),
+        theme: AppTheme.dark(),
+        formFactor: AppFormFactor.tv,
+        platform: TargetPlatform.android,
+        child: const SettingsPage(),
+      );
+
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    },
+  );
 }

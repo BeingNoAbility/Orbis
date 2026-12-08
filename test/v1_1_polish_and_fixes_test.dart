@@ -47,8 +47,7 @@ class _SimplePlayerBackend implements PlayerBackend {
     String url, {
     bool autoPlay = true,
     Duration? startPosition,
-  }) async =>
-      _emit(_s.copyWith(state: PlaybackState.playing));
+  }) async => _emit(_s.copyWith(state: PlaybackState.playing));
   @override
   Future<void> play() async {
     playCalls++;

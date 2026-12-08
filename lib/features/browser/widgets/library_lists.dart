@@ -187,9 +187,7 @@ class SharedHistoryList extends StatelessWidget {
         return LibraryEmptyState(
           icon: Icons.visibility_off_outlined,
           title: strings.historyPausedLabel,
-          subtitle:
-              pausedSubtitle ??
-              (strings.l10n.reEnableHistoryRecordingTo),
+          subtitle: pausedSubtitle ?? (strings.l10n.reEnableHistoryRecordingTo),
         );
       }
       return LibraryEmptyState(

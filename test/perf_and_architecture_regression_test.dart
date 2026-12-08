@@ -141,9 +141,7 @@ void main() {
 
         final repo = FakeCoreRepository();
         addTearDown(repo.dispose);
-        final backend = _TickableFakePlayerBackend(
-          supportsSubtitleDelay: true,
-        );
+        final backend = _TickableFakePlayerBackend(supportsSubtitleDelay: true);
 
         final container = ProviderContainer(
           overrides: [

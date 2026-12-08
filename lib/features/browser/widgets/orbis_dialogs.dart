@@ -139,7 +139,10 @@ Future<bool> confirmDeleteEntries({
     final dirNote = dirCount > 0
         ? (strings.l10n.includingFolderS(dirCount))
         : '';
-    body = strings.l10n.permanentlyDeleteSelectedItemsThis(entries.length, dirNote);
+    body = strings.l10n.permanentlyDeleteSelectedItemsThis(
+      entries.length,
+      dirNote,
+    );
   }
 
   final confirmed = await showDialog<bool>(

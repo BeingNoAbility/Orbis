@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:orbis/core/l10n/app_strings.dart';
 
 import 'package:flutter/foundation.dart';
@@ -60,12 +61,10 @@ abstract final class SmartExternalOpener {
     Duration? initialPosition,
     Duration? knownDuration,
   }) async {
-    var startPos =
-        (initialPosition != null && initialPosition > Duration.zero)
+    var startPos = (initialPosition != null && initialPosition > Duration.zero)
         ? initialPosition
         : null;
-    var durMs =
-        (knownDuration != null && knownDuration > Duration.zero)
+    var durMs = (knownDuration != null && knownDuration > Duration.zero)
         ? knownDuration.inMilliseconds
         : 0;
     if (startPos == null || durMs <= 0) {
@@ -135,9 +134,8 @@ abstract final class SmartExternalOpener {
       notify(
         result.isCompleted
             ? AppStrings.l10nFor(zh).syncedExternalCompleted
-            : AppStrings.l10nFor(
-                zh,
-              ).syncedExternalProgress(_formatProgressClock(targetPosMs)),
+            : AppStrings.l10nFor(zh)
+                  .syncedExternalProgress(_formatProgressClock(targetPosMs)),
       );
       return ExternalMediaLaunchResult(
         launched: result.launched,
@@ -233,9 +231,7 @@ abstract final class SmartExternalOpener {
           mimeType: target.mimeType,
         );
         if (!ok && context.mounted) {
-          notify(
-            AppStrings.l10nFor(zh).couldNotOpenWithA(entry.name),
-          );
+          notify(AppStrings.l10nFor(zh).couldNotOpenWithA(entry.name));
         }
         return ExternalMediaLaunchResult(launched: ok);
       }
@@ -279,7 +275,8 @@ abstract final class SmartExternalOpener {
               companions.subtitles.length + companions.audios.length;
           notify(
             attachCount > 0
-                ? (AppStrings.l10nFor(zh).launchingExternalPlayerWithDirect(attachCount))
+                ? (AppStrings.l10nFor(zh)
+                      .launchingExternalPlayerWithDirect(attachCount))
                 : (AppStrings.l10nFor(zh).passingDirectStreamLinkTo),
           );
           final launchResult =
@@ -353,7 +350,8 @@ abstract final class SmartExternalOpener {
           fallbackDurationMs: resume.fallbackDurationMs,
           syncProgress: syncProgress,
           reason: target.requiresAuth
-              ? (AppStrings.l10nFor(zh).thisStreamRequiresAuthenticationRaw(target.providerLabel))
+              ? (AppStrings.l10nFor(zh)
+                    .thisStreamRequiresAuthenticationRaw(target.providerLabel))
               : (AppStrings.l10nFor(zh).thisStreamRequiresCustomHttp),
         );
       }
@@ -383,7 +381,10 @@ abstract final class SmartExternalOpener {
               ],
             ),
             content: Text(
-              AppStrings.l10nFor(zh).isNonStreamingFilesMust(entry.name, formatFileSize(effectiveBytes)),
+              AppStrings.l10nFor(zh).isNonStreamingFilesMust(
+                entry.name,
+                formatFileSize(effectiveBytes),
+              ),
             ),
             actions: [
               TextButton(
@@ -735,21 +736,18 @@ abstract final class SmartExternalOpener {
       return const ExternalMediaLaunchResult(launched: false);
     }
     if (action == 'proxy' && target.fallbackProxyUrl != null) {
-      final launchResult =
-          await NativeFileBridge.openExternalMediaUrlForResult(
-            target.fallbackProxyUrl!,
-            mimeType: target.mimeType,
-            title: entry.name,
-            customPlayerPath: customPlayer,
-            subtitleTracks: companions.subtitles,
-            audioTracks: companions.audios,
-            startPosition: startPosition,
-            expectResult: syncProgress,
-          );
+      final launchResult = await NativeFileBridge.openExternalMediaUrlForResult(
+        target.fallbackProxyUrl!,
+        mimeType: target.mimeType,
+        title: entry.name,
+        customPlayerPath: customPlayer,
+        subtitleTracks: companions.subtitles,
+        audioTracks: companions.audios,
+        startPosition: startPosition,
+        expectResult: syncProgress,
+      );
       if (!launchResult.launched) {
-        notify(
-          AppStrings.l10nFor(zh).couldNotLaunchExternalPlayer,
-        );
+        notify(AppStrings.l10nFor(zh).couldNotLaunchExternalPlayer);
         return launchResult;
       }
       return _handleExternalProgressReturn(
@@ -764,18 +762,17 @@ abstract final class SmartExternalOpener {
       );
     }
     if (action == 'direct_anyway') {
-      final launchResult =
-          await NativeFileBridge.openExternalMediaUrlForResult(
-            target.url,
-            mimeType: target.mimeType,
-            title: entry.name,
-            headers: _headersMap(target.headers),
-            customPlayerPath: customPlayer,
-            subtitleTracks: companions.subtitles,
-            audioTracks: companions.audios,
-            startPosition: startPosition,
-            expectResult: syncProgress,
-          );
+      final launchResult = await NativeFileBridge.openExternalMediaUrlForResult(
+        target.url,
+        mimeType: target.mimeType,
+        title: entry.name,
+        headers: _headersMap(target.headers),
+        customPlayerPath: customPlayer,
+        subtitleTracks: companions.subtitles,
+        audioTracks: companions.audios,
+        startPosition: startPosition,
+        expectResult: syncProgress,
+      );
       if (!launchResult.launched) {
         notify(AppStrings.l10nFor(zh).couldNotLaunchExternalPlayer2);
         return launchResult;
@@ -819,9 +816,7 @@ abstract final class SmartExternalOpener {
     if (openTransferDrawerOnDownload) {
       ref.read(transferDrawerProvider.notifier).setOpen(true);
     }
-    notify(
-      AppStrings.l10nFor(zh).cachingSeeTransfersWillOpen(entry.name),
-    );
+    notify(AppStrings.l10nFor(zh).cachingSeeTransfersWillOpen(entry.name));
     final localPath = await NativeFileBridge.cacheViaTransferQueue(
       ref: ref,
       serverId: serverId,
@@ -832,9 +827,7 @@ abstract final class SmartExternalOpener {
       mimeType: mimeType,
     );
     if (!ok && context.mounted) {
-      notify(
-        AppStrings.l10nFor(zh).couldNotOpenInA(entry.name),
-      );
+      notify(AppStrings.l10nFor(zh).couldNotOpenInA(entry.name));
     }
     return ok;
   }

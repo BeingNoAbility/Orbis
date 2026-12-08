@@ -18,6 +18,21 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
       onFocusActivity: _scheduleAutoHide,
       onMoveDown: () {
         _scheduleAutoHide();
+        if (_stageStatusNotifier.value.isError &&
+            _errorPrimaryFocus.context != null) {
+          _errorPrimaryFocus.requestFocus();
+          return;
+        }
+        if (_hasVisibleAnomalyBanner) {
+          if (_anomalyExternalFocus.context != null) {
+            _anomalyExternalFocus.requestFocus();
+            return;
+          }
+          if (_anomalyDismissFocus.context != null) {
+            _anomalyDismissFocus.requestFocus();
+            return;
+          }
+        }
         if (_seekBarFocus.context != null) {
           _seekBarFocus.requestFocus();
         } else {
@@ -51,24 +66,28 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
           Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
-              child: AppTheme.cinemaGlass(
-                enableBlur: !isTv,
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.error_outline,
-                      color: Colors.redAccent,
-                      size: 36,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      _error!,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white),
-                    ),
-                  ],
+              child: Semantics(
+                container: true,
+                liveRegion: true,
+                child: AppTheme.cinemaGlass(
+                  enableBlur: !isTv,
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.error_outline,
+                        color: Colors.redAccent,
+                        size: 36,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -320,7 +339,10 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                           ),
                           const SizedBox(width: 12),
                           Text(
-                            ref.watch(appStringsProvider).l10n.switchingEngineResuming,
+                            ref
+                                .watch(appStringsProvider)
+                                .l10n
+                                .switchingEngineResuming,
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 13.5,
@@ -387,166 +409,172 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                             listenable: _statusNotifier,
                             active: dockActive,
                             builder: (context, status) => PlayerBottomDock(
-                          backend: backend,
-                          status: status,
-                          isAudio: _isAudio,
-                          isFullscreen: _isFullscreen,
-                          isTv: isTv,
-                          seekSeconds: seekStep,
-                          playlistLength: _playlist.length,
-                          hasPrevEpisode: _hasPrevEpisode,
-                          hasNextEpisode: _hasNextEpisode,
-                          activeEngineLabel: _canHotSwitchEngine
-                              ? (_activeUseMedia3 ? 'Media3' : 'libmpv')
-                              : null,
-                          switchingEngine: _switchingEngine,
-                          onHotSwitchEngine: _canHotSwitchEngine
-                              ? () => unawaited(_hotSwitchEngine())
-                              : null,
-                          playPauseFocusNode: _playPauseFocus,
-                          seekBarFocusNode: _seekBarFocus,
-                          onSeekMoveUp: () {
-                            _scheduleAutoHide();
-                            if (_serverId != null &&
-                                _topExternalFocus.context != null) {
-                              _topExternalFocus.requestFocus();
-                            } else if (_topBackFocus.context != null) {
-                              _topBackFocus.requestFocus();
-                            }
-                          },
-                          onStepSeek: (deltaSec) {
-                            _scheduleAutoHide();
-                            _seekRelativeDebounced(deltaSec);
-                          },
-                          onUserActivity: _scheduleAutoHide,
-                          onSeek: (target) {
-                            _scheduleAutoHide();
-                            _pendingEngineResumePos = null;
-                            _engineResumeSeekIssued = false;
-                            _lastKnownGoodPosition = target;
-                            unawaited(backend.seek(target));
-                          },
-                          onSeekBackward: () {
-                            _scheduleAutoHide();
-                            _seekRelativeDebounced(-seekStep);
-                          },
-                          onSeekForward: () {
-                            _scheduleAutoHide();
-                            _seekRelativeDebounced(seekStep);
-                          },
-                          onOpenMore: () => unawaited(
-                            _runModalSheet(() {
-                              final strings = ref.read(appStringsProvider);
-                              final compactDock =
-                                  !isTv &&
-                                  MediaQuery.sizeOf(context).width < 640;
-                              final includeEngineInMore =
-                                  _canHotSwitchEngine && compactDock;
-                              return showPlayerMoreSheet(
-                                context: context,
-                                strings: strings,
-                                status: backend.status,
-                                isAudio: _isAudio,
-                                seekSeconds: seekStep,
-                                isTv: isTv,
-                                onSelectSeekSeconds: (sec) {
-                                  ref
-                                      .read(appSettingsProvider.notifier)
-                                      .setPlayerSeekSeconds(sec);
-                                  _showHud(
-                                    strings.l10n.seekStepS(sec),
+                              backend: backend,
+                              status: status,
+                              isAudio: _isAudio,
+                              isFullscreen: _isFullscreen,
+                              isTv: isTv,
+                              seekSeconds: seekStep,
+                              playlistLength: _playlist.length,
+                              hasPrevEpisode: _hasPrevEpisode,
+                              hasNextEpisode: _hasNextEpisode,
+                              activeEngineLabel: _canHotSwitchEngine
+                                  ? (_activeUseMedia3 ? 'Media3' : 'libmpv')
+                                  : null,
+                              switchingEngine: _switchingEngine,
+                              onHotSwitchEngine: _canHotSwitchEngine
+                                  ? () => unawaited(_hotSwitchEngine())
+                                  : null,
+                              playPauseFocusNode: _playPauseFocus,
+                              seekBarFocusNode: _seekBarFocus,
+                              onSeekMoveUp: () {
+                                _scheduleAutoHide();
+                                if (_serverId != null &&
+                                    _topExternalFocus.context != null) {
+                                  _topExternalFocus.requestFocus();
+                                } else if (_topBackFocus.context != null) {
+                                  _topBackFocus.requestFocus();
+                                }
+                              },
+                              onStepSeek: (deltaSec) {
+                                _scheduleAutoHide();
+                                _seekRelativeDebounced(deltaSec);
+                              },
+                              onUserActivity: _scheduleAutoHide,
+                              onSeek: (target) {
+                                _scheduleAutoHide();
+                                _pendingEngineResumePos = null;
+                                _engineResumeSeekIssued = false;
+                                _lastKnownGoodPosition = target;
+                                unawaited(backend.seek(target));
+                              },
+                              onSeekBackward: () {
+                                _scheduleAutoHide();
+                                _seekRelativeDebounced(-seekStep);
+                              },
+                              onSeekForward: () {
+                                _scheduleAutoHide();
+                                _seekRelativeDebounced(seekStep);
+                              },
+                              onOpenMore: () => unawaited(
+                                _runModalSheet(() {
+                                  final strings = ref.read(appStringsProvider);
+                                  final compactDock =
+                                      !isTv &&
+                                      MediaQuery.sizeOf(context).width < 640;
+                                  final includeEngineInMore =
+                                      _canHotSwitchEngine && compactDock;
+                                  return showPlayerMoreSheet(
+                                    context: context,
+                                    strings: strings,
+                                    status: backend.status,
+                                    isAudio: _isAudio,
+                                    seekSeconds: seekStep,
+                                    isTv: isTv,
+                                    onSelectSeekSeconds: (sec) {
+                                      ref
+                                          .read(appSettingsProvider.notifier)
+                                          .setPlayerSeekSeconds(sec);
+                                      _showHud(strings.l10n.seekStepS(sec));
+                                    },
+                                    onCycleFitMode: _cycleFitMode,
+                                    onToggleHwdec: (enabled) {
+                                      unawaited(
+                                        backend.setHardwareDecode(
+                                          enabled: enabled,
+                                        ),
+                                      );
+                                      _showHud(enabled ? 'HW ON' : 'SW ON');
+                                    },
+                                    activeEngineLabel: includeEngineInMore
+                                        ? (_activeUseMedia3
+                                              ? 'Media3'
+                                              : 'libmpv')
+                                        : null,
+                                    switchingEngine: _switchingEngine,
+                                    onHotSwitchEngine: includeEngineInMore
+                                        ? () => unawaited(_hotSwitchEngine())
+                                        : null,
                                   );
-                                },
-                                onCycleFitMode: _cycleFitMode,
-                                onToggleHwdec: (enabled) {
-                                  unawaited(
-                                    backend.setHardwareDecode(enabled: enabled),
-                                  );
-                                  _showHud(enabled ? 'HW ON' : 'SW ON');
-                                },
-                                activeEngineLabel: includeEngineInMore
-                                    ? (_activeUseMedia3 ? 'Media3' : 'libmpv')
-                                    : null,
-                                switchingEngine: _switchingEngine,
-                                onHotSwitchEngine: includeEngineInMore
-                                    ? () => unawaited(_hotSwitchEngine())
-                                    : null,
-                              );
-                            }),
-                          ),
-                          onTogglePlayPause: _togglePlayPause,
-                          onPrevEpisode: () =>
-                              unawaited(_switchToEpisode(_playlistIndex - 1)),
-                          onNextEpisode: () =>
-                              unawaited(_switchToEpisode(_playlistIndex + 1)),
-                          onOpenPlaylist: () => unawaited(
-                            _runModalSheet(
-                              () => showPlayerPlaylistSheet(
-                                context: context,
-                                strings: ref.read(appStringsProvider),
-                                playlist: _playlist,
-                                playlistIndex: _playlistIndex,
-                                autoNextEnabled: _autoNextEnabled,
-                                isTv: isTv,
-                                onAutoNextChanged: (v) =>
-                                    _updateState(() => _autoNextEnabled = v),
-                                onSelectEpisode: (idx) =>
-                                    unawaited(_switchToEpisode(idx)),
+                                }),
                               ),
-                            ),
-                          ),
-                          onOpenSubtitles: () => unawaited(
-                            _runModalSheet(
-                              () => showPlayerSubtitleSheet(
-                                context: context,
-                                strings: ref.read(appStringsProvider),
-                                backend: backend,
-                                status: backend.status,
-                                sidecarSubtitles: _sidecarSubtitles,
-                                activeSidecarPath: _activeSidecarPath,
-                                isTv: isTv,
-                                onClearSidecar: () =>
-                                    _updateState(() => _activeSidecarPath = null),
-                                onPickSidecar: (candidate) => unawaited(
-                                  _attachSidecarSubtitle(candidate),
+                              onTogglePlayPause: _togglePlayPause,
+                              onPrevEpisode: () => unawaited(
+                                _switchToEpisode(_playlistIndex - 1),
+                              ),
+                              onNextEpisode: () => unawaited(
+                                _switchToEpisode(_playlistIndex + 1),
+                              ),
+                              onOpenPlaylist: () => unawaited(
+                                _runModalSheet(
+                                  () => showPlayerPlaylistSheet(
+                                    context: context,
+                                    strings: ref.read(appStringsProvider),
+                                    playlist: _playlist,
+                                    playlistIndex: _playlistIndex,
+                                    autoNextEnabled: _autoNextEnabled,
+                                    isTv: isTv,
+                                    onAutoNextChanged: (v) => _updateState(
+                                      () => _autoNextEnabled = v,
+                                    ),
+                                    onSelectEpisode: (idx) =>
+                                        unawaited(_switchToEpisode(idx)),
+                                  ),
                                 ),
-                                onShowHud: _showHud,
                               ),
+                              onOpenSubtitles: () => unawaited(
+                                _runModalSheet(
+                                  () => showPlayerSubtitleSheet(
+                                    context: context,
+                                    strings: ref.read(appStringsProvider),
+                                    backend: backend,
+                                    status: backend.status,
+                                    sidecarSubtitles: _sidecarSubtitles,
+                                    activeSidecarPath: _activeSidecarPath,
+                                    isTv: isTv,
+                                    onClearSidecar: () => _updateState(
+                                      () => _activeSidecarPath = null,
+                                    ),
+                                    onPickSidecar: (candidate) => unawaited(
+                                      _attachSidecarSubtitle(candidate),
+                                    ),
+                                    onShowHud: _showHud,
+                                  ),
+                                ),
+                              ),
+                              onOpenAudio: () => unawaited(
+                                _runModalSheet(
+                                  () => showPlayerAudioSheet(
+                                    context: context,
+                                    strings: ref.read(appStringsProvider),
+                                    backend: backend,
+                                    status: backend.status,
+                                    isTv: isTv,
+                                    onShowHud: _showHud,
+                                  ),
+                                ),
+                              ),
+                              onOpenSpeed: () => unawaited(
+                                _runModalSheet(
+                                  () => showPlayerSpeedSheet(
+                                    context: context,
+                                    strings: ref.read(appStringsProvider),
+                                    backend: backend,
+                                    status: backend.status,
+                                    isTv: isTv,
+                                    onShowHud: _showHud,
+                                  ),
+                                ),
+                              ),
+                              onToggleFullscreen: () =>
+                                  unawaited(_toggleFullscreen()),
                             ),
                           ),
-                          onOpenAudio: () => unawaited(
-                            _runModalSheet(
-                              () => showPlayerAudioSheet(
-                                context: context,
-                                strings: ref.read(appStringsProvider),
-                                backend: backend,
-                                status: backend.status,
-                                isTv: isTv,
-                                onShowHud: _showHud,
-                              ),
-                            ),
-                          ),
-                          onOpenSpeed: () => unawaited(
-                            _runModalSheet(
-                              () => showPlayerSpeedSheet(
-                                context: context,
-                                strings: ref.read(appStringsProvider),
-                                backend: backend,
-                                status: backend.status,
-                                isTv: isTv,
-                                onShowHud: _showHud,
-                              ),
-                            ),
-                          ),
-                          onToggleFullscreen: () =>
-                              unawaited(_toggleFullscreen()),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              ),
             ],
           ),
         );
@@ -558,12 +586,14 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
     final l10n = strings.l10n;
     final codec = warning.codec;
     return switch (warning.code) {
-      PlaybackWarningCode.videoUnsupported => codec != null
-          ? l10n.anomalyVideoUnsupportedCodec(codec)
-          : l10n.anomalyVideoUnsupported,
-      PlaybackWarningCode.audioUnsupported => codec != null
-          ? l10n.anomalyAudioUnsupportedCodec(codec)
-          : l10n.anomalyAudioUnsupported,
+      PlaybackWarningCode.videoUnsupported =>
+        codec != null
+            ? l10n.anomalyVideoUnsupportedCodec(codec)
+            : l10n.anomalyVideoUnsupported,
+      PlaybackWarningCode.audioUnsupported =>
+        codec != null
+            ? l10n.anomalyAudioUnsupportedCodec(codec)
+            : l10n.anomalyAudioUnsupported,
       PlaybackWarningCode.videoNoFirstFrame => l10n.anomalyVideoNoFirstFrame,
       PlaybackWarningCode.decoderFallback => warning.message,
       PlaybackWarningCode.generic =>
@@ -587,22 +617,40 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
         if (showExternal) ...[
           FilledButton.icon(
             focusNode: _anomalyExternalFocus,
-            style: FilledButton.styleFrom(
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            style: ButtonStyle(
+              minimumSize: WidgetStatePropertyAll<Size>(
+                Size(0, isTv ? 42 : 48),
+              ),
+              padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
+                EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              ),
+              side: WidgetStateProperty.resolveWith<BorderSide?>(
+                (states) => states.contains(WidgetState.focused)
+                    ? const BorderSide(color: Colors.white, width: 2.2)
+                    : null,
+              ),
             ),
             onPressed: () => unawaited(_openExternally()),
             icon: const Icon(Icons.open_in_new_rounded, size: 16),
             label: Text(strings.openExternalApp),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 8),
         ],
         TextButton(
           focusNode: _anomalyDismissFocus,
-          style: TextButton.styleFrom(
-            foregroundColor: Colors.white70,
-            visualDensity: VisualDensity.compact,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          style: ButtonStyle(
+            foregroundColor: const WidgetStatePropertyAll<Color>(
+              Colors.white70,
+            ),
+            minimumSize: WidgetStatePropertyAll<Size>(Size(0, isTv ? 42 : 48)),
+            padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
+              EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            ),
+            side: WidgetStateProperty.resolveWith<BorderSide?>(
+              (states) => states.contains(WidgetState.focused)
+                  ? const BorderSide(color: Colors.white, width: 2.0)
+                  : null,
+            ),
           ),
           onPressed: _dismissAnomalyBanner,
           child: Text(strings.l10n.dismissAction),
@@ -610,8 +658,12 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
       ],
     );
 
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final topOffset =
+        (isTv ? 78.0 : 68.0) + ((textScale - 1.0).clamp(0.0, 1.0) * 20.0);
+
     return Positioned(
-      top: isTv ? 76 : 66,
+      top: topOffset,
       left: 16,
       right: 16,
       child: LayoutBuilder(
@@ -726,21 +778,41 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
           : null;
       final detail = stageStatus.errorMessage?.trim();
 
+      final primaryFocusStyle = ButtonStyle(
+        minimumSize: const WidgetStatePropertyAll<Size>(Size(0, 48)),
+        side: WidgetStateProperty.resolveWith<BorderSide?>(
+          (states) => states.contains(WidgetState.focused)
+              ? const BorderSide(color: Colors.white, width: 2.4)
+              : null,
+        ),
+      );
+      final secondaryFocusStyle = ButtonStyle(
+        minimumSize: const WidgetStatePropertyAll<Size>(Size(0, 48)),
+        side: WidgetStateProperty.resolveWith<BorderSide?>(
+          (states) => states.contains(WidgetState.focused)
+              ? const BorderSide(color: Colors.white, width: 2.4)
+              : BorderSide(color: Colors.white.withValues(alpha: 0.36)),
+        ),
+      );
+
       final externalBtn = preferExternal
           ? FilledButton.icon(
               focusNode: _errorPrimaryFocus,
               autofocus: true,
+              style: primaryFocusStyle,
               onPressed: () => unawaited(_openExternally()),
               icon: const Icon(Icons.open_in_new_rounded, size: 18),
               label: Text(strings.openExternalApp),
             )
           : OutlinedButton.icon(
+              style: secondaryFocusStyle,
               onPressed: () => unawaited(_openExternally()),
               icon: const Icon(Icons.open_in_new_rounded, size: 18),
               label: Text(strings.openExternalApp),
             );
       final retryBtn = preferExternal
           ? OutlinedButton.icon(
+              style: secondaryFocusStyle,
               onPressed: () => unawaited(_prepare()),
               icon: const Icon(Icons.refresh_rounded, size: 18),
               label: Text(l10n.retry2),
@@ -748,6 +820,7 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
           : FilledButton.icon(
               focusNode: _errorPrimaryFocus,
               autofocus: true,
+              style: primaryFocusStyle,
               onPressed: () => unawaited(_prepare()),
               icon: const Icon(Icons.refresh_rounded, size: 18),
               label: Text(l10n.retry2),
@@ -758,62 +831,66 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
           padding: const EdgeInsets.all(24),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 540),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  preferExternal
-                      ? Icons.video_settings_rounded
-                      : Icons.error_outline_rounded,
-                  color: preferExternal
-                      ? const Color(0xFFFBBF24)
-                      : Colors.white70,
-                  size: 42,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  headline,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
+            child: Semantics(
+              container: true,
+              liveRegion: true,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    preferExternal
+                        ? Icons.video_settings_rounded
+                        : Icons.error_outline_rounded,
+                    color: preferExternal
+                        ? const Color(0xFFFBBF24)
+                        : Colors.white70,
+                    size: 42,
                   ),
-                  textAlign: TextAlign.center,
-                ),
-                if (hint != null) ...[
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 12),
                   Text(
-                    hint,
+                    headline,
                     style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 13.5,
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
                     ),
                     textAlign: TextAlign.center,
                   ),
-                ],
-                if (detail != null && detail.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    detail,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.48),
-                      fontSize: 11.5,
+                  if (hint != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      hint,
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 13.5,
+                      ),
+                      textAlign: TextAlign.center,
                     ),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
+                  ],
+                  if (detail != null && detail.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      detail,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.56),
+                        fontSize: 11.5,
+                      ),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.center,
+                    children: preferExternal
+                        ? <Widget>[externalBtn, retryBtn]
+                        : <Widget>[retryBtn, externalBtn],
                   ),
                 ],
-                const SizedBox(height: 18),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 8,
-                  alignment: WrapAlignment.center,
-                  children: preferExternal
-                      ? <Widget>[externalBtn, retryBtn]
-                      : <Widget>[retryBtn, externalBtn],
-                ),
-              ],
+              ),
             ),
           ),
         ),

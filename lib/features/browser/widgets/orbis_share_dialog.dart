@@ -92,11 +92,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
       final ok = await NativeFileBridge.shareFile(localPath: localPath);
       if (!ok && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              strings.l10n.couldNotOpenSystemShare,
-            ),
-          ),
+          SnackBar(content: Text(strings.l10n.couldNotOpenSystemShare)),
         );
       }
     } catch (err) {
@@ -216,8 +212,12 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
                           Expanded(
                             child: Text(
                               _info!.requiresAuth
-                                  ? (strings.l10n.webdavLinksRequireServerCredentials)
-                                  : (strings.l10n.openlistSignedDirectLinkWorks),
+                                  ? (strings
+                                        .l10n
+                                        .webdavLinksRequireServerCredentials)
+                                  : (strings
+                                        .l10n
+                                        .openlistSignedDirectLinkWorks),
                               style: theme.textTheme.labelSmall?.copyWith(
                                 color: _info!.requiresAuth
                                     ? scheme.onErrorContainer
@@ -239,9 +239,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
                             strings.l10n.copiedShareableDirectLink,
                           ),
                           icon: const Icon(Icons.copy_rounded, size: 16),
-                          label: Text(
-                            strings.l10n.copyDirectLink,
-                          ),
+                          label: Text(strings.l10n.copyDirectLink),
                         ),
                         if (isAndroid)
                           OutlinedButton.icon(
@@ -267,9 +265,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
                                     Icons.attach_file_rounded,
                                     size: 16,
                                   ),
-                            label: Text(
-                              strings.l10n.shareFile2,
-                            ),
+                            label: Text(strings.l10n.shareFile2),
                           ),
                       ],
                     ),

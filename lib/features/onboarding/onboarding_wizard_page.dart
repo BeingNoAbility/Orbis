@@ -99,7 +99,9 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
     _tvPairingPollTimer?.cancel();
     if (_tvPairingSession != null) {
       _tvPairingSession = null;
-      unawaited(ref.read(coreRepositoryProvider).stopTvPairing().catchError((_) {}));
+      unawaited(
+        ref.read(coreRepositoryProvider).stopTvPairing().catchError((_) {}),
+      );
     }
     ref.read(appSettingsProvider.notifier).setOnboardingCompleted(true);
     if (loadRoot && ref.read(activeServerIdProvider) != null) {
@@ -140,10 +142,14 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
 
   void _startTvPairingPoll() {
     _tvPairingPollTimer?.cancel();
-    _tvPairingPollTimer = Timer.periodic(const Duration(milliseconds: 900), (_) async {
+    _tvPairingPollTimer = Timer.periodic(const Duration(milliseconds: 900), (
+      _,
+    ) async {
       if (!mounted || _step != 1) return;
       try {
-        final paired = await ref.read(coreRepositoryProvider).takePairedTvServer();
+        final paired = await ref
+            .read(coreRepositoryProvider)
+            .takePairedTvServer();
         if (!mounted || paired == null) return;
         _tvPairingPollTimer?.cancel();
         final stored = await ref.read(serverListProvider.notifier).save(paired);
@@ -165,8 +171,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
         override ??
         resolveFormFactor(
           width: size.width,
-          isTv:
-              const bool.fromEnvironment('ORBIS_FORCE_TV') || nativeTv,
+          isTv: const bool.fromEnvironment('ORBIS_FORCE_TV') || nativeTv,
           platform: Theme.of(context).platform,
         );
 
@@ -275,9 +280,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                                 Icons.skip_next_rounded,
                                 size: 17,
                               ),
-                              label: Text(
-                                strings.l10n.skipForNow,
-                              ),
+                              label: Text(strings.l10n.skipForNow),
                             ),
                           ],
                         ),
@@ -551,10 +554,11 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                     strings.l10n.connectYourFirstSite,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: (isMobile
-                            ? theme.textTheme.titleMedium
-                            : theme.textTheme.titleLarge)
-                        ?.copyWith(fontWeight: FontWeight.w800),
+                    style:
+                        (isMobile
+                                ? theme.textTheme.titleMedium
+                                : theme.textTheme.titleLarge)
+                            ?.copyWith(fontWeight: FontWeight.w800),
                   ),
                 ),
                 // On mobile the header bar already offers a prominent "Skip" button,
@@ -863,10 +867,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
     );
   }
 
-  Widget _buildTvStep0(
-    AppStrings strings,
-    AppSettingsState settings,
-  ) {
+  Widget _buildTvStep0(AppStrings strings, AppSettingsState settings) {
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
     final hwdecLabel = settings.hwdecMode == HwdecMode.disabled
         ? strings.l10n.media3HwdecSw

@@ -762,7 +762,12 @@ class _OrbisDestinationPickerDialogState
         if (_scopeTab == 0 && roots.isNotEmpty) ...[
           const SizedBox(height: 8),
           SizedBox(
-            height: (40 * MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.0)).clamp(40.0, 64.0),
+            height:
+                (40 *
+                        MediaQuery.textScalerOf(context)
+                            .scale(1.0)
+                            .clamp(1.0, 2.0))
+                    .clamp(40.0, 64.0),
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: roots.length,

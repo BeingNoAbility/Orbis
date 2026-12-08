@@ -5078,6 +5078,66 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Dismiss'**
   String get dismissAction;
+
+  /// No description provided for @uploadFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload Folder'**
+  String get uploadFolder;
+
+  /// No description provided for @selectFolderToUpload.
+  ///
+  /// In en, this message translates to:
+  /// **'Select folder to upload'**
+  String get selectFolderToUpload;
+
+  /// No description provided for @queuedFolderForUpload.
+  ///
+  /// In en, this message translates to:
+  /// **'Queued folder \"{name}\" for upload'**
+  String queuedFolderForUpload(Object name);
+
+  /// No description provided for @sortOrderTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Sort order'**
+  String get sortOrderTooltip;
+
+  /// No description provided for @media3BufferSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Android Media3 caps in-memory video buffer at 48 MB to prevent OOM on 32-bit TVs'**
+  String get media3BufferSubtitle;
+
+  /// No description provided for @subtitleAppearanceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Subtitle Appearance'**
+  String get subtitleAppearanceTitle;
+
+  /// No description provided for @subtitleTextOnlyNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Scale & vertical position apply to SRT/VTT text subtitles; libass & Blu-ray PGS keep native styling'**
+  String get subtitleTextOnlyNote;
+
+  /// No description provided for @appCacheTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'App Cache'**
+  String get appCacheTitle;
+
+  /// No description provided for @appCacheMobileSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Inspect and selectively clear directory cache, artwork, archive indexes & temp files'**
+  String get appCacheMobileSubtitle;
+
+  /// No description provided for @uploadInsufficientSpace.
+  ///
+  /// In en, this message translates to:
+  /// **'Not enough free storage space to stage the selected file for upload'**
+  String get uploadInsufficientSpace;
 }
 
 class _AppLocalizationsDelegate

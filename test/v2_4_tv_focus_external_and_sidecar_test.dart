@@ -60,8 +60,7 @@ class _TestPlayerBackend implements PlayerBackend {
     String url, {
     bool autoPlay = true,
     Duration? startPosition,
-  }) async =>
-      _emit(_status.copyWith(state: PlaybackState.paused));
+  }) async => _emit(_status.copyWith(state: PlaybackState.paused));
 
   @override
   Future<void> play() async =>

@@ -130,39 +130,30 @@ class _TestPlayerBackend implements PlayerBackend {
 
 void main() {
   group('v2.3 Typography & ShortcutMatcher', () {
-    test(
-      'AppTheme configures OrbisRounded + native multi-weight CJK fallback and readable sizes',
-      () {
-        final light = AppTheme.light();
-        final dark = AppTheme.dark();
-        expect(light.textTheme.bodyMedium?.fontFamily, 'OrbisRounded');
-        expect(
-          light.textTheme.bodyMedium?.fontFamilyFallback,
-          containsAll(<String>['PingFang SC', 'Noto Sans CJK SC']),
-        );
-        expect(
-          light.textTheme.bodyMedium?.fontFamilyFallback,
-          isNot(contains('OrbisRoundedCJK')),
-        );
-        expect(dark.textTheme.bodyMedium?.fontFamily, 'OrbisRounded');
-        expect(
-          light.textTheme.bodyMedium!.fontSize!,
-          greaterThanOrEqualTo(15.0),
-        );
-        expect(
-          light.textTheme.labelSmall!.fontSize!,
-          greaterThanOrEqualTo(12.5),
-        );
-        // Never enable dense ListTile globally: Flutter hardcodes 13px/12px
-        // on dense ListTiles and overrides custom titleTextStyle/subtitleTextStyle.
-        expect(light.listTileTheme.dense, isFalse);
-        expect(dark.listTileTheme.dense, isFalse);
-        expect(
-          light.listTileTheme.titleTextStyle?.fontSize,
-          greaterThanOrEqualTo(15.0),
-        );
-      },
-    );
+    test('AppTheme configures OrbisRounded + native multi-weight CJK fallback and readable sizes', () {
+      final light = AppTheme.light();
+      final dark = AppTheme.dark();
+      expect(light.textTheme.bodyMedium?.fontFamily, 'OrbisRounded');
+      expect(
+        light.textTheme.bodyMedium?.fontFamilyFallback,
+        containsAll(<String>['PingFang SC', 'Noto Sans CJK SC']),
+      );
+      expect(
+        light.textTheme.bodyMedium?.fontFamilyFallback,
+        isNot(contains('OrbisRoundedCJK')),
+      );
+      expect(dark.textTheme.bodyMedium?.fontFamily, 'OrbisRounded');
+      expect(light.textTheme.bodyMedium!.fontSize!, greaterThanOrEqualTo(15.0));
+      expect(light.textTheme.labelSmall!.fontSize!, greaterThanOrEqualTo(12.5));
+      // Never enable dense ListTile globally: Flutter hardcodes 13px/12px
+      // on dense ListTiles and overrides custom titleTextStyle/subtitleTextStyle.
+      expect(light.listTileTheme.dense, isFalse);
+      expect(dark.listTileTheme.dense, isFalse);
+      expect(
+        light.listTileTheme.titleTextStyle?.fontSize,
+        greaterThanOrEqualTo(15.0),
+      );
+    });
 
     test('ShortcutMatcher parses bracket, backslash, and modifier combos', () {
       expect(
@@ -893,7 +884,7 @@ void main() {
           UncontrolledProviderScope(
             container: container,
             child: MaterialApp(
-              theme: AppTheme.light(),
+              theme: AppTheme.light().copyWith(platform: TargetPlatform.linux),
               home: const Scaffold(body: TempCacheDirSettingsTile()),
             ),
           ),

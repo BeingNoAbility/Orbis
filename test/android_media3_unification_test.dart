@@ -18,64 +18,56 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('Android Media3 + NextLib Unification', () {
-    test(
-      'Media3Backend supports subtitleDelay over MethodChannel and forwards hdrToneMapping',
-      () async {
-        const channel = MethodChannel('com.orbis.orbis/media3_unification_test');
-        const events = EventChannel('com.orbis.orbis/media3_unification_events');
-        final calls = <MethodCall>[];
+    test('Media3Backend supports subtitleDelay over MethodChannel and forwards hdrToneMapping', () async {
+      const channel = MethodChannel('com.orbis.orbis/media3_unification_test');
+      const events = EventChannel('com.orbis.orbis/media3_unification_events');
+      final calls = <MethodCall>[];
 
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            calls.add(call);
+            if (call.method == 'open') {
+              return <String, Object?>{'useSurfaceView': true};
+            }
+            if (call.method == 'setSubtitleDelay') {
+              return true;
+            }
+            return null;
+          });
+      addTearDown(() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(channel, (call) async {
-              calls.add(call);
-              if (call.method == 'open') {
-                return <String, Object?>{'useSurfaceView': true};
-              }
-              if (call.method == 'setSubtitleDelay') {
-                return true;
-              }
-              return null;
-            });
-        addTearDown(() {
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-              .setMockMethodCallHandler(channel, null);
-        });
+            .setMockMethodCallHandler(channel, null);
+      });
 
-        final backend = Media3Backend(
-          channel: channel,
-          eventChannel: events,
-          engineConfig: const PlayerEngineConfig(
-            hdrToneMapping: HdrToneMapping.bt2446a,
-            hwdecMode: HwdecMode.autoSafe,
-            bufferMb: 128,
-          ),
-        );
-        addTearDown(backend.dispose);
+      final backend = Media3Backend(
+        channel: channel,
+        eventChannel: events,
+        engineConfig: const PlayerEngineConfig(
+          hdrToneMapping: HdrToneMapping.bt2446a,
+          hwdecMode: HwdecMode.autoSafe,
+          bufferMb: 128,
+        ),
+      );
+      addTearDown(backend.dispose);
 
-        expect(backend.status.supportsSubtitleDelay, isTrue);
+      expect(backend.status.supportsSubtitleDelay, isTrue);
 
-        await backend.open('http://127.0.0.1:9999/stream/test/1');
-        final openCall = calls.firstWhere((c) => c.method == 'open');
-        expect((openCall.arguments as Map)['hdrToneMapping'], 'force');
-        expect((openCall.arguments as Map)['hardwareDecode'], isTrue);
+      await backend.open('http://127.0.0.1:9999/stream/test/1');
+      final openCall = calls.firstWhere((c) => c.method == 'open');
+      expect((openCall.arguments as Map)['hdrToneMapping'], 'force');
+      expect((openCall.arguments as Map)['hardwareDecode'], isTrue);
 
-        await backend.setSubtitleDelay(const Duration(milliseconds: 500));
-        final delayCall = calls.firstWhere(
-          (c) => c.method == 'setSubtitleDelay',
-        );
-        expect((delayCall.arguments as Map)['delayMs'], 500);
-        expect(
-          backend.status.subtitleDelay,
-          const Duration(milliseconds: 500),
-        );
+      await backend.setSubtitleDelay(const Duration(milliseconds: 500));
+      final delayCall = calls.firstWhere((c) => c.method == 'setSubtitleDelay');
+      expect((delayCall.arguments as Map)['delayMs'], 500);
+      expect(backend.status.subtitleDelay, const Duration(milliseconds: 500));
 
-        await backend.loadExternalSubtitle(
-          'http://127.0.0.1:9999/stream/test/sub',
-          title: '1917.ass',
-        );
-        expect(backend.status.subtitleDelay, Duration.zero);
-      },
-    );
+      await backend.loadExternalSubtitle(
+        'http://127.0.0.1:9999/stream/test/sub',
+        title: '1917.ass',
+      );
+      expect(backend.status.subtitleDelay, Duration.zero);
+    });
 
     testWidgets(
       'Wide Android Tablet Settings hides libmpv-only knobs while Desktop Linux preserves them',

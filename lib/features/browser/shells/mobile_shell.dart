@@ -138,9 +138,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       ..showSnackBar(
         SnackBar(
           duration: const Duration(seconds: 2),
-          content: Text(
-            strings.l10n.pressBackAgainToExit,
-          ),
+          content: Text(strings.l10n.pressBackAgainToExit),
         ),
       );
   }
@@ -939,83 +937,88 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               childAspectRatio: 0.72,
             ),
             itemCount: state.entries.length + (state.hasMore ? 1 : 0),
-        itemBuilder: (context, index) {
-          if (index >= state.entries.length) {
-            return Center(
-              child: state.isLoadingMore
-                  ? const CircularProgressIndicator(strokeWidth: 2)
-                  : TextButton(
-                      onPressed: () =>
-                          ref.read(browserProvider.notifier).loadMore(),
-                      child: Text(strings.l10n.loadMore),
-                    ),
-            );
-          }
-          final entry = state.entries[index];
-          final isSelected = _selectedPaths.contains(entry.path);
-          final scheme = Theme.of(context).colorScheme;
-          return Material(
-            color: isSelected
-                ? scheme.primary.withValues(alpha: 0.14)
-                : AppTheme.panelSurface(context),
-            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              onTap: () {
-                if (_selectedPaths.isNotEmpty) {
-                  setState(() {
-                    if (isSelected) {
-                      _selectedPaths.remove(entry.path);
-                    } else {
-                      _selectedPaths.add(entry.path);
-                    }
-                  });
-                } else {
-                  _openEntry(context, entry);
-                }
-              },
-              onLongPress: () => setState(() => _selectedPaths.add(entry.path)),
-              child: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
+            itemBuilder: (context, index) {
+              if (index >= state.entries.length) {
+                return Center(
+                  child: state.isLoadingMore
+                      ? const CircularProgressIndicator(strokeWidth: 2)
+                      : TextButton(
+                          onPressed: () =>
+                              ref.read(browserProvider.notifier).loadMore(),
+                          child: Text(strings.l10n.loadMore),
+                        ),
+                );
+              }
+              final entry = state.entries[index];
+              final isSelected = _selectedPaths.contains(entry.path);
+              final scheme = Theme.of(context).colorScheme;
+              return Material(
+                color: isSelected
+                    ? scheme.primary.withValues(alpha: 0.14)
+                    : AppTheme.panelSurface(context),
+                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                child: InkWell(
                   borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                  border: Border.all(
-                    color: isSelected
-                        ? scheme.primary
-                        : Theme.of(context).colorScheme.outlineVariant
-                              .withValues(alpha: 0.4),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-                        child: EntryArtwork(entry: entry),
+                  onTap: () {
+                    if (_selectedPaths.isNotEmpty) {
+                      setState(() {
+                        if (isSelected) {
+                          _selectedPaths.remove(entry.path);
+                        } else {
+                          _selectedPaths.add(entry.path);
+                        }
+                      });
+                    } else {
+                      _openEntry(context, entry);
+                    }
+                  },
+                  onLongPress: () =>
+                      setState(() => _selectedPaths.add(entry.path)),
+                  child: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                      border: Border.all(
+                        color: isSelected
+                            ? scheme.primary
+                            : Theme.of(context).colorScheme.outlineVariant
+                                  .withValues(alpha: 0.4),
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      entry.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(fontWeight: FontWeight.w600),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(
+                              AppTheme.radiusSm,
+                            ),
+                            child: EntryArtwork(entry: entry),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          entry.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        Text(
+                          entry.isDir
+                              ? strings.folder
+                              : formatFileSize(entry.size),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ],
                     ),
-                    Text(
-                      entry.isDir ? strings.folder : formatFileSize(entry.size),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall
-                          ?.copyWith(color: scheme.onSurfaceVariant),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
-          );
-        },
+              );
+            },
           );
         },
       ),
@@ -1168,9 +1171,8 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               ? strings.l10n.queuedDownload(files.first.name, displayDir)
               : '${strings.l10n.queuedFileSForDownload(queuedCount)} → $displayDir')
         : strings.emptyFolder;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _promptUploadMobile(BuildContext context) =>
@@ -1242,9 +1244,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                     }
                   },
                   icon: const Icon(Icons.verified_user_outlined, size: 18),
-                  label: Text(
-                    strings.l10n.grantAllFilesAccess,
-                  ),
+                  label: Text(strings.l10n.grantAllFilesAccess),
                 ),
               ],
             ),

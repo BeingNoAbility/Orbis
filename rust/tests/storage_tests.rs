@@ -1373,7 +1373,10 @@ async fn webdav_go_static_allow_keeps_write_enabled_and_403_maps_to_permission_d
 
     let d = dav(&server.uri());
     let perms = d.permissions().await.expect("permissions");
-    assert!(perms.can_write, "Go x/net/webdav static Allow must not disable can_write");
+    assert!(
+        perms.can_write,
+        "Go x/net/webdav static Allow must not disable can_write"
+    );
     assert!(!perms.is_read_only);
 
     let err = d.mkdir("/denied").await.expect_err("403 must fail");

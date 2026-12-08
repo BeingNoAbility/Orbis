@@ -320,7 +320,8 @@ extension _DesktopShellToolbar on _DesktopShellState {
                                       _activeTab.localFilter.isNotEmpty &&
                                       !state.isSearching)
                                     IconButton(
-                                      tooltip: strings.l10n.searchEntireServerEnter,
+                                      tooltip:
+                                          strings.l10n.searchEntireServerEnter,
                                       iconSize: 16,
                                       visualDensity: VisualDensity.compact,
                                       onPressed: () =>
@@ -381,7 +382,7 @@ extension _DesktopShellToolbar on _DesktopShellState {
             if (ref.watch(browserGridViewProvider))
               Builder(
                 builder: (btnCtx) => IconButton(
-                  tooltip: strings.sortName,
+                  tooltip: strings.l10n.sortOrderTooltip,
                   visualDensity: density,
                   onPressed: () async {
                     final box = btnCtx.findRenderObject() as RenderBox?;
@@ -397,27 +398,24 @@ extension _DesktopShellToolbar on _DesktopShellState {
                       maxWidth: 232,
                       alignRight: true,
                       entries: <OrbisMenuEntry>[
-                        for (final (field, label, icon) in <(
-                          SortField,
-                          String,
-                          IconData,
-                        )>[
-                          (
-                            SortField.name,
-                            strings.sortName,
-                            Icons.sort_by_alpha_rounded,
-                          ),
-                          (
-                            SortField.size,
-                            strings.sortSize,
-                            Icons.data_usage_rounded,
-                          ),
-                          (
-                            SortField.modifiedAt,
-                            strings.sortModified,
-                            Icons.schedule_rounded,
-                          ),
-                        ])
+                        for (final (field, label, icon)
+                            in <(SortField, String, IconData)>[
+                              (
+                                SortField.name,
+                                strings.sortName,
+                                Icons.sort_by_alpha_rounded,
+                              ),
+                              (
+                                SortField.size,
+                                strings.sortSize,
+                                Icons.data_usage_rounded,
+                              ),
+                              (
+                                SortField.modifiedAt,
+                                strings.sortModified,
+                                Icons.schedule_rounded,
+                              ),
+                            ])
                           OrbisMenuAction(
                             OrbisMenuItem(
                               id: field.name,
@@ -493,6 +491,24 @@ extension _DesktopShellToolbar on _DesktopShellState {
                   : null,
               icon: Icon(Icons.upload_file_outlined, size: iconSize),
             ),
+            if (!isLocal && !caps.isTouchPrimary)
+              IconButton(
+                tooltip: perms.canWrite
+                    ? strings.l10n.uploadFolder
+                    : (strings.l10n.readOnlyAccount),
+                visualDensity: density,
+                onPressed: perms.canWrite
+                    ? () => unawaited(
+                        BrowserEntryActions.promptUploadFolder(
+                          context,
+                          ref,
+                          currentDir: state.path,
+                          openTransferDrawer: true,
+                        ),
+                      )
+                    : null,
+                icon: Icon(Icons.drive_folder_upload_outlined, size: iconSize),
+              ),
             IconButton(
               tooltip: perms.canWrite
                   ? strings.newFolder
@@ -508,5 +524,4 @@ extension _DesktopShellToolbar on _DesktopShellState {
       ),
     );
   }
-
 }

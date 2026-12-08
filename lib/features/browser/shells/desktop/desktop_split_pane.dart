@@ -3,12 +3,15 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dart';
 import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
+import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// Optional second file pane for Desktop Split View, allowing side-by-side
@@ -56,11 +59,18 @@ class DesktopSecondaryPane extends ConsumerStatefulWidget {
 
 class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
   final ScrollController _scrollController = ScrollController();
+  static const int _pageSize = 200;
   String _serverId = kLocalServerId;
   String _path = '/';
   List<FileEntry> _entries = const <FileEntry>[];
   final Set<String> _selectedNames = <String>{};
+  SortField _sortField = SortField.name;
+  bool _ascending = true;
+  int _page = 1;
+  bool _hasMore = false;
   bool _loading = true;
+  bool _loadingMore = false;
+  int _loadGeneration = 0;
   String? _error;
 
   @override
@@ -91,9 +101,19 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     super.dispose();
   }
 
+  String get _sortKey => switch (_sortField) {
+    SortField.name => 'name',
+    SortField.size => 'size',
+    SortField.modifiedAt => 'modified_at',
+  };
+
   Future<void> _load({bool refresh = false}) async {
+    final gen = ++_loadGeneration;
     setState(() {
       _loading = true;
+      _loadingMore = false;
+      _hasMore = false;
+      _page = 1;
       _error = null;
       _selectedNames.clear();
     });
@@ -104,33 +124,99 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
             serverId: _serverId,
             path: _path,
             page: 1,
-            perPage: 200,
+            perPage: _pageSize,
             refresh: refresh,
           );
-      if (!mounted) return;
+      if (!mounted || gen != _loadGeneration) return;
       final sorted = await ref
           .read(coreRepositoryProvider)
           .sortFileEntriesAsync(
             entries: page.entries,
-            sortBy: 'name',
-            ascending: true,
+            sortBy: _sortKey,
+            ascending: _ascending,
+            locale: ref.read(sortLocaleProvider),
           );
-      if (!mounted) return;
+      if (!mounted || gen != _loadGeneration) return;
       setState(() {
         _entries = sorted;
         _path = page.path;
+        _page = page.page;
+        _hasMore = page.hasMore;
         _loading = false;
       });
       widget.onLocationChanged(_serverId, _path);
     } catch (err) {
-      if (!mounted) return;
+      if (!mounted || gen != _loadGeneration) return;
       final strings = ref.read(appStringsProvider);
       setState(() {
         _error = formatCoreError(err, strings);
         _entries = const <FileEntry>[];
+        _hasMore = false;
         _loading = false;
       });
     }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loading || _loadingMore || !_hasMore) return;
+    final gen = _loadGeneration;
+    final nextPage = _page + 1;
+    setState(() => _loadingMore = true);
+    try {
+      final page = await ref
+          .read(coreRepositoryProvider)
+          .listDirectory(
+            serverId: _serverId,
+            path: _path,
+            page: nextPage,
+            perPage: _pageSize,
+            refresh: false,
+          );
+      if (!mounted || gen != _loadGeneration) return;
+      final seen = <String>{for (final e in _entries) e.path};
+      final merged = <FileEntry>[
+        ..._entries,
+        for (final e in page.entries)
+          if (seen.add(e.path)) e,
+      ];
+      final sorted = await ref
+          .read(coreRepositoryProvider)
+          .sortFileEntriesAsync(
+            entries: merged,
+            sortBy: _sortKey,
+            ascending: _ascending,
+            locale: ref.read(sortLocaleProvider),
+          );
+      if (!mounted || gen != _loadGeneration) return;
+      setState(() {
+        _entries = sorted;
+        _page = page.page;
+        _hasMore = page.hasMore && page.entries.isNotEmpty;
+        _loadingMore = false;
+      });
+    } catch (_) {
+      if (!mounted || gen != _loadGeneration) return;
+      setState(() => _loadingMore = false);
+    }
+  }
+
+  Future<void> _applySort(SortField field) async {
+    final nextAsc = _sortField == field ? !_ascending : true;
+    final gen = _loadGeneration;
+    setState(() {
+      _sortField = field;
+      _ascending = nextAsc;
+    });
+    final sorted = await ref
+        .read(coreRepositoryProvider)
+        .sortFileEntriesAsync(
+          entries: _entries,
+          sortBy: _sortKey,
+          ascending: nextAsc,
+          locale: ref.read(sortLocaleProvider),
+        );
+    if (!mounted || gen != _loadGeneration) return;
+    setState(() => _entries = sorted);
   }
 
   void _goUp() {
@@ -252,6 +338,67 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                   },
                 ),
               ),
+              Builder(
+                builder: (btnCtx) => IconButton(
+                  tooltip: strings.l10n.sortOrderTooltip,
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 17,
+                  onPressed: () async {
+                    final box = btnCtx.findRenderObject() as RenderBox?;
+                    final anchor = box == null
+                        ? const Offset(900, 92)
+                        : box.localToGlobal(
+                            Offset(box.size.width, box.size.height),
+                          );
+                    final picked = await showOrbisFrostedMenu(
+                      context: context,
+                      anchorPosition: anchor,
+                      minWidth: 172,
+                      maxWidth: 220,
+                      alignRight: true,
+                      entries: <OrbisMenuEntry>[
+                        for (final (field, label, icon)
+                            in <(SortField, String, IconData)>[
+                              (
+                                SortField.name,
+                                strings.sortName,
+                                Icons.sort_by_alpha_rounded,
+                              ),
+                              (
+                                SortField.size,
+                                strings.sortSize,
+                                Icons.data_usage_rounded,
+                              ),
+                              (
+                                SortField.modifiedAt,
+                                strings.sortModified,
+                                Icons.schedule_rounded,
+                              ),
+                            ])
+                          OrbisMenuAction(
+                            OrbisMenuItem(
+                              id: field.name,
+                              label: label,
+                              icon: icon,
+                              checked: _sortField == field,
+                              trailingHint: _sortField == field
+                                  ? (_ascending ? '↑' : '↓')
+                                  : null,
+                            ),
+                          ),
+                      ],
+                    );
+                    if (picked == null) return;
+                    for (final field in SortField.values) {
+                      if (field.name == picked) {
+                        unawaited(_applySort(field));
+                        break;
+                      }
+                    }
+                  },
+                  icon: const Icon(Icons.sort_rounded),
+                ),
+              ),
               IconButton(
                 tooltip: strings.refresh,
                 visualDensity: VisualDensity.compact,
@@ -290,64 +437,80 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                     if (visible.isEmpty) {
                       return Center(child: Text(strings.emptyFolder));
                     }
-                    return Scrollbar(
-                      controller: _scrollController,
-                      interactive: true,
-                      child: ListView.builder(
+                    return NotificationListener<ScrollNotification>(
+                      onNotification: (notification) {
+                        if (_hasMore &&
+                            !_loadingMore &&
+                            notification.metrics.extentAfter < 500) {
+                          unawaited(_loadMore());
+                        }
+                        return false;
+                      },
+                      child: Scrollbar(
                         controller: _scrollController,
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        itemCount: visible.length,
-                        itemExtent: AppTheme.desktopRowHeight + 4,
-                        itemBuilder: (ctx, idx) {
-                          final entry = visible[idx];
-                          final isSelected = _selectedNames.contains(
-                            entry.name,
-                          );
-                          return FileListTile(
-                            entry: entry,
-                            strings: strings,
-                            tabular: true,
-                            sizeColumnWidth: 78,
-                            modifiedColumnWidth: 118,
-                            selected: isSelected,
-                            onTap: () {
-                              if (entry.isDir && _selectedNames.isEmpty) {
-                                _path = entry.path;
-                                _load();
-                              } else {
-                                setState(() {
+                        interactive: true,
+                        child: ListView.builder(
+                          controller: _scrollController,
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          itemCount: visible.length + (_hasMore ? 1 : 0),
+                          itemExtent: AppTheme.desktopRowHeight + 4,
+                          itemBuilder: (ctx, idx) {
+                            if (idx >= visible.length) {
+                              return DesktopLoadMoreRow(
+                                isLoading: _loadingMore,
+                                onLoadMore: () => unawaited(_loadMore()),
+                              );
+                            }
+                            final entry = visible[idx];
+                            final isSelected = _selectedNames.contains(
+                              entry.name,
+                            );
+                            return FileListTile(
+                              entry: entry,
+                              strings: strings,
+                              tabular: true,
+                              sizeColumnWidth: 78,
+                              modifiedColumnWidth: 118,
+                              selected: isSelected,
+                              onTap: () {
+                                if (entry.isDir && _selectedNames.isEmpty) {
+                                  _path = entry.path;
+                                  _load();
+                                } else {
+                                  setState(() {
+                                    if (isSelected) {
+                                      _selectedNames.remove(entry.name);
+                                    } else {
+                                      _selectedNames.add(entry.name);
+                                    }
+                                  });
+                                }
+                              },
+                              trailing: IconButton(
+                                tooltip: isSelected
+                                    ? (strings.l10n.unselect)
+                                    : (strings.l10n.select),
+                                visualDensity: VisualDensity.compact,
+                                iconSize: 18,
+                                onPressed: () => setState(() {
                                   if (isSelected) {
                                     _selectedNames.remove(entry.name);
                                   } else {
                                     _selectedNames.add(entry.name);
                                   }
-                                });
-                              }
-                            },
-                            trailing: IconButton(
-                              tooltip: isSelected
-                                  ? (strings.l10n.unselect)
-                                  : (strings.l10n.select),
-                              visualDensity: VisualDensity.compact,
-                              iconSize: 18,
-                              onPressed: () => setState(() {
-                                if (isSelected) {
-                                  _selectedNames.remove(entry.name);
-                                } else {
-                                  _selectedNames.add(entry.name);
-                                }
-                              }),
-                              icon: Icon(
-                                isSelected
-                                    ? Icons.check_box_rounded
-                                    : Icons.check_box_outline_blank_rounded,
-                                color: isSelected
-                                    ? scheme.primary
-                                    : scheme.onSurfaceVariant,
+                                }),
+                                icon: Icon(
+                                  isSelected
+                                      ? Icons.check_box_rounded
+                                      : Icons.check_box_outline_blank_rounded,
+                                  color: isSelected
+                                      ? scheme.primary
+                                      : scheme.onSurfaceVariant,
+                                ),
                               ),
-                            ),
-                          );
-                        },
+                            );
+                          },
+                        ),
                       ),
                     );
                   },

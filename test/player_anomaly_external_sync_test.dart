@@ -135,13 +135,13 @@ void main() {
         PlaybackErrorCategory.networkOrIo,
       );
       expect(
-        PlayerErrorClassifier.classifyError(
-          'Failed to recognize file format.',
-        ),
+        PlayerErrorClassifier.classifyError('Failed to recognize file format.'),
         PlaybackErrorCategory.formatUnsupported,
       );
       expect(
-        PlayerErrorClassifier.classifyError('SocketException: Connection reset'),
+        PlayerErrorClassifier.classifyError(
+          'SocketException: Connection reset',
+        ),
         PlaybackErrorCategory.networkOrIo,
       );
     });
@@ -180,7 +180,10 @@ void main() {
         'message': 'Video codec not supported',
       });
       expect(backend.status.warning, isNotNull);
-      expect(backend.status.warning!.code, PlaybackWarningCode.videoUnsupported);
+      expect(
+        backend.status.warning!.code,
+        PlaybackWarningCode.videoUnsupported,
+      );
       expect(backend.status.warning!.codec, 'WMV / VC-1');
       expect(backend.status.warning!.suggestExternal, isTrue);
 
@@ -196,7 +199,10 @@ void main() {
         'code': 'video_no_first_frame',
         'message': 'No first frame rendered',
       });
-      expect(backend.status.warning!.code, PlaybackWarningCode.videoNoFirstFrame);
+      expect(
+        backend.status.warning!.code,
+        PlaybackWarningCode.videoNoFirstFrame,
+      );
 
       backend.handleNativeEvent(<String, Object?>{
         'type': 'error',
@@ -242,26 +248,27 @@ void main() {
 
         Duration? passedStart;
         bool? passedExpectResult;
-        NativeFileBridge.debugExternalMediaResultLauncher = ({
-          required url,
-          required mimeType,
-          title,
-          headers = const <String, String>{},
-          customPlayerPath,
-          startPosition,
-          required expectResult,
-          required subtitleTracks,
-          required audioTracks,
-        }) async {
-          passedStart = startPosition;
-          passedExpectResult = expectResult;
-          return const ExternalMediaLaunchResult(
-            launched: true,
-            positionMs: 905000,
-            durationMs: 3600000,
-            endBy: 'user',
-          );
-        };
+        NativeFileBridge.debugExternalMediaResultLauncher =
+            ({
+              required url,
+              required mimeType,
+              title,
+              headers = const <String, String>{},
+              customPlayerPath,
+              startPosition,
+              required expectResult,
+              required subtitleTracks,
+              required audioTracks,
+            }) async {
+              passedStart = startPosition;
+              passedExpectResult = expectResult;
+              return const ExternalMediaLaunchResult(
+                launched: true,
+                positionMs: 905000,
+                durationMs: 3600000,
+                endBy: 'user',
+              );
+            };
 
         final statuses = <String>[];
         late WidgetRef capturedRef;
@@ -269,7 +276,9 @@ void main() {
           ProviderScope(
             overrides: [
               coreRepositoryProvider.overrideWithValue(repo),
-              settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+              settingsStorageProvider.overrideWithValue(
+                MemorySettingsStorage(),
+              ),
               secretStoreProvider.overrideWithValue(MemorySecretStore()),
               initialAppSettingsProvider.overrideWithValue(
                 const AppSettingsState(
@@ -343,30 +352,33 @@ void main() {
         );
 
         bool? passedExpectResult;
-        NativeFileBridge.debugExternalMediaResultLauncher = ({
-          required url,
-          required mimeType,
-          title,
-          headers = const <String, String>{},
-          customPlayerPath,
-          startPosition,
-          required expectResult,
-          required subtitleTracks,
-          required audioTracks,
-        }) async {
-          passedExpectResult = expectResult;
-          return const ExternalMediaLaunchResult(
-            launched: true,
-            positionMs: 999000,
-            durationMs: 3600000,
-          );
-        };
+        NativeFileBridge.debugExternalMediaResultLauncher =
+            ({
+              required url,
+              required mimeType,
+              title,
+              headers = const <String, String>{},
+              customPlayerPath,
+              startPosition,
+              required expectResult,
+              required subtitleTracks,
+              required audioTracks,
+            }) async {
+              passedExpectResult = expectResult;
+              return const ExternalMediaLaunchResult(
+                launched: true,
+                positionMs: 999000,
+                durationMs: 3600000,
+              );
+            };
 
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
               coreRepositoryProvider.overrideWithValue(repo),
-              settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+              settingsStorageProvider.overrideWithValue(
+                MemorySettingsStorage(),
+              ),
               secretStoreProvider.overrideWithValue(MemorySecretStore()),
               initialAppSettingsProvider.overrideWithValue(
                 const AppSettingsState(
@@ -426,31 +438,34 @@ void main() {
           ),
         );
 
-        NativeFileBridge.debugExternalMediaResultLauncher = ({
-          required url,
-          required mimeType,
-          title,
-          headers = const <String, String>{},
-          customPlayerPath,
-          startPosition,
-          required expectResult,
-          required subtitleTracks,
-          required audioTracks,
-        }) async {
-          return const ExternalMediaLaunchResult(
-            launched: true,
-            positionMs: 0,
-            durationMs: 3600000,
-            endBy: 'playback_completion',
-          );
-        };
+        NativeFileBridge.debugExternalMediaResultLauncher =
+            ({
+              required url,
+              required mimeType,
+              title,
+              headers = const <String, String>{},
+              customPlayerPath,
+              startPosition,
+              required expectResult,
+              required subtitleTracks,
+              required audioTracks,
+            }) async {
+              return const ExternalMediaLaunchResult(
+                launched: true,
+                positionMs: 0,
+                durationMs: 3600000,
+                endBy: 'playback_completion',
+              );
+            };
 
         final statuses = <String>[];
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
               coreRepositoryProvider.overrideWithValue(repo),
-              settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+              settingsStorageProvider.overrideWithValue(
+                MemorySettingsStorage(),
+              ),
               secretStoreProvider.overrideWithValue(MemorySecretStore()),
               initialAppSettingsProvider.overrideWithValue(
                 const AppSettingsState(
@@ -506,24 +521,25 @@ void main() {
         final backend = _ControllableBackend();
 
         Duration? passedStart;
-        NativeFileBridge.debugExternalMediaResultLauncher = ({
-          required url,
-          required mimeType,
-          title,
-          headers = const <String, String>{},
-          customPlayerPath,
-          startPosition,
-          required expectResult,
-          required subtitleTracks,
-          required audioTracks,
-        }) async {
-          passedStart = startPosition;
-          return const ExternalMediaLaunchResult(
-            launched: true,
-            positionMs: 1800000,
-            durationMs: 7200000,
-          );
-        };
+        NativeFileBridge.debugExternalMediaResultLauncher =
+            ({
+              required url,
+              required mimeType,
+              title,
+              headers = const <String, String>{},
+              customPlayerPath,
+              startPosition,
+              required expectResult,
+              required subtitleTracks,
+              required audioTracks,
+            }) async {
+              passedStart = startPosition;
+              return const ExternalMediaLaunchResult(
+                launched: true,
+                positionMs: 1800000,
+                durationMs: 7200000,
+              );
+            };
 
         final container = ProviderContainer(
           overrides: [

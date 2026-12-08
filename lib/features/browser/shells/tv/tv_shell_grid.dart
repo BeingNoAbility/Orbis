@@ -65,7 +65,8 @@ extension _TvShellGrid on _TvShellState {
                   }
                   return KeyEventResult.ignored;
                 },
-                onPressed: () => unawaited(_openPairingDialog(context, strings)),
+                onPressed: () =>
+                    unawaited(_openPairingDialog(context, strings)),
               ),
             ] else if (hiddenByMediaFilter) ...[
               const SizedBox(height: 18),
@@ -101,9 +102,8 @@ extension _TvShellGrid on _TvShellState {
                   }
                   return KeyEventResult.ignored;
                 },
-                onPressed: () => unawaited(
-                  ref.read(browserProvider.notifier).goUp(),
-                ),
+                onPressed: () =>
+                    unawaited(ref.read(browserProvider.notifier).goUp()),
               ),
             ],
           ],
@@ -114,9 +114,10 @@ extension _TvShellGrid on _TvShellState {
     return LayoutBuilder(
       builder: (context, constraints) {
         final gridWidth = (constraints.maxWidth - 12).clamp(240.0, 4000.0);
-        final crossAxisCount = ((gridWidth + 16) / (206 + 16))
-            .ceil()
-            .clamp(2, 8);
+        final crossAxisCount = ((gridWidth + 16) / (206 + 16)).ceil().clamp(
+          2,
+          8,
+        );
         return NotificationListener<ScrollNotification>(
           onNotification: (notification) {
             if (_selectedBucket == 'ALL' &&

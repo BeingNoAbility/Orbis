@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/theme/app_theme.dart';
@@ -99,6 +100,7 @@ class FileListTile extends StatelessWidget {
     required this.entry,
     this.strings,
     this.onTap,
+    this.onActivate,
     this.onMorePressed,
     this.trailing,
     this.selected = false,
@@ -117,6 +119,9 @@ class FileListTile extends StatelessWidget {
 
   /// Invoked on tap (select or enter directory/preview).
   final VoidCallback? onTap;
+
+  /// Invoked on keyboard Enter when the row body itself (not the trailing `⋮` button) is focused.
+  final VoidCallback? onActivate;
 
   /// Invoked with anchor position when the trailing `⋮` button is pressed (opens Option A frosted menu).
   final ValueChanged<Offset>? onMorePressed;
@@ -147,6 +152,66 @@ class FileListTile extends StatelessWidget {
     final menu = _buildTrailing(context, effectiveStrings);
 
     if (tabular) {
+      final rowBody = InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        hoverColor: scheme.primary.withValues(alpha: 0.06),
+        child: Padding(
+          padding: const EdgeInsets.only(left: 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    FileTypeBadge(fileType: entry.fileType, size: 30),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        entry.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: entry.isDir
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(
+                width: sizeColumnWidth,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    entry.isDir ? '—' : formatFileSize(entry.size),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: modifiedColumnWidth,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    formatModifiedAt(entry.modifiedAt),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
         child: Material(
@@ -154,80 +219,41 @@ class FileListTile extends StatelessWidget {
               ? scheme.primary.withValues(alpha: 0.14)
               : Colors.transparent,
           borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            hoverColor: scheme.primary.withValues(alpha: 0.06),
-            child: Container(
-              height: touchFriendly ? 50 : AppTheme.desktopRowHeight,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              decoration: selected
-                  ? BoxDecoration(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                      border: Border.all(
-                        color: scheme.primary.withValues(alpha: 0.32),
-                      ),
-                    )
-                  : null,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Row(
-                      children: [
-                        FileTypeBadge(fileType: entry.fileType, size: 30),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            entry.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: entry.isDir
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                            ),
-                          ),
+          child: Container(
+            height: touchFriendly ? 50 : AppTheme.desktopRowHeight,
+            padding: const EdgeInsets.only(right: 10),
+            decoration: selected
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                    border: Border.all(
+                      color: scheme.primary.withValues(alpha: 0.32),
+                    ),
+                  )
+                : null,
+            child: Row(
+              children: [
+                Expanded(
+                  child: onActivate == null
+                      ? rowBody
+                      : CallbackShortcuts(
+                          bindings: <ShortcutActivator, VoidCallback>{
+                            const SingleActivator(LogicalKeyboardKey.enter):
+                                onActivate!,
+                            const SingleActivator(
+                              LogicalKeyboardKey.numpadEnter,
+                            ): onActivate!,
+                          },
+                          child: rowBody,
                         ),
-                      ],
-                    ),
+                ),
+                SizedBox(
+                  width: 40,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: menu ?? const SizedBox.shrink(),
                   ),
-                  SizedBox(
-                    width: sizeColumnWidth,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Text(
-                        entry.isDir ? '—' : formatFileSize(entry.size),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ),
-                  SizedBox(
-                    width: modifiedColumnWidth,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Text(
-                        formatModifiedAt(entry.modifiedAt),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 40,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: menu ?? const SizedBox.shrink(),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

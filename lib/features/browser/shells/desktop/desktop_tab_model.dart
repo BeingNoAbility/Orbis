@@ -108,13 +108,18 @@ class DesktopBrowserTab {
   };
 
   /// Localized display label for the tab strip.
-  String displayLabel({required bool isZh}) => switch (section) {
-    DesktopContentSection.hub => AppStrings.l10nFor(isZh).allLocations,
-    DesktopContentSection.favorites => AppStrings.l10nFor(isZh).favorites3,
-    DesktopContentSection.history => AppStrings.l10nFor(isZh).recentHistory,
-    DesktopContentSection.files =>
-      path == '/' || path.isEmpty ? (AppStrings.l10nFor(isZh).home) : label,
-  };
+  String displayLabel({required bool isZh, String? serverName}) =>
+      switch (section) {
+        DesktopContentSection.hub => AppStrings.l10nFor(isZh).allLocations,
+        DesktopContentSection.favorites => AppStrings.l10nFor(isZh).favorites3,
+        DesktopContentSection.history => AppStrings.l10nFor(isZh).recentHistory,
+        DesktopContentSection.files =>
+          path == '/' || path.isEmpty
+              ? ((serverName != null && serverName.trim().isNotEmpty)
+                    ? serverName.trim()
+                    : AppStrings.l10nFor(isZh).home)
+              : label,
+      };
 
   /// Concise display label derived from [path].
   String get label {

@@ -19,7 +19,6 @@ import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/scannable_qr_code.dart';
 import 'package:orbis/src/rust/models.dart';
 
-
 part 'tv/tv_shell_focus.dart';
 part 'tv/tv_shell_dialogs.dart';
 part 'tv/tv_shell_grid.dart';
@@ -117,7 +116,6 @@ class _TvShellState extends ConsumerState<TvShell> {
     super.dispose();
   }
 
-
   void _updateState(VoidCallback fn) => setState(fn);
 
   static String? _findSiblingCoverPath(List<FileEntry> allEntries) {
@@ -153,7 +151,6 @@ class _TvShellState extends ConsumerState<TvShell> {
     }
     return null;
   }
-
 
   @override
   Widget build(BuildContext context) {
@@ -310,8 +307,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                               compact: !isWideTv,
                               icon: Icons.cloud_outlined,
                               label:
-                                  activeServer?.name ??
-                                  (strings.l10n.noServer),
+                                  activeServer?.name ?? (strings.l10n.noServer),
                               highlighted: activeServer != null,
                               maxLabelWidth: isWideTv ? 156 : 104,
                               onDirectionalKey: (e) => _handleHeaderKeyEvent(

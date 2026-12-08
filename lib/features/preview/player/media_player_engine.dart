@@ -110,17 +110,18 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
         } else if (isTv &&
             !nextStage.isError &&
             nextStage.warning != null &&
-            nextStage.warning!.suggestExternal &&
             nextStage.warning!.code != _dismissedWarningCode &&
             nextStage.warning!.code != _lastFocusedWarningCode &&
             !_sheetOpen) {
+          final wantExternal = nextStage.warning!.suggestExternal;
           _lastFocusedWarningCode = nextStage.warning!.code;
           _autoHideTimer?.cancel();
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted &&
-                !_sheetOpen &&
-                _anomalyExternalFocus.context != null) {
+            if (!mounted || _sheetOpen) return;
+            if (wantExternal && _anomalyExternalFocus.context != null) {
               _anomalyExternalFocus.requestFocus();
+            } else if (_anomalyDismissFocus.context != null) {
+              _anomalyDismissFocus.requestFocus();
             }
           });
         }
@@ -662,5 +663,4 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
           .catchError((_) {}),
     );
   }
-
 }

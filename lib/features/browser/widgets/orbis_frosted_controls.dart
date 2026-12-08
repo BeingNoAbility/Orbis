@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:orbis/core/l10n/app_strings.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -111,7 +112,8 @@ class OrbisSegmentedPill<T> extends StatelessWidget {
                 boxShadow: isSelected && !isDark
                     ? <BoxShadow>[
                         BoxShadow(
-                          color: const Color(0xFF0F172A).withValues(alpha: 0.06),
+                          color: const Color(0xFF0F172A)
+                              .withValues(alpha: 0.06),
                           blurRadius: 6,
                           offset: const Offset(0, 2),
                         ),

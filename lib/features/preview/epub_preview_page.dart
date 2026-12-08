@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:orbis/core/l10n/app_strings.dart';
+
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:isolate';
@@ -814,7 +816,9 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 6),
                         child: Text(
-                          AppStrings.l10nFor(zh).chPx(_chapterIndex + 1, total, _fontSize.round()),
+                          AppStrings.l10nFor(
+                            zh,
+                          ).chPx(_chapterIndex + 1, total, _fontSize.round()),
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             color: palette.muted,

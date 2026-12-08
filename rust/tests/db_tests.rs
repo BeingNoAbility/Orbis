@@ -430,7 +430,9 @@ fn local_playback_progress_and_transfer_crash_recovery_work() {
         .unwrap()
         .expect("local progress must persist");
     assert_eq!(got.position_ms, 95_000);
-    let recent = db.list_recent_playback_progress(LOCAL_SERVER_ID, 10).unwrap();
+    let recent = db
+        .list_recent_playback_progress(LOCAL_SERVER_ID, 10)
+        .unwrap();
     assert_eq!(recent.len(), 1);
 
     db.upsert_server(&sample_server("s1")).unwrap();

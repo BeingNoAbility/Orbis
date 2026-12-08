@@ -36,8 +36,14 @@ extension _DesktopShellTabs on _DesktopShellState {
   void _toggleTransferDrawer() {
     final opening = !ref.read(transferDrawerProvider);
     ref.read(transferDrawerProvider.notifier).setOpen(opening);
-    if (opening && MediaQuery.sizeOf(context).width < 1480) {
-      _updateState(() => _inspectorOpen = false);
+    if (opening) {
+      final width = MediaQuery.sizeOf(context).width;
+      if (width < 1480 && _inspectorOpen) {
+        _updateState(() => _inspectorOpen = false);
+      }
+      if (width < 1560 && _splitViewOpen) {
+        _updateState(() => _splitViewOpen = false);
+      }
     }
   }
 
@@ -150,13 +156,13 @@ extension _DesktopShellTabs on _DesktopShellState {
       return;
     }
     if (_activeTab.selectedPaths.isEmpty) return;
-    final valid = state.entries.map((e) => e.path).toSet();
+    final valid = _visibleEntries(state).map((e) => e.path).toSet();
     _activeTab.selectedPaths.removeWhere((p) => !valid.contains(p));
   }
 
   List<FileEntry> _selectedEntries(BrowserState state) {
     if (_selectedPaths.isEmpty) return const <FileEntry>[];
-    return state.entries
+    return _visibleEntries(state)
         .where((entry) => _selectedPaths.contains(entry.path))
         .toList();
   }
@@ -173,12 +179,13 @@ extension _DesktopShellTabs on _DesktopShellState {
         keys.contains(LogicalKeyboardKey.shiftRight);
 
     if (shift && _activeTab.lastAnchorIndex != null) {
+      final visible = _visibleEntries(state);
       final anchor = _activeTab.lastAnchorIndex!;
-      final start = anchor < index ? anchor : index;
-      final end = anchor > index ? anchor : index;
+      final start = (anchor < index ? anchor : index).clamp(0, visible.length);
+      final end = (anchor > index ? anchor : index).clamp(0, visible.length);
       _updateState(() {
-        for (var i = start; i <= end && i < state.entries.length; i++) {
-          _selectedPaths.add(state.entries[i].path);
+        for (var i = start; i <= end && i < visible.length; i++) {
+          _selectedPaths.add(visible[i].path);
         }
       });
       return;
@@ -226,11 +233,12 @@ extension _DesktopShellTabs on _DesktopShellState {
   }
 
   void _selectAll(BrowserState state) {
-    if (state.entries.isEmpty) return;
+    final visible = _visibleEntries(state);
+    if (visible.isEmpty) return;
     _updateState(() {
       _selectedPaths
         ..clear()
-        ..addAll(state.entries.map((e) => e.path));
+        ..addAll(visible.map((e) => e.path));
       _activeTab.lastAnchorIndex = 0;
     });
   }
@@ -476,5 +484,4 @@ extension _DesktopShellTabs on _DesktopShellState {
         _selectAll(state);
     }
   }
-
 }

@@ -59,11 +59,12 @@ class ArchiveItemView {
   };
 
   /// Localized human-readable compression label without ZIP spec jargon.
-  String localizedMethodLabel({required bool isZh}) => switch (compressionMethod) {
-    0 => AppStrings.l10nFor(isZh).stored,
-    8 => AppStrings.l10nFor(isZh).deflated,
-    _ => AppStrings.l10nFor(isZh).method(compressionMethod),
-  };
+  String localizedMethodLabel({required bool isZh}) =>
+      switch (compressionMethod) {
+        0 => AppStrings.l10nFor(isZh).stored,
+        8 => AppStrings.l10nFor(isZh).deflated,
+        _ => AppStrings.l10nFor(isZh).method(compressionMethod),
+      };
 }
 
 /// Live Riverpod-backed archive preview page that fetches remote ZIP/CBZ
@@ -229,11 +230,7 @@ class _LiveArchivePreviewPageState
       if (!mounted) return;
       final strings = ref.read(appStringsProvider);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            strings.l10n.extractFailed(error),
-          ),
-        ),
+        SnackBar(content: Text(strings.l10n.extractFailed(error))),
       );
     }
   }
@@ -264,7 +261,9 @@ class _LiveArchivePreviewPageState
                   cacheWidth: 960,
                   fit: BoxFit.contain,
                   errorBuilder: (_, _, _) => Text(
-                    strings.l10n.extractedImagePreviewUnavailable(formatFileSize(bytes.length)),
+                    strings.l10n.extractedImagePreviewUnavailable(
+                      formatFileSize(bytes.length),
+                    ),
                   ),
                 )
               : SingleChildScrollView(
@@ -276,7 +275,9 @@ class _LiveArchivePreviewPageState
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
                           child: Text(
-                            strings.l10n.showingFirst256KbOf(formatFileSize(bytes.length)),
+                            strings.l10n.showingFirst256KbOf(
+                              formatFileSize(bytes.length),
+                            ),
                             style: Theme.of(context).textTheme.labelSmall,
                           ),
                         ),
@@ -397,7 +398,11 @@ class _LiveArchivePreviewPageState
                     cacheWidth: cacheWidth,
                     fit: BoxFit.contain,
                     errorBuilder: (_, _, _) => Text(
-                      strings.l10n.page(index + 1, item.name, formatFileSize(bytes.length)),
+                      strings.l10n.page(
+                        index + 1,
+                        item.name,
+                        formatFileSize(bytes.length),
+                      ),
                       style: const TextStyle(color: Colors.white70),
                     ),
                   ),
@@ -504,8 +509,14 @@ class ArchivePreviewPage extends StatelessWidget {
             Text(archiveName, style: theme.textTheme.titleMedium),
             Text(
               isLocal
-                  ? (AppStrings.l10nFor(isZh).localArchiveFiles(fileCount, formatFileSize(totalArchiveBytes)))
-                  : (AppStrings.l10nFor(isZh).onlinePeekFiles(fileCount, formatFileSize(totalArchiveBytes))),
+                  ? (AppStrings.l10nFor(isZh).localArchiveFiles(
+                      fileCount,
+                      formatFileSize(totalArchiveBytes),
+                    ))
+                  : (AppStrings.l10nFor(isZh).onlinePeekFiles(
+                      fileCount,
+                      formatFileSize(totalArchiveBytes),
+                    )),
               style: theme.textTheme.labelSmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
@@ -548,7 +559,11 @@ class ArchivePreviewPage extends StatelessWidget {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              AppStrings.l10nFor(isZh).directoryIndexedUsingOnlyBandwidth(formatFileSize(tailBytesRead), savedPct),
+                              AppStrings.l10nFor(isZh)
+                                  .directoryIndexedUsingOnlyBandwidth(
+                                    formatFileSize(tailBytesRead),
+                                    savedPct,
+                                  ),
                               style: theme.textTheme.bodySmall,
                             ),
                           ),

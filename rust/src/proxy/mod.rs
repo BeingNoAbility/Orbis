@@ -1001,10 +1001,7 @@ pub fn transcode_text_subtitle_utf8(raw: &[u8]) -> (Bytes, bool) {
 
     // 3. Binary guard (e.g. VobSub MPEG-PS `.sub` starting with 00 00 01 BA, PGS `PG`,
     // or unexpected NUL bytes outside UTF-16 BOM).
-    if raw.starts_with(&[0x00, 0x00, 0x01, 0xBA])
-        || raw.starts_with(b"PG")
-        || raw.contains(&0)
-    {
+    if raw.starts_with(&[0x00, 0x00, 0x01, 0xBA]) || raw.starts_with(b"PG") || raw.contains(&0) {
         return (Bytes::copy_from_slice(raw), false);
     }
 
@@ -1755,7 +1752,8 @@ mod tests {
         assert_eq!(std::str::from_utf8(&out).unwrap(), utf8);
 
         // 5. GB18030 / GBK Simplified Chinese SRT.
-        let zh_sample = "1\r\n00:00:01,000 --> 00:00:04,500\r\n欢迎观看经典战争电影，字幕测试正常显示！\r\n";
+        let zh_sample =
+            "1\r\n00:00:01,000 --> 00:00:04,500\r\n欢迎观看经典战争电影，字幕测试正常显示！\r\n";
         let (gb_bytes, _, unmappable) = encoding_rs::GB18030.encode(zh_sample);
         assert!(!unmappable);
         let (out, is_text) = transcode_text_subtitle_utf8(&gb_bytes);
@@ -1779,7 +1777,8 @@ mod tests {
         assert_eq!(std::str::from_utf8(&out).unwrap(), jp_sample);
 
         // 8. Windows-1252 European SRT (smart quotes + accented chars).
-        let eu_sample = "1\n00:00:01,000 --> 00:00:04,000\n\u{201C}Café résumé naïve — über Español\u{201D}\n";
+        let eu_sample =
+            "1\n00:00:01,000 --> 00:00:04,000\n\u{201C}Café résumé naïve — über Español\u{201D}\n";
         let (win_bytes, _, unmappable) = encoding_rs::WINDOWS_1252.encode(eu_sample);
         assert!(!unmappable);
         let (out, is_text) = transcode_text_subtitle_utf8(&win_bytes);
@@ -1936,14 +1935,18 @@ mod tests {
         wiremock::Mock::given(wiremock::matchers::method("GET"))
             .and(wiremock::matchers::path("/video.mkv"))
             .and(wiremock::matchers::header("range", "bytes=0-15"))
-            .respond_with(wiremock::ResponseTemplate::new(206).set_body_bytes(full_payload[..8].to_vec()))
+            .respond_with(
+                wiremock::ResponseTemplate::new(206).set_body_bytes(full_payload[..8].to_vec()),
+            )
             .up_to_n_times(1)
             .mount(&mock_server)
             .await;
         wiremock::Mock::given(wiremock::matchers::method("GET"))
             .and(wiremock::matchers::path("/video.mkv"))
             .and(wiremock::matchers::header("range", "bytes=0-15"))
-            .respond_with(wiremock::ResponseTemplate::new(206).set_body_bytes(full_payload[..16].to_vec()))
+            .respond_with(
+                wiremock::ResponseTemplate::new(206).set_body_bytes(full_payload[..16].to_vec()),
+            )
             .mount(&mock_server)
             .await;
 

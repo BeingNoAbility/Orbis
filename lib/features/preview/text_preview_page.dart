@@ -113,11 +113,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
               if (_truncated)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Center(
-                    child: Text(
-                      strings.l10n.truncatedTo256Kb,
-                    ),
-                  ),
+                  child: Center(child: Text(strings.l10n.truncatedTo256Kb)),
                 ),
             ],
           ),

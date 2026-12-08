@@ -158,49 +158,50 @@ void main() {
     expect(picked?.name, 'chapter01/001.jpg');
   });
 
-  testWidgets('SettingsPage shows Keychain status, hides retired Android Player Engine, and toggles HW decode', (
-    tester,
-  ) async {
-    final repo = FakeCoreRepository();
-    final vault = MemorySecretStore();
-    final container = ProviderContainer(
-      overrides: [
-        coreRepositoryProvider.overrideWithValue(repo),
-        secretStoreProvider.overrideWithValue(vault),
-      ],
-    );
-    addTearDown(container.dispose);
+  testWidgets(
+    'SettingsPage shows Keychain status, hides retired Android Player Engine, and toggles HW decode',
+    (tester) async {
+      final repo = FakeCoreRepository();
+      final vault = MemorySecretStore();
+      final container = ProviderContainer(
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(vault),
+        ],
+      );
+      addTearDown(container.dispose);
 
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: MaterialApp(theme: AppTheme.light(), home: const SettingsPage()),
-      ),
-    );
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const SettingsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(
-      find.text('OS Keychain (Test Vault)'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text('OS Keychain (Test Vault)'), findsOneWidget);
-    // Android unified onto Media3 + NextLib: dual-engine selector is retired.
-    expect(find.text('Player Engine'), findsNothing);
-    await tester.scrollUntilVisible(
-      find.text('Hardware Decode Mode'),
-      -200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.ensureVisible(find.text('Hardware Decode Mode'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Hardware Decode Mode'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Software (FFmpeg)'));
-    await tester.pumpAndSettle();
-    expect(
-      container.read(appSettingsProvider).hwdecMode,
-      HwdecMode.disabled,
-    );
-  });
+      await tester.scrollUntilVisible(
+        find.text('OS Keychain (Test Vault)'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('OS Keychain (Test Vault)'), findsOneWidget);
+      // Android unified onto Media3 + NextLib: dual-engine selector is retired.
+      expect(find.text('Player Engine'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.text('Hardware Decode Mode'),
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('Hardware Decode Mode'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hardware Decode Mode'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Software (FFmpeg)'));
+      await tester.pumpAndSettle();
+      expect(container.read(appSettingsProvider).hwdecMode, HwdecMode.disabled);
+    },
+  );
 }

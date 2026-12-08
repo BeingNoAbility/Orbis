@@ -246,8 +246,7 @@ impl Database {
 
 fn configure_and_migrate(conn: &Connection) -> CoreResult<()> {
     // WAL keeps readers non-blocking while a transfer writes progress rows.
-    let journal_mode: String =
-        conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+    let journal_mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
     if !journal_mode.eq_ignore_ascii_case("wal") && !journal_mode.eq_ignore_ascii_case("memory") {
         return Err(CoreError::Database(format!(
             "failed to enable WAL journal mode (got '{journal_mode}')"

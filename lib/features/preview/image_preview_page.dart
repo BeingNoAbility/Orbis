@@ -218,9 +218,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
         );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(strings.l10n.queuedDownload(entry.name, target)),
-      ),
+      SnackBar(content: Text(strings.l10n.queuedDownload(entry.name, target))),
     );
   }
 

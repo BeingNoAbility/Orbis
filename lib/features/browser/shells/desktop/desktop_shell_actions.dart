@@ -174,11 +174,7 @@ extension _DesktopShellActions on _DesktopShellState {
     ref.read(transferDrawerProvider.notifier).setOpen(true);
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          strings.l10n.queuedDownload(entry.name, target),
-        ),
-      ),
+      SnackBar(content: Text(strings.l10n.queuedDownload(entry.name, target))),
     );
   }
 
@@ -345,9 +341,7 @@ extension _DesktopShellActions on _DesktopShellState {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          strings.l10n.copiedLocalProxyStreamUrl(entry.name),
-        ),
+        content: Text(strings.l10n.copiedLocalProxyStreamUrl(entry.name)),
       ),
     );
   }

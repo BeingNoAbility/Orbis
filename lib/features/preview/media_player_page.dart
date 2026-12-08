@@ -239,7 +239,6 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     return idx >= 0 && idx < path.length - 1 ? path.substring(idx + 1) : path;
   }
 
-
   void _updateState(VoidCallback fn) => setState(fn);
 
   @override
@@ -253,7 +252,11 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     final stageIsError = _stageStatusNotifier.value.isError;
     final hasAnomalyBanner = _hasVisibleAnomalyBanner;
     final tvHudVisible =
-        isTv && _controlsVisible && !_loading && _error == null && !stageIsError;
+        isTv &&
+        _controlsVisible &&
+        !_loading &&
+        _error == null &&
+        !stageIsError;
     final tvOverlayFocused = tvHudVisible || stageIsError || hasAnomalyBanner;
     SingleActivator bind(String id, LogicalKeyboardKey fallback) =>
         ShortcutMatcher.parseActivator(shortcuts[id]) ??
@@ -359,7 +362,6 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
       ),
     );
   }
-
 }
 
 class _PlayerStageSnapshot {
@@ -399,13 +401,8 @@ class _PlayerStageSnapshot {
   }
 
   @override
-  int get hashCode => Object.hash(
-    isError,
-    errorMessage,
-    errorCategory,
-    warning,
-    fitMode,
-  );
+  int get hashCode =>
+      Object.hash(isError, errorMessage, errorCategory, warning, fitMode);
 }
 
 @immutable

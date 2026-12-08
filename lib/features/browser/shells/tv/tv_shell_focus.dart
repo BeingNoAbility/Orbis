@@ -49,7 +49,6 @@ extension _TvShellFocus on _TvShellState {
     }
   }
 
-
   FocusNode _nodeForIndex(int index) {
     return _cardFocusNodes.putIfAbsent(
       index,
@@ -159,7 +158,8 @@ extension _TvShellFocus on _TvShellState {
     _pruneFocusNodes(visible.length);
     if (visible.isEmpty) {
       _focusedIndexNotifier.value = 0;
-      if (state.isAtRoot && !mediaOnly) {
+      final hiddenByMediaFilter = mediaOnly && state.entries.isNotEmpty;
+      if (state.isAtRoot && !hiddenByMediaFilter) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && _sitePillNode.context != null) {
             _sitePillNode.requestFocus();
@@ -271,7 +271,6 @@ extension _TvShellFocus on _TvShellState {
     );
   }
 
-
   void _handleBackStep(
     BrowserState state,
     AppStrings strings, {
@@ -311,9 +310,7 @@ extension _TvShellFocus on _TvShellState {
       ..showSnackBar(
         SnackBar(
           duration: const Duration(seconds: 2),
-          content: Text(
-            strings.l10n.pressBackAgainToExit2,
-          ),
+          content: Text(strings.l10n.pressBackAgainToExit2),
         ),
       );
   }
@@ -322,5 +319,4 @@ extension _TvShellFocus on _TvShellState {
     _focusMemory[state.path] = index;
     ref.read(browserProvider.notifier).enterDirectory(entry);
   }
-
 }

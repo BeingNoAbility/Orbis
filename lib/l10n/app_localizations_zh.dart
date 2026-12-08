@@ -2765,4 +2765,38 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get dismissAction => '忽略';
+
+  @override
+  String get uploadFolder => '上传文件夹';
+
+  @override
+  String get selectFolderToUpload => '选择要上传的文件夹';
+
+  @override
+  String queuedFolderForUpload(Object name) {
+    return '已将文件夹「$name」加入上传队列';
+  }
+
+  @override
+  String get sortOrderTooltip => '排序方式';
+
+  @override
+  String get media3BufferSubtitle =>
+      'Android Media3 为防 32 位电视内存溢出将缓冲上限锁定为 48 MB';
+
+  @override
+  String get subtitleAppearanceTitle => '字幕外观与排版';
+
+  @override
+  String get subtitleTextOnlyNote =>
+      '缩放与垂直位置仅作用于 SRT / VTT 文本字幕，不影响 libass 特效与蓝光 PGS 原生排版';
+
+  @override
+  String get appCacheTitle => '应用缓存';
+
+  @override
+  String get appCacheMobileSubtitle => '查看并选择性清理目录缓存、封面图、归档索引与临时预览文件';
+
+  @override
+  String get uploadInsufficientSpace => '设备可用存储空间不足，无法暂存所选大文件进行上传';
 }

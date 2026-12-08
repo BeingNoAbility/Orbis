@@ -380,10 +380,7 @@ impl TransferManager {
             .db
             .get_transfer_task(task_id)?
             .ok_or_else(|| CoreError::NotFound(format!("transfer task {task_id}")))?;
-        let delete_source = self
-            .db
-            .get_transfer_delete_source(task_id)
-            .unwrap_or(false);
+        let delete_source = self.db.get_transfer_delete_source(task_id).unwrap_or(false);
         match task.direction {
             TransferDirection::Download => {
                 task.status = TransferStatus::Pending;

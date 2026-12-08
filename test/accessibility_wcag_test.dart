@@ -196,7 +196,9 @@ void main() {
             ],
           );
           addTearDown(container.dispose);
-          container.read(activeServerIdProvider.notifier).select('srv-openlist');
+          container
+              .read(activeServerIdProvider.notifier)
+              .select('srv-openlist');
 
           await tester.pumpWidget(
             UncontrolledProviderScope(
@@ -316,7 +318,10 @@ void main() {
           UncontrolledProviderScope(
             container: container,
             child: const MaterialApp(
-              home: ImagePreviewPage(remotePath: '/a.jpg', displayName: 'a.jpg'),
+              home: ImagePreviewPage(
+                remotePath: '/a.jpg',
+                displayName: 'a.jpg',
+              ),
             ),
           ),
         );

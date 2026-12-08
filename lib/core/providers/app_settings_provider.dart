@@ -109,6 +109,8 @@ class AppSettingsState {
     this.desktopModifiedColWidth = 172,
     this.externalPlayerPath = '',
     this.externalPlayerSyncProgress = true,
+    this.browserSortField = 'name',
+    this.browserSortAscending = true,
     this.hiddenLocalRoots = const <String>[],
     this.customLocalRoots = const <String>[],
   });
@@ -217,6 +219,12 @@ class AppSettingsState {
   /// playback progress (`MX Player` / `Nova` / `mpvKt` / `VLC` / `JustPlayer`).
   final bool externalPlayerSyncProgress;
 
+  /// Persisted browser sort field (`name` / `size` / `modifiedAt`).
+  final String browserSortField;
+
+  /// Persisted browser sort direction (`true` = ascending).
+  final bool browserSortAscending;
+
   /// Default local root paths removed by the user from the Desktop sidebar.
   final List<String> hiddenLocalRoots;
 
@@ -288,6 +296,8 @@ class AppSettingsState {
     double? desktopModifiedColWidth,
     String? externalPlayerPath,
     bool? externalPlayerSyncProgress,
+    String? browserSortField,
+    bool? browserSortAscending,
     List<String>? hiddenLocalRoots,
     List<String>? customLocalRoots,
   }) => AppSettingsState(
@@ -331,6 +341,8 @@ class AppSettingsState {
     externalPlayerPath: externalPlayerPath ?? this.externalPlayerPath,
     externalPlayerSyncProgress:
         externalPlayerSyncProgress ?? this.externalPlayerSyncProgress,
+    browserSortField: browserSortField ?? this.browserSortField,
+    browserSortAscending: browserSortAscending ?? this.browserSortAscending,
     hiddenLocalRoots: hiddenLocalRoots ?? this.hiddenLocalRoots,
     customLocalRoots: customLocalRoots ?? this.customLocalRoots,
   );
@@ -370,6 +382,8 @@ class AppSettingsState {
     'desktopModifiedColWidth': desktopModifiedColWidth,
     'externalPlayerPath': externalPlayerPath,
     'externalPlayerSyncProgress': externalPlayerSyncProgress,
+    'browserSortField': browserSortField,
+    'browserSortAscending': browserSortAscending,
     'hiddenLocalRoots': hiddenLocalRoots,
     'customLocalRoots': customLocalRoots,
   });
@@ -416,11 +430,10 @@ class AppSettingsState {
       orElse: () => HdrToneMapping.auto,
     );
     final rawBuffer = (map['playerBufferMb'] as num?)?.toInt() ?? 128;
-    final bufferMb = rawBuffer <= 48
-        ? 32
-        : rawBuffer >= 200
-        ? 256
-        : 128;
+    const validBuffers = <int>[16, 32, 48, 64, 128, 256];
+    final bufferMb = validBuffers.reduce(
+      (a, b) => (a - rawBuffer).abs() <= (b - rawBuffer).abs() ? a : b,
+    );
     final subScale = ((map['subtitleScale'] as num?)?.toDouble() ?? 1.0).clamp(
       0.7,
       1.6,
@@ -484,6 +497,8 @@ class AppSettingsState {
       externalPlayerPath: map['externalPlayerPath'] as String? ?? '',
       externalPlayerSyncProgress:
           map['externalPlayerSyncProgress'] as bool? ?? true,
+      browserSortField: map['browserSortField'] as String? ?? 'name',
+      browserSortAscending: map['browserSortAscending'] as bool? ?? true,
       hiddenLocalRoots: List<String>.unmodifiable(
         (map['hiddenLocalRoots'] as List<dynamic>? ?? const <dynamic>[])
             .whereType<String>(),
@@ -800,6 +815,19 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   /// Toggles optional Android external-player playback progress return sync.
   void setExternalPlayerSyncProgress(bool enabled) {
     state = state.copyWith(externalPlayerSyncProgress: enabled);
+    _persist();
+  }
+
+  /// Persists the active file-browser sort column and direction across restarts.
+  void setBrowserSort({required String field, required bool ascending}) {
+    if (state.browserSortField == field &&
+        state.browserSortAscending == ascending) {
+      return;
+    }
+    state = state.copyWith(
+      browserSortField: field,
+      browserSortAscending: ascending,
+    );
     _persist();
   }
 

@@ -143,20 +143,28 @@ void main() {
       await tester.tap(find.byIcon(Icons.delete_outline_rounded).first);
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
-      expect(container.read(serverListProvider).value, hasLength(initialServers.length));
+      expect(
+        container.read(serverListProvider).value,
+        hasLength(initialServers.length),
+      );
 
       // Tap cancel -> site remains preserved.
       await tester.tap(find.byType(TextButton).first);
       await tester.pumpAndSettle();
-      expect(container.read(serverListProvider).value, hasLength(initialServers.length));
+      expect(
+        container.read(serverListProvider).value,
+        hasLength(initialServers.length),
+      );
 
       // Tap delete again and confirm -> site is removed.
       await tester.tap(find.byIcon(Icons.delete_outline_rounded).first);
       await tester.pumpAndSettle();
-      await tester.tap(find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.byType(FilledButton),
-      ));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(FilledButton),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(
         container.read(serverListProvider).value,
@@ -165,19 +173,22 @@ void main() {
     },
   );
 
-  test('P1-07: ServerListNotifier hydrates 64-hex folder vault key on startup', () async {
-    final repo = FakeCoreRepository();
-    final secretStore = MemorySecretStore();
-    final container = ProviderContainer(
-      overrides: [
-        coreRepositoryProvider.overrideWithValue(repo),
-        secretStoreProvider.overrideWithValue(secretStore),
-      ],
-    );
-    addTearDown(container.dispose);
+  test(
+    'P1-07: ServerListNotifier hydrates 64-hex folder vault key on startup',
+    () async {
+      final repo = FakeCoreRepository();
+      final secretStore = MemorySecretStore();
+      final container = ProviderContainer(
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(secretStore),
+        ],
+      );
+      addTearDown(container.dispose);
 
-    await container.read(serverListProvider.future);
-    expect(repo.folderVaultKey, isNotNull);
-    expect(repo.folderVaultKey, hasLength(64));
-  });
+      await container.read(serverListProvider.future);
+      expect(repo.folderVaultKey, isNotNull);
+      expect(repo.folderVaultKey, hasLength(64));
+    },
+  );
 }

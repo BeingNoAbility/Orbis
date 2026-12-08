@@ -107,8 +107,16 @@ abstract final class BrowserEntryActions {
           queued > 0
               ? (strings.l10n.queuedTransferS(queued, choice.serverName))
               : isCopy
-              ? (strings.l10n.copiedItemSTo(names.length, choice.serverName, choice.dirPath))
-              : (strings.l10n.movedItemSTo(names.length, choice.serverName, choice.dirPath)),
+              ? (strings.l10n.copiedItemSTo(
+                  names.length,
+                  choice.serverName,
+                  choice.dirPath,
+                ))
+              : (strings.l10n.movedItemSTo(
+                  names.length,
+                  choice.serverName,
+                  choice.dirPath,
+                )),
         ),
       ),
     );
@@ -128,6 +136,14 @@ abstract final class BrowserEntryActions {
     final outcome = await NativeFileBridge.pickOpenFilePaths(
       title: strings.l10n.selectFilesToUpload,
     );
+    if (outcome.status == NativePickerStatus.insufficientStorage) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(strings.l10n.uploadInsufficientSpace)),
+        );
+      }
+      return;
+    }
     if (outcome.status == NativePickerStatus.cancelled) return;
     var localPaths = outcome.paths;
     if (allowManualPathFallback &&
@@ -162,10 +178,51 @@ abstract final class BrowserEntryActions {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          strings.l10n.queuedFileSForUpload(localPaths.length),
-        ),
+        content: Text(strings.l10n.queuedFileSForUpload(localPaths.length)),
       ),
+    );
+  }
+
+  /// Opens the native directory picker on Desktop and queues a local folder
+  /// for recursive upload into [currentDir] via the shared Rust transfer engine.
+  static Future<void> promptUploadFolder(
+    BuildContext context,
+    WidgetRef ref, {
+    required String currentDir,
+    bool openTransferDrawer = false,
+  }) async {
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null || serverId == kLocalServerId) return;
+    final strings = ref.read(appStringsProvider);
+    final picked = await NativeFileBridge.pickDirectoryPath(
+      title: strings.l10n.selectFolderToUpload,
+    );
+    if (picked == null || picked.trim().isEmpty || !context.mounted) return;
+    final normalized = picked.trim().replaceAll('\\', '/');
+    final stripped = normalized.endsWith('/') && normalized.length > 1
+        ? normalized.substring(0, normalized.length - 1)
+        : normalized;
+    final slash = stripped.lastIndexOf('/');
+    final srcDir = slash <= 0 ? '/' : stripped.substring(0, slash);
+    final folderName = slash >= 0 ? stripped.substring(slash + 1) : stripped;
+    if (folderName.isEmpty) return;
+
+    final queued = await ref
+        .read(browserProvider.notifier)
+        .transferItemsTo(
+          srcServerId: kLocalServerId,
+          srcDir: srcDir,
+          dstServerId: serverId,
+          dstDir: currentDir,
+          names: <String>[folderName],
+          isMove: false,
+        );
+    if (!context.mounted || queued < 0) return;
+    if (openTransferDrawer) {
+      ref.read(transferDrawerProvider.notifier).setOpen(true);
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(strings.l10n.queuedFolderForUpload(folderName))),
     );
   }
 

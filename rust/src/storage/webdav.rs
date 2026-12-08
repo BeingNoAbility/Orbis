@@ -774,8 +774,8 @@ fn parse_multistatus_inner(
             Ok(Event::Text(event)) => {
                 if capture.is_some() {
                     let raw = event.decode().unwrap_or_default();
-                    let unescaped = quick_xml::escape::unescape(raw.as_ref())
-                        .unwrap_or_else(|_| raw.clone());
+                    let unescaped =
+                        quick_xml::escape::unescape(raw.as_ref()).unwrap_or_else(|_| raw.clone());
                     buffer.push_str(unescaped.as_ref());
                 }
             }
@@ -895,9 +895,7 @@ fn href_to_virtual_path(href: &str, base_path: &str) -> String {
         Some(idx) => &without_scheme[..idx],
         None => without_scheme,
     };
-    let decoded = percent_decode_str(raw_path)
-        .decode_utf8_lossy()
-        .to_string();
+    let decoded = percent_decode_str(raw_path).decode_utf8_lossy().to_string();
     let stripped = if base_path.is_empty() {
         decoded
     } else {

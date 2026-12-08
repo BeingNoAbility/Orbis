@@ -46,7 +46,12 @@ class DesktopSettingsView extends ConsumerWidget {
     final sidecarSummary = sidecarStatus == null
         ? ''
         : sidecarStatus.phase == SidecarPhase.running
-        ? (strings.l10n.running2(sidecarStatus.localUrl, sidecarStatus.installedVersion.isNotEmpty ? ' · ${sidecarStatus.installedVersion}' : ''))
+        ? (strings.l10n.running2(
+            sidecarStatus.localUrl,
+            sidecarStatus.installedVersion.isNotEmpty
+                ? ' · ${sidecarStatus.installedVersion}'
+                : '',
+          ))
         : sidecarStatus.installed
         ? (strings.l10n.installedStopped)
         : (strings.l10n.notInstalledOnDemand40);
@@ -66,7 +71,7 @@ class DesktopSettingsView extends ConsumerWidget {
                   title: Text(strings.themeModeLabel),
                   trailing: OrbisSegmentedPill<ThemeMode>(
                     expand: false,
-                    compact: true,
+                    compact: !capabilities.isTouchPrimary,
                     selected: settings.themeMode,
                     options: <OrbisSegmentOption<ThemeMode>>[
                       OrbisSegmentOption<ThemeMode>(
@@ -91,7 +96,7 @@ class DesktopSettingsView extends ConsumerWidget {
                   title: Text(strings.languageLabel),
                   trailing: OrbisSegmentedPill<AppLanguagePreference>(
                     expand: false,
-                    compact: true,
+                    compact: !capabilities.isTouchPrimary,
                     selected: settings.languagePreference,
                     options: <OrbisSegmentOption<AppLanguagePreference>>[
                       OrbisSegmentOption<AppLanguagePreference>(
@@ -117,7 +122,7 @@ class DesktopSettingsView extends ConsumerWidget {
                   subtitle: Text(strings.fontSizeSubtitle),
                   trailing: OrbisSegmentedPill<double>(
                     expand: false,
-                    compact: true,
+                    compact: !capabilities.isTouchPrimary,
                     selected:
                         const <double>[
                           0.9,
@@ -180,24 +185,17 @@ class DesktopSettingsView extends ConsumerWidget {
                   const Divider(height: 1),
                   ListTile(
                     leading: const Icon(Icons.tune_rounded),
-                    title: Text(
-                      strings.l10n.manageLocalService,
-                    ),
-                    subtitle: Text(
-                      strings.l10n.mount40CloudDrivesLocally,
-                    ),
+                    title: Text(strings.l10n.manageLocalService),
+                    subtitle: Text(strings.l10n.mount40CloudDrivesLocally),
                     trailing: FilledButton.tonal(
                       onPressed: () => LocalOpenListDialog.show(context),
                       child: Text(strings.l10n.manage),
                     ),
-                    onTap: () => LocalOpenListDialog.show(context),
                   ),
                   const Divider(height: 1),
                   SwitchListTile(
                     secondary: const Icon(Icons.power_settings_new_rounded),
-                    title: Text(
-                      strings.l10n.autoStartWithOrbis,
-                    ),
+                    title: Text(strings.l10n.autoStartWithOrbis),
                     value: sidecarStatus.installed && sidecarStatus.autoStart,
                     onChanged: sidecarStatus.installed
                         ? (v) => ref
@@ -208,9 +206,7 @@ class DesktopSettingsView extends ConsumerWidget {
                   const Divider(height: 1),
                   SwitchListTile(
                     secondary: const Icon(Icons.wifi_tethering_rounded),
-                    title: Text(
-                      strings.l10n.allowLanAccessMobileTv,
-                    ),
+                    title: Text(strings.l10n.allowLanAccessMobileTv),
                     value: sidecarStatus.bindLan,
                     onChanged: (v) => ref
                         .read(localOpenListProvider.notifier)
@@ -240,7 +236,8 @@ class DesktopSettingsView extends ConsumerWidget {
                     selectedValue: settings.playerLeftSwipeAction,
                     options: PlayerVerticalSwipeAction.values
                         .map(
-                          (a) => (a, verticalSwipeActionLabel(a, strings), null),
+                          (a) =>
+                              (a, verticalSwipeActionLabel(a, strings), null),
                         )
                         .toList(growable: false),
                     onSelected: settingsNotifier.setPlayerLeftSwipeAction,
@@ -256,7 +253,8 @@ class DesktopSettingsView extends ConsumerWidget {
                     selectedValue: settings.playerRightSwipeAction,
                     options: PlayerVerticalSwipeAction.values
                         .map(
-                          (a) => (a, verticalSwipeActionLabel(a, strings), null),
+                          (a) =>
+                              (a, verticalSwipeActionLabel(a, strings), null),
                         )
                         .toList(growable: false),
                     onSelected: settingsNotifier.setPlayerRightSwipeAction,
@@ -264,9 +262,7 @@ class DesktopSettingsView extends ConsumerWidget {
                   const Divider(height: 1),
                   SwitchListTile(
                     secondary: const Icon(Icons.touch_app_outlined),
-                    title: Text(
-                      strings.l10n.doubleTapSidesToSeek,
-                    ),
+                    title: Text(strings.l10n.doubleTapSidesToSeek),
                     value: settings.playerDoubleTapSidesSeek,
                     onChanged: settingsNotifier.setPlayerDoubleTapSidesSeek,
                   ),
@@ -296,7 +292,7 @@ class DesktopSettingsView extends ConsumerWidget {
               icon: Icons.video_settings_outlined,
               title: strings.l10n.playbackVideoEngineTuning,
               subtitle: isMedia3Only
-                  ? 'Media3 · ${androidHwdecModeLabel(normalizedAndroidHwdec, strings)} · ${settings.playerBufferMb} MB'
+                  ? 'Media3 · ${androidHwdecModeLabel(normalizedAndroidHwdec, strings)} · ${settings.playerBufferMb.clamp(16, 48)} MB'
                   : 'libmpv · ${hwdecModeLabel(settings.hwdecMode, strings)} · ${videoQualityLabel(settings.videoQualityProfile, strings)} · ${settings.playerBufferMb} MB',
               children: [
                 const Divider(height: 1),
@@ -308,11 +304,7 @@ class DesktopSettingsView extends ConsumerWidget {
                   selectedValue: settings.playerSeekSeconds,
                   options: <(int, String, String?)>[
                     (5, strings.l10n.msg5Seconds, null),
-                    (
-                      10,
-                      strings.l10n.msg10SecondsDefault,
-                      null,
-                    ),
+                    (10, strings.l10n.msg10SecondsDefault, null),
                     (15, strings.l10n.msg15Seconds, null),
                     (30, strings.l10n.msg30Seconds, null),
                     (60, strings.l10n.msg60Seconds, null),
@@ -344,8 +336,16 @@ class DesktopSettingsView extends ConsumerWidget {
                       : settings.hwdecMode,
                   options: isMedia3Only
                       ? <(HwdecMode, String, String?)>[
-                          (HwdecMode.autoSafe, strings.l10n.media3HwdecAuto, null),
-                          (HwdecMode.disabled, strings.l10n.media3HwdecSw, null),
+                          (
+                            HwdecMode.autoSafe,
+                            strings.l10n.media3HwdecAuto,
+                            null,
+                          ),
+                          (
+                            HwdecMode.disabled,
+                            strings.l10n.media3HwdecSw,
+                            null,
+                          ),
                         ]
                       : HwdecMode.values
                             .map((m) => (m, hwdecModeLabel(m, strings), null))
@@ -360,16 +360,26 @@ class DesktopSettingsView extends ConsumerWidget {
                   settings: settings,
                   settingsNotifier: settingsNotifier,
                   isMedia3Only: isMedia3Only,
-                  includeAudioPassthrough: true,
+                  includeAudioPassthrough: !isMedia3Only,
                   includeCustomMpv: false,
                 ),
+                if (isMedia3Only) ...[
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.open_in_new_rounded),
+                    title: Text(strings.l10n.externalPlayerSyncProgressTitle),
+                    subtitle: Text(
+                      strings.l10n.externalPlayerSyncProgressSubtitle,
+                    ),
+                    value: settings.externalPlayerSyncProgress,
+                    onChanged: settingsNotifier.setExternalPlayerSyncProgress,
+                  ),
+                ],
                 if (!isMedia3Only) ...[
                   const Divider(height: 1),
                   ListTile(
                     leading: const Icon(Icons.open_in_new_rounded),
-                    title: Text(
-                      strings.l10n.externalPlayerDirectStream,
-                    ),
+                    title: Text(strings.l10n.externalPlayerDirectStream),
                     subtitle: Text(
                       settings.externalPlayerPath.trim().isEmpty
                           ? (strings.l10n.autoDetectIinaPotplayerMpv)
@@ -428,14 +438,26 @@ class DesktopSettingsView extends ConsumerWidget {
             ),
             const SizedBox(height: 12),
 
-            // 4. Collapsible: Subtitle Rendering & Anti-Garble
+            // 4. Collapsible: Subtitle Rendering & Anti-Garble (Desktop) / Appearance (Android Media3)
             CollapsibleSettingsCard(
               icon: Icons.subtitles_outlined,
-              title: strings.l10n.subtitlesAntiGarble,
+              title: isMedia3Only
+                  ? strings.l10n.subtitleAppearanceTitle
+                  : strings.l10n.subtitlesAntiGarble,
               subtitle: isMedia3Only
                   ? '${(settings.subtitleScale * 100).round()}% · ${settings.subtitlePos}%'
                   : '${subCodepage.label} · ${subFont.isEmpty ? (strings.l10n.system) : subFont}',
               children: [
+                if (isMedia3Only) ...[
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.info_outline_rounded, size: 20),
+                    title: Text(
+                      strings.l10n.subtitleTextOnlyNote,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ],
                 if (!isMedia3Only) ...[
                   const Divider(height: 1),
                   InlineAccordionSelector<SubtitleCodepagePreference>(
@@ -676,24 +698,16 @@ class DesktopSettingsView extends ConsumerWidget {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.sync_alt_rounded),
-                  title: Text(
-                    strings.l10n.crossDeviceConfigSyncImport,
-                  ),
-                  subtitle: Text(
-                    strings.l10n.exportQrJsonSiteBundle,
-                  ),
+                  title: Text(strings.l10n.crossDeviceConfigSyncImport),
+                  subtitle: Text(strings.l10n.exportQrJsonSiteBundle),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => showConfigSyncDialog(context),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.auto_awesome_outlined),
-                  title: Text(
-                    strings.l10n.runSetupWizardAgain,
-                  ),
-                  subtitle: Text(
-                    strings.l10n.walkThroughThemeSiteSetup,
-                  ),
+                  title: Text(strings.l10n.runSetupWizardAgain),
+                  subtitle: Text(strings.l10n.walkThroughThemeSiteSetup),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => context.push('/onboarding'),
                 ),

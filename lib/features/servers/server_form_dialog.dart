@@ -76,9 +76,7 @@ class ServerFormDialog extends ConsumerWidget {
                       await LocalOpenListDialog.show(nav.context);
                     },
                     icon: const Icon(Icons.hub_rounded, size: 17),
-                    label: Text(
-                      strings.l10n.noOpenlistServerYetLaunch,
-                    ),
+                    label: Text(strings.l10n.noOpenlistServerYetLaunch),
                   ),
                 ),
               ],

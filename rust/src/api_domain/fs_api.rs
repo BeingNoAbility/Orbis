@@ -89,11 +89,7 @@ pub async fn list_directory(
                                     .db
                                     .run_blocking(move |db| {
                                         db.put_dir_cache(
-                                            &sid_w,
-                                            &dir_w,
-                                            &entries_w,
-                                            total_w,
-                                            updated_at,
+                                            &sid_w, &dir_w, &entries_w, total_w, updated_at,
                                         )
                                     })
                                     .await
@@ -282,10 +278,8 @@ pub async fn move_items(
 
 pub async fn get_cache_stats() -> CoreResult<CacheStats> {
     let core = core()?;
-    let (dir_cache_entries, dir_cache_bytes) = core
-        .db
-        .run_blocking(|db| db.dir_cache_stats())
-        .await?;
+    let (dir_cache_entries, dir_cache_bytes) =
+        core.db.run_blocking(|db| db.dir_cache_stats()).await?;
     let archive_cache_entries = core.archive_cache_len().await;
     Ok(CacheStats {
         dir_cache_entries,

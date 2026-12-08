@@ -176,178 +176,179 @@ class DesktopSiteSidebar extends ConsumerWidget {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 24),
               children: [
-              // 0. Top-level workspace navigation
-              if (onSelectSection != null || onToggleTransfers != null) ...[
-                if (onSelectSection != null) ...[
-                  navRow(
-                    icon: Icons.apps_rounded,
-                    label: strings.l10n.allLocations,
-                    selected: section == DesktopContentSection.hub,
-                    onTap: () => onSelectSection!(DesktopContentSection.hub),
-                  ),
-                  navRow(
-                    icon: Icons.star_outline_rounded,
-                    label: strings.l10n.favorites3,
-                    selected: section == DesktopContentSection.favorites,
-                    count: library.favorites.length,
-                    onTap: () =>
-                        onSelectSection!(DesktopContentSection.favorites),
-                  ),
-                  navRow(
-                    icon: Icons.history_rounded,
-                    label: strings.l10n.recentHistory,
-                    selected: section == DesktopContentSection.history,
-                    count: library.history.length,
-                    onTap: () =>
-                        onSelectSection!(DesktopContentSection.history),
+                // 0. Top-level workspace navigation
+                if (onSelectSection != null || onToggleTransfers != null) ...[
+                  if (onSelectSection != null) ...[
+                    navRow(
+                      icon: Icons.apps_rounded,
+                      label: strings.l10n.allLocations,
+                      selected: section == DesktopContentSection.hub,
+                      onTap: () => onSelectSection!(DesktopContentSection.hub),
+                    ),
+                    navRow(
+                      icon: Icons.star_outline_rounded,
+                      label: strings.l10n.favorites3,
+                      selected: section == DesktopContentSection.favorites,
+                      count: library.favorites.length,
+                      onTap: () =>
+                          onSelectSection!(DesktopContentSection.favorites),
+                    ),
+                    navRow(
+                      icon: Icons.history_rounded,
+                      label: strings.l10n.recentHistory,
+                      selected: section == DesktopContentSection.history,
+                      count: library.history.length,
+                      onTap: () =>
+                          onSelectSection!(DesktopContentSection.history),
+                    ),
+                  ],
+                  if (onToggleTransfers != null)
+                    navRow(
+                      icon: Icons.swap_vert_rounded,
+                      label: strings.l10n.transfersTitle,
+                      selected: transfersOpen,
+                      count: runningTransfers,
+                      accentCount: true,
+                      onTap: onToggleTransfers!,
+                    ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 6),
+                    child: Divider(height: 1),
                   ),
                 ],
-                if (onToggleTransfers != null)
-                  navRow(
-                    icon: Icons.swap_vert_rounded,
-                    label: strings.l10n.transfersTitle,
-                    selected: transfersOpen,
-                    count: runningTransfers,
-                    accentCount: true,
-                    onTap: onToggleTransfers!,
-                  ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 6),
-                  child: Divider(height: 1),
-                ),
-              ],
 
-              // 1. Remote Cloud Sites section
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
-                child: Text(
-                  strings.l10n.cloudSites,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: scheme.primary,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              servers.when(
-                loading: () => const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Center(
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                ),
-                error: (error, _) => Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Text(
-                    error.toString(),
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ),
-                data: (list) {
-                  if (list.isEmpty) {
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
-                      child: Text(
-                        strings.l10n.noCloudSitesYet,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    );
-                  }
-                  return Column(
-                    children: [
-                      for (final server in list)
-                        _buildSiteItem(
-                          context,
-                          ref,
-                          server,
-                          selected:
-                              section == DesktopContentSection.files &&
-                              server.id == activeId,
-                        ),
-                    ],
-                  );
-                },
-              ),
-
-              // 2. Removable & customizable Local Drives & Folders section
-              if (defaultLocalRoots.isNotEmpty ||
-                  visibleLocalRoots.isNotEmpty) ...[
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 6),
-                  child: Divider(height: 1),
-                ),
+                // 1. Remote Cloud Sites section
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 2, 4, 4),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          strings.l10n.localDrives3,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: scheme.primary,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      Builder(
-                        builder: (btnCtx) => IconButton(
-                          tooltip: strings.l10n.addOrRestoreLocalFolders,
-                          visualDensity: VisualDensity.compact,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 24,
-                            minHeight: 24,
-                          ),
-                          iconSize: 16,
-                          color: scheme.onSurfaceVariant,
-                          onPressed: () {
-                            final box = btnCtx.findRenderObject() as RenderBox?;
-                            final pos = box == null
-                                ? const Offset(200, 320)
-                                : box.localToGlobal(
-                                    Offset(box.size.width, box.size.height),
-                                  );
-                            unawaited(
-                              showManageLocalRootsMenu(context, ref, pos),
-                            );
-                          },
-                          icon: const Icon(Icons.add_rounded),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                for (final item in visibleLocalRoots)
-                  _SidebarLocalRootRow(
-                    label: localLabel(item.root),
-                    icon: localRootIcon(item.root.kind),
-                    path: item.root.path,
-                    selected:
-                        section == DesktopContentSection.files &&
-                        activeId == kLocalServerId &&
-                        currentPath == item.root.path,
-                    removeTooltip: strings.l10n.removeFromSidebar,
-                    onTap: () {
-                      if (onOpenLocation != null) {
-                        onOpenLocation!(kLocalServerId, item.root.path);
-                        return;
-                      }
-                      onSelectSection?.call(DesktopContentSection.files);
-                      ref
-                          .read(activeServerIdProvider.notifier)
-                          .select(kLocalServerId);
-                      ref
-                          .read(browserProvider.notifier)
-                          .navigateTo(item.root.path);
-                    },
-                    onRemove: () => removeManagedLocalRoot(ref, item),
-                    onContextMenu: (pos) => unawaited(
-                      _showLocalRootContextMenu(context, ref, pos, item),
+                  padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+                  child: Text(
+                    strings.l10n.cloudSites,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
+                ),
+                servers.when(
+                  loading: () => const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Center(
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                  error: (error, _) => Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Text(
+                      error.toString(),
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+                  data: (list) {
+                    if (list.isEmpty) {
+                      return Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+                        child: Text(
+                          strings.l10n.noCloudSitesYet,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      );
+                    }
+                    return Column(
+                      children: [
+                        for (final server in list)
+                          _buildSiteItem(
+                            context,
+                            ref,
+                            server,
+                            selected:
+                                section == DesktopContentSection.files &&
+                                server.id == activeId,
+                          ),
+                      ],
+                    );
+                  },
+                ),
+
+                // 2. Removable & customizable Local Drives & Folders section
+                if (defaultLocalRoots.isNotEmpty ||
+                    visibleLocalRoots.isNotEmpty) ...[
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 6),
+                    child: Divider(height: 1),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 2, 4, 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            strings.l10n.localDrives3,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: scheme.primary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        Builder(
+                          builder: (btnCtx) => IconButton(
+                            tooltip: strings.l10n.addOrRestoreLocalFolders,
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 24,
+                              minHeight: 24,
+                            ),
+                            iconSize: 16,
+                            color: scheme.onSurfaceVariant,
+                            onPressed: () {
+                              final box =
+                                  btnCtx.findRenderObject() as RenderBox?;
+                              final pos = box == null
+                                  ? const Offset(200, 320)
+                                  : box.localToGlobal(
+                                      Offset(box.size.width, box.size.height),
+                                    );
+                              unawaited(
+                                showManageLocalRootsMenu(context, ref, pos),
+                              );
+                            },
+                            icon: const Icon(Icons.add_rounded),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  for (final item in visibleLocalRoots)
+                    _SidebarLocalRootRow(
+                      label: localLabel(item.root),
+                      icon: localRootIcon(item.root.kind),
+                      path: item.root.path,
+                      selected:
+                          section == DesktopContentSection.files &&
+                          activeId == kLocalServerId &&
+                          currentPath == item.root.path,
+                      removeTooltip: strings.l10n.removeFromSidebar,
+                      onTap: () {
+                        if (onOpenLocation != null) {
+                          onOpenLocation!(kLocalServerId, item.root.path);
+                          return;
+                        }
+                        onSelectSection?.call(DesktopContentSection.files);
+                        ref
+                            .read(activeServerIdProvider.notifier)
+                            .select(kLocalServerId);
+                        ref
+                            .read(browserProvider.notifier)
+                            .navigateTo(item.root.path);
+                      },
+                      onRemove: () => removeManagedLocalRoot(ref, item),
+                      onContextMenu: (pos) => unawaited(
+                        _showLocalRootContextMenu(context, ref, pos, item),
+                      ),
+                    ),
+                ],
               ],
-            ],
             ),
           ),
         ),

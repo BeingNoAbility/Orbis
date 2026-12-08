@@ -317,7 +317,6 @@ class _TvCard extends StatelessWidget {
   }
 }
 
-
 class _TvAlphabetStrip extends StatelessWidget {
   const _TvAlphabetStrip({
     required this.selectedBucket,
@@ -471,7 +470,9 @@ class _TvContinueWatchingShelf extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         SizedBox(
-          height: (68 * MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.0)).clamp(68.0, 124.0),
+          height:
+              (68 * MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.0))
+                  .clamp(68.0, 124.0),
           child: FocusTraversalGroup(
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
@@ -483,9 +484,7 @@ class _TvContinueWatchingShelf extends StatelessWidget {
                 final title = p.posix.basename(item.remotePath);
                 final posMs = item.positionMs.toInt();
                 final durMs = item.durationMs.toInt();
-                final ratio = durMs > 0
-                    ? (posMs / durMs).clamp(0.0, 1.0)
-                    : 0.0;
+                final ratio = durMs > 0 ? (posMs / durMs).clamp(0.0, 1.0) : 0.0;
                 final node = index < nodes.length ? nodes[index] : null;
                 return SizedBox(
                   width: 248,

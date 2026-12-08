@@ -76,6 +76,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   void _toggleViewMode() {
     ref.read(browserGridViewProvider.notifier).toggle();
   }
+
   final ValueNotifier<({double? size, double? modified})> _dragColWidths =
       ValueNotifier<({double? size, double? modified})>((
         size: null,
@@ -328,11 +329,16 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                   final statusCustomSummary = switch (_section) {
                     DesktopContentSection.files => null,
                     DesktopContentSection.hub =>
-                      strings.l10n.cloudSitesLocalLocations(serversList.length, localRootsList.length),
-                    DesktopContentSection.favorites =>
-                      strings.l10n.favorites(libraryState.favorites.length),
-                    DesktopContentSection.history =>
-                      strings.l10n.recentItems(libraryState.history.length),
+                      strings.l10n.cloudSitesLocalLocations(
+                        serversList.length,
+                        localRootsList.length,
+                      ),
+                    DesktopContentSection.favorites => strings.l10n.favorites(
+                      libraryState.favorites.length,
+                    ),
+                    DesktopContentSection.history => strings.l10n.recentItems(
+                      libraryState.history.length,
+                    ),
                   };
                   return Padding(
                     padding: const EdgeInsets.all(AppTheme.gutter),
@@ -380,12 +386,23 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                   splitViewOpen: inFiles && _splitViewOpen,
                                   onToggleSplitView: inFiles
                                       ? () {
+                                          final next = !_splitViewOpen;
                                           setState(() {
-                                            _splitViewOpen = !_splitViewOpen;
-                                            if (_splitViewOpen) {
+                                            _splitViewOpen = next;
+                                            if (next) {
                                               _inspectorOpen = false;
                                             }
                                           });
+                                          if (next &&
+                                              MediaQuery.sizeOf(context).width <
+                                                  1560) {
+                                            ref
+                                                .read(
+                                                  transferDrawerProvider
+                                                      .notifier,
+                                                )
+                                                .setOpen(false);
+                                          }
                                         }
                                       : null,
                                 ),
@@ -459,9 +476,16 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                   selected: selected,
                                   speedLimitBps: _speedLimitBps,
                                   customSummary: statusCustomSummary,
-                                  onOpenTransfers: () => ref
-                                      .read(transferDrawerProvider.notifier)
-                                      .setOpen(true),
+                                  onOpenTransfers: () {
+                                    ref
+                                        .read(transferDrawerProvider.notifier)
+                                        .setOpen(true);
+                                    if (MediaQuery.sizeOf(context).width <
+                                            1560 &&
+                                        _splitViewOpen) {
+                                      setState(() => _splitViewOpen = false);
+                                    }
+                                  },
                                   onSelectSpeedLimit: (bps) async {
                                     if (bps < 0) {
                                       await _promptCustomSpeedLimit(context);
@@ -641,5 +665,4 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       ),
     );
   }
-
 }

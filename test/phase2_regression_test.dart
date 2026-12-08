@@ -48,22 +48,25 @@ void main() {
       expect(friendlyTrackLabel(dts, isZh: false), contains('DTS'));
     });
 
-    test('NativeFileBridge cache path is deterministic and leaves /tmp on Linux', () {
-      final path1 = NativeFileBridge.tempCachePathFor(
-        serverId: 'srv-1',
-        remotePath: '/Movies/1917.mkv',
-        fileName: '1917.mkv',
-      );
-      final path2 = NativeFileBridge.tempCachePathFor(
-        serverId: 'srv-1',
-        remotePath: '/Movies/1917.mkv',
-        fileName: '1917.mkv',
-      );
-      expect(path1, equals(path2));
-      expect(path1, endsWith('_1917.mkv'));
-      final defaultDir = NativeFileBridge.effectiveCacheDirPath('');
-      expect(defaultDir, isNot(contains('/tmp/orbis_cache')));
-    });
+    test(
+      'NativeFileBridge cache path is deterministic and leaves /tmp on Linux',
+      () {
+        final path1 = NativeFileBridge.tempCachePathFor(
+          serverId: 'srv-1',
+          remotePath: '/Movies/1917.mkv',
+          fileName: '1917.mkv',
+        );
+        final path2 = NativeFileBridge.tempCachePathFor(
+          serverId: 'srv-1',
+          remotePath: '/Movies/1917.mkv',
+          fileName: '1917.mkv',
+        );
+        expect(path1, equals(path2));
+        expect(path1, endsWith('_1917.mkv'));
+        final defaultDir = NativeFileBridge.effectiveCacheDirPath('');
+        expect(defaultDir, isNot(contains('/tmp/orbis_cache')));
+      },
+    );
 
     testWidgets(
       'ArchivePreviewPage renders Chinese localization and hides 0% local banner',
@@ -221,51 +224,50 @@ void main() {
       },
     );
 
-    testWidgets(
-      'MobileShell hides floating + FAB on read-only site',
-      (tester) async {
-        tester.view.physicalSize = const Size(412, 860);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
+    testWidgets('MobileShell hides floating + FAB on read-only site', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(412, 860);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
 
-        final fake = FakeCoreRepository()
-          ..permissionsByServer['srv-openlist'] = const AccountPermissions(
-            isReadOnly: true,
-            canWrite: false,
-            canRename: false,
-            canMove: false,
-            canCopy: false,
-            canDelete: false,
-            canOfflineDl: false,
-          );
-        addTearDown(fake.dispose);
-        final container = ProviderContainer(
-          overrides: [
-            coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
-            ),
-            settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-          ],
+      final fake = FakeCoreRepository()
+        ..permissionsByServer['srv-openlist'] = const AccountPermissions(
+          isReadOnly: true,
+          canWrite: false,
+          canRename: false,
+          canMove: false,
+          canCopy: false,
+          canDelete: false,
+          canOfflineDl: false,
         );
-        addTearDown(container.dispose);
-        container.read(activeServerIdProvider.notifier).select('srv-openlist');
-
-        await tester.pumpWidget(
-          UncontrolledProviderScope(
-            container: container,
-            child: MaterialApp(
-              theme: AppTheme.light(),
-              home: MobileShell(onOpenEntry: (_) {}),
-            ),
+      addTearDown(fake.dispose);
+      final container = ProviderContainer(
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(fake),
+          appStringsProvider.overrideWithValue(
+            const AppStrings(AppLanguage.zh),
           ),
-        );
-        await tester.pumpAndSettle();
+          settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(activeServerIdProvider.notifier).select('srv-openlist');
 
-        expect(find.byType(FloatingActionButton), findsNothing);
-      },
-    );
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: MobileShell(onOpenEntry: (_) {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FloatingActionButton), findsNothing);
+    });
 
     testWidgets(
       'TvShell renders Continue Watching shelf at root when playback progress exists',

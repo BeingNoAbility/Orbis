@@ -182,11 +182,11 @@ void main() {
     },
   );
 
-  test('without a selected server the browser reports a clear error', () async {
+  test('without a selected server the browser clears entries without showing a red error', () async {
     final notifier = container.read(browserProvider.notifier);
     await notifier.load();
     final state = container.read(browserProvider);
     expect(state.entries, isEmpty);
-    expect(state.errorMessage, 'No server selected');
+    expect(state.errorMessage, isNull);
   });
 }

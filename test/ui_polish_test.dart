@@ -252,8 +252,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(container.read(browserProvider).path, '/Movies');
 
-      // Switch back to first tab (Home) -> restores '/'.
-      await tester.tap(find.text('Home').first);
+      // Switch back to first tab (root tab titled with active server name) -> restores '/'.
+      await tester.tap(find.text('Living Room NAS').first);
       await tester.pumpAndSettle();
       expect(container.read(browserProvider).path, '/');
     },

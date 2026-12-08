@@ -270,11 +270,13 @@ class MobileSettingsView extends ConsumerWidget {
               secondary: const Icon(Icons.touch_app_outlined),
               title: Text(
                 strings.l10n.doubleTapSidesToSeek,
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
               subtitle: Text(
-                strings.l10n.doubleTapLeftRightThird(settings.playerSeekSeconds),
+                strings.l10n.doubleTapLeftRightThird(
+                  settings.playerSeekSeconds,
+                ),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -304,7 +306,7 @@ class MobileSettingsView extends ConsumerWidget {
           icon: Icons.tune_rounded,
           title: strings.l10n.advancedPlaybackTuning,
           subtitle: isMedia3Only
-              ? 'Media3 · HDR ${androidHdrToneMappingLabel(settings.hdrToneMapping, strings)} · ${settings.playerBufferMb} MB'
+              ? 'Media3 · ${settings.playerBufferMb.clamp(16, 48)} MB · HDR ${androidHdrToneMappingLabel(settings.hdrToneMapping, strings)}'
               : '${videoQualityLabel(settings.videoQualityProfile, strings)} · HDR ${hdrToneMappingLabel(settings.hdrToneMapping, strings)} · ${settings.playerBufferMb} MB',
           children: [
             ...buildCommonPlaybackTuningTiles(
@@ -315,7 +317,7 @@ class MobileSettingsView extends ConsumerWidget {
               settingsNotifier: settingsNotifier,
               showSubtitles: isMedia3Only,
               isMedia3Only: isMedia3Only,
-              includeAudioPassthrough: isMedia3Only,
+              includeAudioPassthrough: false,
               includeAssOverride: !isMedia3Only,
               includeCustomMpv: !isMedia3Only,
               bufferChoices: const <int>[32, 64, 128, 256],
@@ -326,7 +328,7 @@ class MobileSettingsView extends ConsumerWidget {
                 secondary: const Icon(Icons.open_in_new_rounded),
                 title: Text(
                   strings.l10n.externalPlayerSyncProgressTitle,
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
                 subtitle: Text(
@@ -350,7 +352,7 @@ class MobileSettingsView extends ConsumerWidget {
               secondary: const Icon(Icons.history_toggle_off_rounded),
               title: Text(
                 strings.historyToggleTitle,
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
               value: library.historyEnabled,
@@ -390,18 +392,14 @@ class MobileSettingsView extends ConsumerWidget {
             const Divider(height: 1),
             ListTile(
               leading: const Icon(Icons.sync_alt_rounded),
-              title: Text(
-                strings.l10n.crossDeviceConfigSync2,
-              ),
+              title: Text(strings.l10n.crossDeviceConfigSync2),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => showConfigSyncDialog(context),
             ),
             const Divider(height: 1),
             ListTile(
               leading: const Icon(Icons.auto_awesome_outlined),
-              title: Text(
-                strings.l10n.runSetupWizardAgain,
-              ),
+              title: Text(strings.l10n.runSetupWizardAgain),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => context.push('/onboarding'),
             ),

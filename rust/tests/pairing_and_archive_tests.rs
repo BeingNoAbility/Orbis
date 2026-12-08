@@ -333,7 +333,10 @@ async fn pairing_server_shutdown_releases_tcp_port_immediately() {
     let url = server.pairing_url("127.0.0.1");
     let client = reqwest::Client::new();
 
-    assert_eq!(client.get(&url).send().await.unwrap().status().as_u16(), 200);
+    assert_eq!(
+        client.get(&url).send().await.unwrap().status().as_u16(),
+        200
+    );
     server.shutdown();
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(

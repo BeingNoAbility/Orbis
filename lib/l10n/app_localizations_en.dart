@@ -2863,4 +2863,40 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get dismissAction => 'Dismiss';
+
+  @override
+  String get uploadFolder => 'Upload Folder';
+
+  @override
+  String get selectFolderToUpload => 'Select folder to upload';
+
+  @override
+  String queuedFolderForUpload(Object name) {
+    return 'Queued folder \"$name\" for upload';
+  }
+
+  @override
+  String get sortOrderTooltip => 'Sort order';
+
+  @override
+  String get media3BufferSubtitle =>
+      'Android Media3 caps in-memory video buffer at 48 MB to prevent OOM on 32-bit TVs';
+
+  @override
+  String get subtitleAppearanceTitle => 'Subtitle Appearance';
+
+  @override
+  String get subtitleTextOnlyNote =>
+      'Scale & vertical position apply to SRT/VTT text subtitles; libass & Blu-ray PGS keep native styling';
+
+  @override
+  String get appCacheTitle => 'App Cache';
+
+  @override
+  String get appCacheMobileSubtitle =>
+      'Inspect and selectively clear directory cache, artwork, archive indexes & temp files';
+
+  @override
+  String get uploadInsufficientSpace =>
+      'Not enough free storage space to stage the selected file for upload';
 }

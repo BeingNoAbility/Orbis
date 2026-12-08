@@ -1686,5 +1686,22 @@
   },
   "anomalyVideoNoFirstFrame": "Playback is running without video frames (possible decode stall)",
   "anomalyGenericHint": "Playback anomaly detected — try an external player",
-  "dismissAction": "Dismiss"
+  "dismissAction": "Dismiss",
+  "uploadFolder": "Upload Folder",
+  "selectFolderToUpload": "Select folder to upload",
+  "queuedFolderForUpload": "Queued folder \"{name}\" for upload",
+  "@queuedFolderForUpload": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "sortOrderTooltip": "Sort order",
+  "media3BufferSubtitle": "Android Media3 caps in-memory video buffer at 48 MB to prevent OOM on 32-bit TVs",
+  "subtitleAppearanceTitle": "Subtitle Appearance",
+  "subtitleTextOnlyNote": "Scale & vertical position apply to SRT/VTT text subtitles; libass & Blu-ray PGS keep native styling",
+  "appCacheTitle": "App Cache",
+  "appCacheMobileSubtitle": "Inspect and selectively clear directory cache, artwork, archive indexes & temp files",
+  "uploadInsufficientSpace": "Not enough free storage space to stage the selected file for upload"
 }

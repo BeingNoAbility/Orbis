@@ -1096,10 +1096,11 @@ class FakeCoreRepository implements CoreRepository {
     int limit = 12,
   }) async {
     _guard();
-    final items = _progress.values
-        .where((p) => p.serverId == serverId && p.positionMs > 0)
-        .toList(growable: false)
-      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final items =
+        _progress.values
+            .where((p) => p.serverId == serverId && p.positionMs > 0)
+            .toList(growable: false)
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     return items.take(limit.clamp(1, 50)).toList(growable: false);
   }
 

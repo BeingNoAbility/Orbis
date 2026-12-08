@@ -187,10 +187,7 @@ class DesktopInspectorPane extends ConsumerWidget {
                       label: strings.colModified,
                       value: formatModifiedAt(item.modifiedAt),
                     ),
-                    _MetaRow(
-                      label: strings.l10n.path,
-                      value: item.path,
-                    ),
+                    _MetaRow(label: strings.l10n.path, value: item.path),
                     if (item.etag != null)
                       _MetaRow(label: 'ETag', value: item.etag!),
                     const SizedBox(height: 14),
@@ -324,9 +321,7 @@ class DesktopInspectorPane extends ConsumerWidget {
           FilledButton.icon(
             onPressed: onBatchDownload,
             icon: const Icon(Icons.download_outlined, size: 16),
-            label: Text(
-              strings.l10n.download2(fileCount),
-            ),
+            label: Text(strings.l10n.download2(fileCount)),
           ),
         if (canDelete && onBatchDelete != null) ...[
           const SizedBox(height: 8),
@@ -334,9 +329,7 @@ class DesktopInspectorPane extends ConsumerWidget {
             style: OutlinedButton.styleFrom(foregroundColor: scheme.error),
             onPressed: onBatchDelete,
             icon: const Icon(Icons.delete_outline, size: 16),
-            label: Text(
-              strings.l10n.delete2(selectedEntries.length),
-            ),
+            label: Text(strings.l10n.delete2(selectedEntries.length)),
           ),
         ],
       ],

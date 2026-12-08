@@ -71,17 +71,16 @@ pub async fn peek_zip_entries(
         let loc_rel = eocd_rel - 20;
         if read_u32_le(&tail, loc_rel)? == ZIP64_LOCATOR_SIGNATURE {
             let eocd64_offset = read_u64_le(&tail, loc_rel + 8)?;
-            let eocd64_bytes =
-                if eocd64_offset >= tail_start && eocd64_offset + 56 <= total_len {
-                    let s = (eocd64_offset - tail_start) as usize;
-                    tail[s..s + 56].to_vec()
-                } else if eocd64_offset + 56 <= total_len {
-                    fetch_range(http, stream, eocd64_offset, eocd64_offset + 55).await?
-                } else {
-                    return Err(CoreError::InvalidArgument(
-                        "corrupt ZIP64 EOCD offset".to_string(),
-                    ));
-                };
+            let eocd64_bytes = if eocd64_offset >= tail_start && eocd64_offset + 56 <= total_len {
+                let s = (eocd64_offset - tail_start) as usize;
+                tail[s..s + 56].to_vec()
+            } else if eocd64_offset + 56 <= total_len {
+                fetch_range(http, stream, eocd64_offset, eocd64_offset + 55).await?
+            } else {
+                return Err(CoreError::InvalidArgument(
+                    "corrupt ZIP64 EOCD offset".to_string(),
+                ));
+            };
             if eocd64_bytes.len() >= 56 && read_u32_le(&eocd64_bytes, 0)? == ZIP64_EOCD_SIGNATURE {
                 if cd_size == u64::from(U32_SENTINEL) {
                     cd_size = read_u64_le(&eocd64_bytes, 40)?;

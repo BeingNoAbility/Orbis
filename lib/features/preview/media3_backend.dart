@@ -197,7 +197,8 @@ class Media3Backend implements PlayerBackend {
         final rawCode = raw['code'] as String?;
         final current = _status.warning;
         if (current != null) {
-          final matches = rawCode == null ||
+          final matches =
+              rawCode == null ||
               (rawCode == 'video_unsupported' &&
                   current.code == PlaybackWarningCode.videoUnsupported) ||
               (rawCode == 'audio_unsupported' &&
@@ -256,8 +257,7 @@ class Media3Backend implements PlayerBackend {
   }) async {
     _ensureEventSubscription();
     _subtitleCue.value = '';
-    final initialPos =
-        (startPosition != null && startPosition > Duration.zero)
+    final initialPos = (startPosition != null && startPosition > Duration.zero)
         ? startPosition
         : Duration.zero;
     _emit(

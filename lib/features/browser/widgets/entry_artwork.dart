@@ -237,7 +237,8 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
     // on the video card) or inline image preview in Thumbnail Grid.
     final fallbackCover = widget.fallbackCoverPath;
     final inlinePreview = ref.read(appSettingsProvider).gridInlinePreview;
-    final resolvePath = fallbackCover ??
+    final resolvePath =
+        fallbackCover ??
         ((inlinePreview && widget.entry.fileType == FileType.image)
             ? expectedPath
             : null);
@@ -288,10 +289,9 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
     final inlinePreview = ref.watch(
       appSettingsProvider.select((s) => s.gridInlinePreview),
     );
-    final allowDirectThumb =
-        ref.watch(
-          activeServerProvider.select((s) => !(s?.allowInsecureTls ?? false)),
-        );
+    final allowDirectThumb = ref.watch(
+      activeServerProvider.select((s) => !(s?.allowInsecureTls ?? false)),
+    );
     final url =
         (allowDirectThumb ? widget.entry.thumbUrl : null) ??
         ((widget.entry.isDir ||

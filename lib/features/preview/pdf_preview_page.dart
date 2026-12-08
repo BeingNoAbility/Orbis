@@ -142,7 +142,9 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
         child: Scaffold(
           appBar: AppBar(
             title: Text(
-              widget.displayName.isEmpty ? widget.remotePath : widget.displayName,
+              widget.displayName.isEmpty
+                  ? widget.remotePath
+                  : widget.displayName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),

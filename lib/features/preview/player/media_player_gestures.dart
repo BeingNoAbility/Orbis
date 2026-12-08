@@ -338,7 +338,9 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
       onStatusMessage: _showHud,
     );
     if (!mounted) return;
-    final syncEnabled = ref.read(appSettingsProvider).externalPlayerSyncProgress;
+    final syncEnabled = ref
+        .read(appSettingsProvider)
+        .externalPlayerSyncProgress;
     final syncedPosMs = result.positionMs;
     if (syncEnabled && syncedPosMs != null && syncedPosMs > 0) {
       final syncedPos = Duration(milliseconds: syncedPosMs);
@@ -352,5 +354,4 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
       }
     }
   }
-
 }

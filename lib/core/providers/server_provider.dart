@@ -389,9 +389,7 @@ class ManagedLocalRootEntry {
 final visibleLocalRootsProvider = Provider<List<ManagedLocalRootEntry>>((ref) {
   final defaultRoots = ref.watch(localRootsProvider);
   final (hiddenLocalRoots, customLocalRoots) = ref.watch(
-    appSettingsProvider.select(
-      (s) => (s.hiddenLocalRoots, s.customLocalRoots),
-    ),
+    appSettingsProvider.select((s) => (s.hiddenLocalRoots, s.customLocalRoots)),
   );
   final hiddenSet = hiddenLocalRoots.toSet();
   final defaultPaths = defaultRoots.map((r) => r.path).toSet();

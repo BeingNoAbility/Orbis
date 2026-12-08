@@ -43,18 +43,19 @@ String formatTransferEta(int remainingBytes, int speedBps, {bool isZh = true}) {
   return AppStrings.l10nFor(isZh).hMLeft(hrs, remM);
 }
 
-/// Colour of the status badge calibrated to >= 4.5:1 contrast on both themes.
+/// Colour of the status badge calibrated to >= 4.5:1 contrast on both themes,
+/// including when rendered inside tinted status pills.
 Color transferStatusColor(TransferStatus status, ColorScheme scheme) {
   final isDark = scheme.brightness == Brightness.dark;
   return switch (status) {
     TransferStatus.pending =>
       isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
     TransferStatus.running =>
-      isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0F766E),
+      isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0D5E58),
     TransferStatus.paused =>
-      isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309),
+      isDark ? const Color(0xFFFBBF24) : const Color(0xFF92400E),
     TransferStatus.completed =>
-      isDark ? const Color(0xFF34D399) : const Color(0xFF047857),
+      isDark ? const Color(0xFF34D399) : const Color(0xFF065F46),
     TransferStatus.failed => scheme.error,
     TransferStatus.cancelled =>
       isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
@@ -381,11 +382,18 @@ class _OfflineTaskTile extends ConsumerWidget {
   }
 
   Color _stateColor(ColorScheme scheme) {
-    if (isOfflineTaskSucceeded(task.state)) return const Color(0xFF4FAE8B);
+    final isDark = scheme.brightness == Brightness.dark;
+    if (isOfflineTaskSucceeded(task.state)) {
+      return isDark ? const Color(0xFF34D399) : const Color(0xFF065F46);
+    }
     if (isOfflineTaskFailed(task.state)) return scheme.error;
-    if (task.state == 4) return scheme.outline;
-    if (task.state == 1) return const Color(0xFF2F9E8F);
-    return const Color(0xFFE0A93B);
+    if (task.state == 4) {
+      return isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+    }
+    if (task.state == 1) {
+      return isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0D5E58);
+    }
+    return isDark ? const Color(0xFFFBBF24) : const Color(0xFF92400E);
   }
 
   @override
@@ -442,7 +450,9 @@ class _OfflineTaskTile extends ConsumerWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
-                  color: badgeColor.withValues(alpha: 0.14),
+                  color: badgeColor.withValues(
+                    alpha: scheme.brightness == Brightness.dark ? 0.16 : 0.09,
+                  ),
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
@@ -556,22 +566,14 @@ class _TransferTile extends ConsumerWidget {
         final ok = await NativeFileBridge.openWithNativeApp(task.localPath);
         if (!ok && context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                strings.l10n.couldNotOpen(task.localPath),
-              ),
-            ),
+            SnackBar(content: Text(strings.l10n.couldNotOpen(task.localPath))),
           );
         }
       case 'reveal_folder':
         final ok = await NativeFileBridge.revealInFileManager(task.localPath);
         if (!ok && context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                strings.l10n.location(task.localPath),
-              ),
-            ),
+            SnackBar(content: Text(strings.l10n.location(task.localPath))),
           );
         }
       case 'remove':
@@ -662,7 +664,9 @@ class _TransferTile extends ConsumerWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.14),
+                  color: statusColor.withValues(
+                    alpha: scheme.brightness == Brightness.dark ? 0.16 : 0.09,
+                  ),
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(

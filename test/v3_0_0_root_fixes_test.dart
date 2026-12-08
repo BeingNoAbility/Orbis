@@ -25,10 +25,7 @@ import 'package:orbis/src/rust/models.dart';
 import 'fakes/fake_core_repository.dart';
 
 class _SwitchTrackingBackend implements PlayerBackend {
-  _SwitchTrackingBackend({
-    required this.name,
-    this.stayOpeningOnOpen = false,
-  });
+  _SwitchTrackingBackend({required this.name, this.stayOpeningOnOpen = false});
 
   final String name;
   final bool stayOpeningOnOpen;
@@ -340,69 +337,66 @@ void main() {
       },
     );
 
-    test(
-      'U4: PlayerErrorClassifier never picks Commentary/Description tracks over main feature audio',
-      () {
-        const tracks = <MediaTrackInfo>[
-          MediaTrackInfo(
-            id: '1',
-            title: 'English TrueHD 7.1 Atmos',
-            language: 'eng',
-            codec: 'truehd',
-          ),
-          MediaTrackInfo(
-            id: '2',
-            title: "Director's Commentary (AC3 2.0)",
-            language: 'eng',
-            codec: 'ac3',
-          ),
-          MediaTrackInfo(
-            id: '3',
-            title: 'Audio Description (EAC3 2.0)',
-            language: 'eng',
-            codec: 'eac3',
-          ),
-          MediaTrackInfo(
-            id: '4',
-            title: 'English DTS 5.1 Main',
-            language: 'eng',
-            codec: 'dts',
-          ),
-          MediaTrackInfo(
-            id: '5',
-            title: '中文导评音轨',
-            language: 'chi',
-            codec: 'eac3',
-          ),
-        ];
+    test('U4: PlayerErrorClassifier never picks Commentary/Description tracks over main feature audio', () {
+      const tracks = <MediaTrackInfo>[
+        MediaTrackInfo(
+          id: '1',
+          title: 'English TrueHD 7.1 Atmos',
+          language: 'eng',
+          codec: 'truehd',
+        ),
+        MediaTrackInfo(
+          id: '2',
+          title: "Director's Commentary (AC3 2.0)",
+          language: 'eng',
+          codec: 'ac3',
+        ),
+        MediaTrackInfo(
+          id: '3',
+          title: 'Audio Description (EAC3 2.0)',
+          language: 'eng',
+          codec: 'eac3',
+        ),
+        MediaTrackInfo(
+          id: '4',
+          title: 'English DTS 5.1 Main',
+          language: 'eng',
+          codec: 'dts',
+        ),
+        MediaTrackInfo(
+          id: '5',
+          title: '中文导评音轨',
+          language: 'chi',
+          codec: 'eac3',
+        ),
+      ];
 
-        expect(
-          PlayerErrorClassifier.isCommentaryOrSecondaryTrack(tracks[1]),
-          isTrue,
-        );
-        expect(
-          PlayerErrorClassifier.isCommentaryOrSecondaryTrack(tracks[2]),
-          isTrue,
-        );
-        expect(
-          PlayerErrorClassifier.isCommentaryOrSecondaryTrack(tracks[4]),
-          isTrue,
-        );
-        expect(
-          PlayerErrorClassifier.isCommentaryOrSecondaryTrack(tracks[3]),
-          isFalse,
-        );
+      expect(
+        PlayerErrorClassifier.isCommentaryOrSecondaryTrack(tracks[1]),
+        isTrue,
+      );
+      expect(
+        PlayerErrorClassifier.isCommentaryOrSecondaryTrack(tracks[2]),
+        isTrue,
+      );
+      expect(
+        PlayerErrorClassifier.isCommentaryOrSecondaryTrack(tracks[4]),
+        isTrue,
+      );
+      expect(
+        PlayerErrorClassifier.isCommentaryOrSecondaryTrack(tracks[3]),
+        isFalse,
+      );
 
-        final picked = PlayerErrorClassifier.pickFallbackAudioTrack(
-          tracks,
-          'truehd',
-          preferredLanguage: 'eng',
-          excludeTrackId: '1',
-        );
-        expect(picked, isNotNull);
-        expect(picked!.id, '4');
-      },
-    );
+      final picked = PlayerErrorClassifier.pickFallbackAudioTrack(
+        tracks,
+        'truehd',
+        preferredLanguage: 'eng',
+        excludeTrackId: '1',
+      );
+      expect(picked, isNotNull);
+      expect(picked!.id, '4');
+    });
 
     testWidgets(
       'U4: MediaPlayerPage does NOT proactively downgrade TrueHD when decoder emits no error',
@@ -538,7 +532,10 @@ void main() {
         container.read(activeServerIdProvider.notifier).select('srv-webdav');
         await tester.pumpAndSettle();
         expect(
-          tester.widget<TextField>(find.byType(TextField).first).controller?.text,
+          tester
+              .widget<TextField>(find.byType(TextField).first)
+              .controller
+              ?.text,
           isEmpty,
         );
       },
@@ -689,52 +686,46 @@ void main() {
       },
     );
 
-    test(
-      'Media3Backend.queueInitialExternalSubtitle bundles sidecar .sup into single open() invoke and clears after open',
-      () async {
-        TestWidgetsFlutterBinding.ensureInitialized();
-        const ch = MethodChannel('com.orbis.orbis/test_media3_initial_sub');
-        const ev = EventChannel('com.orbis.orbis/test_media3_initial_sub_ev');
-        final openCalls = <Map<Object?, Object?>>[];
+    test('Media3Backend.queueInitialExternalSubtitle bundles sidecar .sup into single open() invoke and clears after open', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const ch = MethodChannel('com.orbis.orbis/test_media3_initial_sub');
+      const ev = EventChannel('com.orbis.orbis/test_media3_initial_sub_ev');
+      final openCalls = <Map<Object?, Object?>>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(ch, (call) async {
+            if (call.method == 'open') {
+              openCalls.add(call.arguments as Map<Object?, Object?>);
+              return <String, Object>{'textureId': 1, 'useSurfaceView': true};
+            }
+            return null;
+          });
+      addTearDown(() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(ch, (call) async {
-              if (call.method == 'open') {
-                openCalls.add(call.arguments as Map<Object?, Object?>);
-                return <String, Object>{
-                  'textureId': 1,
-                  'useSurfaceView': true,
-                };
-              }
-              return null;
-            });
-        addTearDown(() {
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-              .setMockMethodCallHandler(ch, null);
-        });
+            .setMockMethodCallHandler(ch, null);
+      });
 
-        final backend = Media3Backend(channel: ch, eventChannel: ev);
-        backend.queueInitialExternalSubtitle(
-          'http://127.0.0.1:9999/sub.sup',
-          title: 'Movie.sup',
-          language: 'ZH',
-        );
-        await backend.open(
-          'http://127.0.0.1:9999/movie.mkv',
-          startPosition: const Duration(minutes: 11, seconds: 47),
-        );
-        expect(openCalls, hasLength(1));
-        expect(openCalls.first['startPositionMs'], 707000);
-        expect(openCalls.first['initialSubUri'], 'http://127.0.0.1:9999/sub.sup');
-        expect(openCalls.first['initialSubTitle'], 'Movie.sup');
-        expect(openCalls.first['initialSubLanguage'], 'ZH');
+      final backend = Media3Backend(channel: ch, eventChannel: ev);
+      backend.queueInitialExternalSubtitle(
+        'http://127.0.0.1:9999/sub.sup',
+        title: 'Movie.sup',
+        language: 'ZH',
+      );
+      await backend.open(
+        'http://127.0.0.1:9999/movie.mkv',
+        startPosition: const Duration(minutes: 11, seconds: 47),
+      );
+      expect(openCalls, hasLength(1));
+      expect(openCalls.first['startPositionMs'], 707000);
+      expect(openCalls.first['initialSubUri'], 'http://127.0.0.1:9999/sub.sup');
+      expect(openCalls.first['initialSubTitle'], 'Movie.sup');
+      expect(openCalls.first['initialSubLanguage'], 'ZH');
 
-        // Second open without queuing must not leak the prior initial subtitle.
-        await backend.open('http://127.0.0.1:9999/next.mkv');
-        expect(openCalls, hasLength(2));
-        expect(openCalls.last.containsKey('initialSubUri'), isFalse);
+      // Second open without queuing must not leak the prior initial subtitle.
+      await backend.open('http://127.0.0.1:9999/next.mkv');
+      expect(openCalls, hasLength(2));
+      expect(openCalls.last.containsKey('initialSubUri'), isFalse);
 
-        await backend.dispose();
-      },
-    );
+      await backend.dispose();
+    });
   });
 }
