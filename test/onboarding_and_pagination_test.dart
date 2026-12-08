@@ -70,11 +70,12 @@ class _LargeLibraryRepo extends FakeCoreRepository {
 }
 
 void main() {
-  test('PlayerEnginePreference.auto selects Media3Backend on Android TV and MediaKit elsewhere', () {
+  test('Android unified Media3Backend runs on Android TV/Phone while Desktop uses MediaKit', () {
     expect(
       shouldUseMedia3Backend(
         preference: PlayerEnginePreference.auto,
         isAndroidTv: true,
+        isAndroid: true,
       ),
       isTrue,
     );
@@ -82,13 +83,25 @@ void main() {
       shouldUseMedia3Backend(
         preference: PlayerEnginePreference.auto,
         isAndroidTv: false,
+        isAndroid: true,
       ),
-      isFalse,
+      isTrue,
     );
+    // Even legacy saved mediaKit preferences safely resolve to Media3 on Android
+    // since libmpv is no longer bundled in Android APKs.
     expect(
       shouldUseMedia3Backend(
         preference: PlayerEnginePreference.mediaKit,
         isAndroidTv: true,
+        isAndroid: true,
+      ),
+      isTrue,
+    );
+    expect(
+      shouldUseMedia3Backend(
+        preference: PlayerEnginePreference.auto,
+        isAndroidTv: false,
+        isAndroid: false,
       ),
       isFalse,
     );

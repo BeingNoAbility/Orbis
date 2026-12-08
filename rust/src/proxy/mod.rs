@@ -44,6 +44,10 @@ const MAX_WARM_MEDIA_CACHES: usize = 2;
 /// Kept in an isolated pool so browsing galleries can NEVER evict an active video/audio stream.
 const MAX_PASSTHROUGH_SESSIONS: usize = 256;
 
+/// Hard memory cap (16 MiB) for buffering external text subtitles during automatic
+/// non-UTF-8 -> UTF-8 transcoding; larger files transparently fall back to raw streaming.
+pub const MAX_SUBTITLE_TRANSCODE_BYTES: usize = 16 * 1024 * 1024;
+
 /// Response headers that are safe to forward to the player.
 const FORWARDED_HEADERS: [&str; 5] = [
     "content-type",
@@ -82,8 +86,18 @@ impl Default for ProxyConfig {
 pub enum StreamKind {
     /// Audio/video/PDF/archive stream backed by the sliding-window read-ahead cache.
     Media,
-    /// Lightweight passthrough stream (thumbnails, inline images, sidecar subtitles, covers).
+    /// Lightweight passthrough stream (thumbnails, inline images, binary subtitles, covers).
     Passthrough,
+    /// Text subtitle stream (`.srt`/`.ass`/`.ssa`/`.vtt`/`.sub`) served from the isolated
+    /// passthrough pool with automatic non-UTF-8 (`UTF-16`/`GB18030`/`Big5`/`Shift-JIS`/`Windows-1252`)
+    /// to UTF-8 transcoding (capped at [`MAX_SUBTITLE_TRANSCODE_BYTES`]).
+    SubtitleText,
+}
+
+#[derive(Clone)]
+struct TranscodedSubtitle {
+    bytes: Bytes,
+    content_type: String,
 }
 
 /// Callback used by the proxy to transparently refresh an expired 302 direct link
@@ -154,6 +168,7 @@ struct ProxySession {
     allow_insecure_tls: bool,
     re_resolve_lock: AsyncMutex<()>,
     cache: AsyncMutex<BlockCache>,
+    subtitle_cache: AsyncMutex<Option<TranscodedSubtitle>>,
     last_block: AtomicU64,
     seek_generation: AtomicU64,
     /// Broadcasts seek generation advances so in-flight background prefetches abort immediately.
@@ -176,6 +191,7 @@ impl ProxySession {
             allow_insecure_tls,
             re_resolve_lock: AsyncMutex::new(()),
             cache: AsyncMutex::new(BlockCache::new(max_blocks)),
+            subtitle_cache: AsyncMutex::new(None),
             last_block: AtomicU64::new(u64::MAX),
             seek_generation: AtomicU64::new(0),
             seek_watch,
@@ -365,7 +381,7 @@ impl LocalProxyServer {
             .await
     }
 
-    /// Registers a lightweight zero-cache passthrough stream (thumbnails, artwork, subtitles)
+    /// Registers a lightweight zero-cache passthrough stream (thumbnails, artwork, binary subtitles)
     /// that lives in an isolated pool and can never evict active media sessions.
     pub async fn register_passthrough_stream(
         &self,
@@ -375,6 +391,23 @@ impl LocalProxyServer {
     ) -> String {
         self.register_session(
             StreamKind::Passthrough,
+            resolved,
+            resolver,
+            allow_insecure_tls,
+        )
+        .await
+    }
+
+    /// Registers an external text subtitle stream in the isolated passthrough pool with
+    /// automatic non-UTF-8 -> UTF-8 transcoding (up to [`MAX_SUBTITLE_TRANSCODE_BYTES`]).
+    pub async fn register_subtitle_text_stream(
+        &self,
+        resolved: ResolvedStream,
+        resolver: Option<Arc<dyn StreamResolver>>,
+        allow_insecure_tls: bool,
+    ) -> String {
+        self.register_session(
+            StreamKind::SubtitleText,
             resolved,
             resolver,
             allow_insecure_tls,
@@ -452,7 +485,7 @@ impl LocalProxyServer {
                     cold.cache.lock().await.clear_blocks();
                 }
             }
-            StreamKind::Passthrough => {
+            StreamKind::Passthrough | StreamKind::SubtitleText => {
                 let mut order = self.passthrough_order.lock().await;
                 let mut map = self.passthrough_sessions.write().await;
                 map.insert(session_id.clone(), session);
@@ -732,44 +765,70 @@ async fn fetch_block(
         let range = format!("bytes={start}-{end}");
         let want_len = (end.saturating_sub(start) + 1) as usize;
         let result = async {
-            let resp =
-                send_with_refresh(state, session, reqwest::Method::GET, Some(&range)).await?;
-            let status = resp.status().as_u16();
-            if status == 200 && start > 0 {
-                return Err(format!(
-                    "upstream ignored Range header (returned 200 OK for offset {start})"
-                ));
-            }
-            if status != 206 && status != 200 {
-                return Err(format!("upstream returned {status} for block {block_idx}"));
-            }
-            let ct = resp
-                .headers()
-                .get(reqwest::header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok())
-                .map(|v| v.to_string());
-            let etag = resp
-                .headers()
-                .get(reqwest::header::ETAG)
-                .and_then(|v| v.to_str().ok())
-                .map(|v| v.to_string());
-            // Stream-read at most `want_len` bytes instead of calling `resp.bytes().await`.
-            // If an upstream ignores `Range` and replies `200 OK` on a 40 GB Blu-ray,
-            // unbounded buffering would trigger an immediate OOM kill.
-            let mut stream = resp.bytes_stream();
-            let mut buf = BytesMut::with_capacity(want_len.min(block_size as usize));
-            while let Some(chunk_res) = stream.next().await {
-                let chunk = chunk_res
-                    .map_err(|e| format!("failed reading block {block_idx}: {e}"))?;
-                if buf.len().saturating_add(chunk.len()) >= want_len {
-                    let remaining = want_len.saturating_sub(buf.len());
-                    buf.extend_from_slice(&chunk[..remaining]);
-                    break;
+            let mut last_err = String::new();
+            for attempt in 0..2 {
+                let attempt_res = async {
+                    let resp =
+                        send_with_refresh(state, session, reqwest::Method::GET, Some(&range))
+                            .await?;
+                    let status = resp.status().as_u16();
+                    if status == 200 && start > 0 {
+                        return Err(format!(
+                            "upstream ignored Range header (returned 200 OK for offset {start})"
+                        ));
+                    }
+                    if status != 206 && status != 200 {
+                        return Err(format!("upstream returned {status} for block {block_idx}"));
+                    }
+                    let ct = resp
+                        .headers()
+                        .get(reqwest::header::CONTENT_TYPE)
+                        .and_then(|v| v.to_str().ok())
+                        .map(|v| v.to_string());
+                    let etag = resp
+                        .headers()
+                        .get(reqwest::header::ETAG)
+                        .and_then(|v| v.to_str().ok())
+                        .map(|v| v.to_string());
+                    // Stream-read at most `want_len` bytes instead of calling `resp.bytes().await`.
+                    // If an upstream ignores `Range` and replies `200 OK` on a 40 GB Blu-ray,
+                    // unbounded buffering would trigger an immediate OOM kill.
+                    let mut stream = resp.bytes_stream();
+                    let mut buf = BytesMut::with_capacity(want_len.min(block_size as usize));
+                    while let Some(chunk_res) = stream.next().await {
+                        let chunk = chunk_res
+                            .map_err(|e| format!("failed reading block {block_idx}: {e}"))?;
+                        if buf.len().saturating_add(chunk.len()) >= want_len {
+                            let remaining = want_len.saturating_sub(buf.len());
+                            buf.extend_from_slice(&chunk[..remaining]);
+                            break;
+                        }
+                        buf.extend_from_slice(&chunk);
+                    }
+                    // Guard against premature upstream EOF: NEVER cache or serve a truncated
+                    // block, which would shift subsequent MKV offsets and corrupt demuxing.
+                    if buf.len() < want_len {
+                        return Err(format!(
+                            "short read for block {block_idx}: got {} of {want_len} bytes",
+                            buf.len()
+                        ));
+                    }
+                    let bytes = buf.freeze();
+                    Ok((bytes, ct, etag))
                 }
-                buf.extend_from_slice(&chunk);
+                .await;
+
+                match attempt_res {
+                    Ok(ok) => return Ok(ok),
+                    Err(e) => {
+                        last_err = e;
+                        if attempt == 0 {
+                            continue;
+                        }
+                    }
+                }
             }
-            let bytes = buf.freeze();
-            Ok((bytes, ct, etag))
+            Err(last_err)
         }
         .await;
 
@@ -892,6 +951,440 @@ fn guess_mime_from_url(url: &str) -> String {
     crate::models::infer_mime_type(without_query)
 }
 
+/// Returns true if the virtual/file path refers to a text-based subtitle format
+/// eligible for automatic non-UTF-8 -> UTF-8 transcoding (excludes binary `.sup`/`.idx`).
+pub fn is_text_subtitle_path(path: &str) -> bool {
+    let clean = path.split(['?', '#']).next().unwrap_or(path);
+    let Some((_, ext)) = clean.rsplit_once('.') else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "srt" | "ass" | "ssa" | "vtt" | "sub" | "lrc"
+    )
+}
+
+/// Automatically converts non-UTF-8 text subtitles (`UTF-16 LE/BE`, `GB18030`/`GBK`,
+/// `Big5`, `Shift-JIS`, `Windows-1252`) to BOM-free UTF-8.
+///
+/// Returns `(payload, is_utf8_text)`. Already-valid UTF-8 is returned without re-encoding
+/// (stripping any leading UTF-8 BOM). Binary streams such as VobSub MPEG-PS `.sub` files
+/// are detected and returned untouched with `is_utf8_text = false`.
+pub fn transcode_text_subtitle_utf8(raw: &[u8]) -> (Bytes, bool) {
+    if raw.is_empty() {
+        return (Bytes::new(), true);
+    }
+
+    // 1. UTF-8 BOM (EF BB BF) -> strip BOM if rest is valid UTF-8.
+    if raw.len() >= 3
+        && raw[0] == 0xEF
+        && raw[1] == 0xBB
+        && raw[2] == 0xBF
+        && std::str::from_utf8(&raw[3..]).is_ok()
+    {
+        return (Bytes::copy_from_slice(&raw[3..]), true);
+    }
+
+    // 2. UTF-16 LE / BE BOM (skip UTF-32 LE BOM `FF FE 00 00` just in case).
+    if raw.len() >= 2
+        && raw[0] == 0xFF
+        && raw[1] == 0xFE
+        && !(raw.len() >= 4 && raw[2] == 0x00 && raw[3] == 0x00)
+    {
+        let (cow, _) = encoding_rs::UTF_16LE.decode_with_bom_removal(raw);
+        return (Bytes::from(cow.into_owned().into_bytes()), true);
+    }
+    if raw.len() >= 2 && raw[0] == 0xFE && raw[1] == 0xFF {
+        let (cow, _) = encoding_rs::UTF_16BE.decode_with_bom_removal(raw);
+        return (Bytes::from(cow.into_owned().into_bytes()), true);
+    }
+
+    // 3. Binary guard (e.g. VobSub MPEG-PS `.sub` starting with 00 00 01 BA, PGS `PG`,
+    // or unexpected NUL bytes outside UTF-16 BOM).
+    if raw.starts_with(&[0x00, 0x00, 0x01, 0xBA])
+        || raw.starts_with(b"PG")
+        || raw.contains(&0)
+    {
+        return (Bytes::copy_from_slice(raw), false);
+    }
+
+    // 4. Fast path: already valid UTF-8.
+    if std::str::from_utf8(raw).is_ok() {
+        return (Bytes::copy_from_slice(raw), true);
+    }
+
+    // 5. Legacy charset detection & transcoding: score GB18030, Big5, Shift-JIS, Windows-1252.
+    let (gb_text, _) = encoding_rs::GB18030.decode_without_bom_handling(raw);
+    let gb_score = score_gb18030(raw, &gb_text);
+
+    let (big5_text, _) = encoding_rs::BIG5.decode_without_bom_handling(raw);
+    let big5_score = score_big5(raw, &big5_text);
+
+    let (sjis_text, _) = encoding_rs::SHIFT_JIS.decode_without_bom_handling(raw);
+    let sjis_score = score_shift_jis(&sjis_text);
+
+    let (win_text, _) = encoding_rs::WINDOWS_1252.decode_without_bom_handling(raw);
+    let win_score = score_windows_1252(raw);
+
+    let mut best_score = gb_score;
+    let mut best_text = gb_text;
+
+    if big5_score > best_score {
+        best_score = big5_score;
+        best_text = big5_text;
+    }
+    if sjis_score > best_score {
+        best_score = sjis_score;
+        best_text = sjis_text;
+    }
+    if win_score > best_score {
+        best_text = win_text;
+    }
+
+    (Bytes::from(best_text.into_owned().into_bytes()), true)
+}
+
+fn count_bad_decoded_chars(decoded: &str) -> (i64, i64) {
+    let mut replacements = 0i64;
+    let mut ctrl = 0i64;
+    for ch in decoded.chars() {
+        if ch == '\u{FFFD}' {
+            replacements += 1;
+        } else if (ch as u32) < 0x20 && ch != '\t' && ch != '\n' && ch != '\r' {
+            ctrl += 1;
+        }
+    }
+    (replacements, ctrl)
+}
+
+fn score_gb18030(raw: &[u8], decoded: &str) -> i64 {
+    let (replacements, ctrl) = count_bad_decoded_chars(decoded);
+    let mut score = -50 * replacements - 20 * ctrl;
+    let mut i = 0usize;
+    while i < raw.len() {
+        let b1 = raw[i];
+        if b1 < 0x80 {
+            i += 1;
+            continue;
+        }
+        if i + 1 < raw.len() {
+            let b2 = raw[i + 1];
+            if (0x81..=0xFE).contains(&b1) && (0x40..=0xFE).contains(&b2) && b2 != 0x7F {
+                // GB2312 Level 1 + punctuation (0xA1..=0xA9, 0xB0..=0xD7 x 0xA1..=0xFE).
+                if ((0xA1..=0xA9).contains(&b1) || (0xB0..=0xD7).contains(&b1))
+                    && (0xA1..=0xFE).contains(&b2)
+                {
+                    score += 4;
+                } else if (0xD8..=0xF7).contains(&b1) && (0xA1..=0xFE).contains(&b2) {
+                    // GB2312 Level 2.
+                    score += 2;
+                }
+                i += 2;
+                continue;
+            }
+            if (0x81..=0xFE).contains(&b1) && (0x30..=0x39).contains(&b2) && i + 3 < raw.len() {
+                i += 4;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    score
+}
+
+fn score_big5(raw: &[u8], decoded: &str) -> i64 {
+    let (replacements, ctrl) = count_bad_decoded_chars(decoded);
+    let mut score = -50 * replacements - 20 * ctrl;
+    let mut i = 0usize;
+    while i < raw.len() {
+        let b1 = raw[i];
+        if b1 < 0x80 {
+            i += 1;
+            continue;
+        }
+        if i + 1 < raw.len() {
+            let b2 = raw[i + 1];
+            let valid_trail = (0x40..=0x7E).contains(&b2) || (0xA1..=0xFE).contains(&b2);
+            if (0xA1..=0xF9).contains(&b1) && valid_trail {
+                let in_level1 =
+                    (0xA1..=0xC5).contains(&b1) || (b1 == 0xC6 && (0x40..=0x7E).contains(&b2));
+                if in_level1 {
+                    if (0x40..=0x7E).contains(&b2) {
+                        // Lower-plane Big5 trail bytes are a strong Big5 discriminator vs GB2312.
+                        score += 5;
+                    } else {
+                        score += 3;
+                    }
+                } else if (0xC9..=0xF9).contains(&b1) {
+                    score += 1;
+                }
+                i += 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    score
+}
+
+fn score_shift_jis(decoded: &str) -> i64 {
+    let (replacements, ctrl) = count_bad_decoded_chars(decoded);
+    let mut score = -50 * replacements - 20 * ctrl;
+    for ch in decoded.chars() {
+        match ch {
+            // Full-width Hiragana & Katakana are unmistakable Japanese signals.
+            '\u{3040}'..='\u{30FF}' => score += 6,
+            // Common Japanese/CJK punctuation.
+            '\u{3000}'..='\u{303F}' | '\u{FF01}'..='\u{FF5E}' => score += 3,
+            // Kanji.
+            '\u{4E00}'..='\u{9FFF}' => score += 2,
+            // Half-width katakana explodes when GBK/Big5 is mis-decoded as Shift-JIS.
+            '\u{FF61}'..='\u{FF9F}' => score -= 3,
+            _ => {}
+        }
+    }
+    score
+}
+
+fn score_windows_1252(raw: &[u8]) -> i64 {
+    let mut score = 0i64;
+    for (idx, &b) in raw.iter().enumerate() {
+        if b < 0x80 {
+            continue;
+        }
+        if matches!(b, 0x81 | 0x8D | 0x8F | 0x90 | 0x9D) {
+            score -= 10;
+            continue;
+        }
+        let prev_high = idx > 0 && raw[idx - 1] >= 0x80;
+        let next_high = idx + 1 < raw.len() && raw[idx + 1] >= 0x80;
+        if !prev_high && !next_high {
+            // Isolated accented Latin-1 letter or Windows-1252 smart quote/dash next to ASCII.
+            score += 3;
+        } else {
+            // Consecutive high bytes strongly point to a multibyte CJK encoding.
+            score -= 2;
+        }
+    }
+    score
+}
+
+fn build_bytes_response(
+    data: &Bytes,
+    content_type: &str,
+    range_str: Option<&str>,
+    head_only: bool,
+) -> Response {
+    let total_len = data.len() as u64;
+    let (status, slice, content_range) = match range_str {
+        Some(raw) if total_len > 0 => match parse_byte_range(raw, total_len) {
+            Some((s, e)) => (
+                StatusCode::PARTIAL_CONTENT,
+                data.slice(s as usize..=(e as usize)),
+                Some(format!("bytes {s}-{e}/{total_len}")),
+            ),
+            None => return StatusCode::RANGE_NOT_SATISFIABLE.into_response(),
+        },
+        _ => (StatusCode::OK, data.clone(), None),
+    };
+    let len = slice.len();
+    let mut response = if head_only {
+        Response::new(Body::empty())
+    } else {
+        Response::new(Body::from(slice))
+    };
+    *response.status_mut() = status;
+    let headers = response.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(content_type) {
+        headers.insert(axum::http::header::CONTENT_TYPE, v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&len.to_string()) {
+        headers.insert(axum::http::header::CONTENT_LENGTH, v);
+    }
+    headers.insert(
+        axum::http::header::ACCEPT_RANGES,
+        HeaderValue::from_static("bytes"),
+    );
+    if let Some(cr) = content_range {
+        if let Ok(v) = HeaderValue::from_str(&cr) {
+            headers.insert(axum::http::header::CONTENT_RANGE, v);
+        }
+    }
+    response
+}
+
+async fn handle_remote_passthrough(
+    state: &ProxyState,
+    session: &ProxySession,
+    range_str: Option<&str>,
+    head_only: bool,
+) -> Response {
+    let method = if head_only {
+        reqwest::Method::HEAD
+    } else {
+        reqwest::Method::GET
+    };
+    let upstream = match send_with_refresh(state, session, method, range_str).await {
+        Ok(r) => r,
+        Err(msg) => return (StatusCode::BAD_GATEWAY, Body::from(msg)).into_response(),
+    };
+    let status =
+        StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let upstream_headers = upstream.headers().clone();
+    let mut response = if head_only {
+        Response::new(Body::empty())
+    } else {
+        Response::new(Body::from_stream(upstream.bytes_stream()))
+    };
+    *response.status_mut() = status;
+    copy_forwarded_headers(&upstream_headers, response.headers_mut());
+    response
+}
+
+/// Serves an external text subtitle stream, transparently transcoding non-UTF-8 files
+/// (<= [`MAX_SUBTITLE_TRANSCODE_BYTES`]) to UTF-8 with accurate `Content-Length` & Range support.
+async fn serve_text_subtitle(
+    state: &ProxyState,
+    session: &ProxySession,
+    range_str: Option<&str>,
+    head_only: bool,
+) -> Response {
+    if let Some(cached) = session.subtitle_cache.lock().await.clone() {
+        return build_bytes_response(&cached.bytes, &cached.content_type, range_str, head_only);
+    }
+
+    let (resolved, _) = session.current_stream().await;
+    if let Some(local_path) = resolved.url.strip_prefix("local://") {
+        let Ok(meta) = tokio::fs::metadata(local_path).await else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        if meta.len() > MAX_SUBTITLE_TRANSCODE_BYTES as u64 {
+            return serve_local_file(local_path, range_str, head_only).await;
+        }
+        let Ok(raw) = tokio::fs::read(local_path).await else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        let (payload, is_utf8_text) = transcode_text_subtitle_utf8(&raw);
+        let content_type = if is_utf8_text {
+            "text/plain; charset=utf-8".to_string()
+        } else {
+            guess_mime_from_url(local_path)
+        };
+        let cached = TranscodedSubtitle {
+            bytes: payload,
+            content_type,
+        };
+        *session.subtitle_cache.lock().await = Some(cached.clone());
+        return build_bytes_response(&cached.bytes, &cached.content_type, range_str, head_only);
+    }
+
+    // Safety cap: never buffer oversized remote files (> 16 MiB).
+    if resolved
+        .content_length
+        .is_some_and(|n| n > MAX_SUBTITLE_TRANSCODE_BYTES as i64)
+    {
+        return handle_remote_passthrough(state, session, range_str, head_only).await;
+    }
+
+    let upstream = match send_with_refresh(state, session, reqwest::Method::GET, None).await {
+        Ok(r) => r,
+        Err(msg) => return (StatusCode::BAD_GATEWAY, Body::from(msg)).into_response(),
+    };
+    let status =
+        StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let upstream_headers = upstream.headers().clone();
+
+    if !status.is_success() {
+        let mut response = if head_only {
+            Response::new(Body::empty())
+        } else {
+            Response::new(Body::from_stream(upstream.bytes_stream()))
+        };
+        *response.status_mut() = status;
+        copy_forwarded_headers(&upstream_headers, response.headers_mut());
+        return response;
+    }
+
+    let declared_len = upstream_headers
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<usize>().ok());
+    if declared_len.is_some_and(|n| n > MAX_SUBTITLE_TRANSCODE_BYTES) {
+        if head_only {
+            let mut response = Response::new(Body::empty());
+            *response.status_mut() = status;
+            copy_forwarded_headers(&upstream_headers, response.headers_mut());
+            return response;
+        }
+        if range_str.is_some() {
+            return handle_remote_passthrough(state, session, range_str, false).await;
+        }
+        let mut response = Response::new(Body::from_stream(upstream.bytes_stream()));
+        *response.status_mut() = status;
+        copy_forwarded_headers(&upstream_headers, response.headers_mut());
+        return response;
+    }
+
+    let mut raw = Vec::with_capacity(declared_len.unwrap_or(16 * 1024).min(256 * 1024));
+    let mut stream = upstream.bytes_stream();
+    let mut exceeded = false;
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = match chunk_res {
+            Ok(c) => c,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Body::from(format!("failed reading subtitle upstream: {e}")),
+                )
+                    .into_response();
+            }
+        };
+        if raw.len().saturating_add(chunk.len()) > MAX_SUBTITLE_TRANSCODE_BYTES {
+            raw.extend_from_slice(&chunk);
+            exceeded = true;
+            break;
+        }
+        raw.extend_from_slice(&chunk);
+    }
+
+    if exceeded {
+        if head_only {
+            let mut response = Response::new(Body::empty());
+            *response.status_mut() = status;
+            copy_forwarded_headers(&upstream_headers, response.headers_mut());
+            return response;
+        }
+        if range_str.is_some() {
+            return handle_remote_passthrough(state, session, range_str, false).await;
+        }
+        let prefix = Bytes::from(raw);
+        let combined =
+            futures_util::stream::once(async move { Ok::<Bytes, reqwest::Error>(prefix) })
+                .chain(stream);
+        let mut response = Response::new(Body::from_stream(combined));
+        *response.status_mut() = status;
+        copy_forwarded_headers(&upstream_headers, response.headers_mut());
+        return response;
+    }
+
+    let (payload, is_utf8_text) = transcode_text_subtitle_utf8(&raw);
+    let content_type = if is_utf8_text {
+        "text/plain; charset=utf-8".to_string()
+    } else {
+        upstream_headers
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| "application/octet-stream".to_string())
+    };
+    let cached = TranscodedSubtitle {
+        bytes: payload,
+        content_type,
+    };
+    *session.subtitle_cache.lock().await = Some(cached.clone());
+    build_bytes_response(&cached.bytes, &cached.content_type, range_str, head_only)
+}
+
 /// `HEAD /stream/{token}/{session_id}` — returns metadata headers without body.
 async fn handle_head(
     State(state): State<ProxyState>,
@@ -903,21 +1396,15 @@ async fn handle_head(
     let Some(session) = state.find_session(&session_id).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if session.kind == StreamKind::SubtitleText {
+        return serve_text_subtitle(&state, &session, None, true).await;
+    }
     let (resolved, _) = session.current_stream().await;
     if let Some(local_path) = resolved.url.strip_prefix("local://") {
         return serve_local_file(local_path, None, true).await;
     }
 
-    let upstream = match send_with_refresh(&state, &session, reqwest::Method::HEAD, None).await {
-        Ok(r) => r,
-        Err(msg) => return (StatusCode::BAD_GATEWAY, Body::from(msg)).into_response(),
-    };
-    let status =
-        StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-    let mut response = Response::new(Body::empty());
-    *response.status_mut() = status;
-    copy_forwarded_headers(upstream.headers(), response.headers_mut());
-    response
+    handle_remote_passthrough(&state, &session, None, true).await
 }
 
 /// `GET /stream/{token}/{session_id}` — serves Media sessions via sliding-window
@@ -936,11 +1423,15 @@ async fn handle_stream(
         return StatusCode::NOT_FOUND.into_response();
     };
 
-    let (resolved, _) = session.current_stream().await;
     let range_str = headers
         .get(axum::http::header::RANGE)
         .and_then(|v| v.to_str().ok());
 
+    if session.kind == StreamKind::SubtitleText {
+        return serve_text_subtitle(&state, &session, range_str, false).await;
+    }
+
+    let (resolved, _) = session.current_stream().await;
     if let Some(local_path) = resolved.url.strip_prefix("local://") {
         return serve_local_file(local_path, range_str, false).await;
     }
@@ -964,22 +1455,7 @@ async fn handle_stream(
 
     // Pass-through path (Passthrough sessions, full-body GET, or sub-block files)
     // with manual cross-origin-safe redirects & 401/403/410 refresh.
-    let upstream = match send_with_refresh(&state, &session, reqwest::Method::GET, range_str).await
-    {
-        Ok(response) => response,
-        Err(msg) => {
-            return (StatusCode::BAD_GATEWAY, Body::from(msg)).into_response();
-        }
-    };
-
-    let status =
-        StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-    let upstream_headers = upstream.headers().clone();
-
-    let mut response = Response::new(Body::from_stream(upstream.bytes_stream()));
-    *response.status_mut() = status;
-    copy_forwarded_headers(&upstream_headers, response.headers_mut());
-    response
+    handle_remote_passthrough(&state, &session, range_str, false).await
 }
 
 /// Streams a local OS file with full HTTP 206 byte-range support so every Orbis
@@ -1231,5 +1707,263 @@ mod tests {
         assert!(!is_sensitive_auth_header("Referer"));
         assert!(!is_sensitive_auth_header("User-Agent"));
         assert!(!is_sensitive_auth_header("X-Referer-Guard"));
+    }
+
+    #[test]
+    fn identifies_text_subtitle_extensions_excluding_binary_graphics() {
+        assert!(is_text_subtitle_path("/Movies/1917.ass"));
+        assert!(is_text_subtitle_path("/Movies/1917.SRT"));
+        assert!(is_text_subtitle_path("/Anime/ep01.ssa"));
+        assert!(is_text_subtitle_path("/Web/video.vtt?sign=abc"));
+        assert!(is_text_subtitle_path("/Legacy/movie.sub"));
+        assert!(!is_text_subtitle_path("/Bluray/movie.sup"));
+        assert!(!is_text_subtitle_path("/DVD/movie.idx"));
+        assert!(!is_text_subtitle_path("/Movies/1917.mkv"));
+    }
+
+    #[test]
+    fn transcodes_utf8_bom_utf16_gb18030_big5_shift_jis_and_win1252() {
+        // 1. Plain UTF-8 passthrough.
+        let utf8 = "1\n00:00:01,000 --> 00:00:04,000\n你好世界 1917\n";
+        let (out, is_text) = transcode_text_subtitle_utf8(utf8.as_bytes());
+        assert!(is_text);
+        assert_eq!(out.as_ref(), utf8.as_bytes());
+
+        // 2. UTF-8 with BOM stripped cleanly.
+        let mut with_bom = vec![0xEF, 0xBB, 0xBF];
+        with_bom.extend_from_slice(utf8.as_bytes());
+        let (out, is_text) = transcode_text_subtitle_utf8(&with_bom);
+        assert!(is_text);
+        assert_eq!(out.as_ref(), utf8.as_bytes());
+
+        // 3. UTF-16 LE with BOM.
+        let mut utf16le = vec![0xFF, 0xFE];
+        for unit in utf8.encode_utf16() {
+            utf16le.extend_from_slice(&unit.to_le_bytes());
+        }
+        let (out, is_text) = transcode_text_subtitle_utf8(&utf16le);
+        assert!(is_text);
+        assert_eq!(std::str::from_utf8(&out).unwrap(), utf8);
+
+        // 4. UTF-16 BE with BOM.
+        let mut utf16be = vec![0xFE, 0xFF];
+        for unit in utf8.encode_utf16() {
+            utf16be.extend_from_slice(&unit.to_be_bytes());
+        }
+        let (out, is_text) = transcode_text_subtitle_utf8(&utf16be);
+        assert!(is_text);
+        assert_eq!(std::str::from_utf8(&out).unwrap(), utf8);
+
+        // 5. GB18030 / GBK Simplified Chinese SRT.
+        let zh_sample = "1\r\n00:00:01,000 --> 00:00:04,500\r\n欢迎观看经典战争电影，字幕测试正常显示！\r\n";
+        let (gb_bytes, _, unmappable) = encoding_rs::GB18030.encode(zh_sample);
+        assert!(!unmappable);
+        let (out, is_text) = transcode_text_subtitle_utf8(&gb_bytes);
+        assert!(is_text);
+        assert_eq!(std::str::from_utf8(&out).unwrap(), zh_sample);
+
+        // 6. Big5 Traditional Chinese ASS.
+        let tw_sample = "[Events]\r\nDialogue: 0,0:00:01.00,0:00:05.00,Default,,0,0,0,,歡迎來到電影世界，這是繁體中文字幕測試！\r\n";
+        let (big5_bytes, _, unmappable) = encoding_rs::BIG5.encode(tw_sample);
+        assert!(!unmappable);
+        let (out, is_text) = transcode_text_subtitle_utf8(&big5_bytes);
+        assert!(is_text);
+        assert_eq!(std::str::from_utf8(&out).unwrap(), tw_sample);
+
+        // 7. Shift-JIS Japanese anime ASS.
+        let jp_sample = "[Events]\r\nDialogue: 0,0:00:01.00,0:00:05.00,Default,,0,0,0,,こんにちは世界！これはテスト字幕です。\r\n";
+        let (sjis_bytes, _, unmappable) = encoding_rs::SHIFT_JIS.encode(jp_sample);
+        assert!(!unmappable);
+        let (out, is_text) = transcode_text_subtitle_utf8(&sjis_bytes);
+        assert!(is_text);
+        assert_eq!(std::str::from_utf8(&out).unwrap(), jp_sample);
+
+        // 8. Windows-1252 European SRT (smart quotes + accented chars).
+        let eu_sample = "1\n00:00:01,000 --> 00:00:04,000\n\u{201C}Café résumé naïve — über Español\u{201D}\n";
+        let (win_bytes, _, unmappable) = encoding_rs::WINDOWS_1252.encode(eu_sample);
+        assert!(!unmappable);
+        let (out, is_text) = transcode_text_subtitle_utf8(&win_bytes);
+        assert!(is_text);
+        assert_eq!(std::str::from_utf8(&out).unwrap(), eu_sample);
+
+        // 9. Binary VobSub MPEG-PS `.sub` must remain untouched.
+        let vobsub_raw = [0x00u8, 0x00, 0x01, 0xBA, 0x44, 0x00, 0x04, 0x00];
+        let (out, is_text) = transcode_text_subtitle_utf8(&vobsub_raw);
+        assert!(!is_text);
+        assert_eq!(out.as_ref(), &vobsub_raw);
+    }
+
+    #[tokio::test]
+    async fn proxy_transcodes_gbk_subtitle_and_respects_16mib_cap() {
+        let rt = tokio::runtime::Handle::current();
+        let proxy = LocalProxyServer::start(&rt).await.unwrap();
+        let client = reqwest::Client::new();
+
+        // Local GB18030 `.srt` file -> served as UTF-8 with accurate expanded Content-Length.
+        let dir = tempfile::tempdir().unwrap();
+        let srt_path = dir.path().join("legacy_gbk.srt");
+        let zh = "1\n00:00:01,000 --> 00:00:03,000\n老电影经典中文字幕\n";
+        let (gb_bytes, _, _) = encoding_rs::GB18030.encode(zh);
+        std::fs::write(&srt_path, gb_bytes.as_ref()).unwrap();
+
+        let url = proxy
+            .register_subtitle_text_stream(
+                ResolvedStream {
+                    url: format!("local://{}", srt_path.display()),
+                    headers: Vec::new(),
+                    content_length: Some(gb_bytes.len() as i64),
+                    accept_ranges: true,
+                    expires_at: None,
+                },
+                None,
+                false,
+            )
+            .await;
+
+        let head = client.head(&url).send().await.unwrap();
+        assert_eq!(head.status(), 200);
+        assert_eq!(
+            head.headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok()),
+            Some("text/plain; charset=utf-8")
+        );
+        assert_eq!(
+            head.headers()
+                .get("content-length")
+                .and_then(|v| v.to_str().ok()),
+            Some(zh.len().to_string().as_str())
+        );
+
+        let get = client.get(&url).send().await.unwrap();
+        assert_eq!(get.status(), 200);
+        assert_eq!(get.text().await.unwrap(), zh);
+
+        // Oversized (> 16 MiB) file must bypass buffering/transcoding and stream raw safely.
+        let big_path = dir.path().join("oversized.sub");
+        let big_len = MAX_SUBTITLE_TRANSCODE_BYTES + 4096;
+        std::fs::write(&big_path, vec![0xB0u8; big_len]).unwrap();
+        let big_url = proxy
+            .register_subtitle_text_stream(
+                ResolvedStream {
+                    url: format!("local://{}", big_path.display()),
+                    headers: Vec::new(),
+                    content_length: Some(big_len as i64),
+                    accept_ranges: true,
+                    expires_at: None,
+                },
+                None,
+                false,
+            )
+            .await;
+        let head_big = client.head(&big_url).send().await.unwrap();
+        assert_eq!(head_big.status(), 200);
+        assert_eq!(
+            head_big
+                .headers()
+                .get("content-length")
+                .and_then(|v| v.to_str().ok()),
+            Some(big_len.to_string().as_str())
+        );
+
+        // Remote HTTP Shift-JIS subtitle -> transcoded to UTF-8 with Range support.
+        let mock_server = wiremock::MockServer::start().await;
+        let jp = "[Events]\nDialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,こんにちは世界！\n";
+        let (sjis_bytes, _, _) = encoding_rs::SHIFT_JIS.encode(jp);
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/sub.ass"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .insert_header("content-type", "application/octet-stream")
+                    .set_body_bytes(sjis_bytes.as_ref().to_vec()),
+            )
+            .mount(&mock_server)
+            .await;
+
+        let remote_url = proxy
+            .register_subtitle_text_stream(
+                ResolvedStream {
+                    url: format!("{}/sub.ass", mock_server.uri()),
+                    headers: Vec::new(),
+                    content_length: Some(sjis_bytes.len() as i64),
+                    accept_ranges: true,
+                    expires_at: None,
+                },
+                None,
+                false,
+            )
+            .await;
+
+        let remote_resp = client.get(&remote_url).send().await.unwrap();
+        assert_eq!(remote_resp.status(), 200);
+        assert_eq!(
+            remote_resp
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok()),
+            Some("text/plain; charset=utf-8")
+        );
+        assert_eq!(remote_resp.text().await.unwrap(), jp);
+
+        // Byte-range request on cached transcoded UTF-8 returns exact 206 slice.
+        let ranged = client
+            .get(&remote_url)
+            .header("range", "bytes=0-7")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ranged.status(), 206);
+        assert_eq!(ranged.text().await.unwrap(), "[Events]");
+    }
+
+    #[tokio::test]
+    async fn fetch_block_retries_on_short_read_and_never_caches_truncated_block() {
+        let rt = tokio::runtime::Handle::current();
+        let cfg = ProxyConfig {
+            block_size: 16,
+            max_cache_bytes: 64,
+            read_ahead_blocks: 0,
+            max_redirects: 3,
+        };
+        let proxy =
+            LocalProxyServer::start_with_client_and_config(&rt, build_proxy_client(false), cfg)
+                .await
+                .unwrap();
+
+        let mock_server = wiremock::MockServer::start().await;
+        let full_payload: Vec<u8> = (0u8..32u8).collect();
+        // Attempt 1 returns a truncated 8-byte block for bytes=0-15; attempt 2 returns full 16 bytes.
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/video.mkv"))
+            .and(wiremock::matchers::header("range", "bytes=0-15"))
+            .respond_with(wiremock::ResponseTemplate::new(206).set_body_bytes(full_payload[..8].to_vec()))
+            .up_to_n_times(1)
+            .mount(&mock_server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/video.mkv"))
+            .and(wiremock::matchers::header("range", "bytes=0-15"))
+            .respond_with(wiremock::ResponseTemplate::new(206).set_body_bytes(full_payload[..16].to_vec()))
+            .mount(&mock_server)
+            .await;
+
+        let url = proxy
+            .register_stream(ResolvedStream {
+                url: format!("{}/video.mkv", mock_server.uri()),
+                headers: Vec::new(),
+                content_length: Some(32),
+                accept_ranges: true,
+                expires_at: None,
+            })
+            .await;
+
+        let resp = reqwest::Client::new()
+            .get(&url)
+            .header("range", "bytes=0-15")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 206);
+        assert_eq!(resp.bytes().await.unwrap().as_ref(), &full_payload[..16]);
     }
 }

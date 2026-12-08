@@ -28,7 +28,7 @@ class Media3Backend implements PlayerBackend {
   Media3Backend._(this._channel, this._eventChannel, this._engineConfig)
     : _status = PlaybackStatus(
         hardwareDecode: _engineConfig.hwdecMode != HwdecMode.disabled,
-        supportsSubtitleDelay: false,
+        supportsSubtitleDelay: true,
       );
 
   final MethodChannel _channel;
@@ -214,6 +214,9 @@ class Media3Backend implements PlayerBackend {
         'hardwareDecode': _status.hardwareDecode,
         'bufferMb': _engineConfig.bufferMb,
         'startPositionMs': initialPos.inMilliseconds,
+        'hdrToneMapping': _engineConfig.hdrToneMapping == HdrToneMapping.auto
+            ? 'auto'
+            : 'force',
       });
       if (res is Map<Object?, Object?>) {
         final texId = (res['textureId'] as num?)?.toInt();
@@ -381,7 +384,11 @@ class Media3Backend implements PlayerBackend {
       language: language,
     );
     _emit(
-      _status.copyWith(subtitleTracks: updatedList, activeSubtitleTrackId: uri),
+      _status.copyWith(
+        subtitleTracks: updatedList,
+        activeSubtitleTrackId: uri,
+        subtitleDelay: Duration.zero,
+      ),
     );
     try {
       await _channel.invokeMethod<void>(
@@ -395,16 +402,11 @@ class Media3Backend implements PlayerBackend {
 
   @override
   Future<void> setSubtitleDelay(Duration delay) async {
+    _emit(_status.copyWith(subtitleDelay: delay));
     try {
-      final applied =
-          await _channel.invokeMethod<bool>(
-            'setSubtitleDelay',
-            <String, Object>{'delayMs': delay.inMilliseconds},
-          ) ??
-          false;
-      if (applied) {
-        _emit(_status.copyWith(subtitleDelay: delay));
-      }
+      await _channel.invokeMethod<bool>('setSubtitleDelay', <String, Object>{
+        'delayMs': delay.inMilliseconds,
+      });
     } on MissingPluginException {
       // Ignored on non-Android hosts.
     }

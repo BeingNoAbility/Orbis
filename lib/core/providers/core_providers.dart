@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
@@ -177,38 +180,39 @@ final subtitleFontProvider = NotifierProvider<SubtitleFontNotifier, String>(
   SubtitleFontNotifier.new,
 );
 
-final RegExp _highBitrateOrHdrHint = RegExp(
-  r'(?:^|[\s._\-\[\(])(2160p|4k|uhd|hdr|hdr10|hdr10\+|dovi|dolby[\s._-]?vision|dv|10bit|10-bit|hi10p|remux|hevc|x265|h\.?265|av1|bluray|bdremux)(?:$|[\s._\-\]\)])',
-  caseSensitive: false,
-);
-
 /// Resolves whether the player should instantiate AndroidX Media3 rather than `libmpv`.
+///
+/// On Android (TV, Phone, and Tablet), Orbis unifies onto the single complete
+/// **Media3 + NextLib** engine (4K HDR10 HWC + TrueHD 7.1 Atmos + native `libass`
+/// styled `.ass` subtitles + real-time subtitle delay). Desktop/iOS use `libmpv`.
 bool shouldUseMedia3Backend({
   required PlayerEnginePreference preference,
   required bool isAndroidTv,
-}) =>
-    preference == PlayerEnginePreference.media3 ||
-    (preference == PlayerEnginePreference.auto && isAndroidTv);
+  bool? isAndroid,
+}) {
+  final android = isAndroid ?? (!kIsWeb && Platform.isAndroid);
+  if (android || isAndroidTv) return true;
+  return preference == PlayerEnginePreference.media3;
+}
 
 /// Decides whether to select AndroidX Media3 or `libmpv` for a given media file.
 ///
-/// Under [PlayerEnginePreference.auto] on Android TV:
-/// - 4K / 2160p / HDR / 10-bit / Remux / HEVC streams always prefer Media3 HW decode
-///   to prevent green-screen corruption & OOM on 32-bit TV SoCs.
-/// - Standard non-4K / non-HDR anime with a matching external `.ass`/`.ssa` subtitle
-///   routes to `libmpv` (`libass`) so styled anime subtitles render accurately.
+/// - On Android (TV / Phone / Tablet): always returns `true` — Media3 + NextLib
+///   natively handles 4K HDR10 HWC, lossless TrueHD/DTS, and `libass 0.17.5`
+///   styled `.ass`/`.ssa` subtitles (including MKV embedded fonts), eliminating
+///   dual-engine switching and Android `libmpv.so` ABI bloat.
+/// - On Desktop / iOS: returns `false` (`MediaKitBackend` / `libmpv`), unless
+///   explicitly forced via [PlayerEnginePreference.media3] in tests.
 bool resolveSmartUseMedia3({
   required PlayerEnginePreference preference,
   required bool isAndroidTv,
+  bool? isAndroid,
   String fileName = '',
   bool hasAssSidecar = false,
 }) {
-  if (preference == PlayerEnginePreference.media3) return true;
-  if (preference == PlayerEnginePreference.mediaKit) return false;
-  if (!isAndroidTv) return false;
-  if (_highBitrateOrHdrHint.hasMatch(fileName)) return true;
-  if (hasAssSidecar) return false;
-  return true;
+  final android = isAndroid ?? (!kIsWeb && Platform.isAndroid);
+  if (android || isAndroidTv) return true;
+  return preference == PlayerEnginePreference.media3;
 }
 
 /// Optional smart engine factory override (`useMedia3 -> PlayerBackend`) for

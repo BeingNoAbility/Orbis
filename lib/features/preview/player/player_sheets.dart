@@ -233,11 +233,6 @@ Future<void> showPlayerSubtitleSheet({
                         '${(next.inMilliseconds / 1000).toStringAsFixed(1)}s',
                       );
                     },
-                  )
-                else
-                  Text(
-                    strings.l10n.offsetRequiresLibmpv,
-                    style: const TextStyle(color: Colors.white54, fontSize: 12),
                   ),
               ],
             ),

@@ -4940,6 +4940,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Open / Share externally'**
   String get shareImageAction;
+
+  /// No description provided for @media3HwdecAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto Hardware (Recommended)'**
+  String get media3HwdecAuto;
+
+  /// No description provided for @media3HwdecSw.
+  ///
+  /// In en, this message translates to:
+  /// **'Software (FFmpeg)'**
+  String get media3HwdecSw;
+
+  /// No description provided for @media3HdrAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto (Native HDR / HW Map)'**
+  String get media3HdrAuto;
+
+  /// No description provided for @media3HdrForce.
+  ///
+  /// In en, this message translates to:
+  /// **'Force SDR / GL Tone-Map'**
+  String get media3HdrForce;
+
+  /// No description provided for @media3HdrSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto uses native HDR, Android 12+ HW SDR, or TV VOP; use Force GL for washed-out Android 10–11 SDR displays'**
+  String get media3HdrSubtitle;
+
+  /// No description provided for @media3EngineSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Android uses the unified Media3 + NextLib engine: native 4K HDR hardware decode, TrueHD/DTS audio, libass styled ASS subtitles & live offset.'**
+  String get media3EngineSummary;
+
+  /// No description provided for @androidSubtitlesAutoHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto UTF-8 / GBK / Big5 / Shift-JIS transcoding & native libass .ass subtitle rendering'**
+  String get androidSubtitlesAutoHint;
+
+  /// No description provided for @pressOkToCycleSubtitlePos.
+  ///
+  /// In en, this message translates to:
+  /// **'Press OK to cycle vertical position (85% / 90% / 95% / 100%)'**
+  String get pressOkToCycleSubtitlePos;
 }
 
 class _AppLocalizationsDelegate

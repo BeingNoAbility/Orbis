@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/security/secret_store.dart';
@@ -157,7 +158,7 @@ void main() {
     expect(picked?.name, 'chapter01/001.jpg');
   });
 
-  testWidgets('SettingsPage shows Keychain status and toggles Player Engine', (
+  testWidgets('SettingsPage shows Keychain status, hides retired Android Player Engine, and toggles HW decode', (
     tester,
   ) async {
     final repo = FakeCoreRepository();
@@ -184,20 +185,22 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('OS Keychain (Test Vault)'), findsOneWidget);
+    // Android unified onto Media3 + NextLib: dual-engine selector is retired.
+    expect(find.text('Player Engine'), findsNothing);
     await tester.scrollUntilVisible(
-      find.text('Player Engine'),
+      find.text('Hardware Decode Mode'),
       -200,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.ensureVisible(find.text('Player Engine'));
+    await tester.ensureVisible(find.text('Hardware Decode Mode'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Player Engine'));
+    await tester.tap(find.text('Hardware Decode Mode'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Media3'));
+    await tester.tap(find.text('Software (FFmpeg)'));
     await tester.pumpAndSettle();
     expect(
-      container.read(playerEnginePreferenceProvider),
-      PlayerEnginePreference.media3,
+      container.read(appSettingsProvider).hwdecMode,
+      HwdecMode.disabled,
     );
   });
 }

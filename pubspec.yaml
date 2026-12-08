@@ -21,7 +21,12 @@ dependencies:
   go_router: ^18.1.5
   media_kit: ^1.2.6
   media_kit_video: ^2.0.0
-  media_kit_libs_video: ^1.0.5
+  # Desktop & iOS native libmpv libraries only — Android unifies onto Media3 + NextLib
+  # (drops media_kit_libs_android_video, saving ~12.5 MB per ABI).
+  media_kit_libs_linux: ^1.2.1
+  media_kit_libs_windows_video: ^1.0.11
+  media_kit_libs_macos_video: ^1.1.4
+  media_kit_libs_ios_video: ^1.1.4
   path_provider: ^2.1.5
   path: ^1.9.1
   url_launcher: ^6.3.1

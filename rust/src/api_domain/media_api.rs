@@ -40,12 +40,18 @@ pub async fn resolve_proxied_url(
     let resolved = provider
         .resolve_stream(&normalized, effective_password.as_deref())
         .await?;
+    let is_text_sub = passthrough && crate::proxy::is_text_subtitle_path(&normalized);
     let resolver = Arc::new(ProviderStreamResolver {
         provider,
         path: normalized,
         password: effective_password,
     });
-    if passthrough {
+    if is_text_sub {
+        Ok(core
+            .proxy
+            .register_subtitle_text_stream(resolved, Some(resolver), allow_insecure_tls)
+            .await)
+    } else if passthrough {
         Ok(core
             .proxy
             .register_passthrough_stream(resolved, Some(resolver), allow_insecure_tls)

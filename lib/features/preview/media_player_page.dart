@@ -135,12 +135,9 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   });
 
   bool get _canHotSwitchEngine {
-    if (ref.read(smartPlayerBackendFactoryProvider) != null) return true;
-    if (kIsWeb || !Platform.isAndroid) return false;
-    return identical(
-      ref.read(playerBackendFactoryProvider),
-      ref.read(defaultPlayerBackendFactoryProvider),
-    );
+    // Android unifies onto Media3 + NextLib (libmpv is no longer bundled on Android),
+    // so live hot-switching is only active when a test injects a mock smart factory.
+    return ref.read(smartPlayerBackendFactoryProvider) != null;
   }
 
   bool get _isAudio {

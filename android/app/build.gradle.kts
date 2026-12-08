@@ -82,15 +82,20 @@ kotlin {
 }
 
 dependencies {
+    // Keep `media3Version` and `nextlib-media3ext` strictly locked together when upgrading.
     val media3Version = "1.11.1"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
     implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
     implementation("androidx.media3:media3-datasource:$media3Version")
     implementation("androidx.media3:media3-common:$media3Version")
-    // Native FFmpeg audio/video extension for Media3 (GPL-3.0) enabling direct
-    // software decoding of Dolby TrueHD, MLP, DTS/DTS-HD, AC3, EAC3, FLAC, ALAC
-    // on Android / Android TV devices without codec fallback.
+    // Pure Java/GLSL OpenGL effect pipeline (~300 KB, zero native .so) used only
+    // when users on Android 10-11 SDR displays explicitly enable HDR->SDR tone mapping.
+    implementation("androidx.media3:media3-effect:$media3Version")
+    // Native FFmpeg + libass 0.17.5 extension for Media3 (GPL-3.0) providing:
+    // - TrueHD / MLP / DTS / DTS-HD / AC3 / EAC3 / FLAC / ALAC audio decoding
+    // - Full libass SSA/ASS subtitle rendering (incl. MKV embedded fonts) & offset delay
+    // - FFmpeg software video fallback (Hi10P) & rare-container demuxing
     implementation("io.github.anilbeesetti:nextlib-media3ext:$media3Version-0.19.0")
 }
 

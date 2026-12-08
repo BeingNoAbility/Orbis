@@ -84,9 +84,6 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
     final settings = ref.watch(appSettingsProvider);
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
     final strings = ref.watch(appStringsProvider);
-    final engine = ref.watch(playerEnginePreferenceProvider);
-    final subCodepage = ref.watch(subtitleCodepageProvider);
-    final subFont = ref.watch(subtitleFontProvider);
 
     final categories = <(IconData, String)>[
       (Icons.video_settings_rounded, strings.l10n.playback),
@@ -100,38 +97,29 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
     final optionSpecs = <_TvSettingOptionSpec>[
       if (_selectedCategory == 0) ...[
         _TvSettingOptionSpec(
-          icon: Icons.video_settings_outlined,
-          title: strings.playerEngineTitle,
-          subtitle: strings.l10n.pressOkToCycleAuto,
-          valueLabel: playerEngineLabel(engine, strings),
-          onTap: () {
-            const order = PlayerEnginePreference.values;
-            final next = order[(order.indexOf(engine) + 1) % order.length];
-            ref.read(playerEnginePreferenceProvider.notifier).select(next);
-          },
-        ),
-        _TvSettingOptionSpec(
           icon: Icons.memory_outlined,
           title: strings.hwdecModeTitle,
           subtitle: strings.l10n.switchToSoftwareDecodeIf,
-          valueLabel: hwdecModeLabel(settings.hwdecMode, strings),
+          valueLabel: androidHwdecModeLabel(settings.hwdecMode, strings),
           onTap: () {
-            const order = HwdecMode.values;
-            final next =
-                order[(order.indexOf(settings.hwdecMode) + 1) % order.length];
+            final next = settings.hwdecMode == HwdecMode.disabled
+                ? HwdecMode.autoSafe
+                : HwdecMode.disabled;
             settingsNotifier.setHwdecMode(next);
           },
         ),
         _TvSettingOptionSpec(
           icon: Icons.hdr_on_rounded,
           title: strings.hdrToneMappingTitle,
-          subtitle: strings.hdrToneMappingSubtitle,
-          valueLabel: hdrToneMappingLabel(settings.hdrToneMapping, strings),
+          subtitle: strings.l10n.media3HdrSubtitle,
+          valueLabel: androidHdrToneMappingLabel(
+            settings.hdrToneMapping,
+            strings,
+          ),
           onTap: () {
-            const order = HdrToneMapping.values;
-            final next =
-                order[(order.indexOf(settings.hdrToneMapping) + 1) %
-                    order.length];
+            final next = settings.hdrToneMapping == HdrToneMapping.auto
+                ? HdrToneMapping.bt2446a
+                : HdrToneMapping.auto;
             settingsNotifier.setHdrToneMapping(next);
           },
         ),
@@ -161,32 +149,27 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
               settingsNotifier.setAudioPassthrough(!settings.audioPassthrough),
         ),
         _TvSettingOptionSpec(
-          icon: Icons.closed_caption_outlined,
-          title: strings.subtitleEncodingTitle,
-          subtitle: strings.l10n.autoDetectUtf8Gbk,
-          valueLabel: subCodepage.label,
+          icon: Icons.format_size_outlined,
+          title: strings.subtitleScaleTitle,
+          subtitle: strings.l10n.androidSubtitlesAutoHint,
+          valueLabel: '${(settings.subtitleScale * 100).round()}%',
           onTap: () {
-            const order = SubtitleCodepagePreference.values;
-            final next = order[(order.indexOf(subCodepage) + 1) % order.length];
-            ref.read(subtitleCodepageProvider.notifier).select(next);
+            const scales = <double>[0.8, 1.0, 1.2, 1.4];
+            final idx = scales.indexOf(settings.subtitleScale);
+            final next = scales[(idx + 1) % scales.length];
+            settingsNotifier.setSubtitleScale(next);
           },
         ),
         _TvSettingOptionSpec(
-          icon: Icons.font_download_outlined,
-          title: strings.subtitleFontTitle,
-          subtitle: strings.l10n.fallbackFontForAssSrt,
-          valueLabel: subFont.isEmpty
-              ? (strings.l10n.themeSystem)
-              : subFont,
+          icon: Icons.vertical_align_bottom_outlined,
+          title: strings.subtitlePosTitle,
+          subtitle: strings.l10n.pressOkToCycleSubtitlePos,
+          valueLabel: '${settings.subtitlePos}%',
           onTap: () {
-            const fonts = <String>[
-              'Noto Sans CJK SC',
-              'Source Han Sans SC',
-              '',
-            ];
-            final idx = fonts.indexOf(subFont);
-            final next = fonts[(idx + 1) % fonts.length];
-            ref.read(subtitleFontProvider.notifier).select(next);
+            const positions = <int>[85, 90, 95, 100];
+            final idx = positions.indexOf(settings.subtitlePos);
+            final next = positions[(idx + 1) % positions.length];
+            settingsNotifier.setSubtitlePos(next);
           },
         ),
       ],

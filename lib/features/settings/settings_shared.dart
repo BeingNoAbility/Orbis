@@ -226,6 +226,18 @@ String hwdecModeLabel(HwdecMode mode, AppStrings strings) => switch (mode) {
   HwdecMode.disabled => strings.hwdecDisabled,
 };
 
+/// Concise Android Media3 label for [HwdecMode] (`autoSafe` / `disabled`).
+String androidHwdecModeLabel(HwdecMode mode, AppStrings strings) =>
+    mode == HwdecMode.disabled
+    ? strings.l10n.media3HwdecSw
+    : strings.l10n.media3HwdecAuto;
+
+/// Concise Android Media3 label for [HdrToneMapping] (`auto` / `force`).
+String androidHdrToneMappingLabel(HdrToneMapping mapping, AppStrings strings) =>
+    mapping == HdrToneMapping.auto
+    ? strings.l10n.media3HdrAuto
+    : strings.l10n.media3HdrForce;
+
 /// Human-readable label for [VideoQualityProfile].
 String videoQualityLabel(VideoQualityProfile profile, AppStrings strings) =>
     switch (profile) {
@@ -646,6 +658,11 @@ class _InlineAccordionSelectorState<T>
 
 /// Shared advanced video/audio/buffer tuning rows reused by Desktop and Mobile
 /// Settings views so both shells stay behaviorally identical with minimal duplication.
+///
+/// When [isMedia3Only] is true (Android phones/tablets unified onto Media3 + NextLib),
+/// `libmpv`-specific options (`videoQualityProfile`, `audioDownmixStereo`,
+/// `audioNightMode`, `subtitleAssOverride`, `customMpvOptions`) are hidden so
+/// every visible setting has a real effect.
 List<Widget> buildCommonPlaybackTuningTiles({
   required BuildContext context,
   required WidgetRef ref,
@@ -653,11 +670,55 @@ List<Widget> buildCommonPlaybackTuningTiles({
   required AppSettingsState settings,
   required AppSettingsNotifier settingsNotifier,
   bool showSubtitles = true,
+  bool isMedia3Only = false,
   bool includeAudioPassthrough = false,
   bool includeAssOverride = false,
   bool includeCustomMpv = true,
   List<int> bufferChoices = const <int>[32, 128, 256],
 }) {
+  if (isMedia3Only) {
+    final normalizedHdr = settings.hdrToneMapping == HdrToneMapping.auto
+        ? HdrToneMapping.auto
+        : HdrToneMapping.bt2446a;
+    return <Widget>[
+      InlineAccordionSelector<HdrToneMapping>(
+        icon: Icons.hdr_on_outlined,
+        title: strings.hdrToneMappingTitle,
+        subtitle: showSubtitles ? strings.l10n.media3HdrSubtitle : null,
+        currentLabel: androidHdrToneMappingLabel(normalizedHdr, strings),
+        selectedValue: normalizedHdr,
+        options: <(HdrToneMapping, String, String?)>[
+          (HdrToneMapping.auto, strings.l10n.media3HdrAuto, null),
+          (HdrToneMapping.bt2446a, strings.l10n.media3HdrForce, null),
+        ],
+        onSelected: settingsNotifier.setHdrToneMapping,
+      ),
+      const Divider(height: 1),
+      InlineAccordionSelector<int>(
+        icon: Icons.storage_outlined,
+        title: strings.bufferSizeTitle,
+        subtitle: showSubtitles ? strings.bufferSizeSubtitle : null,
+        currentLabel: '${settings.playerBufferMb} MB',
+        selectedValue: settings.playerBufferMb,
+        options: bufferChoices
+            .map((mb) => (mb, '$mb MB', null))
+            .toList(growable: false),
+        onSelected: settingsNotifier.setPlayerBufferMb,
+      ),
+      if (includeAudioPassthrough) ...[
+        const Divider(height: 1),
+        SwitchListTile(
+          secondary: const Icon(Icons.speaker_group_outlined),
+          title: Text(strings.audioPassthroughTitle),
+          subtitle: showSubtitles
+              ? Text(strings.audioPassthroughSubtitle)
+              : null,
+          value: settings.audioPassthrough,
+          onChanged: settingsNotifier.setAudioPassthrough,
+        ),
+      ],
+    ];
+  }
   return <Widget>[
     InlineAccordionSelector<VideoQualityProfile>(
       icon: Icons.high_quality_outlined,

@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/platform/form_factor.dart';
+import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/security/secret_store.dart';
@@ -60,13 +62,24 @@ void main() {
   });
 
   testWidgets(
-    'SettingsPage exposes Subtitle Encoding and CJK Font anti-garble selectors',
+    'Desktop SettingsPage exposes Subtitle Encoding and CJK Font anti-garble selectors',
     (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       final repo = FakeCoreRepository();
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repo),
           secretStoreProvider.overrideWithValue(MemorySecretStore()),
+          platformCapabilitiesOverrideProvider.overrideWithValue(
+            PlatformCapabilities.resolve(
+              formFactor: AppFormFactor.desktop,
+              platform: TargetPlatform.linux,
+            ),
+          ),
         ],
       );
       addTearDown(container.dispose);
@@ -80,6 +93,14 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Subtitles & Anti-Garble'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Subtitles & Anti-Garble'));
       await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(

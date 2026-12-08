@@ -21,6 +21,7 @@ import 'package:orbis/features/browser/shells/tv_shell.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/folder_password_dialog.dart';
 import 'package:orbis/features/preview/media_player_page.dart';
+import 'package:orbis/features/preview/player/player_sheets.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -133,7 +134,7 @@ void main() {
     });
 
     testWidgets(
-      'TV MediaPlayerPage renders zero BackdropFilter, isolates stage ticks, and shows honest Media3 subtitle-delay hint',
+      'TV MediaPlayerPage renders zero BackdropFilter, isolates stage ticks, and enables live Media3 subtitle-delay stepper',
       (tester) async {
         await tester.binding.setSurfaceSize(const Size(1280, 720));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -141,7 +142,7 @@ void main() {
         final repo = FakeCoreRepository();
         addTearDown(repo.dispose);
         final backend = _TickableFakePlayerBackend(
-          supportsSubtitleDelay: false,
+          supportsSubtitleDelay: true,
         );
 
         final container = ProviderContainer(
@@ -195,11 +196,12 @@ void main() {
         );
         expect(identical(stageIconBefore, stageIconAfter), isTrue);
 
-        // Open Subtitles sheet on TV -> still zero BackdropFilter and honest hint.
+        // Open Subtitles sheet on TV -> zero BackdropFilter and live subtitle-delay stepper enabled!
         await tester.tap(find.text('字幕'));
         await tester.pumpAndSettle();
         expect(find.byType(BackdropFilter), findsNothing);
-        expect(find.text('字幕偏移仅 libmpv 支持'), findsOneWidget);
+        expect(find.text('字幕偏移仅 libmpv 支持'), findsNothing);
+        expect(find.byType(PlayerDelayStepper), findsOneWidget);
 
         // Close sheet and flush auto-hide timer before teardown.
         await tester.tapAt(const Offset(10, 10));

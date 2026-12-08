@@ -37,6 +37,7 @@ import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.effect.RgbAdjustment
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -45,7 +46,14 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegLibrary
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegMediaSourceFactory
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegSubtitleExtractorsFactory
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegVideoRenderer
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.setSubtitleViewportSize
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.withFfmpegSubtitles
+import io.github.anilbeesetti.nextlib.media3ext.renderer.subtitleDelayMilliseconds
 import io.flutter.embedding.android.FlutterImageView
 import io.flutter.embedding.android.FlutterSurfaceView
 import io.flutter.plugin.common.BinaryMessenger
@@ -92,13 +100,21 @@ class Media3PlayerController(
 
     private var currentUrl: String? = null
     private var currentExternalSubs: MutableList<MediaItem.SubtitleConfiguration> = mutableListOf()
+    private var externalSubCounter: Int = 0
+    private var pendingExternalSubId: String? = null
+    private var pendingExternalSubLabel: String? = null
     private var hardwareDecode: Boolean = true
+    private var hdrToneMappingMode: String = "auto"
     private var bufferMb: Int = 64
     private var playbackRate: Float = 1.0f
     private var playbackVolume: Float = 1.0f
+    private var subtitleDelayMs: Long = 0L
     private var fitMode: String = "contain"
     private var videoWidth: Int = 0
     private var videoHeight: Int = 0
+    private var subtitleViewportW: Int = 0
+    private var subtitleViewportH: Int = 0
+    private var retriedWithFfmpegDemuxer: Boolean = false
     private var lastTracks: Tracks = Tracks.EMPTY
     private var lastBitmapCues: List<Cue> = emptyList()
     private var tickerRunning: Boolean = false
@@ -175,13 +191,35 @@ class Media3PlayerController(
         activeSurfaceContainer = container
         activeSurfaceView = surfaceView
         surfaceView.keepScreenOn = keepScreenOnActive
+        container.onVideoViewportChanged = { w, h ->
+            updateSubtitleViewport(w, h)
+        }
         container.updateVideoMetrics(videoWidth, videoHeight, fitMode)
         container.updateBitmapCues(lastBitmapCues)
         val player = exoPlayer
         if (player != null) {
             player.setVideoSurfaceView(surfaceView)
         }
+        val measuredW = surfaceView.measuredWidth.takeIf { it > 0 } ?: container.measuredWidth
+        val measuredH = surfaceView.measuredHeight.takeIf { it > 0 } ?: container.measuredHeight
+        if (measuredW > 0 && measuredH > 0) {
+            updateSubtitleViewport(measuredW, measuredH)
+        }
         setFlutterSurfaceHidden(true)
+    }
+
+    internal fun updateSubtitleViewport(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        if (subtitleViewportW == width && subtitleViewportH == height) return
+        subtitleViewportW = width
+        subtitleViewportH = height
+        exoPlayer?.let { player ->
+            try {
+                player.setSubtitleViewportSize(width, height)
+            } catch (_: Throwable) {
+                // Non-fatal if renderer has not been initialized yet.
+            }
+        }
     }
 
     internal fun detachSurfaceContainer(
@@ -314,12 +352,13 @@ class Media3PlayerController(
                 val hwdec = call.argument<Boolean>("hardwareDecode") ?: true
                 val reqBufferMb = (call.argument<Int>("bufferMb") ?: 64).coerceIn(16, 256)
                 val startPositionMs = (call.argument<Number>("startPositionMs")?.toLong() ?: 0L).coerceAtLeast(0L)
+                val hdrToneMap = (call.argument<String>("hdrToneMapping") ?: "auto").lowercase()
                 if (url.isBlank()) {
                     result.error("INVALID_ARGS", "url must not be empty", null)
                     return
                 }
                 try {
-                    val textureId = openMedia(url, autoPlay, hwdec, reqBufferMb, startPositionMs)
+                    val textureId = openMedia(url, autoPlay, hwdec, reqBufferMb, startPositionMs, hdrToneMap)
                     result.success(
                         mapOf(
                             "textureId" to textureId,
@@ -425,8 +464,16 @@ class Media3PlayerController(
                 result.success(null)
             }
             "setSubtitleDelay" -> {
-                // Media3 ExoPlayer does not support dynamic runtime subtitle timing offsets.
-                result.success(false)
+                val delayMs = call.argument<Number>("delayMs")?.toLong() ?: 0L
+                subtitleDelayMs = delayMs
+                exoPlayer?.let { player ->
+                    try {
+                        player.subtitleDelayMilliseconds = delayMs
+                    } catch (_: Throwable) {
+                        // Applied again on next rebuild if renderer is not yet ready.
+                    }
+                }
+                result.success(true)
             }
             "dispose" -> {
                 releaseInternal()
@@ -500,11 +547,20 @@ class Media3PlayerController(
         hwdec: Boolean,
         reqBufferMb: Int,
         startPositionMs: Long = 0L,
+        hdrToneMap: String = "auto",
     ): Long? {
         hardwareDecode = hwdec
+        hdrToneMappingMode = when (hdrToneMap) {
+            "force", "off" -> hdrToneMap
+            else -> "auto"
+        }
         bufferMb = reqBufferMb
         currentUrl = url
         currentExternalSubs.clear()
+        pendingExternalSubId = null
+        pendingExternalSubLabel = null
+        subtitleDelayMs = 0L
+        retriedWithFfmpegDemuxer = false
         lastKnownGoodPositionMs = startPositionMs
         pendingResumePositionMs = startPositionMs
         awaitingResumeReady = startPositionMs > 0L
@@ -512,10 +568,15 @@ class Media3PlayerController(
         lastEmittedDurMs = -1L
         videoWidth = 0
         videoHeight = 0
-        return rebuildPlayer(url, autoPlay, startPositionMs)
+        return rebuildPlayer(url, autoPlay, startPositionMs, useFfmpegDemuxer = false)
     }
 
-    private fun rebuildPlayer(url: String, autoPlay: Boolean, startPositionMs: Long): Long? {
+    private fun rebuildPlayer(
+        url: String,
+        autoPlay: Boolean,
+        startPositionMs: Long,
+        useFfmpegDemuxer: Boolean = false,
+    ): Long? {
         stopTicker()
         exoPlayer?.release()
         exoPlayer = null
@@ -537,16 +598,27 @@ class Media3PlayerController(
             .setReadTimeoutMs(20_000)
             .setUserAgent("Orbis-Media3/3.0.0")
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(context)
+        // Route embedded MKV ASS/SSA + font attachments (FfmpegSubtitleExtractorsFactory),
+        // external ASS/SSA, and PGS/VobSub/DVB subtitles through NextLib's native libass 0.17.5 pipeline.
+        val mediaSourceFactory = DefaultMediaSourceFactory(
+            context,
+            FfmpegSubtitleExtractorsFactory(),
+        )
             .setDataSourceFactory(httpFactory)
+            .withFfmpegSubtitles(httpFactory)
 
-        // Use NextRenderersFactory (FFmpeg audio/video extension) with EXTENSION_RENDERER_MODE_ON
-        // so hardware codecs / HDMI passthrough remain preferred, while unsupported lossless audio
-        // codecs (Dolby TrueHD, MLP, DTS/DTS-HD, AC3/EAC3) decode natively in FFmpeg with zero fallback.
-        // On SDR-only displays (or 8-bit Texture fallback), also request Android 12+ hardware
-        // HDR->SDR tone mapping so HDR streams stay vivid instead of washed out.
-        val requestSdrToneMap = !(surfaceViewSupported && displaySupportsHdr())
-        val renderersFactory = if (requestSdrToneMap) {
+        // Use NextRenderersFactory (FFmpeg audio/video + libass text extension) with
+        // EXTENSION_RENDERER_MODE_ON so hardware codecs / HDMI passthrough remain
+        // preferred, while lossless audio (TrueHD/MLP/DTS), Hi10P software video,
+        // and styled ASS subtitles decode natively with zero fallback.
+        val displayHdr = surfaceViewSupported && displaySupportsHdr()
+        val requestCodecSdrToneMap =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                (hdrToneMappingMode == "force" || (hdrToneMappingMode == "auto" && !displayHdr))
+        val requestGlSdrToneMap =
+            Build.VERSION.SDK_INT in Build.VERSION_CODES.Q..Build.VERSION_CODES.R &&
+                hdrToneMappingMode == "force"
+        val renderersFactory = if (requestCodecSdrToneMap) {
             object : NextRenderersFactory(context) {
                 override fun buildVideoRenderers(
                     ctx: Context,
@@ -597,6 +669,21 @@ class Media3PlayerController(
                         }
                     }
                     out.add(videoRenderer)
+                    // Preserve NextLib's FFmpeg software video renderer fallback
+                    // (e.g. 10-bit H.264 Hi10P anime) on SDR displays too.
+                    if (
+                        extensionRendererMode != EXTENSION_RENDERER_MODE_OFF &&
+                        FfmpegLibrary.isAvailable()
+                    ) {
+                        out.add(
+                            FfmpegVideoRenderer(
+                                allowedVideoJoiningTimeMs,
+                                eventHandler,
+                                eventListener,
+                                MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY,
+                            ),
+                        )
+                    }
                 }
             }
         } else {
@@ -644,6 +731,29 @@ class Media3PlayerController(
         exoPlayer = player
         player.playbackParameters = PlaybackParameters(playbackRate)
         player.volume = playbackVolume
+        if (subtitleDelayMs != 0L) {
+            try {
+                player.subtitleDelayMilliseconds = subtitleDelayMs
+            } catch (_: Throwable) {
+                // Non-fatal if renderer is not yet ready.
+            }
+        }
+        if (subtitleViewportW > 0 && subtitleViewportH > 0) {
+            try {
+                player.setSubtitleViewportSize(subtitleViewportW, subtitleViewportH)
+            } catch (_: Throwable) {
+                // Non-fatal if renderer is not yet ready.
+            }
+        }
+        if (requestGlSdrToneMap) {
+            try {
+                // Activate Media3's OpenGL ES 3.0 DefaultVideoFrameProcessor for
+                // explicit HDR->SDR tone mapping on Android 10-11 SDR displays.
+                player.setVideoEffects(listOf(RgbAdjustment.Builder().build()))
+            } catch (_: Throwable) {
+                // Fall back cleanly to direct surface output on GPUs lacking GL effect support.
+            }
+        }
 
         if (producer != null) {
             producer.setCallback(object : TextureRegistry.SurfaceProducer.Callback {
@@ -752,7 +862,38 @@ class Media3PlayerController(
                         }
                     }
                 }
-                setWindowHdrMode(streamIsHdr)
+                setWindowHdrMode(streamIsHdr && hdrToneMappingMode != "force")
+
+                // When an external sidecar subtitle was explicitly loaded, force-select it
+                // via TrackSelectionOverride so embedded DEFAULT PGS/SRT tracks never hijack it.
+                val wantExtId = pendingExternalSubId
+                val wantExtLabel = pendingExternalSubLabel
+                if (wantExtId != null || wantExtLabel != null) {
+                    outer@ for (group in tracks.groups) {
+                        if (group.type != C.TRACK_TYPE_TEXT) continue
+                        for (i in 0 until group.length) {
+                            val fmt = group.getTrackFormat(i)
+                            val idMatch = wantExtId != null &&
+                                (fmt.id == wantExtId || fmt.id?.endsWith(":$wantExtId") == true)
+                            val labelMatch = wantExtLabel != null && fmt.label == wantExtLabel
+                            if (idMatch || labelMatch) {
+                                pendingExternalSubId = null
+                                pendingExternalSubLabel = null
+                                if (!group.isTrackSelected(i)) {
+                                    val params = player.trackSelectionParameters.buildUpon()
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                        .addOverride(
+                                            TrackSelectionOverride(group.mediaTrackGroup, listOf(i)),
+                                        )
+                                        .build()
+                                    player.trackSelectionParameters = params
+                                }
+                                break@outer
+                            }
+                        }
+                    }
+                }
                 emitTracks(tracks)
             }
 
@@ -768,6 +909,34 @@ class Media3PlayerController(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                // Transparently retry once via NextLib's FFmpeg progressive demuxer
+                // when Media3's built-in extractors do not recognize a rare container
+                // (e.g. RMVB, legacy AVI, non-standard FLV/ASF).
+                if (
+                    !retriedWithFfmpegDemuxer &&
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED &&
+                    currentUrl != null &&
+                    FfmpegLibrary.isAvailable()
+                ) {
+                    retriedWithFfmpegDemuxer = true
+                    val resumeMs = captureResumePosition(player)
+                    val shouldPlay = player.playWhenReady
+                    val activeUrl = currentUrl!!
+                    mainHandler.post {
+                        try {
+                            rebuildPlayer(activeUrl, shouldPlay, resumeMs, useFfmpegDemuxer = true)
+                        } catch (fallbackErr: Throwable) {
+                            updateKeepScreenOn(false)
+                            emitEvent(
+                                mapOf(
+                                    "type" to "error",
+                                    "message" to "Media3 (${error.errorCodeName}): ${fallbackErr.message ?: error.message}",
+                                ),
+                            )
+                        }
+                    }
+                    return
+                }
                 updateKeepScreenOn(false)
                 val detail = error.message ?: error.errorCodeName
                 emitEvent(
@@ -783,7 +952,13 @@ class Media3PlayerController(
         if (currentExternalSubs.isNotEmpty()) {
             itemBuilder.setSubtitleConfigurations(currentExternalSubs.toList())
         }
-        player.setMediaItem(itemBuilder.build(), startPositionMs)
+        val mediaItem = itemBuilder.build()
+        if (useFfmpegDemuxer) {
+            val ffSource = FfmpegMediaSourceFactory(httpFactory).createMediaSource(mediaItem)
+            player.setMediaSource(ffSource, startPositionMs)
+        } else {
+            player.setMediaItem(mediaItem, startPositionMs)
+        }
         player.playWhenReady = autoPlay
         player.prepare()
         if (autoPlay) {
@@ -797,19 +972,39 @@ class Media3PlayerController(
         val url = currentUrl ?: return
         val player = exoPlayer ?: return
         val mime = guessSubtitleMime(uriStr, title)
+        externalSubCounter += 1
+        val extId = "orbis-ext-$externalSubCounter"
+        val extLabel = title ?: "External subtitle"
         val subCfg = MediaItem.SubtitleConfiguration.Builder(Uri.parse(uriStr))
+            .setId(extId)
             .setMimeType(mime)
             .setLanguage(language)
-            .setLabel(title ?: "External subtitle")
+            .setLabel(extLabel)
             .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
             .build()
         currentExternalSubs.removeAll { it.uri.toString() == uriStr }
         currentExternalSubs.add(subCfg)
+        pendingExternalSubId = extId
+        pendingExternalSubLabel = extLabel
+        subtitleDelayMs = 0L
+        try {
+            player.subtitleDelayMilliseconds = 0L
+        } catch (_: Throwable) {
+        }
+        // Clear any prior embedded track override/disabled flag so the new sidecar can activate.
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .build()
 
         val pos = captureResumePosition(player)
         val shouldPlay = player.playWhenReady
         pendingResumePositionMs = pos
         awaitingResumeReady = pos > 0L
+        if (retriedWithFfmpegDemuxer) {
+            rebuildPlayer(url, shouldPlay, pos, useFfmpegDemuxer = true)
+            return
+        }
         val item = MediaItem.Builder()
             .setUri(Uri.parse(url))
             .setSubtitleConfigurations(currentExternalSubs.toList())
@@ -930,6 +1125,7 @@ class Media3PlayerController(
         setFlutterSurfaceHidden(false)
         setWindowHdrMode(false)
         activeSurfaceView?.let { exoPlayer?.clearVideoSurfaceView(it) }
+        activeSurfaceContainer?.onVideoViewportChanged = null
         activeSurfaceContainer?.updateBitmapCues(emptyList())
         lastBitmapCues = emptyList()
         activeSurfaceView = null
@@ -940,6 +1136,12 @@ class Media3PlayerController(
         lastTracks = Tracks.EMPTY
         currentUrl = null
         currentExternalSubs.clear()
+        pendingExternalSubId = null
+        pendingExternalSubLabel = null
+        subtitleDelayMs = 0L
+        subtitleViewportW = 0
+        subtitleViewportH = 0
+        retriedWithFfmpegDemuxer = false
         lastKnownGoodPositionMs = 0L
         pendingResumePositionMs = 0L
         awaitingResumeReady = false
@@ -1031,10 +1233,13 @@ internal class BitmapSubtitleOverlayView(context: Context) : View(context) {
                 else -> rawY
             }
 
-            val maxLeft = (width - drawW).coerceAtLeast(0)
-            val maxTop = (height - drawH - safeMargin).coerceAtLeast(0)
-            val left = anchoredLeft.coerceIn(0, maxLeft)
-            val top = anchoredTop.coerceIn(0, maxTop)
+        val maxLeft = (width - drawW).coerceAtLeast(0)
+        // Preserve exact fractional coordinates for positioned libass/PGS cues;
+        // only apply bottom safeMargin when vertical placement was unspecified.
+        val hasExplicitLine = cue.line != Cue.DIMEN_UNSET && cue.lineType == Cue.LINE_TYPE_FRACTION
+        val maxTop = (height - drawH - if (hasExplicitLine) 0 else safeMargin).coerceAtLeast(0)
+        val left = anchoredLeft.coerceIn(0, maxLeft)
+        val top = anchoredTop.coerceIn(0, maxTop)
             dstRect.set(left, top, left + drawW, top + drawH)
             canvas.drawBitmap(bmp, null, dstRect, paint)
         }
@@ -1049,6 +1254,7 @@ internal class BitmapSubtitleOverlayView(context: Context) : View(context) {
 internal class AspectSurfaceContainer(context: Context) : FrameLayout(context) {
     val surfaceView: SurfaceView = SurfaceView(context)
     val bitmapSubtitleOverlay: BitmapSubtitleOverlayView = BitmapSubtitleOverlayView(context)
+    var onVideoViewportChanged: ((Int, Int) -> Unit)? = null
     private var videoW: Int = 0
     private var videoH: Int = 0
     private var fitMode: String = "contain"
@@ -1091,10 +1297,13 @@ internal class AspectSurfaceContainer(context: Context) : FrameLayout(context) {
         val containerW = measuredWidth
         val containerH = measuredHeight
         if (containerW <= 0 || containerH <= 0 || videoW <= 0 || videoH <= 0 || fitMode == "fill") {
-            surfaceView.measure(
-                MeasureSpec.makeMeasureSpec(containerW, MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(containerH, MeasureSpec.EXACTLY),
-            )
+            val wSpec = MeasureSpec.makeMeasureSpec(containerW, MeasureSpec.EXACTLY)
+            val hSpec = MeasureSpec.makeMeasureSpec(containerH, MeasureSpec.EXACTLY)
+            surfaceView.measure(wSpec, hSpec)
+            bitmapSubtitleOverlay.measure(wSpec, hSpec)
+            if (containerW > 0 && containerH > 0) {
+                onVideoViewportChanged?.invoke(containerW, containerH)
+            }
             return
         }
         val videoAspect = videoW.toFloat() / videoH.toFloat()
@@ -1119,10 +1328,13 @@ internal class AspectSurfaceContainer(context: Context) : FrameLayout(context) {
                 targetW = (containerH * videoAspect).roundToInt()
             }
         }
-        surfaceView.measure(
-            MeasureSpec.makeMeasureSpec(targetW.coerceAtLeast(1), MeasureSpec.EXACTLY),
-            MeasureSpec.makeMeasureSpec(targetH.coerceAtLeast(1), MeasureSpec.EXACTLY),
-        )
+        val clampedW = targetW.coerceAtLeast(1)
+        val clampedH = targetH.coerceAtLeast(1)
+        val wSpec = MeasureSpec.makeMeasureSpec(clampedW, MeasureSpec.EXACTLY)
+        val hSpec = MeasureSpec.makeMeasureSpec(clampedH, MeasureSpec.EXACTLY)
+        surfaceView.measure(wSpec, hSpec)
+        bitmapSubtitleOverlay.measure(wSpec, hSpec)
+        onVideoViewportChanged?.invoke(clampedW, clampedH)
     }
 }
 
@@ -1137,7 +1349,9 @@ internal class Media3SurfacePlatformView(
         }
 
         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-            // Surface dimensions are managed by AspectSurfaceContainer.onMeasure.
+            if (width > 0 && height > 0) {
+                controller.updateSubtitleViewport(width, height)
+            }
         }
 
         override fun surfaceDestroyed(holder: SurfaceHolder) {

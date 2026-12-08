@@ -584,7 +584,9 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
     }
 
     // Step 2: Ready & Playback Preset
-    final engine = ref.watch(playerEnginePreferenceProvider);
+    final normalizedAndroidHwdec = settings.hwdecMode == HwdecMode.disabled
+        ? HwdecMode.disabled
+        : HwdecMode.autoSafe;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: isMobile ? MainAxisSize.min : MainAxisSize.max,
@@ -637,13 +639,13 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
         const SizedBox(height: 22),
         if (isAndroid) ...[
           Text(
-            strings.playerEngineTitle,
+            strings.hwdecModeTitle,
             style: theme.textTheme.labelLarge?.copyWith(
               fontWeight: FontWeight.w700,
             ),
           ),
           const SizedBox(height: 8),
-          SegmentedButton<PlayerEnginePreference>(
+          SegmentedButton<HwdecMode>(
             showSelectedIcon: !isMobile,
             style: isMobile
                 ? const ButtonStyle(
@@ -653,43 +655,33 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                     ),
                   )
                 : null,
-            segments: <ButtonSegment<PlayerEnginePreference>>[
-              ButtonSegment<PlayerEnginePreference>(
-                value: PlayerEnginePreference.auto,
+            segments: <ButtonSegment<HwdecMode>>[
+              ButtonSegment<HwdecMode>(
+                value: HwdecMode.autoSafe,
                 label: Text(
-                  strings.l10n.auto3,
+                  strings.l10n.media3HwdecAuto,
                   maxLines: 1,
                   softWrap: false,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              const ButtonSegment<PlayerEnginePreference>(
-                value: PlayerEnginePreference.media3,
+              ButtonSegment<HwdecMode>(
+                value: HwdecMode.disabled,
                 label: Text(
-                  'Media3',
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const ButtonSegment<PlayerEnginePreference>(
-                value: PlayerEnginePreference.mediaKit,
-                label: Text(
-                  'libmpv',
+                  strings.l10n.media3HwdecSw,
                   maxLines: 1,
                   softWrap: false,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
             ],
-            selected: <PlayerEnginePreference>{engine},
-            onSelectionChanged: (sel) => ref
-                .read(playerEnginePreferenceProvider.notifier)
-                .select(sel.first),
+            selected: <HwdecMode>{normalizedAndroidHwdec},
+            onSelectionChanged: (sel) =>
+                settingsNotifier.setHwdecMode(sel.first),
           ),
           const SizedBox(height: 8),
           Text(
-            strings.l10n.media3ExcelsAt4kHdr,
+            strings.l10n.media3EngineSummary,
             style: theme.textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
             ),
@@ -774,7 +766,6 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
   Widget _buildTvWizard(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
     final settings = ref.watch(appSettingsProvider);
-    final engine = ref.watch(playerEnginePreferenceProvider);
 
     return Theme(
       data: AppTheme.dark(),
@@ -858,7 +849,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                   const SizedBox(height: 24),
                   Expanded(
                     child: switch (_step) {
-                      0 => _buildTvStep0(strings, settings, engine),
+                      0 => _buildTvStep0(strings, settings),
                       1 => _buildTvStep1Pairing(strings),
                       _ => _buildTvStep2Ready(strings),
                     },
@@ -875,15 +866,11 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
   Widget _buildTvStep0(
     AppStrings strings,
     AppSettingsState settings,
-    PlayerEnginePreference engine,
   ) {
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
-    final engineLabel = switch (engine) {
-      PlayerEnginePreference.auto =>
-        strings.l10n.autoMedia3HwOnTv,
-      PlayerEnginePreference.media3 => 'Media3 (ExoPlayer HW)',
-      PlayerEnginePreference.mediaKit => 'libmpv (ASS 特效字幕)',
-    };
+    final hwdecLabel = settings.hwdecMode == HwdecMode.disabled
+        ? strings.l10n.media3HwdecSw
+        : strings.l10n.media3HwdecAuto;
     final langLabel = switch (settings.languagePreference) {
       AppLanguagePreference.system => strings.languageSystem,
       AppLanguagePreference.zh => '简体中文',
@@ -962,20 +949,19 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               const SizedBox(height: 14),
               _TvWizardOptionTile(
                 focusNode: _tvStep0EngineNode,
-                icon: Icons.video_settings_rounded,
-                title: strings.playerEngineTitle,
-                subtitle: strings.l10n.autoPrefersMedia3HwDecode,
-                value: engineLabel,
+                icon: Icons.memory_rounded,
+                title: strings.hwdecModeTitle,
+                subtitle: strings.l10n.media3EngineSummary,
+                value: hwdecLabel,
                 clampRight: true,
                 clampDown: true,
                 onMoveUp: () => _tvStep0LangNode.requestFocus(),
                 onMoveLeft: () => _tvStep0CtaNode.requestFocus(),
                 onPressed: () {
-                  const vals = PlayerEnginePreference.values;
-                  final next = vals[(vals.indexOf(engine) + 1) % vals.length];
-                  ref
-                      .read(playerEnginePreferenceProvider.notifier)
-                      .select(next);
+                  final next = settings.hwdecMode == HwdecMode.disabled
+                      ? HwdecMode.autoSafe
+                      : HwdecMode.disabled;
+                  settingsNotifier.setHwdecMode(next);
                 },
               ),
             ],

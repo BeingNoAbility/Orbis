@@ -1642,5 +1642,13 @@
   "zoomInAction": "Zoom in",
   "zoomOutAction": "Zoom out",
   "downloadImageAction": "Download image",
-  "shareImageAction": "Open / Share externally"
+  "shareImageAction": "Open / Share externally",
+  "media3HwdecAuto": "Auto Hardware (Recommended)",
+  "media3HwdecSw": "Software (FFmpeg)",
+  "media3HdrAuto": "Auto (Native HDR / HW Map)",
+  "media3HdrForce": "Force SDR / GL Tone-Map",
+  "media3HdrSubtitle": "Auto uses native HDR, Android 12+ HW SDR, or TV VOP; use Force GL for washed-out Android 10–11 SDR displays",
+  "media3EngineSummary": "Android uses the unified Media3 + NextLib engine: native 4K HDR hardware decode, TrueHD/DTS audio, libass styled ASS subtitles & live offset.",
+  "androidSubtitlesAutoHint": "Auto UTF-8 / GBK / Big5 / Shift-JIS transcoding & native libass .ass subtitle rendering",
+  "pressOkToCycleSubtitlePos": "Press OK to cycle vertical position (85% / 90% / 95% / 100%)"
 }

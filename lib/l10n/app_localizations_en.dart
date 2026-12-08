@@ -2775,4 +2775,32 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get shareImageAction => 'Open / Share externally';
+
+  @override
+  String get media3HwdecAuto => 'Auto Hardware (Recommended)';
+
+  @override
+  String get media3HwdecSw => 'Software (FFmpeg)';
+
+  @override
+  String get media3HdrAuto => 'Auto (Native HDR / HW Map)';
+
+  @override
+  String get media3HdrForce => 'Force SDR / GL Tone-Map';
+
+  @override
+  String get media3HdrSubtitle =>
+      'Auto uses native HDR, Android 12+ HW SDR, or TV VOP; use Force GL for washed-out Android 10–11 SDR displays';
+
+  @override
+  String get media3EngineSummary =>
+      'Android uses the unified Media3 + NextLib engine: native 4K HDR hardware decode, TrueHD/DTS audio, libass styled ASS subtitles & live offset.';
+
+  @override
+  String get androidSubtitlesAutoHint =>
+      'Auto UTF-8 / GBK / Big5 / Shift-JIS transcoding & native libass .ass subtitle rendering';
+
+  @override
+  String get pressOkToCycleSubtitlePos =>
+      'Press OK to cycle vertical position (85% / 90% / 95% / 100%)';
 }

@@ -326,12 +326,14 @@ void main() {
       await tester.tap(find.text('Advanced Playback Tuning'));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('Video Quality & Deband'),
+        find.text('HDR Tone Mapping'),
         300,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('Video Quality & Deband'), findsOneWidget);
-      // Mobile Settings MUST NOT leak Desktop-only tray or keyboard shortcuts!
+      expect(find.text('HDR Tone Mapping'), findsOneWidget);
+      // Android Mobile Settings hides libmpv-only knobs & Desktop-only tray/shortcuts!
+      expect(find.text('Video Quality & Deband'), findsNothing);
+      expect(find.text('Custom mpv Options'), findsNothing);
       expect(find.text('Close to System Tray'), findsNothing);
       expect(find.text('Shortcuts & Mouse Controls'), findsNothing);
     },

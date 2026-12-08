@@ -33,6 +33,10 @@ class DesktopSettingsView extends ConsumerWidget {
     final strings = ref.watch(appStringsProvider);
     final secretStore = ref.watch(secretStoreProvider);
     final library = ref.watch(libraryProvider);
+    final isMedia3Only = capabilities.supportsMedia3Engine;
+    final normalizedAndroidHwdec = settings.hwdecMode == HwdecMode.disabled
+        ? HwdecMode.disabled
+        : HwdecMode.autoSafe;
     final subCodepage = ref.watch(subtitleCodepageProvider);
     final subFont = ref.watch(subtitleFontProvider);
     final sidecarState = capabilities.supportsLocalOpenListSidecar
@@ -285,12 +289,15 @@ class DesktopSettingsView extends ConsumerWidget {
               const SizedBox(height: 12),
             ],
 
-            // 3. Collapsible: Playback & Video/Audio Engine Tuning (NO Media3 on Desktop)
+            // 3. Collapsible: Playback & Video/Audio Engine Tuning
+            // Desktop uses libmpv with full advanced tuning; wide Android tablets
+            // (capabilities.supportsMedia3Engine) show unified Media3 + NextLib options.
             CollapsibleSettingsCard(
               icon: Icons.video_settings_outlined,
               title: strings.l10n.playbackVideoEngineTuning,
-              subtitle:
-                  'libmpv · ${hwdecModeLabel(settings.hwdecMode, strings)} · ${videoQualityLabel(settings.videoQualityProfile, strings)} · ${settings.playerBufferMb} MB',
+              subtitle: isMedia3Only
+                  ? 'Media3 · ${androidHwdecModeLabel(normalizedAndroidHwdec, strings)} · ${settings.playerBufferMb} MB'
+                  : 'libmpv · ${hwdecModeLabel(settings.hwdecMode, strings)} · ${videoQualityLabel(settings.videoQualityProfile, strings)} · ${settings.playerBufferMb} MB',
               children: [
                 const Divider(height: 1),
                 InlineAccordionSelector<int>(
@@ -329,11 +336,20 @@ class DesktopSettingsView extends ConsumerWidget {
                   icon: Icons.memory_outlined,
                   title: strings.hwdecModeTitle,
                   subtitle: strings.hwdecModeSubtitle,
-                  currentLabel: hwdecModeLabel(settings.hwdecMode, strings),
-                  selectedValue: settings.hwdecMode,
-                  options: HwdecMode.values
-                      .map((m) => (m, hwdecModeLabel(m, strings), null))
-                      .toList(growable: false),
+                  currentLabel: isMedia3Only
+                      ? androidHwdecModeLabel(normalizedAndroidHwdec, strings)
+                      : hwdecModeLabel(settings.hwdecMode, strings),
+                  selectedValue: isMedia3Only
+                      ? normalizedAndroidHwdec
+                      : settings.hwdecMode,
+                  options: isMedia3Only
+                      ? <(HwdecMode, String, String?)>[
+                          (HwdecMode.autoSafe, strings.l10n.media3HwdecAuto, null),
+                          (HwdecMode.disabled, strings.l10n.media3HwdecSw, null),
+                        ]
+                      : HwdecMode.values
+                            .map((m) => (m, hwdecModeLabel(m, strings), null))
+                            .toList(growable: false),
                   onSelected: settingsNotifier.setHwdecMode,
                 ),
                 const Divider(height: 1),
@@ -343,68 +359,71 @@ class DesktopSettingsView extends ConsumerWidget {
                   strings: strings,
                   settings: settings,
                   settingsNotifier: settingsNotifier,
+                  isMedia3Only: isMedia3Only,
                   includeAudioPassthrough: true,
                   includeCustomMpv: false,
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.open_in_new_rounded),
-                  title: Text(
-                    strings.l10n.externalPlayerDirectStream,
-                  ),
-                  subtitle: Text(
-                    settings.externalPlayerPath.trim().isEmpty
-                        ? (strings.l10n.autoDetectIinaPotplayerMpv)
-                        : settings.externalPlayerPath.trim(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (settings.externalPlayerPath.trim().isNotEmpty)
-                        TextButton(
-                          onPressed: () =>
-                              settingsNotifier.setExternalPlayerPath(''),
-                          child: Text(strings.l10n.auto),
-                        ),
-                      OutlinedButton(
-                        onPressed: () async {
-                          final picked =
-                              await NativeFileBridge.pickOpenFilePath(
-                                title: strings.l10n.selectExternalMediaPlayer,
-                              );
-                          if (picked != null && picked.isNotEmpty) {
-                            settingsNotifier.setExternalPlayerPath(picked);
-                          }
-                        },
-                        child: Text(strings.l10n.choose),
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.tune_outlined),
-                  title: Text(strings.customMpvTitle),
-                  subtitle: Text(
-                    settings.customMpvOptions.trim().isEmpty
-                        ? strings.customMpvSubtitle
-                        : settings.customMpvOptions.trim().replaceAll(
-                            '\n',
-                            ' · ',
+                if (!isMedia3Only) ...[
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.open_in_new_rounded),
+                    title: Text(
+                      strings.l10n.externalPlayerDirectStream,
+                    ),
+                    subtitle: Text(
+                      settings.externalPlayerPath.trim().isEmpty
+                          ? (strings.l10n.autoDetectIinaPotplayerMpv)
+                          : settings.externalPlayerPath.trim(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (settings.externalPlayerPath.trim().isNotEmpty)
+                          TextButton(
+                            onPressed: () =>
+                                settingsNotifier.setExternalPlayerPath(''),
+                            child: Text(strings.l10n.auto),
                           ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                        OutlinedButton(
+                          onPressed: () async {
+                            final picked =
+                                await NativeFileBridge.pickOpenFilePath(
+                                  title: strings.l10n.selectExternalMediaPlayer,
+                                );
+                            if (picked != null && picked.isNotEmpty) {
+                              settingsNotifier.setExternalPlayerPath(picked);
+                            }
+                          },
+                          child: Text(strings.l10n.choose),
+                        ),
+                      ],
+                    ),
                   ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => editCustomMpvOptionsDialog(
-                    context,
-                    ref,
-                    strings,
-                    settings.customMpvOptions,
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.tune_outlined),
+                    title: Text(strings.customMpvTitle),
+                    subtitle: Text(
+                      settings.customMpvOptions.trim().isEmpty
+                          ? strings.customMpvSubtitle
+                          : settings.customMpvOptions.trim().replaceAll(
+                              '\n',
+                              ' · ',
+                            ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => editCustomMpvOptionsDialog(
+                      context,
+                      ref,
+                      strings,
+                      settings.customMpvOptions,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
             const SizedBox(height: 12),
@@ -413,43 +432,49 @@ class DesktopSettingsView extends ConsumerWidget {
             CollapsibleSettingsCard(
               icon: Icons.subtitles_outlined,
               title: strings.l10n.subtitlesAntiGarble,
-              subtitle:
-                  '${subCodepage.label} · ${subFont.isEmpty ? (strings.l10n.system) : subFont}',
+              subtitle: isMedia3Only
+                  ? '${(settings.subtitleScale * 100).round()}% · ${settings.subtitlePos}%'
+                  : '${subCodepage.label} · ${subFont.isEmpty ? (strings.l10n.system) : subFont}',
               children: [
-                const Divider(height: 1),
-                InlineAccordionSelector<SubtitleCodepagePreference>(
-                  icon: Icons.closed_caption_outlined,
-                  title: strings.subtitleEncodingTitle,
-                  subtitle: strings.subtitleEncodingSubtitle,
-                  currentLabel: subCodepage.label,
-                  selectedValue: subCodepage,
-                  options: SubtitleCodepagePreference.values
-                      .map((p) => (p, p.label, null))
-                      .toList(growable: false),
-                  onSelected: (v) =>
-                      ref.read(subtitleCodepageProvider.notifier).select(v),
-                ),
-                const Divider(height: 1),
-                InlineAccordionSelector<String>(
-                  icon: Icons.font_download_outlined,
-                  title: strings.subtitleFontTitle,
-                  subtitle: strings.subtitleFontSubtitle,
-                  currentLabel: subFont.isEmpty
-                      ? (strings.l10n.systemDefault)
-                      : subFont,
-                  selectedValue: subFont,
-                  options: <(String, String, String?)>[
-                    ('Noto Sans CJK SC', 'Noto Sans CJK SC', null),
-                    ('Source Han Sans SC', 'Source Han Sans SC', null),
-                    ('', strings.l10n.systemDefault, null),
-                  ],
-                  onSelected: (v) =>
-                      ref.read(subtitleFontProvider.notifier).select(v),
-                ),
+                if (!isMedia3Only) ...[
+                  const Divider(height: 1),
+                  InlineAccordionSelector<SubtitleCodepagePreference>(
+                    icon: Icons.closed_caption_outlined,
+                    title: strings.subtitleEncodingTitle,
+                    subtitle: strings.subtitleEncodingSubtitle,
+                    currentLabel: subCodepage.label,
+                    selectedValue: subCodepage,
+                    options: SubtitleCodepagePreference.values
+                        .map((p) => (p, p.label, null))
+                        .toList(growable: false),
+                    onSelected: (v) =>
+                        ref.read(subtitleCodepageProvider.notifier).select(v),
+                  ),
+                  const Divider(height: 1),
+                  InlineAccordionSelector<String>(
+                    icon: Icons.font_download_outlined,
+                    title: strings.subtitleFontTitle,
+                    subtitle: strings.subtitleFontSubtitle,
+                    currentLabel: subFont.isEmpty
+                        ? (strings.l10n.systemDefault)
+                        : subFont,
+                    selectedValue: subFont,
+                    options: <(String, String, String?)>[
+                      ('Noto Sans CJK SC', 'Noto Sans CJK SC', null),
+                      ('Source Han Sans SC', 'Source Han Sans SC', null),
+                      ('', strings.l10n.systemDefault, null),
+                    ],
+                    onSelected: (v) =>
+                        ref.read(subtitleFontProvider.notifier).select(v),
+                  ),
+                ],
                 const Divider(height: 1),
                 InlineAccordionSelector<double>(
                   icon: Icons.format_size_outlined,
                   title: strings.subtitleScaleTitle,
+                  subtitle: isMedia3Only
+                      ? strings.l10n.androidSubtitlesAutoHint
+                      : null,
                   currentLabel: '${(settings.subtitleScale * 100).round()}%',
                   selectedValue: settings.subtitleScale,
                   options: const <(double, String, String?)>[
@@ -474,14 +499,16 @@ class DesktopSettingsView extends ConsumerWidget {
                   ],
                   onSelected: settingsNotifier.setSubtitlePos,
                 ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  secondary: const Icon(Icons.text_format_outlined),
-                  title: Text(strings.subtitleAssOverrideTitle),
-                  subtitle: Text(strings.subtitleAssOverrideSubtitle),
-                  value: settings.subtitleAssOverride,
-                  onChanged: settingsNotifier.setSubtitleAssOverride,
-                ),
+                if (!isMedia3Only) ...[
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.text_format_outlined),
+                    title: Text(strings.subtitleAssOverrideTitle),
+                    subtitle: Text(strings.subtitleAssOverrideSubtitle),
+                    value: settings.subtitleAssOverride,
+                    onChanged: settingsNotifier.setSubtitleAssOverride,
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: 12),

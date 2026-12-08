@@ -14,7 +14,7 @@ import 'package:orbis/features/settings/settings_shared.dart';
 /// - Zero bottom-sheet option popups: every multi-choice setting expands cleanly
 ///   inline via [InlineAccordionSelector], matching Orbis's frosted UI language.
 /// - Zero desktop-only options (no Tray, no Keyboard Shortcuts, no Mouse side buttons).
-/// - Android shows Media3/libmpv engine selector; iOS hides it automatically.
+/// - Android unifies onto Media3 + NextLib and hides `libmpv`-only knobs.
 class MobileSettingsView extends ConsumerWidget {
   /// Creates the mobile settings view.
   const MobileSettingsView({required this.capabilities, super.key});
@@ -28,10 +28,13 @@ class MobileSettingsView extends ConsumerWidget {
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
     final strings = ref.watch(appStringsProvider);
     final vault = ref.watch(secretStoreProvider);
-    final engine = ref.watch(playerEnginePreferenceProvider);
+    final isMedia3Only = capabilities.supportsMedia3Engine;
     final subCodepage = ref.watch(subtitleCodepageProvider);
     final subFont = ref.watch(subtitleFontProvider);
     final library = ref.watch(libraryProvider);
+    final normalizedAndroidHwdec = settings.hwdecMode == HwdecMode.disabled
+        ? HwdecMode.disabled
+        : HwdecMode.autoSafe;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 32),
@@ -120,34 +123,6 @@ class MobileSettingsView extends ConsumerWidget {
         SettingsGroupCard(
           title: strings.playbackSection,
           children: [
-            if (capabilities.supportsMedia3Engine) ...[
-              InlineAccordionSelector<PlayerEnginePreference>(
-                icon: Icons.video_settings_outlined,
-                title: strings.playerEngineTitle,
-                currentLabel: playerEngineLabel(engine, strings),
-                selectedValue: engine,
-                options: <(PlayerEnginePreference, String, String?)>[
-                  (
-                    PlayerEnginePreference.auto,
-                    playerEngineLabel(PlayerEnginePreference.auto, strings),
-                    strings.l10n.recommendedBalanceOfHwDecode,
-                  ),
-                  (
-                    PlayerEnginePreference.mediaKit,
-                    'libmpv',
-                    strings.l10n.bestAssSubtitleCodecCompatibility,
-                  ),
-                  (
-                    PlayerEnginePreference.media3,
-                    'Media3',
-                    strings.l10n.nativeAndroidHwDecodeLow,
-                  ),
-                ],
-                onSelected: (v) =>
-                    ref.read(playerEnginePreferenceProvider.notifier).select(v),
-              ),
-              const Divider(height: 1),
-            ],
             InlineAccordionSelector<int>(
               icon: Icons.fast_forward_rounded,
               title: strings.l10n.seekForwardBackStep,
@@ -178,42 +153,83 @@ class MobileSettingsView extends ConsumerWidget {
             InlineAccordionSelector<HwdecMode>(
               icon: Icons.memory_outlined,
               title: strings.hwdecModeTitle,
-              currentLabel: hwdecModeLabel(settings.hwdecMode, strings),
-              selectedValue: settings.hwdecMode,
-              options: HwdecMode.values
-                  .map((m) => (m, hwdecModeLabel(m, strings), null))
-                  .toList(growable: false),
+              currentLabel: isMedia3Only
+                  ? androidHwdecModeLabel(normalizedAndroidHwdec, strings)
+                  : hwdecModeLabel(settings.hwdecMode, strings),
+              selectedValue: isMedia3Only
+                  ? normalizedAndroidHwdec
+                  : settings.hwdecMode,
+              options: isMedia3Only
+                  ? <(HwdecMode, String, String?)>[
+                      (HwdecMode.autoSafe, strings.l10n.media3HwdecAuto, null),
+                      (HwdecMode.disabled, strings.l10n.media3HwdecSw, null),
+                    ]
+                  : HwdecMode.values
+                        .map((m) => (m, hwdecModeLabel(m, strings), null))
+                        .toList(growable: false),
               onSelected: settingsNotifier.setHwdecMode,
             ),
-            const Divider(height: 1),
-            InlineAccordionSelector<SubtitleCodepagePreference>(
-              icon: Icons.closed_caption_outlined,
-              title: strings.subtitleEncodingTitle,
-              currentLabel: subCodepage.label,
-              selectedValue: subCodepage,
-              options: SubtitleCodepagePreference.values
-                  .map((p) => (p, p.label, null))
-                  .toList(growable: false),
-              onSelected: (v) =>
-                  ref.read(subtitleCodepageProvider.notifier).select(v),
-            ),
-            const Divider(height: 1),
-            InlineAccordionSelector<String>(
-              icon: Icons.font_download_outlined,
-              title: strings.subtitleFontTitle,
-              currentLabel: subFont.isEmpty
-                  ? (strings.l10n.themeSystem)
-                  : subFont,
-              selectedValue: subFont,
-              options: <(String, String, String?)>[
-                ('Noto Sans CJK SC', 'Noto Sans CJK SC', null),
-                ('Source Han Sans SC', 'Source Han Sans SC', null),
-                ('PingFang SC', 'PingFang SC', null),
-                ('', strings.l10n.systemDefault, null),
-              ],
-              onSelected: (v) =>
-                  ref.read(subtitleFontProvider.notifier).select(v),
-            ),
+            if (isMedia3Only) ...[
+              const Divider(height: 1),
+              InlineAccordionSelector<double>(
+                icon: Icons.format_size_outlined,
+                title: strings.subtitleScaleTitle,
+                subtitle: strings.l10n.androidSubtitlesAutoHint,
+                currentLabel: '${(settings.subtitleScale * 100).round()}%',
+                selectedValue: settings.subtitleScale,
+                options: const <(double, String, String?)>[
+                  (0.8, '80%', null),
+                  (1.0, '100%', null),
+                  (1.2, '120%', null),
+                  (1.4, '140%', null),
+                ],
+                onSelected: settingsNotifier.setSubtitleScale,
+              ),
+              const Divider(height: 1),
+              InlineAccordionSelector<int>(
+                icon: Icons.vertical_align_bottom_outlined,
+                title: strings.subtitlePosTitle,
+                currentLabel: '${settings.subtitlePos}%',
+                selectedValue: settings.subtitlePos,
+                options: const <(int, String, String?)>[
+                  (85, '85%', null),
+                  (90, '90%', null),
+                  (95, '95%', null),
+                  (100, '100%', null),
+                ],
+                onSelected: settingsNotifier.setSubtitlePos,
+              ),
+            ] else ...[
+              const Divider(height: 1),
+              InlineAccordionSelector<SubtitleCodepagePreference>(
+                icon: Icons.closed_caption_outlined,
+                title: strings.subtitleEncodingTitle,
+                currentLabel: subCodepage.label,
+                selectedValue: subCodepage,
+                options: SubtitleCodepagePreference.values
+                    .map((p) => (p, p.label, null))
+                    .toList(growable: false),
+                onSelected: (v) =>
+                    ref.read(subtitleCodepageProvider.notifier).select(v),
+              ),
+              const Divider(height: 1),
+              InlineAccordionSelector<String>(
+                icon: Icons.font_download_outlined,
+                title: strings.subtitleFontTitle,
+                currentLabel: subFont.isEmpty
+                    ? (strings.l10n.themeSystem)
+                    : subFont,
+                selectedValue: subFont,
+                options: <(String, String, String?)>[
+                  ('Noto Sans CJK SC', 'Noto Sans CJK SC', null),
+                  ('Source Han Sans SC', 'Source Han Sans SC', null),
+                  ('PingFang SC', 'PingFang SC', null),
+                  ('', strings.l10n.systemDefault, null),
+                ],
+                onSelected: (v) =>
+                    ref.read(subtitleFontProvider.notifier).select(v),
+              ),
+            ],
           ],
         ),
         const SizedBox(height: 12),
@@ -287,16 +303,20 @@ class MobileSettingsView extends ConsumerWidget {
         CollapsibleSettingsCard(
           icon: Icons.tune_rounded,
           title: strings.l10n.advancedPlaybackTuning,
-          subtitle:
-              '${videoQualityLabel(settings.videoQualityProfile, strings)} · HDR ${hdrToneMappingLabel(settings.hdrToneMapping, strings)} · ${settings.playerBufferMb} MB',
+          subtitle: isMedia3Only
+              ? 'Media3 · HDR ${androidHdrToneMappingLabel(settings.hdrToneMapping, strings)} · ${settings.playerBufferMb} MB'
+              : '${videoQualityLabel(settings.videoQualityProfile, strings)} · HDR ${hdrToneMappingLabel(settings.hdrToneMapping, strings)} · ${settings.playerBufferMb} MB',
           children: buildCommonPlaybackTuningTiles(
             context: context,
             ref: ref,
             strings: strings,
             settings: settings,
             settingsNotifier: settingsNotifier,
-            showSubtitles: false,
-            includeAssOverride: true,
+            showSubtitles: isMedia3Only,
+            isMedia3Only: isMedia3Only,
+            includeAudioPassthrough: isMedia3Only,
+            includeAssOverride: !isMedia3Only,
+            includeCustomMpv: !isMedia3Only,
             bufferChoices: const <int>[32, 64, 128, 256],
           ),
         ),

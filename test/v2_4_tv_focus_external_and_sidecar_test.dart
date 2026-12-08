@@ -239,14 +239,15 @@ void main() {
           'tv-settings-opt-0-0',
         );
 
-        // Press Down 3 times to reach the 4th option near the bottom of the screen.
-        for (var i = 0; i < 3; i++) {
+        // Press Down twice to reach the 3rd (bottom) option in Playback category
+        // (Player Engine selector retired after unifying Android onto Media3 + NextLib).
+        for (var i = 0; i < 2; i++) {
           await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
           await tester.pumpAndSettle();
         }
         expect(
           FocusManager.instance.primaryFocus?.debugLabel,
-          'tv-settings-opt-0-3',
+          'tv-settings-opt-0-2',
         );
 
         // Press Left -> MUST return to Category 0 (active), NOT Category 2 (bottom)!

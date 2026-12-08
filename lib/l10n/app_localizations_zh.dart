@@ -2684,4 +2684,32 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get shareImageAction => '外部打开 / 分享';
+
+  @override
+  String get media3HwdecAuto => '自动硬解（推荐）';
+
+  @override
+  String get media3HwdecSw => '纯软解（FFmpeg）';
+
+  @override
+  String get media3HdrAuto => '自动（原生 HDR / 硬件映射）';
+
+  @override
+  String get media3HdrForce => '强制开启（SDR / GL 映射）';
+
+  @override
+  String get media3HdrSubtitle =>
+      '自动：HDR 屏原生直出、Android 12+ 硬件映射、电视芯片 VOP；若 Android 10–11 SDR 老屏画面发灰可切强制 GL 映射';
+
+  @override
+  String get media3EngineSummary =>
+      'Android 端已统一采用 Media3 + NextLib 原生引擎：硬件直出 4K HDR、原生解码 TrueHD/DTS、内置 libass 特效字幕与实时偏移。';
+
+  @override
+  String get androidSubtitlesAutoHint =>
+      '外挂字幕自动识别 UTF-8 / GBK / Big5 / Shift-JIS，内封与外挂 .ass 均由内置 libass 原生渲染';
+
+  @override
+  String get pressOkToCycleSubtitlePos =>
+      '按确认键切换字幕垂直位置（85% / 90% / 95% / 100%）';
 }

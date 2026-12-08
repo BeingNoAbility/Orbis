@@ -742,24 +742,27 @@ void main() {
       final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
       expect(scaffold.backgroundColor, const Color(0xFF070C16));
 
-      // Single arrowRight from left rail reaches Player Engine card (no double-focus InkWell trap).
+      // Retired dual-engine Player Engine card must not appear on TV.
+      expect(find.text('Player Engine'), findsNothing);
+
+      // Single arrowRight from left rail reaches Hardware Decode Mode card (no double-focus InkWell trap).
       expect(
-        container.read(playerEnginePreferenceProvider),
-        PlayerEnginePreference.auto,
+        container.read(appSettingsProvider).hwdecMode,
+        HwdecMode.autoSafe,
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.select);
       await tester.pumpAndSettle();
       expect(
-        container.read(playerEnginePreferenceProvider),
-        PlayerEnginePreference.mediaKit,
+        container.read(appSettingsProvider).hwdecMode,
+        HwdecMode.disabled,
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.select);
       await tester.pumpAndSettle();
       expect(
-        container.read(playerEnginePreferenceProvider),
-        PlayerEnginePreference.media3,
+        container.read(appSettingsProvider).hwdecMode,
+        HwdecMode.autoSafe,
       );
     },
   );

@@ -486,44 +486,48 @@ void main() {
 
   // ── P2-6: Android TV hybrid smart media router + live HUD hot-switch ───────
   group('P2-6: Hybrid smart media router & HUD engine hot-switch', () {
-    test('resolveSmartUseMedia3 routes 4K/HDR to Media3 and non-4K ASS anime to libmpv', () {
-      // 4K HDR movie with .ass sidecar MUST stay on Media3 HW decode on TV.
+    test('resolveSmartUseMedia3 unifies all Android media (incl. ASS) onto Media3 and keeps Desktop on libmpv', () {
+      // 4K HDR movie with .ass sidecar uses Media3 + NextLib on Android TV.
       expect(
         resolveSmartUseMedia3(
           preference: PlayerEnginePreference.auto,
           isAndroidTv: true,
+          isAndroid: true,
           fileName: '1917.2019.2160p.UHD.BluRay.HDR.10bit.HEVC.mkv',
           hasAssSidecar: true,
         ),
         isTrue,
       );
-      // 1080p standard anime with .ass sidecar routes to libmpv (libass).
+      // 1080p standard anime with .ass sidecar ALSO stays on Media3 + NextLib (libass 0.17.5).
       expect(
         resolveSmartUseMedia3(
           preference: PlayerEnginePreference.auto,
           isAndroidTv: true,
+          isAndroid: true,
           fileName: 'Frieren.S01E01.1080p.WEB-DL.mkv',
           hasAssSidecar: true,
         ),
-        isFalse,
+        isTrue,
       );
-      // Plain 1080p TV video without .ass sidecar uses Media3 HW decode.
+      // Android phone/tablet also unifies onto Media3 + NextLib even with legacy mediaKit pref.
       expect(
         resolveSmartUseMedia3(
-          preference: PlayerEnginePreference.auto,
-          isAndroidTv: true,
+          preference: PlayerEnginePreference.mediaKit,
+          isAndroidTv: false,
+          isAndroid: true,
           fileName: 'Documentary.1080p.mp4',
           hasAssSidecar: false,
         ),
         isTrue,
       );
-      // Explicit user overrides always win.
+      // Desktop (Linux/Windows/macOS) stays on libmpv.
       expect(
         resolveSmartUseMedia3(
-          preference: PlayerEnginePreference.mediaKit,
-          isAndroidTv: true,
+          preference: PlayerEnginePreference.auto,
+          isAndroidTv: false,
+          isAndroid: false,
           fileName: '1917.2160p.HDR.mkv',
-          hasAssSidecar: false,
+          hasAssSidecar: true,
         ),
         isFalse,
       );
@@ -531,6 +535,7 @@ void main() {
         resolveSmartUseMedia3(
           preference: PlayerEnginePreference.media3,
           isAndroidTv: false,
+          isAndroid: false,
           fileName: 'Anime.1080p.mkv',
           hasAssSidecar: true,
         ),
