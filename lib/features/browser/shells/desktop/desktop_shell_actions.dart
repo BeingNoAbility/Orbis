@@ -70,19 +70,22 @@ extension _DesktopShellActions on _DesktopShellState {
     WidgetRef ref,
     List<FileEntry> entries,
   ) async {
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null || serverId == kLocalServerId || entries.isEmpty) {
+      return;
+    }
+    final dirs = entries.where((e) => e.isDir).toList(growable: false);
     final files = entries.where((e) => !e.isDir).toList(growable: false);
-    if (files.isEmpty) return;
-    if (files.length == 1) {
+    if (dirs.isEmpty && files.length == 1) {
       await _enqueueDownload(context, ref, files.first);
       return;
     }
-    final serverId = ref.read(activeServerIdProvider);
-    if (serverId == null) return;
     final strings = ref.read(appStringsProvider);
     final dirPath = await NativeFileBridge.pickDirectoryPath(
       title: strings.l10n.chooseDownloadFolder,
     );
     if (dirPath == null || dirPath.trim().isEmpty) return;
+    var queuedCount = 0;
     for (final file in files) {
       await ref
           .read(transferListProvider.notifier)
@@ -91,13 +94,41 @@ extension _DesktopShellActions on _DesktopShellState {
             remotePath: file.path,
             localPath: '$dirPath${Platform.pathSeparator}${file.name}',
           );
+      queuedCount += 1;
     }
-    ref.read(transferDrawerProvider.notifier).setOpen(true);
+    if (dirs.isNotEmpty) {
+      final grouped = <String, List<String>>{};
+      for (final dir in dirs) {
+        final parent = p.posix.dirname(dir.path);
+        final normParent = (parent.isEmpty || parent == '.') ? '/' : parent;
+        grouped.putIfAbsent(normParent, () => <String>[]).add(dir.name);
+      }
+      for (final group in grouped.entries) {
+        final queued = await ref
+            .read(browserProvider.notifier)
+            .transferItemsTo(
+              srcServerId: serverId,
+              srcDir: group.key,
+              dstServerId: kLocalServerId,
+              dstDir: dirPath,
+              names: group.value,
+              isMove: false,
+            );
+        if (queued > 0) {
+          queuedCount += queued;
+        }
+      }
+    }
+    if (queuedCount > 0) {
+      ref.read(transferDrawerProvider.notifier).setOpen(true);
+    }
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          strings.l10n.queuedFileSForDownload(files.length),
+          queuedCount > 0
+              ? strings.l10n.queuedFileSForDownload(queuedCount)
+              : strings.emptyFolder,
         ),
       ),
     );
@@ -108,6 +139,10 @@ extension _DesktopShellActions on _DesktopShellState {
     WidgetRef ref,
     FileEntry entry,
   ) async {
+    if (entry.isDir) {
+      await _batchDownload(context, ref, <FileEntry>[entry]);
+      return;
+    }
     final serverId = ref.read(activeServerIdProvider);
     if (serverId == null) return;
     final strings = ref.read(appStringsProvider);

@@ -1476,3 +1476,109 @@ async fn webdav_honors_root_path_unescapes_xml_and_preserves_hash_in_href() {
     assert_eq!(page.entries[0].name, "Fast & Furious #1.mkv");
     assert_eq!(page.entries[0].path, "/Fast & Furious #1.mkv");
 }
+
+#[tokio::test]
+async fn webdav_delete_retries_trailing_slash_and_clears_non_empty_collection() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use wiremock::Respond;
+
+    // Case 1: Strict WebDAV rejects DELETE /folder with 500, succeeds on DELETE /folder/
+    let server1 = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .and(path("/folder"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server1)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/folder/"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server1)
+        .await;
+    let p1 = WebDavProvider::new(webdav_config(&server1.uri())).expect("dav1");
+    p1.delete("/", &["folder".to_string()])
+        .await
+        .expect("trailing slash retry succeeds");
+
+    // Case 2: Non-empty collection rejects DELETE until child file is removed
+    let server2 = MockServer::start().await;
+    let child_deleted = Arc::new(AtomicBool::new(false));
+    let child_flag_for_dir = Arc::clone(&child_deleted);
+    let child_flag_for_file = Arc::clone(&child_deleted);
+
+    struct DirDeleteResponder(Arc<AtomicBool>);
+    impl Respond for DirDeleteResponder {
+        fn respond(&self, _req: &wiremock::Request) -> ResponseTemplate {
+            if self.0.load(Ordering::SeqCst) {
+                ResponseTemplate::new(204)
+            } else {
+                ResponseTemplate::new(500)
+            }
+        }
+    }
+    struct ChildDeleteResponder(Arc<AtomicBool>);
+    impl Respond for ChildDeleteResponder {
+        fn respond(&self, _req: &wiremock::Request) -> ResponseTemplate {
+            self.0.store(true, Ordering::SeqCst);
+            ResponseTemplate::new(204)
+        }
+    }
+
+    Mock::given(method("DELETE"))
+        .and(path("/nonempty"))
+        .respond_with(DirDeleteResponder(Arc::clone(&child_flag_for_dir)))
+        .mount(&server2)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/nonempty/"))
+        .respond_with(DirDeleteResponder(child_flag_for_dir))
+        .mount(&server2)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/nonempty/a.txt"))
+        .respond_with(ChildDeleteResponder(child_flag_for_file))
+        .expect(1)
+        .mount(&server2)
+        .await;
+    Mock::given(method("PROPFIND"))
+        .and(path("/nonempty"))
+        .respond_with(ResponseTemplate::new(207).set_body_string(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/nonempty/</D:href>
+    <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/nonempty/a.txt</D:href>
+    <D:propstat><D:prop><D:getcontentlength>12</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+  </D:response>
+</D:multistatus>"#,
+        ))
+        .mount(&server2)
+        .await;
+    Mock::given(method("PROPFIND"))
+        .and(path("/nonempty/"))
+        .respond_with(ResponseTemplate::new(207).set_body_string(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/nonempty/</D:href>
+    <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/nonempty/a.txt</D:href>
+    <D:propstat><D:prop><D:getcontentlength>12</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+  </D:response>
+</D:multistatus>"#,
+        ))
+        .mount(&server2)
+        .await;
+
+    let p2 = WebDavProvider::new(webdav_config(&server2.uri())).expect("dav2");
+    p2.delete("/", &["nonempty".to_string()])
+        .await
+        .expect("non-empty dir cleaned recursively");
+    assert!(child_deleted.load(Ordering::SeqCst));
+}

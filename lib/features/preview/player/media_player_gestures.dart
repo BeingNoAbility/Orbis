@@ -262,6 +262,9 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
       final commitTarget = _pendingSeekNotifier.value?.target;
       final activeBackend = _backend;
       if (commitTarget != null && activeBackend != null) {
+        _pendingEngineResumePos = null;
+        _engineResumeSeekIssued = false;
+        _lastKnownGoodPosition = commitTarget;
         unawaited(activeBackend.seek(commitTarget));
       }
       if (mounted) {

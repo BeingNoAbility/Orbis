@@ -64,8 +64,13 @@ extension _DesktopShellTabs on _DesktopShellState {
 
     final currentServerId = ref.read(activeServerIdProvider);
     if (target.serverId != null && target.serverId != currentServerId) {
-      ref.read(browserProvider.notifier).suppressNextServerAutoLoad();
-      ref.read(activeServerIdProvider.notifier).select(target.serverId!);
+      _restoringTabServer = true;
+      try {
+        ref.read(browserProvider.notifier).suppressNextServerAutoLoad();
+        ref.read(activeServerIdProvider.notifier).select(target.serverId!);
+      } finally {
+        _restoringTabServer = false;
+      }
     }
 
     final savedSnapshot = target.snapshot;
@@ -186,6 +191,16 @@ extension _DesktopShellTabs on _DesktopShellState {
         }
         _activeTab.lastAnchorIndex = index;
       });
+      return;
+    }
+
+    final isKeyboardEnter =
+        keys.contains(LogicalKeyboardKey.enter) ||
+        keys.contains(LogicalKeyboardKey.numpadEnter);
+    if (isKeyboardEnter) {
+      _lastTappedPath = null;
+      _lastTapAt = null;
+      _open(entry);
       return;
     }
 

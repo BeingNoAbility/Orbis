@@ -27,6 +27,18 @@ abstract interface class SecretStore {
   String get backendLabel;
 }
 
+/// Localized credential storage label helper shared across Settings views.
+extension SecretStoreL10n on SecretStore {
+  /// Returns a localized description of whether secrets persist in OS Keychain
+  /// or are running in temporary session-memory fallback mode.
+  String localizedBackendLabel({required bool isZh}) {
+    if (!isZh) return backendLabel;
+    return isPersistent
+        ? '系统密钥库（硬件级加密托管）'
+        : '临时会话内存保护（未检测到系统密钥环）';
+  }
+}
+
 /// Real OS keychain vault powered by `flutter_secure_storage` with a safe
 /// session-memory fallback when running on headless hosts without a keyring.
 class PlatformKeychainSecretStore implements SecretStore {

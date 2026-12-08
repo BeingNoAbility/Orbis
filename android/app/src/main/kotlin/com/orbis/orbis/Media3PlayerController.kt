@@ -44,6 +44,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -207,12 +208,13 @@ class Media3PlayerController(
                 val autoPlay = call.argument<Boolean>("autoPlay") ?: true
                 val hwdec = call.argument<Boolean>("hardwareDecode") ?: true
                 val reqBufferMb = (call.argument<Int>("bufferMb") ?: 64).coerceIn(16, 256)
+                val startPositionMs = (call.argument<Number>("startPositionMs")?.toLong() ?: 0L).coerceAtLeast(0L)
                 if (url.isBlank()) {
                     result.error("INVALID_ARGS", "url must not be empty", null)
                     return
                 }
                 try {
-                    val textureId = openMedia(url, autoPlay, hwdec, reqBufferMb)
+                    val textureId = openMedia(url, autoPlay, hwdec, reqBufferMb, startPositionMs)
                     result.success(
                         mapOf(
                             "textureId" to textureId,
@@ -390,19 +392,20 @@ class Media3PlayerController(
         autoPlay: Boolean,
         hwdec: Boolean,
         reqBufferMb: Int,
+        startPositionMs: Long = 0L,
     ): Long? {
         hardwareDecode = hwdec
         bufferMb = reqBufferMb
         currentUrl = url
         currentExternalSubs.clear()
-        lastKnownGoodPositionMs = 0L
-        pendingResumePositionMs = 0L
-        awaitingResumeReady = false
+        lastKnownGoodPositionMs = startPositionMs
+        pendingResumePositionMs = startPositionMs
+        awaitingResumeReady = startPositionMs > 0L
         lastEmittedPosMs = -1L
         lastEmittedDurMs = -1L
         videoWidth = 0
         videoHeight = 0
-        return rebuildPlayer(url, autoPlay, 0L)
+        return rebuildPlayer(url, autoPlay, startPositionMs)
     }
 
     private fun rebuildPlayer(url: String, autoPlay: Boolean, startPositionMs: Long): Long? {
@@ -425,17 +428,19 @@ class Media3PlayerController(
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
-            .setUserAgent("Orbis-Media3/2.4.0")
+            .setUserAgent("Orbis-Media3/3.0.0")
 
         val mediaSourceFactory = DefaultMediaSourceFactory(context)
             .setDataSourceFactory(httpFactory)
 
-        // When outputting onto an HDR-capable native SurfaceView, keep native 10-bit PQ/HLG
-        // passthrough untouched. On SDR-only displays (or 8-bit Texture fallback), request
-        // Android 12+ hardware HDR->SDR tone mapping so HDR streams stay vivid instead of washed out.
+        // Use NextRenderersFactory (FFmpeg audio/video extension) with EXTENSION_RENDERER_MODE_ON
+        // so hardware codecs / HDMI passthrough remain preferred, while unsupported lossless audio
+        // codecs (Dolby TrueHD, MLP, DTS/DTS-HD, AC3/EAC3) decode natively in FFmpeg with zero fallback.
+        // On SDR-only displays (or 8-bit Texture fallback), also request Android 12+ hardware
+        // HDR->SDR tone mapping so HDR streams stay vivid instead of washed out.
         val requestSdrToneMap = !(surfaceViewSupported && displaySupportsHdr())
         val renderersFactory = if (requestSdrToneMap) {
-            object : DefaultRenderersFactory(context) {
+            object : NextRenderersFactory(context) {
                 override fun buildVideoRenderers(
                     ctx: Context,
                     extensionRendererMode: Int,
@@ -488,7 +493,7 @@ class Media3PlayerController(
                 }
             }
         } else {
-            DefaultRenderersFactory(context)
+            NextRenderersFactory(context)
         }
             .setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)

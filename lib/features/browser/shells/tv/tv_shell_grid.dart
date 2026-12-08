@@ -57,6 +57,14 @@ extension _TvShellGrid on _TvShellState {
                 label: strings.l10n.scanQrToAddSite,
                 highlighted: true,
                 autofocus: true,
+                onDirectionalKey: (e) {
+                  if (e is KeyDownEvent &&
+                      e.logicalKey == LogicalKeyboardKey.arrowUp) {
+                    _sitePillNode.requestFocus();
+                    return KeyEventResult.handled;
+                  }
+                  return KeyEventResult.ignored;
+                },
                 onPressed: () => unawaited(_openPairingDialog(context, strings)),
               ),
             ] else if (hiddenByMediaFilter) ...[
@@ -66,6 +74,14 @@ extension _TvShellGrid on _TvShellState {
                 label: strings.l10n.showAllFiles,
                 highlighted: true,
                 autofocus: true,
+                onDirectionalKey: (e) {
+                  if (e is KeyDownEvent &&
+                      e.logicalKey == LogicalKeyboardKey.arrowUp) {
+                    _sitePillNode.requestFocus();
+                    return KeyEventResult.handled;
+                  }
+                  return KeyEventResult.ignored;
+                },
                 onPressed: () => ref
                     .read(appSettingsProvider.notifier)
                     .setTvMediaOnlyFilter(false),

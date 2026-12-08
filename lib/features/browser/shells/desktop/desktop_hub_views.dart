@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/platform/form_factor.dart';
+import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
@@ -42,7 +46,9 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
     final servers =
         ref.watch(serverListProvider).value ?? const <ServerConfig>[];
     final activeId = ref.watch(activeServerIdProvider);
-    final localRoots = ref.watch(localRootsProvider);
+    final defaultLocalRoots = ref.watch(localRootsProvider);
+    final visibleLocalRoots = ref.watch(visibleLocalRootsProvider);
+    final hiddenDefaults = ref.watch(hiddenDefaultLocalRootsProvider);
     final capsOverride = ref.watch(platformCapabilitiesOverrideProvider);
     final caps =
         capsOverride ??
@@ -155,26 +161,96 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
                 ),
             ],
           ),
-        if (localRoots.isNotEmpty) ...[
+        if (defaultLocalRoots.isNotEmpty || visibleLocalRoots.isNotEmpty) ...[
           const SizedBox(height: 24),
-          _SectionLabel(
-            icon: Icons.storage_rounded,
-            label: strings.l10n.localDrives2(localRoots.length),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
+          Row(
             children: [
-              for (final root in localRoots)
-                _HubLocalCard(
-                  icon: localRootIcon(root.kind, rounded: true),
-                  title: localRootLabel(root, isZh: strings.isZh),
-                  path: root.path,
-                  onTap: () => onOpenLocalRoot(root),
+              Expanded(
+                child: _SectionLabel(
+                  icon: Icons.storage_rounded,
+                  label: strings.l10n.localDrives2(visibleLocalRoots.length),
                 ),
+              ),
+              Builder(
+                builder: (btnCtx) => TextButton.icon(
+                  onPressed: () {
+                    final box = btnCtx.findRenderObject() as RenderBox?;
+                    final pos = box == null
+                        ? const Offset(360, 320)
+                        : box.localToGlobal(
+                            Offset(box.size.width, box.size.height),
+                          );
+                    unawaited(showManageLocalRootsMenu(context, ref, pos));
+                  },
+                  icon: const Icon(Icons.add_rounded, size: 17),
+                  label: Text(strings.l10n.addOrRestoreLocalFolders),
+                ),
+              ),
             ],
           ),
+          const SizedBox(height: 10),
+          if (visibleLocalRoots.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AppTheme.panelSurface(context),
+                borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+                border: Border.all(color: AppTheme.hairline(context)),
+              ),
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final picked = await NativeFileBridge.pickDirectoryPath(
+                        title: strings.l10n.chooseFolderToPin,
+                      );
+                      if (picked != null && picked.trim().isNotEmpty) {
+                        ref
+                            .read(appSettingsProvider.notifier)
+                            .addCustomLocalRoot(picked);
+                      }
+                    },
+                    icon: const Icon(
+                      Icons.create_new_folder_outlined,
+                      size: 17,
+                    ),
+                    label: Text(strings.l10n.pinLocalFolder),
+                  ),
+                  if (hiddenDefaults.isNotEmpty)
+                    FilledButton.tonalIcon(
+                      onPressed: () => ref
+                          .read(appSettingsProvider.notifier)
+                          .restoreAllLocalRoots(),
+                      icon: const Icon(
+                        Icons.settings_backup_restore_rounded,
+                        size: 17,
+                      ),
+                      label: Text(strings.l10n.restoreAllDefaults),
+                    ),
+                ],
+              ),
+            )
+          else
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                for (final item in visibleLocalRoots)
+                  _HubLocalCard(
+                    icon: localRootIcon(item.root.kind, rounded: true),
+                    title: localRootLabel(item.root, isZh: strings.isZh),
+                    path: item.root.path,
+                    openLabel: strings.open,
+                    removeLabel: strings.l10n.removeFromSidebar2,
+                    removeTooltip: strings.l10n.removeFromSidebar,
+                    onTap: () => onOpenLocalRoot(item.root),
+                    onRemove: () => removeManagedLocalRoot(ref, item),
+                  ),
+              ],
+            ),
         ],
       ],
     );
@@ -378,69 +454,121 @@ class _HubLocalCard extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.path,
+    required this.openLabel,
+    required this.removeLabel,
+    required this.removeTooltip,
     required this.onTap,
+    required this.onRemove,
   });
 
   final IconData icon;
   final String title;
   final String path;
+  final String openLabel;
+  final String removeLabel;
+  final String removeTooltip;
   final VoidCallback onTap;
+  final VoidCallback onRemove;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final badgeColor = isDark
+        ? const Color(0xFF14B8A6)
+        : const Color(0xFF0F766E);
     return SizedBox(
-      width: 240,
-      child: Material(
-        color: AppTheme.panelSurface(context),
-        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-        child: InkWell(
-          onTap: onTap,
+      width: 262,
+      child: GestureDetector(
+        onSecondaryTapDown: (d) async {
+          final action = await showOrbisFrostedMenu(
+            context: context,
+            anchorPosition: d.globalPosition,
+            entries: <OrbisMenuEntry>[
+              OrbisMenuAction(
+                OrbisMenuItem(
+                  id: 'open',
+                  label: openLabel,
+                  icon: Icons.folder_open_rounded,
+                ),
+              ),
+              const OrbisMenuDivider(),
+              OrbisMenuAction(
+                OrbisMenuItem(
+                  id: 'remove',
+                  label: removeLabel,
+                  icon: Icons.close_rounded,
+                ),
+              ),
+            ],
+            minWidth: 168,
+            maxWidth: 216,
+          );
+          if (action == 'open') {
+            onTap();
+          } else if (action == 'remove') {
+            onRemove();
+          }
+        },
+        child: Material(
+          color: AppTheme.panelSurface(context),
           borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-          child: Container(
-            padding: const EdgeInsets.all(13),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-              border: Border.all(color: AppTheme.hairline(context)),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF14B8A6).withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(13, 11, 6, 11),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+                border: Border.all(color: AppTheme.hairline(context)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: badgeColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(icon, size: 20, color: badgeColor),
                   ),
-                  child: Icon(icon, size: 20, color: const Color(0xFF14B8A6)),
-                ),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        path,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
+                        const SizedBox(height: 2),
+                        Text(
+                          path,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                  IconButton(
+                    tooltip: removeTooltip,
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 16,
+                    color: scheme.onSurfaceVariant,
+                    onPressed: onRemove,
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

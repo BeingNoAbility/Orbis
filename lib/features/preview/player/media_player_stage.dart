@@ -151,7 +151,11 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                   final totalMs = status.duration.inMilliseconds;
                   final targetMs = (status.position.inMilliseconds + deltaMs)
                       .clamp(0, totalMs > 0 ? totalMs : 3600000);
-                  unawaited(backend.seek(Duration(milliseconds: targetMs)));
+                  final target = Duration(milliseconds: targetMs);
+                  _pendingEngineResumePos = null;
+                  _engineResumeSeekIssued = false;
+                  _lastKnownGoodPosition = target;
+                  unawaited(backend.seek(target));
                   _clearGestureHud();
                 },
                 onVerticalDragStart: (d) => _onVerticalDragStart(d, stageWidth),
@@ -196,43 +200,46 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                       duration: MediaQuery.disableAnimationsOf(context)
                           ? Duration.zero
                           : const Duration(milliseconds: 200),
-                      child: ExcludeFocus(
+                      child: ExcludeSemantics(
                         excluding: !_controlsVisible,
-                        child: IgnorePointer(
-                          ignoring: !_controlsVisible,
-                          child: _VisibilityGatedStatusBuilder(
-                            listenable: _statusNotifier,
-                            active: hudActive,
-                            builder: (context, status) =>
-                                PlayerCenterTransportOverlay(
-                                  playing:
-                                      status.state == PlaybackState.playing,
-                                  seekSeconds: seekStep,
-                                  playlistLength: _playlist.length,
-                                  hasPrevEpisode: _hasPrevEpisode,
-                                  hasNextEpisode: _hasNextEpisode,
-                                  onPrevEpisode: () {
-                                    _scheduleAutoHide();
-                                    unawaited(
-                                      _switchToEpisode(_playlistIndex - 1),
-                                    );
-                                  },
-                                  onNextEpisode: () {
-                                    _scheduleAutoHide();
-                                    unawaited(
-                                      _switchToEpisode(_playlistIndex + 1),
-                                    );
-                                  },
-                                  onTogglePlayPause: _togglePlayPause,
-                                  onSeekBackward: () {
-                                    _scheduleAutoHide();
-                                    _seekRelativeDebounced(-seekStep);
-                                  },
-                                  onSeekForward: () {
-                                    _scheduleAutoHide();
-                                    _seekRelativeDebounced(seekStep);
-                                  },
-                                ),
+                        child: ExcludeFocus(
+                          excluding: !_controlsVisible,
+                          child: IgnorePointer(
+                            ignoring: !_controlsVisible,
+                            child: _VisibilityGatedStatusBuilder(
+                              listenable: _statusNotifier,
+                              active: hudActive,
+                              builder: (context, status) =>
+                                  PlayerCenterTransportOverlay(
+                                    playing:
+                                        status.state == PlaybackState.playing,
+                                    seekSeconds: seekStep,
+                                    playlistLength: _playlist.length,
+                                    hasPrevEpisode: _hasPrevEpisode,
+                                    hasNextEpisode: _hasNextEpisode,
+                                    onPrevEpisode: () {
+                                      _scheduleAutoHide();
+                                      unawaited(
+                                        _switchToEpisode(_playlistIndex - 1),
+                                      );
+                                    },
+                                    onNextEpisode: () {
+                                      _scheduleAutoHide();
+                                      unawaited(
+                                        _switchToEpisode(_playlistIndex + 1),
+                                      );
+                                    },
+                                    onTogglePlayPause: _togglePlayPause,
+                                    onSeekBackward: () {
+                                      _scheduleAutoHide();
+                                      _seekRelativeDebounced(-seekStep);
+                                    },
+                                    onSeekForward: () {
+                                      _scheduleAutoHide();
+                                      _seekRelativeDebounced(seekStep);
+                                    },
+                                  ),
+                            ),
                           ),
                         ),
                       ),
@@ -246,10 +253,14 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                   return IgnorePointer(
                     child: Align(
                       alignment: const Alignment(0, -0.22),
-                      child: PlayerGestureHudPill(
-                        label: hud.label,
-                        icon: hud.icon,
-                        progress: hud.progress,
+                      child: Semantics(
+                        container: true,
+                        liveRegion: true,
+                        child: PlayerGestureHudPill(
+                          label: hud.label,
+                          icon: hud.icon,
+                          progress: hud.progress,
+                        ),
                       ),
                     ),
                   );
@@ -264,10 +275,14 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                       alignment: const Alignment(0, 0.56),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 24),
-                        child: PlayerSeekPreviewBar(
-                          deltaSeconds: pendingSeek.deltaSeconds,
-                          target: pendingSeek.target,
-                          duration: _statusNotifier.value.duration,
+                        child: Semantics(
+                          container: true,
+                          liveRegion: true,
+                          child: PlayerSeekPreviewBar(
+                            deltaSeconds: pendingSeek.deltaSeconds,
+                            target: pendingSeek.target,
+                            duration: _statusNotifier.value.duration,
+                          ),
                         ),
                       ),
                     ),
@@ -386,6 +401,9 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                           onUserActivity: _scheduleAutoHide,
                           onSeek: (target) {
                             _scheduleAutoHide();
+                            _pendingEngineResumePos = null;
+                            _engineResumeSeekIssued = false;
+                            _lastKnownGoodPosition = target;
                             unawaited(backend.seek(target));
                           },
                           onSeekBackward: () {
@@ -621,7 +639,7 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.45),
+                color: Colors.white.withValues(alpha: 0.72),
                 fontSize: 13,
               ),
             ),

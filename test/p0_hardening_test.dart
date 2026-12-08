@@ -41,7 +41,11 @@ class _RecordingPlayerBackend implements PlayerBackend {
   }
 
   @override
-  Future<void> open(String url, {bool autoPlay = true}) async {
+  Future<void> open(
+    String url, {
+    bool autoPlay = true,
+    Duration? startPosition,
+  }) async {
     openedUrl = url;
     emitStatus(
       PlaybackStatus(

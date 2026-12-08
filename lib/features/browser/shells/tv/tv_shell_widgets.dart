@@ -364,6 +364,7 @@ class _TvAlphabetStrip extends StatelessWidget {
                 !populatedBuckets.contains(bucket);
             return TvFocusableSurface(
               focusNode: nodes[index],
+              enabled: !isEmptyBucket,
               height: 36,
               borderRadius: 10,
               borderWidth: 2,
@@ -382,7 +383,7 @@ class _TvAlphabetStrip extends StatelessWidget {
                   ? Colors.white.withValues(alpha: 0.05)
                   : Colors.white.withValues(alpha: 0.12),
               focusedBorderColor: Colors.white,
-              onPressed: () => onSelect(bucket),
+              onPressed: isEmptyBucket ? null : () => onSelect(bucket),
               onDirectionalKey: (event) => TvLinearFocusHelper.handleRowKey(
                 event,
                 current: nodes[index],
@@ -402,7 +403,7 @@ class _TvAlphabetStrip extends StatelessWidget {
                         : focused
                         ? Colors.white
                         : isEmptyBucket
-                        ? Colors.white24
+                        ? Colors.white30
                         : Colors.white70,
                     fontSize: 13,
                     // Constant font weight prevents horizontal reflow across A-Z chips on focus.
@@ -470,10 +471,11 @@ class _TvContinueWatchingShelf extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         SizedBox(
-          height: 64,
+          height: (68 * MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.0)).clamp(68.0, 124.0),
           child: FocusTraversalGroup(
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.only(right: 16),
               itemCount: items.length,
               separatorBuilder: (_, _) => const SizedBox(width: 10),
               itemBuilder: (context, index) {
@@ -486,10 +488,9 @@ class _TvContinueWatchingShelf extends StatelessWidget {
                     : 0.0;
                 final node = index < nodes.length ? nodes[index] : null;
                 return SizedBox(
-                  width: 240,
+                  width: 248,
                   child: TvFocusableSurface(
                     focusNode: node,
-                    height: 64,
                     borderRadius: 14,
                     borderWidth: 2,
                     padding: const EdgeInsets.symmetric(

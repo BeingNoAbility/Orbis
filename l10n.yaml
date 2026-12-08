@@ -3,3 +3,7 @@ template-arb-file: app_en.arb
 output-localization-file: app_localizations.dart
 output-class: AppLocalizations
 nullable-getter: false
+# Flutter 3.50 gen-l10n still emits GlobalMaterialLocalizations/GlobalCupertinoLocalizations
+# from package:flutter_localizations; suppress only that generated deprecation notice so
+# `flutter build` + `flutter analyze` stays zero-warning across SDK versions.
+header: "// ignore_for_file: deprecated_member_use"

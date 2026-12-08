@@ -315,45 +315,49 @@ class _TvFocusableSurfaceState extends State<TvFocusableSurface> {
         ? (widget.focusedBorderColor ?? AppTheme.focusRing)
         : (widget.borderColor ?? Colors.white.withValues(alpha: 0.14));
 
-    final surface = Focus(
-      focusNode: widget.focusNode,
-      autofocus: widget.autofocus && widget.enabled,
-      canRequestFocus: widget.enabled,
-      skipTraversal: !widget.enabled,
-      onFocusChange: (focused) {
-        if (mounted) setState(() => _focused = focused);
-        widget.onFocusChange?.call(focused);
-      },
-      onKeyEvent: _handleKey,
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: radius,
-        child: InkWell(
-          canRequestFocus: false,
+    final surface = Semantics(
+      button: true,
+      enabled: widget.enabled,
+      child: Focus(
+        focusNode: widget.focusNode,
+        autofocus: widget.autofocus && widget.enabled,
+        canRequestFocus: widget.enabled,
+        skipTraversal: !widget.enabled,
+        onFocusChange: (focused) {
+          if (mounted) setState(() => _focused = focused);
+          widget.onFocusChange?.call(focused);
+        },
+        onKeyEvent: _handleKey,
+        child: Material(
+          color: Colors.transparent,
           borderRadius: radius,
-          onTap: widget.enabled ? widget.onPressed : null,
-          child: AnimatedContainer(
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : const Duration(milliseconds: 110),
-            width: widget.width,
-            height: widget.height,
-            padding: widget.padding,
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: radius,
-              // Constant border width across focused/unfocused prevents all jitter.
-              border: Border.all(color: border, width: widget.borderWidth),
-              boxShadow: effectiveFocus && widget.focusedGlow
-                  ? <BoxShadow>[
-                      BoxShadow(
-                        color: AppTheme.focusRing.withValues(alpha: 0.34),
-                        blurRadius: 12,
-                      ),
-                    ]
-                  : null,
+          child: InkWell(
+            canRequestFocus: false,
+            borderRadius: radius,
+            onTap: widget.enabled ? widget.onPressed : null,
+            child: AnimatedContainer(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 110),
+              width: widget.width,
+              height: widget.height,
+              padding: widget.padding,
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: radius,
+                // Constant border width across focused/unfocused prevents all jitter.
+                border: Border.all(color: border, width: widget.borderWidth),
+                boxShadow: effectiveFocus && widget.focusedGlow
+                    ? <BoxShadow>[
+                        BoxShadow(
+                          color: AppTheme.focusRing.withValues(alpha: 0.34),
+                          blurRadius: 12,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: widget.builder(context, effectiveFocus),
             ),
-            child: widget.builder(context, effectiveFocus),
           ),
         ),
       ),
@@ -479,8 +483,11 @@ class _TvSeekBarState extends State<TvSeekBar> {
         return KeyEventResult.ignored;
       },
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 110),
-        height: 36,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 110),
+        alignment: Alignment.center,
+        constraints: const BoxConstraints(minHeight: 44),
         padding: const EdgeInsets.symmetric(horizontal: 4),
         decoration: BoxDecoration(
           color: _focused
@@ -509,6 +516,13 @@ class _TvSeekBarState extends State<TvSeekBar> {
             child: Slider(
               value: safeValue,
               max: safeMax,
+              semanticFormatterCallback: (ms) {
+                final d = Duration(milliseconds: ms.round());
+                final h = d.inHours;
+                final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+                final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+                return h > 0 ? '$h:$m:$s' : '$m:$s';
+              },
               onChanged: widget.onChanged,
             ),
           ),

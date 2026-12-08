@@ -95,12 +95,10 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   bool _switchingEngine = false;
   bool _engineLockedByUser = false;
   PlaybackState? _lastPlaybackState;
-  String? _lastCheckedAudioSig;
-  List<MediaTrackInfo>? _lastAudioTracksRef;
-  String? _lastActiveAudioTrackId;
   bool _autoNextEnabled = true;
   bool _advancingEpisode = false;
   int _lastSavedPositionMs = -1;
+  Duration _lastKnownGoodPosition = Duration.zero;
 
   final ValueNotifier<PlaybackStatus> _statusNotifier =
       ValueNotifier<PlaybackStatus>(const PlaybackStatus());
@@ -128,6 +126,7 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   bool _sheetOpen = false;
   Duration? _pendingEngineResumePos;
   bool _pendingEngineResumeWasPaused = false;
+  bool _engineResumeSeekIssued = false;
 
   bool get _hasDirectAssSidecar => _sidecarSubtitles.any((c) {
     if (!c.isDirectMatch) return false;

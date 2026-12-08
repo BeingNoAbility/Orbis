@@ -36,6 +36,22 @@ enum SubtitleCodepagePreference {
   final String label;
 }
 
+/// Monotonic counter bumped whenever playback progress is saved to SQLite,
+/// allowing TV Home's Continue Watching shelf to refresh immediately upon exit.
+class PlaybackProgressRevisionNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  /// Increments the revision counter.
+  void bump() => state += 1;
+}
+
+/// Global playback progress change signal.
+final playbackProgressRevisionProvider =
+    NotifierProvider<PlaybackProgressRevisionNotifier, int>(
+      PlaybackProgressRevisionNotifier.new,
+    );
+
 /// The bridge to the Rust core.
 final coreRepositoryProvider = Provider<CoreRepository>(
   (ref) => const RustCoreRepository(),

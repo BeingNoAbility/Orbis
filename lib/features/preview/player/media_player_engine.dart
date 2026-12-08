@@ -5,10 +5,12 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
   void _scheduleAutoHide() {
     _autoHideTimer?.cancel();
     if (_isAudio || _sheetOpen) return;
+    if (mounted && MediaQuery.accessibleNavigationOf(context)) return;
     if (_backend?.status.state != PlaybackState.playing) return;
     _autoHideTimer = Timer(const Duration(milliseconds: 3200), () {
       if (mounted &&
           !_sheetOpen &&
+          !MediaQuery.accessibleNavigationOf(context) &&
           _backend?.status.state == PlaybackState.playing) {
         _updateState(() => _controlsVisible = false);
         _keyboardFocus.requestFocus();
@@ -18,6 +20,7 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
 
   Future<void> _runModalSheet(Future<void> Function() openSheet) async {
     _autoHideTimer?.cancel();
+    final returnFocus = FocusManager.instance.primaryFocus;
     if (mounted) {
       _updateState(() => _sheetOpen = true);
     }
@@ -26,19 +29,25 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
     } finally {
       if (mounted) {
         _updateState(() => _sheetOpen = false);
-        _revealControls(focusDock: true);
+        _revealControls(focusDock: true, preferredFocus: returnFocus);
       }
     }
   }
 
-  void _revealControls({bool focusDock = false}) {
+  void _revealControls({bool focusDock = false, FocusNode? preferredFocus}) {
     if (!_controlsVisible) {
       _updateState(() => _controlsVisible = true);
     }
     _scheduleAutoHide();
     if (focusDock) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _controlsVisible) {
+        if (!mounted || !_controlsVisible) return;
+        if (preferredFocus != null &&
+            preferredFocus != _keyboardFocus &&
+            preferredFocus.canRequestFocus &&
+            preferredFocus.context != null) {
+          preferredFocus.requestFocus();
+        } else {
           _playPauseFocus.requestFocus();
         }
       });
@@ -81,27 +90,47 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
     _syncBackendStatus(backend.status);
     _statusSub = backend.statusStream.listen((status) {
       _syncBackendStatus(status);
-      // Apply deferred engine-switch resume once the new demuxer (especially
-      // libmpv) reports a valid duration or begins playback, so seek() is never
-      // silently dropped before stream headers finish parsing.
+      // Apply and verify deferred engine-switch resume ONLY once the new
+      // demuxer reports a valid duration (> 0). Never consume the resume anchor
+      // on a premature opening/playing emission while duration is still 0, and
+      // keep the anchor alive across rapid consecutive engine switches until
+      // playback actually converges near the target timestamp.
       final pendingResume = _pendingEngineResumePos;
-      if (pendingResume != null &&
-          (status.duration > Duration.zero ||
-              status.state == PlaybackState.playing)) {
-        final wasPaused = _pendingEngineResumeWasPaused;
-        _pendingEngineResumePos = null;
-        _pendingEngineResumeWasPaused = false;
-        unawaited(() async {
-          await backend.seek(pendingResume);
-          if (wasPaused) {
-            await backend.pause();
-          } else if (backend.status.state != PlaybackState.playing) {
-            await backend.play();
+      if (pendingResume != null && status.duration > Duration.zero) {
+        final arrived =
+            (status.position - pendingResume).abs() <=
+            const Duration(seconds: 5);
+        if (arrived) {
+          final wasPaused = _pendingEngineResumeWasPaused;
+          _pendingEngineResumePos = null;
+          _pendingEngineResumeWasPaused = false;
+          _engineResumeSeekIssued = false;
+          _lastKnownGoodPosition = status.position;
+          if (wasPaused && status.state == PlaybackState.playing) {
+            unawaited(backend.pause());
+          } else if (!wasPaused && status.state != PlaybackState.playing) {
+            unawaited(backend.play());
           }
-        }());
+        } else if (!_engineResumeSeekIssued) {
+          _engineResumeSeekIssued = true;
+          final wasPaused = _pendingEngineResumeWasPaused;
+          unawaited(() async {
+            await backend.seek(pendingResume);
+            if (!mounted || !identical(_backend, backend)) return;
+            if (wasPaused) {
+              await backend.pause();
+            } else if (backend.status.state != PlaybackState.playing) {
+              await backend.play();
+            }
+          }());
+        }
+      } else if (!_switchingEngine &&
+          pendingResume == null &&
+          status.state != PlaybackState.opening &&
+          status.position > Duration.zero) {
+        _lastKnownGoodPosition = status.position;
       }
       _persistProgress(status, force: false);
-      _checkProactiveAudioFallback(backend, status);
       final prevState = _lastPlaybackState;
       _lastPlaybackState = status.state;
       if (status.state == PlaybackState.playing &&
@@ -132,12 +161,43 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
     final repository = _repository;
     if (oldBackend == null || serverId == null || repository == null) return;
 
-    final savedPos =
-        _pendingSeekNotifier.value?.target ?? oldBackend.status.position;
-    final wasPaused = oldBackend.status.state == PlaybackState.paused;
+    // Monotonic resume-anchor capture: survive rapid consecutive engine
+    // switches (Media3 -> libmpv -> Media3 -> libmpv) even if the previous
+    // engine was still opening/buffering with position == 00:00.
+    final livePos = oldBackend.status.position;
+    final pendingAnchor = _pendingEngineResumePos;
+    final Duration savedPos;
+    if (_pendingSeekNotifier.value != null) {
+      savedPos = _pendingSeekNotifier.value!.target;
+    } else if (pendingAnchor != null &&
+        (livePos <= const Duration(seconds: 2) ||
+            oldBackend.status.state == PlaybackState.opening)) {
+      savedPos = pendingAnchor;
+    } else if (livePos > const Duration(seconds: 1)) {
+      savedPos = livePos;
+    } else if (pendingAnchor != null && pendingAnchor > Duration.zero) {
+      savedPos = pendingAnchor;
+    } else {
+      savedPos = _lastKnownGoodPosition;
+    }
+    final wasPaused =
+        pendingAnchor != null &&
+            oldBackend.status.state == PlaybackState.opening
+        ? _pendingEngineResumeWasPaused
+        : oldBackend.status.state == PlaybackState.paused;
     final savedSidecarPath = _activeSidecarPath;
+    if (savedPos > Duration.zero) {
+      _lastKnownGoodPosition = savedPos;
+      _persistProgress(
+        oldBackend.status.copyWith(position: savedPos),
+        force: true,
+      );
+    }
     _seekCommitTimer?.cancel();
     _pendingSeekNotifier.value = null;
+    _pendingEngineResumePos = savedPos > Duration.zero ? savedPos : null;
+    _pendingEngineResumeWasPaused = wasPaused;
+    _engineResumeSeekIssued = false;
     _updateState(() {
       _switchingEngine = true;
     });
@@ -145,6 +205,13 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
     unawaited(_statusSub?.cancel());
     _statusSub = null;
     await oldBackend.dispose();
+    // Give Android MediaCodec / OMX HAL a brief handoff window so single-slot
+    // TV hardware decoders finish releasing before the alternate engine opens.
+    if (!kIsWeb &&
+        Platform.isAndroid &&
+        !Platform.environment.containsKey('FLUTTER_TEST')) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
     if (!mounted) return;
 
     final nextUseMedia3 = !_activeUseMedia3;
@@ -153,9 +220,6 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
     final newBackend = _createBackend(useMedia3: nextUseMedia3);
     _backend = newBackend;
     _lastPlaybackState = null;
-    _lastCheckedAudioSig = null;
-    _lastAudioTracksRef = null;
-    _lastActiveAudioTrackId = null;
     _attachStatusListener(newBackend);
     _updateState(() {});
 
@@ -167,28 +231,39 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
             path: _currentPath,
           );
       if (!mounted) return;
-      await newBackend.open(url);
+      await newBackend.open(
+        url,
+        autoPlay: !wasPaused,
+        startPosition: savedPos > Duration.zero ? savedPos : null,
+      );
       if (!mounted) return;
-      if (savedPos > Duration.zero) {
-        if (newBackend.status.duration > Duration.zero) {
+      // If the backend already has duration (e.g. synchronous fake backend or
+      // instant open) and did not start at savedPos, issue a verified seek now.
+      if (savedPos > Duration.zero &&
+          newBackend.status.duration > Duration.zero) {
+        final arrived =
+            (newBackend.status.position - savedPos).abs() <=
+            const Duration(seconds: 5);
+        if (arrived) {
+          _pendingEngineResumePos = null;
+          _pendingEngineResumeWasPaused = false;
+          _engineResumeSeekIssued = false;
+        } else if (!_engineResumeSeekIssued) {
+          _engineResumeSeekIssued = true;
           await newBackend.seek(savedPos);
-          if (wasPaused) {
-            await newBackend.pause();
-          } else if (newBackend.status.state != PlaybackState.playing) {
-            await newBackend.play();
-          }
-        } else {
-          // Defer seek until demuxer header/duration arrives in _attachStatusListener.
-          _pendingEngineResumePos = savedPos;
-          _pendingEngineResumeWasPaused = wasPaused;
-          if (!wasPaused) {
-            await newBackend.play();
+          if (!mounted) return;
+          if ((newBackend.status.position - savedPos).abs() <=
+              const Duration(seconds: 5)) {
+            _pendingEngineResumePos = null;
+            _pendingEngineResumeWasPaused = false;
+            _engineResumeSeekIssued = false;
           }
         }
-      } else if (wasPaused) {
-        await newBackend.pause();
-      } else if (newBackend.status.state != PlaybackState.playing) {
-        await newBackend.play();
+        if (wasPaused) {
+          await newBackend.pause();
+        } else if (newBackend.status.state != PlaybackState.playing) {
+          await newBackend.play();
+        }
       }
       if (savedSidecarPath != null) {
         final match = _sidecarSubtitles
@@ -279,43 +354,6 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
     await _openCurrentMedia(serverId, repository, backend);
   }
 
-  void _checkProactiveAudioFallback(
-    PlayerBackend backend,
-    PlaybackStatus status,
-  ) {
-    if (status.audioTracks.isEmpty) return;
-    if (identical(status.audioTracks, _lastAudioTracksRef) &&
-        status.activeAudioTrackId == _lastActiveAudioTrackId) {
-      return;
-    }
-    _lastAudioTracksRef = status.audioTracks;
-    _lastActiveAudioTrackId = status.activeAudioTrackId;
-    final active =
-        status.audioTracks
-            .where((t) => t.id == status.activeAudioTrackId)
-            .firstOrNull ??
-        status.audioTracks.first;
-    final sig = '${active.id}|${active.codec ?? ''}|${active.title ?? ''}';
-    if (sig == _lastCheckedAudioSig) return;
-    _lastCheckedAudioSig = sig;
-
-    final passthrough = ref.read(appSettingsProvider).audioPassthrough;
-    if (passthrough || !PlayerErrorClassifier.isTrueHdTrack(active)) return;
-    final fallback = PlayerErrorClassifier.pickFallbackAudioTrack(
-      status.audioTracks,
-      'truehd',
-      preferredLanguage: active.language,
-      excludeTrackId: active.id,
-    );
-    if (fallback != null && fallback.id != active.id) {
-      unawaited(backend.setAudioTrack(fallback.id));
-      final strings = ref.read(appStringsProvider);
-      _showHud(
-        strings.l10n.switchedToCompatibleAudio(fallback.displayLabel),
-      );
-    }
-  }
-
   Future<void> _loadDirectoryContext(
     String serverId,
     CoreRepository repository,
@@ -370,6 +408,10 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
       _error = null;
       _activeSidecarPath = null;
       _lastSavedPositionMs = -1;
+      _lastKnownGoodPosition = Duration.zero;
+      _pendingEngineResumePos = null;
+      _pendingEngineResumeWasPaused = false;
+      _engineResumeSeekIssued = false;
     });
     try {
       final url = await repository.resolvePlaybackUrl(
@@ -494,9 +536,6 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
         activeBackend = _createBackend(useMedia3: desiredMedia3);
         _backend = activeBackend;
         _lastPlaybackState = null;
-        _lastCheckedAudioSig = null;
-        _lastAudioTracksRef = null;
-        _lastActiveAudioTrackId = null;
         _attachStatusListener(activeBackend);
       }
     }
@@ -507,7 +546,12 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
     final serverId = _serverId;
     final repository = _repository;
     if (serverId == null || repository == null || status == null) return;
-    final posMs = status.position.inMilliseconds;
+    final rawPosMs = status.position.inMilliseconds;
+    final fallbackAnchorMs =
+        (_pendingEngineResumePos ?? _lastKnownGoodPosition).inMilliseconds;
+    final posMs = (force && rawPosMs <= 0 && fallbackAnchorMs > 0)
+        ? fallbackAnchorMs
+        : rawPosMs;
     final durMs = status.duration.inMilliseconds;
     if (posMs <= 0) return;
     if (!force &&
@@ -527,6 +571,11 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
               updatedAt: DateTime.now().millisecondsSinceEpoch,
             ),
           )
+          .then((_) {
+            if (mounted) {
+              ref.read(playbackProgressRevisionProvider.notifier).bump();
+            }
+          })
           .catchError((_) {}),
     );
   }

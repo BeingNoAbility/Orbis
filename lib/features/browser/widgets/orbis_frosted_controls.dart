@@ -80,6 +80,7 @@ class OrbisSegmentedPill<T> extends StatelessWidget {
       final item = Semantics(
         button: true,
         selected: isSelected,
+        inMutuallyExclusiveGroup: true,
         child: Material(
           color: Colors.transparent,
           borderRadius: radius,
@@ -93,6 +94,7 @@ class OrbisSegmentedPill<T> extends StatelessWidget {
                   ? Duration.zero
                   : const Duration(milliseconds: 160),
               curve: Curves.easeOutCubic,
+              constraints: BoxConstraints(minHeight: compact ? 36 : 48),
               padding: EdgeInsets.symmetric(
                 horizontal: compact ? 10 : 14,
                 vertical: compact ? 8 : 10,

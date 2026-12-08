@@ -176,6 +176,12 @@ class _TvShellState extends ConsumerState<TvShell> {
         });
       }
     });
+    ref.listen<int>(playbackProgressRevisionProvider, (_, _) {
+      final sid = _continueServerId ?? ref.read(activeServerIdProvider);
+      if (mounted && sid != null) {
+        unawaited(_loadContinueWatching(sid));
+      }
+    });
     final theme = Theme.of(context);
     final state = ref.watch(browserProvider);
     final mediaOnly = ref.watch(
@@ -442,7 +448,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                               compact: !isWideTv,
                               icon: Icons.settings_outlined,
                               label: isWideTv ? strings.settingsTitle : '',
-                              tooltip: 'Settings',
+                              tooltip: strings.settingsTitle,
                               onDirectionalKey: (e) => _handleHeaderKeyEvent(
                                 current: _settingsPillNode,
                                 headerNodes: activeHeaderNodes,

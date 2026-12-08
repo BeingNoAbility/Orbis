@@ -52,6 +52,26 @@ class MediaKitBackend implements PlayerBackend {
         );
       }),
       _player.stream.position.listen((position) {
+        // Double-lock start-position guard: while libmpv is opening with a
+        // target startPosition, never let early 00:00 ticks clobber the locked
+        // resume anchor. Once duration is known, verify convergence and retry
+        // seek if libmpv started near zero.
+        final pendingStart = _pendingStartPosition;
+        if (_awaitingStartPosition && pendingStart != null) {
+          if (_status.duration > Duration.zero &&
+              (position - pendingStart).abs() <= const Duration(seconds: 5)) {
+            _awaitingStartPosition = false;
+            _pendingStartPosition = null;
+          } else {
+            if (_status.duration > Duration.zero &&
+                position < const Duration(seconds: 3) &&
+                _startSeekRetries < 2) {
+              _startSeekRetries += 1;
+              unawaited(_player.seek(pendingStart));
+            }
+            return;
+          }
+        }
         final now = DateTime.now();
         final jumped =
             (position.inMilliseconds - _status.position.inMilliseconds).abs() >=
@@ -64,6 +84,19 @@ class MediaKitBackend implements PlayerBackend {
       }),
       _player.stream.duration.listen((duration) {
         _emit(_status.copyWith(duration: duration));
+        final pendingStart = _pendingStartPosition;
+        if (_awaitingStartPosition &&
+            pendingStart != null &&
+            duration > Duration.zero) {
+          final currentPos = _player.state.position;
+          if ((currentPos - pendingStart).abs() <= const Duration(seconds: 5)) {
+            _awaitingStartPosition = false;
+            _pendingStartPosition = null;
+          } else if (_startSeekRetries < 2) {
+            _startSeekRetries += 1;
+            unawaited(_player.seek(pendingStart));
+          }
+        }
       }),
       _player.stream.rate.listen((rate) {
         _emit(_status.copyWith(rate: rate));
@@ -97,7 +130,7 @@ class MediaKitBackend implements PlayerBackend {
             )
             .toList(growable: false);
         _emit(_status.copyWith(audioTracks: audio, subtitleTracks: subs));
-        _tryProactiveAudioFallback();
+        _tryAudioErrorFallback();
       }),
       _player.stream.track.listen((track) {
         final activeAudio = (track.audio.id == 'no' || track.audio.id == 'auto')
@@ -115,7 +148,7 @@ class MediaKitBackend implements PlayerBackend {
             clearSubtitleTrack: activeSub == null,
           ),
         );
-        _tryProactiveAudioFallback();
+        _tryAudioErrorFallback();
       }),
       _player.stream.completed.listen((completed) {
         if (completed) {
@@ -127,7 +160,7 @@ class MediaKitBackend implements PlayerBackend {
           final failedCodec = PlayerErrorClassifier.extractFailedCodec(message);
           if (failedCodec != null) {
             _pendingFailedAudioCodec = failedCodec;
-            if (_tryProactiveAudioFallback()) {
+            if (_tryAudioErrorFallback()) {
               return;
             }
           }
@@ -152,8 +185,10 @@ class MediaKitBackend implements PlayerBackend {
 
   PlaybackStatus _status = const PlaybackStatus();
   String? _pendingFailedAudioCodec;
-  String? _liveAudioCodecName;
   String? _lastAutoSwitchedFromId;
+  Duration? _pendingStartPosition;
+  bool _awaitingStartPosition = false;
+  int _startSeekRetries = 0;
 
   /// The controller the `Video` widget renders.
   VideoController get videoController => _controller;
@@ -164,25 +199,23 @@ class MediaKitBackend implements PlayerBackend {
   @override
   Stream<PlaybackStatus> get statusStream => _controllerStream.stream;
 
-  bool _tryProactiveAudioFallback() {
+  /// Only switches audio track reactively when libmpv actually reports a
+  /// missing codec decoder error (e.g. stripped Android libmpv lacking truehd).
+  /// Platforms whose libavcodec supports TrueHD/MLP play natively with zero fallback.
+  bool _tryAudioErrorFallback() {
     if (_engineConfig.audioPassthrough) return false;
+    final failedCodec = _pendingFailedAudioCodec;
+    if (failedCodec == null) return false;
     final tracks = _status.audioTracks;
     if (tracks.isEmpty) return false;
     final active =
         tracks.where((t) => t.id == _status.activeAudioTrackId).firstOrNull ??
         tracks.first;
-    final failedCodec = _pendingFailedAudioCodec;
-    final isTrueHd = PlayerErrorClassifier.isTrueHdTrack(
-      active,
-      activeCodecName: _liveAudioCodecName,
-    );
-    if (failedCodec == null && !isTrueHd) return false;
     if (_lastAutoSwitchedFromId == active.id) return false;
 
-    final blocked = failedCodec ?? 'truehd';
     final fallback = PlayerErrorClassifier.pickFallbackAudioTrack(
       tracks,
-      blocked,
+      failedCodec,
       preferredLanguage: active.language,
       excludeTrackId: active.id,
     );
@@ -191,24 +224,37 @@ class MediaKitBackend implements PlayerBackend {
     _lastAutoSwitchedFromId = active.id;
     _pendingFailedAudioCodec = null;
     unawaited(setAudioTrack(fallback.id));
+    final media3Hint = Platform.isAndroid
+        ? ' (Switch to Media3 for native TrueHD)'
+        : '';
     _emit(
       _status.copyWith(
         warningMessage:
-            'Audio codec "$blocked" unsupported — switched to ${fallback.displayLabel}',
+            'Audio codec "$failedCodec" unsupported — switched to ${fallback.displayLabel}$media3Hint',
       ),
     );
     return true;
   }
 
   @override
-  Future<void> open(String url, {bool autoPlay = true}) async {
+  Future<void> open(
+    String url, {
+    bool autoPlay = true,
+    Duration? startPosition,
+  }) async {
     _pendingFailedAudioCodec = null;
-    _liveAudioCodecName = null;
     _lastAutoSwitchedFromId = null;
+    final effectiveStart =
+        (startPosition != null && startPosition > Duration.zero)
+        ? startPosition
+        : null;
+    _pendingStartPosition = effectiveStart;
+    _awaitingStartPosition = effectiveStart != null;
+    _startSeekRetries = 0;
     _emit(
       _status.copyWith(
         state: PlaybackState.opening,
-        position: Duration.zero,
+        position: effectiveStart ?? Duration.zero,
         duration: Duration.zero,
         subtitleDelay: Duration.zero,
         clearError: true,
@@ -217,14 +263,16 @@ class MediaKitBackend implements PlayerBackend {
       ),
     );
     try {
-      await _player.open(Media(url), play: autoPlay);
-      _emit(
-        _status.copyWith(
-          state: autoPlay ? PlaybackState.playing : PlaybackState.paused,
-          clearError: true,
-        ),
-      );
+      await _player.open(Media(url, start: effectiveStart), play: autoPlay);
+      // Do NOT prematurely synthesize PlaybackState.playing here: libmpv opens
+      // asynchronously, and emitting a fake playing state before demuxer headers
+      // arrive causes premature seek drops during engine hot-switches.
+      if (!autoPlay && _status.state == PlaybackState.opening) {
+        _emit(_status.copyWith(state: PlaybackState.paused, clearError: true));
+      }
     } catch (error) {
+      _awaitingStartPosition = false;
+      _pendingStartPosition = null;
       _emit(
         _status.copyWith(
           state: PlaybackState.error,
@@ -246,6 +294,8 @@ class MediaKitBackend implements PlayerBackend {
 
   @override
   Future<void> seek(Duration position) async {
+    _awaitingStartPosition = false;
+    _pendingStartPosition = null;
     await _player.seek(position);
   }
 
@@ -359,6 +409,31 @@ class MediaKitBackend implements PlayerBackend {
     }
     _subscriptions.clear();
     await _controllerStream.close();
+    // Explicitly detach video/MediaCodec decode before `Player.dispose()` so
+    // Android TV single-instance OMX hardware decoders (e.g. MS.HEVC.Decoder)
+    // are released cleanly before Media3 opens and before media_kit's deferred
+    // `mpv_terminate_destroy` runs 5s later (preventing UI-thread ANR).
+    final platform = _player.platform;
+    if (platform is NativePlayer) {
+      try {
+        await platform
+            .setProperty('pause', 'yes')
+            .timeout(const Duration(milliseconds: 500));
+        await platform
+            .setProperty('vid', 'no')
+            .timeout(const Duration(milliseconds: 500));
+        await platform
+            .setProperty('hwdec', 'no')
+            .timeout(const Duration(milliseconds: 500));
+      } catch (_) {
+        // Best-effort teardown guard.
+      }
+    }
+    try {
+      await _player.stop().timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // Best-effort stop before destroy.
+    }
     await _player.dispose();
   }
 
@@ -381,28 +456,15 @@ class MediaKitBackend implements PlayerBackend {
       }
     }
 
-    // Observe live libmpv audio-codec-name so TrueHD/MLP streams are caught even
-    // when MKV track titles omit "TrueHD" (e.g. 1917 BluRay REMUX).
-    try {
-      await platform.observeProperty('audio-codec-name', (value) async {
-        final normalized = value.trim().toLowerCase();
-        if (normalized.isEmpty || normalized == _liveAudioCodecName) return;
-        _liveAudioCodecName = normalized;
-        _tryProactiveAudioFallback();
-      });
-    } catch (_) {}
-
     // 1. Hardware decode mode (`auto-safe` / `auto-copy` / `no`).
-    // On Android, `auto-safe` maps to mediacodec surface which can stutter on 4K 10-bit
-    // HEVC REMUXes; `mediacodec-copy` + `framedrop=vo` is significantly smoother.
-    final effectiveHwdec =
-        (Platform.isAndroid && config.hwdecMode == HwdecMode.autoSafe)
-        ? 'mediacodec-copy'
-        : config.hwdecMode.mpvValue;
-    await safeSet('hwdec', effectiveHwdec);
+    // Keep `auto-safe` (zero-copy `mediacodec` SurfaceTexture) on Android:
+    // forcing `mediacodec-copy` CPU readback on MStar/MediaTek 4K 10-bit HEVC
+    // SoCs triggers `MS_OMX_HEVCDEC Error Code: 0 0 1 0`, green corrupted
+    // output, and 90%+ `MS_OMX_OutputBu` spin that causes UI-thread ANRs on
+    // engine switch teardown. Users who need copy-back can still pick `autoCopy`.
+    await safeSet('hwdec', config.hwdecMode.mpvValue);
     if (Platform.isAndroid) {
       await safeSet('framedrop', 'vo');
-      await safeSet('vd-lavc-dr', 'yes');
     }
 
     // 2. Scaling & debanding preset (100% compatible with `vo=libmpv`).

@@ -270,6 +270,89 @@ impl WebDavProvider {
             .try_for_each(|_| async { Ok(()) })
             .await
     }
+
+    /// Deletes a single WebDAV target with RFC 4918 collection compatibility:
+    /// 1. Sends standard `DELETE <url>`.
+    /// 2. On upstream HTTP 500/409/405 (common on strict or Go `x/net/webdav`
+    ///    servers for collections), retries with a trailing slash `<url>/`.
+    /// 3. If still rejected and the target is a non-empty directory, deletes
+    ///    children depth-first (bounded to 16 levels) before removing the folder.
+    fn delete_single_target<'a>(
+        &'a self,
+        target: &'a str,
+        depth: usize,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = CoreResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let url = self.url_for(target);
+            let first_err = match self
+                .send_checked(self.authorize(self.http.delete(&url)), target, &[200, 204])
+                .await
+            {
+                Ok(_) => return Ok(()),
+                Err(err) => err,
+            };
+
+            let retryable_collection_err = matches!(
+                first_err,
+                CoreError::Upstream {
+                    status: 405 | 409 | 500,
+                    ..
+                } | CoreError::Conflict(_)
+            );
+            if !retryable_collection_err || depth >= 16 {
+                return Err(first_err);
+            }
+
+            let slash_url = if url.ends_with('/') {
+                url.clone()
+            } else {
+                format!("{url}/")
+            };
+            if slash_url != url
+                && self
+                    .send_checked(
+                        self.authorize(self.http.delete(&slash_url)),
+                        target,
+                        &[200, 204],
+                    )
+                    .await
+                    .is_ok()
+            {
+                return Ok(());
+            }
+
+            // If target is a non-empty collection, clear children depth-first then retry.
+            let is_dir = self
+                .stat(target, None)
+                .await
+                .map(|e| e.is_dir)
+                .unwrap_or(false);
+            if !is_dir {
+                return Err(first_err);
+            }
+            let listing = self.list_dir(target, 1, 500, true, None).await?;
+            if listing.entries.is_empty() {
+                return Err(first_err);
+            }
+            for child in listing.entries {
+                self.delete_single_target(&child.path, depth + 1).await?;
+            }
+            if self
+                .send_checked(self.authorize(self.http.delete(&url)), target, &[200, 204])
+                .await
+                .is_ok()
+            {
+                return Ok(());
+            }
+            self.send_checked(
+                self.authorize(self.http.delete(&slash_url)),
+                target,
+                &[200, 204],
+            )
+            .await?;
+            Ok(())
+        })
+    }
 }
 
 #[async_trait]
@@ -496,9 +579,7 @@ impl StorageProvider for WebDavProvider {
                 let parent = parent.clone();
                 async move {
                     let target = join_virtual_path(&parent, &name);
-                    let url = self.url_for(&target);
-                    self.send_checked(self.authorize(self.http.delete(&url)), &target, &[200, 204])
-                        .await
+                    self.delete_single_target(&target, 0).await
                 }
             })
             .buffer_unordered(4)
@@ -538,8 +619,13 @@ impl StorageProvider for WebDavProvider {
                     .and_then(|v| v.trim().parse::<i64>().ok()),
             });
         }
-        if status == 401 || status == 403 {
+        if status == 401 {
             return Err(CoreError::Auth(format!("WebDAV PUT rejected ({status})")));
+        }
+        if status == 403 {
+            return Err(CoreError::PermissionDenied(format!(
+                "WebDAV PUT forbidden ({status})"
+            )));
         }
         if !(200..300).contains(&status) {
             return Err(CoreError::Upstream {

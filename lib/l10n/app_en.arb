@@ -1463,6 +1463,7 @@
     }
   },
   "pause": "Pause",
+  "playAction": "Play",
   "resume": "Resume",
   "moreActions": "More actions",
   "openWithSystemApp": "Open with System App",
@@ -1483,6 +1484,14 @@
   "youReAllSet": "You’re All Set!",
   "connectedPasswordStoredInOs": "Connected: {p0} (password stored in OS Keychain)",
   "@connectedPasswordStoredInOs": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "connectedPasswordInSessionMemory": "Connected: {p0} (protected in session memory; OS keyring unavailable)",
+  "@connectedPasswordInSessionMemory": {
     "placeholders": {
       "p0": {
         "type": "Object"

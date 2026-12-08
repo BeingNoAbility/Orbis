@@ -7,6 +7,7 @@ import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/local_openlist_provider.dart';
+import 'package:orbis/core/security/secret_store.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/servers/config_sync_dialog.dart';
@@ -137,7 +138,9 @@ class DesktopSettingsView extends ConsumerWidget {
 
             // 2. Browsing & Desktop Essentials (always open)
             SettingsGroupCard(
-              title: strings.browsingSection,
+              title: capabilities.isTouchPrimary
+                  ? strings.l10n.browsing
+                  : strings.browsingSection,
               children: [
                 SwitchListTile(
                   secondary: const Icon(Icons.photo_library_outlined),
@@ -603,7 +606,8 @@ class DesktopSettingsView extends ConsumerWidget {
             CollapsibleSettingsCard(
               icon: Icons.shield_outlined,
               title: strings.l10n.privacySecurityAbout,
-              subtitle: 'Orbis · ${secretStore.backendLabel}',
+              subtitle:
+                  'Orbis v3.0.0 · ${secretStore.localizedBackendLabel(isZh: strings.isZh)}',
               children: [
                 const Divider(height: 1),
                 SwitchListTile(
@@ -632,7 +636,9 @@ class DesktopSettingsView extends ConsumerWidget {
                 ListTile(
                   leading: const Icon(Icons.key_outlined),
                   title: Text(strings.credentialStorageTitle),
-                  subtitle: Text(secretStore.backendLabel),
+                  subtitle: Text(
+                    secretStore.localizedBackendLabel(isZh: strings.isZh),
+                  ),
                 ),
                 const Divider(height: 1),
                 ListTile(

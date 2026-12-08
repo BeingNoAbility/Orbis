@@ -182,13 +182,21 @@ class Media3Backend implements PlayerBackend {
   }
 
   @override
-  Future<void> open(String url, {bool autoPlay = true}) async {
+  Future<void> open(
+    String url, {
+    bool autoPlay = true,
+    Duration? startPosition,
+  }) async {
     _ensureEventSubscription();
     _subtitleCue.value = '';
+    final initialPos =
+        (startPosition != null && startPosition > Duration.zero)
+        ? startPosition
+        : Duration.zero;
     _emit(
       _status.copyWith(
         state: PlaybackState.opening,
-        position: Duration.zero,
+        position: initialPos,
         duration: Duration.zero,
         subtitleDelay: Duration.zero,
         audioTracks: const <MediaTrackInfo>[],
@@ -205,6 +213,7 @@ class Media3Backend implements PlayerBackend {
         'autoPlay': autoPlay,
         'hardwareDecode': _status.hardwareDecode,
         'bufferMb': _engineConfig.bufferMb,
+        'startPositionMs': initialPos.inMilliseconds,
       });
       if (res is Map<Object?, Object?>) {
         final texId = (res['textureId'] as num?)?.toInt();
@@ -216,7 +225,12 @@ class Media3Backend implements PlayerBackend {
           }
         }
       }
-      if (!_disposed && _status.state == PlaybackState.opening) {
+      // Keep PlaybackState.opening until native STATE_READY arrives when resuming
+      // from a non-zero startPosition, so consecutive engine switches never mistake
+      // an unbuffered Media3 instance for ready playback.
+      if (!_disposed &&
+          _status.state == PlaybackState.opening &&
+          initialPos == Duration.zero) {
         _emit(
           _status.copyWith(
             state: autoPlay ? PlaybackState.playing : PlaybackState.paused,

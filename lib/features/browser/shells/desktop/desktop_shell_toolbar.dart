@@ -378,6 +378,70 @@ extension _DesktopShellToolbar on _DesktopShellState {
                   color: _showHiddenFiles ? scheme.primary : null,
                 ),
               ),
+            if (ref.watch(browserGridViewProvider))
+              Builder(
+                builder: (btnCtx) => IconButton(
+                  tooltip: strings.sortName,
+                  visualDensity: density,
+                  onPressed: () async {
+                    final box = btnCtx.findRenderObject() as RenderBox?;
+                    final anchor = box == null
+                        ? const Offset(900, 92)
+                        : box.localToGlobal(
+                            Offset(box.size.width, box.size.height),
+                          );
+                    final picked = await showOrbisFrostedMenu(
+                      context: context,
+                      anchorPosition: anchor,
+                      minWidth: 184,
+                      maxWidth: 232,
+                      alignRight: true,
+                      entries: <OrbisMenuEntry>[
+                        for (final (field, label, icon) in <(
+                          SortField,
+                          String,
+                          IconData,
+                        )>[
+                          (
+                            SortField.name,
+                            strings.sortName,
+                            Icons.sort_by_alpha_rounded,
+                          ),
+                          (
+                            SortField.size,
+                            strings.sortSize,
+                            Icons.data_usage_rounded,
+                          ),
+                          (
+                            SortField.modifiedAt,
+                            strings.sortModified,
+                            Icons.schedule_rounded,
+                          ),
+                        ])
+                          OrbisMenuAction(
+                            OrbisMenuItem(
+                              id: field.name,
+                              label: label,
+                              icon: icon,
+                              checked: state.sortField == field,
+                              trailingHint: state.sortField == field
+                                  ? (state.ascending ? '↑' : '↓')
+                                  : null,
+                            ),
+                          ),
+                      ],
+                    );
+                    if (picked == null) return;
+                    for (final field in SortField.values) {
+                      if (field.name == picked) {
+                        notifier.sortBy(field);
+                        break;
+                      }
+                    }
+                  },
+                  icon: Icon(Icons.sort_rounded, size: iconSize),
+                ),
+              ),
             IconButton(
               tooltip: ref.watch(browserGridViewProvider)
                   ? strings.switchToList

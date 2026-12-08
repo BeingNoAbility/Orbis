@@ -617,7 +617,13 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                   ),
                   Text(
                     _connectedSite != null
-                        ? (strings.l10n.connectedPasswordStoredInOs(_connectedSite!.name))
+                        ? (ref.watch(secretStoreProvider).isPersistent
+                              ? strings.l10n.connectedPasswordStoredInOs(
+                                  _connectedSite!.name,
+                                )
+                              : strings.l10n.connectedPasswordInSessionMemory(
+                                  _connectedSite!.name,
+                                ))
                         : (strings.l10n.youCanAddOpenlistOr),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,

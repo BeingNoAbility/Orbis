@@ -88,6 +88,10 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
     implementation("androidx.media3:media3-datasource:$media3Version")
     implementation("androidx.media3:media3-common:$media3Version")
+    // Native FFmpeg audio/video extension for Media3 (GPL-3.0) enabling direct
+    // software decoding of Dolby TrueHD, MLP, DTS/DTS-HD, AC3, EAC3, FLAC, ALAC
+    // on Android / Android TV devices without codec fallback.
+    implementation("io.github.anilbeesetti:nextlib-media3ext:$media3Version-0.19.0")
 }
 
 flutter {

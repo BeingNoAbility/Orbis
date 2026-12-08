@@ -560,7 +560,6 @@ class ArchivePreviewPage extends StatelessWidget {
                   Expanded(
                     child: ListView.builder(
                       itemCount: entries.length,
-                      itemExtent: 64,
                       itemBuilder: (context, index) {
                         final item = entries[index];
                         final isImage = item.isImage;

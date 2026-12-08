@@ -317,6 +317,8 @@ abstract final class AppTheme {
           )
         : baseScheme.copyWith(
             primary: const Color(0xFF0B5ED7),
+            secondary: const Color(0xFF0369A1),
+            onSecondary: Colors.white,
             onSurfaceVariant: const Color(0xFF475569),
             outline: const Color(0xFF64748B),
           );
@@ -445,7 +447,7 @@ abstract final class AppTheme {
           borderRadius: BorderRadius.circular(radiusMd),
           borderSide: BorderSide(
             color: isDark
-                ? Colors.white.withValues(alpha: 0.34)
+                ? Colors.white.withValues(alpha: 0.38)
                 : const Color(0xFF64748B),
           ),
         ),
@@ -489,7 +491,9 @@ abstract final class AppTheme {
         color: accent,
         linearTrackColor: scheme.surfaceContainerHighest,
       ),
-      focusColor: focusRing.withValues(alpha: 0.28),
+      focusColor: isDark
+          ? focusRing.withValues(alpha: 0.42)
+          : const Color(0xFF0B5ED7).withValues(alpha: 0.38),
       popupMenuTheme: PopupMenuThemeData(
         color: isDark
             ? const Color(0xFF172133).withValues(alpha: 0.95)

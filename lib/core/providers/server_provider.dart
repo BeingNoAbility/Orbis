@@ -371,6 +371,64 @@ final localRootsProvider = Provider<List<LocalRootEntry>>((ref) {
   }
 });
 
+/// A visible local storage root paired with whether it is an OS-discovered
+/// default location (`true`) or a user-pinned custom folder (`false`).
+class ManagedLocalRootEntry {
+  /// Creates a managed local root entry.
+  const ManagedLocalRootEntry({required this.root, required this.isDefault});
+
+  /// Underlying local root metadata.
+  final LocalRootEntry root;
+
+  /// True when discovered automatically by the host OS (hiding instead of deleting).
+  final bool isDefault;
+}
+
+/// Single source of truth for user-visible local storage locations across
+/// Sidebar, All Locations Hub, Split Pane, and Destination Picker.
+final visibleLocalRootsProvider = Provider<List<ManagedLocalRootEntry>>((ref) {
+  final defaultRoots = ref.watch(localRootsProvider);
+  final (hiddenLocalRoots, customLocalRoots) = ref.watch(
+    appSettingsProvider.select(
+      (s) => (s.hiddenLocalRoots, s.customLocalRoots),
+    ),
+  );
+  final hiddenSet = hiddenLocalRoots.toSet();
+  final defaultPaths = defaultRoots.map((r) => r.path).toSet();
+  final visibleDefaults = defaultRoots
+      .where((r) => !hiddenSet.contains(r.path))
+      .map((r) => ManagedLocalRootEntry(root: r, isDefault: true));
+  final customEntries = customLocalRoots
+      .where((p) => !defaultPaths.contains(p))
+      .map((p) {
+        final normalized = p.replaceAll('\\', '/');
+        final parts = normalized
+            .split('/')
+            .where((s) => s.isNotEmpty)
+            .toList(growable: false);
+        final name = parts.isEmpty ? p : parts.last;
+        return ManagedLocalRootEntry(
+          root: LocalRootEntry(name: name, path: p, kind: 'folder'),
+          isDefault: false,
+        );
+      });
+  return List<ManagedLocalRootEntry>.unmodifiable(<ManagedLocalRootEntry>[
+    ...visibleDefaults,
+    ...customEntries,
+  ]);
+});
+
+/// OS-discovered default local roots that the user has currently hidden.
+final hiddenDefaultLocalRootsProvider = Provider<List<LocalRootEntry>>((ref) {
+  final defaultRoots = ref.watch(localRootsProvider);
+  final hiddenSet = ref
+      .watch(appSettingsProvider.select((s) => s.hiddenLocalRoots))
+      .toSet();
+  return List<LocalRootEntry>.unmodifiable(
+    defaultRoots.where((r) => hiddenSet.contains(r.path)),
+  );
+});
+
 /// Reactive Android full-storage management permission state (`MANAGE_EXTERNAL_STORAGE`).
 /// Always `true` on Desktop platforms.
 class AllFilesPermissionNotifier extends AsyncNotifier<bool> {

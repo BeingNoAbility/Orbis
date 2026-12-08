@@ -96,7 +96,7 @@ Future<String?> showDesktopEntryContextMenu({
         ),
       ),
     const OrbisMenuDivider(),
-    if (!entry.isDir) ...[
+    if (activeServerId != null && activeServerId != kLocalServerId)
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'download',
@@ -104,6 +104,7 @@ Future<String?> showDesktopEntryContextMenu({
           icon: Icons.download_outlined,
         ),
       ),
+    if (!entry.isDir) ...[
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'share_link',

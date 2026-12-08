@@ -63,7 +63,11 @@ class _TestPlayerBackend implements PlayerBackend {
   }
 
   @override
-  Future<void> open(String url, {bool autoPlay = true}) async => _emit(_status);
+  Future<void> open(
+    String url, {
+    bool autoPlay = true,
+    Duration? startPosition,
+  }) async => _emit(_status);
 
   @override
   Future<void> play() async =>

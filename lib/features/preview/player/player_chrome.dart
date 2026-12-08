@@ -734,6 +734,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                 ],
                 _PlayerPlayPauseButton(
                   playing: playing,
+                  label: playing ? strings.l10n.pause : strings.l10n.playAction,
                   compact: tightWide,
                   focusNode: _playNode,
                   onTap: widget.onTogglePlayPause,
@@ -1162,6 +1163,7 @@ class PlayerTopChip extends StatelessWidget {
 class _PlayerPlayPauseButton extends StatefulWidget {
   const _PlayerPlayPauseButton({
     required this.playing,
+    required this.label,
     required this.onTap,
     this.compact = false,
     this.focusNode,
@@ -1170,6 +1172,7 @@ class _PlayerPlayPauseButton extends StatefulWidget {
   });
 
   final bool playing;
+  final String label;
   final VoidCallback onTap;
   final bool compact;
   final FocusNode? focusNode;
@@ -1185,52 +1188,62 @@ class _PlayerPlayPauseButtonState extends State<_PlayerPlayPauseButton> {
 
   @override
   Widget build(BuildContext context) {
-    return Focus(
-      focusNode: widget.focusNode,
-      onFocusChange: (focused) {
-        if (mounted) setState(() => _focused = focused);
-        widget.onFocusChange?.call(focused);
-      },
-      onKeyEvent: (node, event) {
-        if (event is KeyDownEvent && isTvSelectKey(event.logicalKey)) {
-          widget.onTap();
-          return KeyEventResult.handled;
-        }
-        final dir = widget.onDirectionalKey?.call(event);
-        if (dir != null && dir != KeyEventResult.ignored) {
-          return dir;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: Material(
-        // Visually separate resting brand fill from high-contrast D-pad focus
-        // (white border + bright highlight) so TV users always know where focus is.
-        color: _focused
-            ? const Color(0xFF1D9BF0)
-            : AppTheme.seed.withValues(alpha: 0.72),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-          side: BorderSide(
+    return Semantics(
+      button: true,
+      label: widget.label,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: widget.label,
+        child: Focus(
+          focusNode: widget.focusNode,
+          onFocusChange: (focused) {
+            if (mounted) setState(() => _focused = focused);
+            widget.onFocusChange?.call(focused);
+          },
+          onKeyEvent: (node, event) {
+            if (event is KeyDownEvent && isTvSelectKey(event.logicalKey)) {
+              widget.onTap();
+              return KeyEventResult.handled;
+            }
+            final dir = widget.onDirectionalKey?.call(event);
+            if (dir != null && dir != KeyEventResult.ignored) {
+              return dir;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: Material(
+            // Visually separate resting brand fill from high-contrast D-pad focus
+            // (white border + bright highlight) so TV users always know where focus is.
             color: _focused
-                ? Colors.white
-                : Colors.white.withValues(alpha: 0.18),
-            width: _focused ? 2.6 : 1.2,
-          ),
-        ),
-        elevation: _focused ? 4 : 0,
-        child: InkWell(
-          canRequestFocus: false,
-          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-          onTap: widget.onTap,
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: widget.compact ? 9 : 14,
-              vertical: widget.compact ? 5 : 7,
+                ? const Color(0xFF1D9BF0)
+                : AppTheme.seed.withValues(alpha: 0.72),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              side: BorderSide(
+                color: _focused
+                    ? Colors.white
+                    : Colors.white.withValues(alpha: 0.18),
+                width: 2.0,
+              ),
             ),
-            child: Icon(
-              widget.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-              color: Colors.white,
-              size: widget.compact ? 21 : 24,
+            elevation: _focused ? 4 : 0,
+            child: InkWell(
+              canRequestFocus: false,
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              onTap: widget.onTap,
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: widget.compact ? 9 : 14,
+                  vertical: widget.compact ? 5 : 7,
+                ),
+                child: Icon(
+                  widget.playing
+                      ? Icons.pause_rounded
+                      : Icons.play_arrow_rounded,
+                  color: Colors.white,
+                  size: widget.compact ? 21 : 24,
+                ),
+              ),
             ),
           ),
         ),
@@ -1276,85 +1289,94 @@ class _PlayerDockPillState extends State<PlayerDockPill> {
   @override
   Widget build(BuildContext context) {
     final highlighted = _focused || widget.active;
-    final pill = Focus(
-      focusNode: widget.focusNode,
-      onFocusChange: (focused) {
-        if (mounted) setState(() => _focused = focused);
-        if (focused) widget.onFocusActivity?.call();
-      },
-      onKeyEvent: (node, event) {
-        if (event is KeyDownEvent && isTvSelectKey(event.logicalKey)) {
-          widget.onTap();
-          return KeyEventResult.handled;
-        }
-        final dir = widget.onDirectionalKey?.call(event);
-        if (dir != null && dir != KeyEventResult.ignored) {
-          return dir;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: Material(
-        // Distinct focus vs active styling: active pills use a soft brand tint,
-        // while D-pad focused pills show an unmistakable bright white border & lift.
-        color: _focused
-            ? Colors.white.withValues(alpha: 0.22)
-            : widget.active
-            ? AppTheme.seed.withValues(alpha: 0.26)
-            : Colors.white.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-        child: InkWell(
-          canRequestFocus: false,
+    final iconOnly = widget.label.isEmpty;
+    final pill = Semantics(
+      button: true,
+      selected: widget.active,
+      label: iconOnly ? (widget.tooltip ?? '') : null,
+      excludeSemantics: iconOnly,
+      child: Focus(
+        focusNode: widget.focusNode,
+        onFocusChange: (focused) {
+          if (mounted) setState(() => _focused = focused);
+          if (focused) widget.onFocusActivity?.call();
+        },
+        onKeyEvent: (node, event) {
+          if (event is KeyDownEvent && isTvSelectKey(event.logicalKey)) {
+            widget.onTap();
+            return KeyEventResult.handled;
+          }
+          final dir = widget.onDirectionalKey?.call(event);
+          if (dir != null && dir != KeyEventResult.ignored) {
+            return dir;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: Material(
+          // Distinct focus vs active styling: active pills use a soft brand tint,
+          // while D-pad focused pills show an unmistakable bright white border & lift.
+          color: _focused
+              ? Colors.white.withValues(alpha: 0.22)
+              : widget.active
+              ? AppTheme.seed.withValues(alpha: 0.26)
+              : Colors.white.withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 110),
-            padding: EdgeInsets.symmetric(
-              horizontal: widget.compact ? 5 : 10,
-              vertical: widget.compact ? 5 : 7,
-            ),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              border: Border.all(
-                color: _focused
-                    ? Colors.white
-                    : widget.active
-                    ? AppTheme.focusRing.withValues(alpha: 0.50)
-                    : Colors.white.withValues(alpha: 0.14),
-                width: _focused ? 2.4 : 1.4,
+          child: InkWell(
+            canRequestFocus: false,
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            onTap: widget.onTap,
+            child: AnimatedContainer(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 110),
+              padding: EdgeInsets.symmetric(
+                horizontal: widget.compact ? 5 : 10,
+                vertical: widget.compact ? 5 : 7,
               ),
-              boxShadow: _focused
-                  ? <BoxShadow>[
-                      BoxShadow(
-                        color: AppTheme.focusRing.withValues(alpha: 0.55),
-                        blurRadius: 12,
-                      ),
-                    ]
-                  : null,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  widget.icon,
-                  size: widget.compact ? 14 : 16,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                border: Border.all(
                   color: _focused
                       ? Colors.white
-                      : highlighted
-                      ? AppTheme.focusRing
-                      : Colors.white70,
+                      : widget.active
+                      ? AppTheme.focusRing.withValues(alpha: 0.50)
+                      : Colors.white.withValues(alpha: 0.14),
+                  width: 2.0,
                 ),
-                if (widget.label.isNotEmpty) ...[
-                  SizedBox(width: widget.compact ? 2.5 : 5),
-                  Text(
-                    widget.label,
-                    style: TextStyle(
-                      color: highlighted ? Colors.white : Colors.white70,
-                      fontSize: widget.compact ? 11.0 : 12.5,
-                      fontWeight: FontWeight.w600,
-                    ),
+                boxShadow: _focused
+                    ? <BoxShadow>[
+                        BoxShadow(
+                          color: AppTheme.focusRing.withValues(alpha: 0.55),
+                          blurRadius: 12,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    widget.icon,
+                    size: widget.compact ? 14 : 16,
+                    color: _focused
+                        ? Colors.white
+                        : highlighted
+                        ? AppTheme.focusRing
+                        : Colors.white70,
                   ),
+                  if (widget.label.isNotEmpty) ...[
+                    SizedBox(width: widget.compact ? 2.5 : 5),
+                    Text(
+                      widget.label,
+                      style: TextStyle(
+                        color: highlighted ? Colors.white : Colors.white70,
+                        fontSize: widget.compact ? 11.0 : 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),

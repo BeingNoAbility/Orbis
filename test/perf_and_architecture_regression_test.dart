@@ -54,7 +54,11 @@ class _TickableFakePlayerBackend implements PlayerBackend {
   }
 
   @override
-  Future<void> open(String url, {bool autoPlay = true}) async {
+  Future<void> open(
+    String url, {
+    bool autoPlay = true,
+    Duration? startPosition,
+  }) async {
     _status = _status.copyWith(state: PlaybackState.playing);
     if (!_controller.isClosed) _controller.add(_status);
   }

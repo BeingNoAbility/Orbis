@@ -3,8 +3,6 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/platform/native_file_bridge.dart';
-import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
@@ -65,36 +63,8 @@ class DesktopSiteSidebar extends ConsumerWidget {
     final servers = ref.watch(serverListProvider);
     final activeId = ref.watch(activeServerIdProvider);
     final currentPath = ref.watch(browserProvider.select((s) => s.path));
-    final localRoots = ref.watch(localRootsProvider);
-    final (hiddenLocalRoots, customLocalRoots) = ref.watch(
-      appSettingsProvider.select(
-        (s) => (s.hiddenLocalRoots, s.customLocalRoots),
-      ),
-    );
-    final hiddenRootSet = hiddenLocalRoots.toSet();
-    final defaultRootPaths = localRoots.map((r) => r.path).toSet();
-    final visibleDefaultRoots = localRoots
-        .where((r) => !hiddenRootSet.contains(r.path))
-        .toList(growable: false);
-    final customRootEntries = customLocalRoots
-        .where((p) => !defaultRootPaths.contains(p))
-        .map((p) {
-          final normalized = p.replaceAll('\\', '/');
-          final parts = normalized
-              .split('/')
-              .where((s) => s.isNotEmpty)
-              .toList(growable: false);
-          final name = parts.isEmpty ? p : parts.last;
-          return LocalRootEntry(name: name, path: p, kind: 'folder');
-        })
-        .toList(growable: false);
-    final visibleLocalRoots = <LocalRootEntry>[
-      ...visibleDefaultRoots,
-      ...customRootEntries,
-    ];
-    final hiddenDefaults = localRoots
-        .where((r) => hiddenRootSet.contains(r.path))
-        .toList(growable: false);
+    final defaultLocalRoots = ref.watch(localRootsProvider);
+    final visibleLocalRoots = ref.watch(visibleLocalRootsProvider);
     final library = ref.watch(libraryProvider);
     final runningTransfers = ref.watch(runningTransferCountProvider);
     final strings = ref.watch(appStringsProvider);
@@ -159,7 +129,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                       ),
                       decoration: BoxDecoration(
                         color: accentCount
-                            ? AppTheme.accent.withValues(alpha: 0.18)
+                            ? scheme.secondary.withValues(alpha: 0.14)
                             : scheme.primary.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(999),
                       ),
@@ -168,7 +138,9 @@ class DesktopSiteSidebar extends ConsumerWidget {
                         style: theme.textTheme.labelSmall?.copyWith(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: accentCount ? AppTheme.accent : scheme.primary,
+                          color: accentCount
+                              ? scheme.secondary
+                              : scheme.primary,
                         ),
                       ),
                     ),
@@ -299,7 +271,8 @@ class DesktopSiteSidebar extends ConsumerWidget {
               ),
 
               // 2. Removable & customizable Local Drives & Folders section
-              if (localRoots.isNotEmpty || customRootEntries.isNotEmpty) ...[
+              if (defaultLocalRoots.isNotEmpty ||
+                  visibleLocalRoots.isNotEmpty) ...[
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 6),
                   child: Divider(height: 1),
@@ -336,13 +309,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                                     Offset(box.size.width, box.size.height),
                                   );
                             unawaited(
-                              _showManageLocalRootsMenu(
-                                context,
-                                ref,
-                                pos,
-                                hiddenDefaults,
-                                localLabel,
-                              ),
+                              showManageLocalRootsMenu(context, ref, pos),
                             );
                           },
                           icon: const Icon(Icons.add_rounded),
@@ -351,43 +318,32 @@ class DesktopSiteSidebar extends ConsumerWidget {
                     ],
                   ),
                 ),
-                for (final root in visibleLocalRoots)
+                for (final item in visibleLocalRoots)
                   _SidebarLocalRootRow(
-                    label: localLabel(root),
-                    icon: localRootIcon(root.kind),
-                    path: root.path,
+                    label: localLabel(item.root),
+                    icon: localRootIcon(item.root.kind),
+                    path: item.root.path,
                     selected:
                         section == DesktopContentSection.files &&
                         activeId == kLocalServerId &&
-                        currentPath == root.path,
+                        currentPath == item.root.path,
                     removeTooltip: strings.l10n.removeFromSidebar,
                     onTap: () {
                       if (onOpenLocation != null) {
-                        onOpenLocation!(kLocalServerId, root.path);
+                        onOpenLocation!(kLocalServerId, item.root.path);
                         return;
                       }
                       onSelectSection?.call(DesktopContentSection.files);
                       ref
                           .read(activeServerIdProvider.notifier)
                           .select(kLocalServerId);
-                      ref.read(browserProvider.notifier).navigateTo(root.path);
+                      ref
+                          .read(browserProvider.notifier)
+                          .navigateTo(item.root.path);
                     },
-                    onRemove: () {
-                      final notifier = ref.read(appSettingsProvider.notifier);
-                      if (defaultRootPaths.contains(root.path)) {
-                        notifier.hideLocalRoot(root.path);
-                      } else {
-                        notifier.removeCustomLocalRoot(root.path);
-                      }
-                    },
+                    onRemove: () => removeManagedLocalRoot(ref, item),
                     onContextMenu: (pos) => unawaited(
-                      _showLocalRootContextMenu(
-                        context,
-                        ref,
-                        pos,
-                        root,
-                        isDefault: defaultRootPaths.contains(root.path),
-                      ),
+                      _showLocalRootContextMenu(context, ref, pos, item),
                     ),
                   ),
               ],
@@ -590,7 +546,9 @@ class DesktopSiteSidebar extends ConsumerWidget {
                           subtitleText,
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: sidecarState?.isRunning == true
-                                ? const Color(0xFF10B981)
+                                ? (theme.brightness == Brightness.dark
+                                      ? const Color(0xFF34D399)
+                                      : const Color(0xFF047857))
                                 : scheme.onSurfaceVariant,
                           ),
                         ),
@@ -730,9 +688,8 @@ class DesktopSiteSidebar extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     Offset position,
-    LocalRootEntry root, {
-    required bool isDefault,
-  }) async {
+    ManagedLocalRootEntry item,
+  ) async {
     final strings = ref.read(appStringsProvider);
     final action = await showOrbisFrostedMenu(
       context: context,
@@ -750,77 +707,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
       maxWidth: 210,
     );
     if (action == 'remove') {
-      final notifier = ref.read(appSettingsProvider.notifier);
-      if (isDefault) {
-        notifier.hideLocalRoot(root.path);
-      } else {
-        notifier.removeCustomLocalRoot(root.path);
-      }
-    }
-  }
-
-  Future<void> _showManageLocalRootsMenu(
-    BuildContext context,
-    WidgetRef ref,
-    Offset position,
-    List<LocalRootEntry> hiddenDefaults,
-    String Function(LocalRootEntry root) localLabel,
-  ) async {
-    final strings = ref.read(appStringsProvider);
-    final entries = <OrbisMenuEntry>[
-      OrbisMenuAction(
-        OrbisMenuItem(
-          id: 'add_custom',
-          label: strings.l10n.pinLocalFolder,
-          icon: Icons.create_new_folder_outlined,
-        ),
-      ),
-      if (hiddenDefaults.isNotEmpty) ...[
-        const OrbisMenuDivider(),
-        for (final hidden in hiddenDefaults)
-          OrbisMenuAction(
-            OrbisMenuItem(
-              id: 'restore:${hidden.path}',
-              label: strings.l10n.restore(localLabel(hidden)),
-              icon: Icons.restore_rounded,
-            ),
-          ),
-        if (hiddenDefaults.length > 1) ...[
-          const OrbisMenuDivider(),
-          OrbisMenuAction(
-            OrbisMenuItem(
-              id: 'restore_all',
-              label: strings.l10n.restoreAllDefaults,
-              icon: Icons.settings_backup_restore_rounded,
-            ),
-          ),
-        ],
-      ],
-    ];
-    final action = await showOrbisFrostedMenu(
-      context: context,
-      anchorPosition: position,
-      entries: entries,
-      minWidth: 184,
-      maxWidth: 240,
-    );
-    if (!context.mounted || action == null) return;
-    final notifier = ref.read(appSettingsProvider.notifier);
-    if (action == 'add_custom') {
-      final picked = await NativeFileBridge.pickDirectoryPath(
-        title: strings.l10n.chooseFolderToPin,
-      );
-      if (picked != null && picked.trim().isNotEmpty) {
-        notifier.addCustomLocalRoot(picked);
-      }
-      return;
-    }
-    if (action == 'restore_all') {
-      notifier.restoreAllLocalRoots();
-      return;
-    }
-    if (action.startsWith('restore:')) {
-      notifier.restoreLocalRoot(action.substring('restore:'.length));
+      removeManagedLocalRoot(ref, item);
     }
   }
 }
@@ -852,67 +739,73 @@ class _SidebarLocalRootRow extends StatefulWidget {
 
 class _SidebarLocalRootRowState extends State<_SidebarLocalRootRow> {
   bool _hovered = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final showRemove = _hovered || _focused;
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          onSecondaryTapDown: (d) => widget.onContextMenu(d.globalPosition),
-          child: Material(
-            color: widget.selected
-                ? scheme.primary.withValues(alpha: 0.14)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            child: InkWell(
+      child: Focus(
+        canRequestFocus: false,
+        onFocusChange: (focused) => setState(() => _focused = focused),
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            onSecondaryTapDown: (d) => widget.onContextMenu(d.globalPosition),
+            child: Material(
+              color: widget.selected
+                  ? scheme.primary.withValues(alpha: 0.14)
+                  : Colors.transparent,
               borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              onTap: widget.onTap,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
-                child: Row(
-                  children: [
-                    Icon(
-                      widget.icon,
-                      size: 18,
-                      color: widget.selected
-                          ? scheme.primary
-                          : scheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        widget.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: widget.selected
-                              ? FontWeight.w600
-                              : FontWeight.w500,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                onTap: widget.onTap,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+                  child: Row(
+                    children: [
+                      Icon(
+                        widget.icon,
+                        size: 18,
+                        color: widget.selected
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          widget.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: widget.selected
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                          ),
                         ),
                       ),
-                    ),
-                    if (_hovered)
-                      IconButton(
-                        tooltip: widget.removeTooltip,
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(
-                          minWidth: 22,
-                          minHeight: 22,
-                        ),
-                        iconSize: 14,
-                        color: scheme.onSurfaceVariant,
-                        onPressed: widget.onRemove,
-                        icon: const Icon(Icons.close_rounded),
-                      )
-                    else
-                      const SizedBox(width: 22, height: 22),
-                  ],
+                      if (showRemove)
+                        IconButton(
+                          tooltip: widget.removeTooltip,
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 22,
+                            minHeight: 22,
+                          ),
+                          iconSize: 14,
+                          color: scheme.onSurfaceVariant,
+                          onPressed: widget.onRemove,
+                          icon: const Icon(Icons.close_rounded),
+                        )
+                      else
+                        const SizedBox(width: 22, height: 22),
+                    ],
+                  ),
                 ),
               ),
             ),

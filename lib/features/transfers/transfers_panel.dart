@@ -43,15 +43,21 @@ String formatTransferEta(int remainingBytes, int speedBps, {bool isZh = true}) {
   return AppStrings.l10nFor(isZh).hMLeft(hrs, remM);
 }
 
-/// Colour of the status badge.
+/// Colour of the status badge calibrated to >= 4.5:1 contrast on both themes.
 Color transferStatusColor(TransferStatus status, ColorScheme scheme) {
+  final isDark = scheme.brightness == Brightness.dark;
   return switch (status) {
-    TransferStatus.pending => scheme.outline,
-    TransferStatus.running => const Color(0xFF2F9E8F),
-    TransferStatus.paused => const Color(0xFFE0A93B),
-    TransferStatus.completed => const Color(0xFF4FAE8B),
+    TransferStatus.pending =>
+      isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+    TransferStatus.running =>
+      isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0F766E),
+    TransferStatus.paused =>
+      isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309),
+    TransferStatus.completed =>
+      isDark ? const Color(0xFF34D399) : const Color(0xFF047857),
     TransferStatus.failed => scheme.error,
-    TransferStatus.cancelled => scheme.outline,
+    TransferStatus.cancelled =>
+      isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
   };
 }
 
@@ -824,15 +830,28 @@ class _CompactCardAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: onPressed,
-        child: SizedBox(
-          width: 28,
-          height: 28,
-          child: Icon(icon, size: 16, color: color ?? scheme.onSurfaceVariant),
+    final platform = Theme.of(context).platform;
+    final isTouch =
+        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    final side = isTouch ? 48.0 : 34.0;
+    return Semantics(
+      button: true,
+      label: tooltip,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: tooltip,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: onPressed,
+          child: SizedBox(
+            width: side,
+            height: side,
+            child: Icon(
+              icon,
+              size: isTouch ? 18 : 16,
+              color: color ?? scheme.onSurfaceVariant,
+            ),
+          ),
         ),
       ),
     );

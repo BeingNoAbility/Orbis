@@ -52,7 +52,11 @@ class _PreviewFakePlayerBackend implements PlayerBackend {
   PlaybackStatus get status => _status;
 
   @override
-  Future<void> open(String url, {bool autoPlay = true}) async {
+  Future<void> open(
+    String url, {
+    bool autoPlay = true,
+    Duration? startPosition,
+  }) async {
     _controller.add(_status);
   }
 

@@ -16,6 +16,16 @@ class OrbisApp extends ConsumerWidget {
   /// Creates the app.
   const OrbisApp({super.key});
 
+  /// Delegates composed for Flutter 3.50 + `package:material_ui`: combines
+  /// Orbis's generated [AppLocalizations.delegate] with `package:material_ui`'s
+  /// [GlobalMaterialLocalizations.delegates] so `MaterialLocalizations.of`
+  /// resolves cleanly on non-English locales (such as `zh`) inside `showDialog`.
+  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
+      <LocalizationsDelegate<dynamic>>[
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ];
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(appRouterProvider);
@@ -35,7 +45,7 @@ class OrbisApp extends ConsumerWidget {
       title: 'Orbis',
       debugShowCheckedModeBanner: false,
       locale: explicitLocale,
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      localizationsDelegates: localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),

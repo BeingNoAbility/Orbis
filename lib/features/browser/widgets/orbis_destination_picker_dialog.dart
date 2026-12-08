@@ -116,7 +116,10 @@ class _OrbisDestinationPickerDialogState
     } else {
       // Read-only source site (or no same-site copy/move permission): land
       // directly on Local Storage so the user can copy out without friction.
-      final roots = ref.read(localRootsProvider);
+      final visibleRoots = ref.read(visibleLocalRootsProvider);
+      final roots = visibleRoots.isNotEmpty
+          ? visibleRoots.map((e) => e.root).toList(growable: false)
+          : ref.read(localRootsProvider);
       _scopeTab = 0;
       _targetServerId = kLocalServerId;
       _targetPath = roots.isNotEmpty ? roots.first.path : '/';
@@ -268,7 +271,10 @@ class _OrbisDestinationPickerDialogState
     final strings = ref.watch(appStringsProvider);
     final servers =
         ref.watch(serverListProvider).value ?? const <ServerConfig>[];
-    final roots = ref.watch(localRootsProvider);
+    final visibleRoots = ref.watch(visibleLocalRootsProvider);
+    final roots = visibleRoots.isNotEmpty
+        ? visibleRoots.map((e) => e.root).toList(growable: false)
+        : ref.watch(localRootsProvider);
     final others = _otherRemoteSites(servers);
     final isCurrentLocal = widget.currentServerId == kLocalServerId;
     final serverName = _serverLabel(servers, strings.isZh);
@@ -756,7 +762,7 @@ class _OrbisDestinationPickerDialogState
         if (_scopeTab == 0 && roots.isNotEmpty) ...[
           const SizedBox(height: 8),
           SizedBox(
-            height: 34,
+            height: (40 * MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.0)).clamp(40.0, 64.0),
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: roots.length,
@@ -764,48 +770,56 @@ class _OrbisDestinationPickerDialogState
               itemBuilder: (_, idx) {
                 final r = roots[idx];
                 final active = _targetPath == r.path;
-                return GestureDetector(
-                  onTap: () => _selectLocation(kLocalServerId, r.path),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: active
-                          ? scheme.primary.withValues(alpha: 0.16)
-                          : AppTheme.panelSurface(context),
+                return Semantics(
+                  button: true,
+                  selected: active,
+                  child: Material(
+                    color: active
+                        ? scheme.primary.withValues(alpha: 0.16)
+                        : AppTheme.panelSurface(context),
+                    borderRadius: BorderRadius.circular(999),
+                    child: InkWell(
                       borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: active
-                            ? scheme.primary.withValues(alpha: 0.45)
-                            : AppTheme.hairline(context),
+                      onTap: () => _selectLocation(kLocalServerId, r.path),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: active
+                                ? scheme.primary.withValues(alpha: 0.45)
+                                : AppTheme.hairline(context),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              localRootIcon(r.kind),
+                              size: 14,
+                              color: active
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              localRootLabel(r, isZh: strings.isZh),
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: active
+                                        ? scheme.primary
+                                        : scheme.onSurface,
+                                    fontWeight: active
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                  ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          localRootIcon(r.kind),
-                          size: 14,
-                          color: active
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          localRootLabel(r, isZh: strings.isZh),
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(
-                                color: active
-                                    ? scheme.primary
-                                    : scheme.onSurface,
-                                fontWeight: active
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                              ),
-                        ),
-                      ],
                     ),
                   ),
                 );

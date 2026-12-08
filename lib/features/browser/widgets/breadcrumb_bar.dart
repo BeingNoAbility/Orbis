@@ -362,7 +362,11 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
                 icon: Icon(
                   starred ? Icons.star_rounded : Icons.star_border_rounded,
                   size: 16,
-                  color: starred ? const Color(0xFFE5A42B) : null,
+                  color: starred
+                      ? (Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFFFBBF24)
+                            : const Color(0xFFB45309))
+                      : null,
                 ),
                 tooltip:
                     widget.favoriteTooltip ??

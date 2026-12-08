@@ -318,7 +318,10 @@ Future<String?> showOrbisEntryPopover({
                                         : Icons.star_outline_rounded,
                                     size: 20,
                                     color: isFavorite
-                                        ? const Color(0xFFF59E0B)
+                                        ? (Theme.of(context).brightness ==
+                                                  Brightness.dark
+                                              ? const Color(0xFFFBBF24)
+                                              : const Color(0xFFB45309))
                                         : scheme.onSurfaceVariant,
                                   ),
                                 ),
@@ -549,9 +552,7 @@ class _FrostedMenuRow extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.labelSmall?.copyWith(
-                          color: scheme.onSurfaceVariant.withValues(
-                            alpha: 0.78,
-                          ),
+                          color: scheme.onSurfaceVariant,
                           fontSize: 11.5,
                         ),
                       ),
@@ -563,7 +564,7 @@ class _FrostedMenuRow extends StatelessWidget {
                 Text(
                   item.trailingHint!,
                   style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.72),
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
               ],

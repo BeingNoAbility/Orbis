@@ -5,6 +5,7 @@ import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
+import 'package:orbis/core/security/secret_store.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/servers/config_sync_dialog.dart';
 import 'package:orbis/features/settings/settings_shared.dart';
@@ -341,7 +342,7 @@ class MobileSettingsView extends ConsumerWidget {
               leading: const Icon(Icons.vpn_key_outlined),
               title: Text(strings.credentialStorageTitle),
               subtitle: Text(
-                vault.backendLabel,
+                vault.localizedBackendLabel(isZh: strings.isZh),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -368,6 +369,13 @@ class MobileSettingsView extends ConsumerWidget {
             ListTile(
               leading: const Icon(Icons.info_outline),
               title: const Text('Orbis'),
+              trailing: Text(
+                'v3.0.0',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
               subtitle: Text(
                 strings.aboutSubtitle,
                 maxLines: 2,

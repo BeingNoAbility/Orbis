@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,6 +25,7 @@ import 'package:orbis/features/settings/settings_page.dart';
 import 'package:orbis/features/transfers/offline_download_dialog.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 /// Native Mobile shell (`< 900dp` on Android / iOS):
@@ -280,11 +282,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                   strings: strings,
                   state: state,
                   selected: selected,
-                  onDownloadSelected: (files) async {
-                    for (final item in files) {
-                      await _enqueueDownload(item);
-                    }
-                  },
+                  onDownloadSelected: _downloadEntries,
                   onClearSelection: () {
                     if (mounted) setState(_selectedPaths.clear);
                   },
@@ -777,7 +775,9 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                       : Icons.star_border_rounded,
                   size: 20,
                   color: isCurrentDirFav
-                      ? const Color(0xFFE5A42B)
+                      ? (Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFFFBBF24)
+                            : const Color(0xFFB45309))
                       : scheme.onSurfaceVariant,
                 ),
                 onPressed: () {
@@ -1070,18 +1070,107 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     );
   }
 
-  Future<void> _enqueueDownload(FileEntry entry) async {
+  Future<String> _resolveMobileDownloadDir() async {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+      return Directory.systemTemp.path;
+    }
+    if (Platform.isAndroid) {
+      final hasAllFiles = ref.read(allFilesPermissionProvider).value ?? false;
+      if (hasAllFiles) {
+        try {
+          final publicDir = Directory('/storage/emulated/0/Download/Orbis');
+          if (!await publicDir.exists()) {
+            await publicDir.create(recursive: true);
+          }
+          return publicDir.path;
+        } catch (_) {
+          // Fall back to app external storage if public Download is unavailable.
+        }
+      }
+      try {
+        final ext = await getExternalStorageDirectory();
+        if (ext != null) {
+          final dl = Directory(p.join(ext.path, 'Downloads'));
+          if (!await dl.exists()) {
+            await dl.create(recursive: true);
+          }
+          return dl.path;
+        }
+      } catch (_) {}
+    }
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      return docs.path;
+    } catch (_) {
+      return Directory.systemTemp.path;
+    }
+  }
+
+  Future<void> _enqueueDownload(FileEntry entry) =>
+      _downloadEntries(<FileEntry>[entry]);
+
+  Future<void> _downloadEntries(List<FileEntry> entries) async {
     final serverId = ref.read(activeServerIdProvider);
-    if (serverId == null) return;
-    final dir = await getApplicationDocumentsDirectory();
-    final localPath = '${dir.path}/${entry.name}';
-    await ref
-        .read(transferListProvider.notifier)
-        .enqueueDownload(
-          serverId: serverId,
-          remotePath: entry.path,
-          localPath: localPath,
-        );
+    if (serverId == null || serverId == kLocalServerId || entries.isEmpty) {
+      return;
+    }
+    final strings = ref.read(appStringsProvider);
+    final downloadDir = await _resolveMobileDownloadDir();
+
+    final dirs = entries.where((e) => e.isDir).toList(growable: false);
+    final files = entries.where((e) => !e.isDir).toList(growable: false);
+    var queuedCount = 0;
+
+    for (final file in files) {
+      final localPath = p.join(downloadDir, file.name);
+      await ref
+          .read(transferListProvider.notifier)
+          .enqueueDownload(
+            serverId: serverId,
+            remotePath: file.path,
+            localPath: localPath,
+          );
+      queuedCount += 1;
+    }
+
+    if (dirs.isNotEmpty) {
+      // Group folders by real POSIX parent directory so search-mode multi-select
+      // resolves each folder cleanly and preserves nested directory trees via Rust.
+      final grouped = <String, List<String>>{};
+      for (final dir in dirs) {
+        final parent = p.posix.dirname(dir.path);
+        final normParent = (parent.isEmpty || parent == '.') ? '/' : parent;
+        grouped.putIfAbsent(normParent, () => <String>[]).add(dir.name);
+      }
+      for (final entry in grouped.entries) {
+        final queued = await ref
+            .read(browserProvider.notifier)
+            .transferItemsTo(
+              srcServerId: serverId,
+              srcDir: entry.key,
+              dstServerId: kLocalServerId,
+              dstDir: downloadDir,
+              names: entry.value,
+              isMove: false,
+            );
+        if (queued > 0) {
+          queuedCount += queued;
+        }
+      }
+    }
+
+    if (!mounted) return;
+    final displayDir = downloadDir.startsWith('/storage/emulated/0/')
+        ? downloadDir.substring('/storage/emulated/0/'.length)
+        : downloadDir;
+    final message = queuedCount > 0
+        ? (entries.length == 1 && files.length == 1
+              ? strings.l10n.queuedDownload(files.first.name, displayDir)
+              : '${strings.l10n.queuedFileSForDownload(queuedCount)} → $displayDir')
+        : strings.emptyFolder;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _promptUploadMobile(BuildContext context) =>

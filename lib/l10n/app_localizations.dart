@@ -1,8 +1,9 @@
+// ignore_for_file: deprecated_member_use
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/intl.dart' as intl;
 
 import 'app_localizations_en.dart';
@@ -78,7 +79,8 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegates.
+  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
+  /// and GlobalWidgetsLocalizations.delegate.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -86,7 +88,9 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        ...GlobalMaterialLocalizations.delegates,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -4427,6 +4431,12 @@ abstract class AppLocalizations {
   /// **'Pause'**
   String get pause;
 
+  /// No description provided for @playAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Play'**
+  String get playAction;
+
   /// No description provided for @resume.
   ///
   /// In en, this message translates to:
@@ -4540,6 +4550,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Connected: {p0} (password stored in OS Keychain)'**
   String connectedPasswordStoredInOs(Object p0);
+
+  /// No description provided for @connectedPasswordInSessionMemory.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected: {p0} (protected in session memory; OS keyring unavailable)'**
+  String connectedPasswordInSessionMemory(Object p0);
 
   /// No description provided for @youCanAddOpenlistOr.
   ///
@@ -4882,12 +4898,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not open {p0} in a native app'**
   String couldNotOpenInA(Object p0);
-
-  /// No description provided for @playAction.
-  ///
-  /// In en, this message translates to:
-  /// **'Play'**
-  String get playAction;
 
   /// No description provided for @seekBackwardSeconds.
   ///

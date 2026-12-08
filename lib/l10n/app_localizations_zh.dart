@@ -1,3 +1,5 @@
+// ignore_for_file: deprecated_member_use
+
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
 
@@ -723,7 +725,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get uninstall => '卸载内核';
 
   @override
-  String get noOpenlistServerYetLaunch => '没有现成 OpenList 服务？一键启动本机聚合引擎 →';
+  String get noOpenlistServerYetLaunch => '没有现成 OpenList 服务？一键启动本机网盘聚合服务 →';
 
   @override
   String get authenticationFailedCheckUsernameAnd =>
@@ -2394,6 +2396,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pause => '暂停';
 
   @override
+  String get playAction => '播放';
+
+  @override
   String get resume => '继续';
 
   @override
@@ -2452,6 +2457,11 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String connectedPasswordStoredInOs(Object p0) {
     return '已配置站点：$p0（密码已由系统密钥库托管）';
+  }
+
+  @override
+  String connectedPasswordInSessionMemory(Object p0) {
+    return '已配置站点：$p0（当前会话内存保护，未检测到系统密钥环）';
   }
 
   @override
@@ -2649,9 +2659,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String couldNotOpenInA(Object p0) {
     return '无法调用系统默认应用打开 $p0';
   }
-
-  @override
-  String get playAction => '播放';
 
   @override
   String seekBackwardSeconds(Object seconds) {

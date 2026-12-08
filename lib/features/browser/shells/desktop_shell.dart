@@ -31,11 +31,13 @@ import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
+import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/features/browser/widgets/orbis_share_dialog.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/features/transfers/offline_download_dialog.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:path/path.dart' as p;
 
 /// Wide-window 2B Modern Frosted / Fluent Mica Explorer shell:
 /// - Ambient Mica gradient canvas with floating frosted-glass panels
@@ -83,6 +85,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   bool _inspectorOpen = false;
   bool _splitViewOpen = false;
   bool _showHiddenFiles = false;
+  bool _restoringTabServer = false;
   String _splitServerId = kLocalServerId;
   String _splitPath = '/';
   DateTime? _lastEntryMenuAt;
@@ -111,6 +114,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   @override
   void initState() {
     super.initState();
+    // Hydrate initial tab from live browser state so rotating a tablet from
+    // MobileShell (/Movies) into DesktopShell preserves the tab title & path.
+    final initialBrowser = ref.read(browserProvider);
+    final initialServerId = ref.read(activeServerIdProvider);
+    _tabs[0]
+      ..serverId = initialServerId
+      ..path = initialBrowser.path;
+    _lastPath = initialBrowser.path;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final capsOverride = ref.read(platformCapabilitiesOverrideProvider);
@@ -161,12 +172,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         });
       }
     });
-    // When the active site changes externally (e.g. adding or deleting a site),
-    // reset the active tab's stale selection, filter, and snapshot immediately so
-    // files from the old site never appear under the new site's breadcrumb.
+    // When the active site changes (adding/deleting/switching a site), always
+    // clear stale search filters, selection, and snapshot unless we are
+    // restoring a saved tab's own server context.
     ref.listen<String?>(activeServerIdProvider, (prev, next) {
-      if (prev == next) return;
-      if (_activeTab.serverId == next) return;
+      if (prev == next || _restoringTabServer) return;
       setState(() {
         _activeTab.serverId = next;
         _activeTab.path = '/';
@@ -177,6 +187,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         _lastPath = '/';
         _search.clear();
       });
+      if (ref.read(browserProvider).isSearching) {
+        unawaited(ref.read(browserProvider.notifier).clearSearch());
+      }
     });
     final drawerOpen = ref.watch(transferDrawerProvider);
     final state = ref.watch(browserProvider);
@@ -255,6 +268,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       child: Focus(
         focusNode: _shellFocus,
         autofocus: true,
+        skipTraversal: true,
         onKeyEvent: (node, event) => _handleKeyEvent(context, event, state),
         child: Listener(
           onPointerDown: (event) {
@@ -475,6 +489,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                   activeServerIdProvider,
                                 ),
                                 primaryPath: state.path,
+                                showHiddenFiles: _showHiddenFiles,
                                 onLocationChanged: (sid, path) {
                                   if (_splitServerId == sid &&
                                       _splitPath == path) {
@@ -546,7 +561,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                     : () => _open(inspectedEntry),
                                 onDownload:
                                     inspectedEntry == null ||
-                                        inspectedEntry.isDir
+                                        ref.watch(isLocalStorageActiveProvider)
                                     ? null
                                     : () => _enqueueDownload(
                                         context,

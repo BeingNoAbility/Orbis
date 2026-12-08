@@ -87,16 +87,62 @@ extension _DesktopShellContent on _DesktopShellState {
                     behavior: HitTestBehavior.translucent,
                     onSecondaryTapDown: (details) =>
                         _showBlankContextMenu(context, details.globalPosition),
-                    child: state.entries.isEmpty
-                        ? Center(child: Text(strings.emptyFolder))
-                        : currentViewMode == DesktopViewMode.details
-                        ? _buildDetailsList(
-                            context,
-                            state,
-                            sizeColWidth: effSizeW,
-                            modifiedColWidth: effModW,
-                          )
-                        : _buildThumbnailGrid(context, state),
+                    child: Builder(
+                      builder: (context) {
+                        final visible = _visibleEntries(state);
+                        if (state.entries.isEmpty) {
+                          return Center(child: Text(strings.emptyFolder));
+                        }
+                        if (visible.isEmpty) {
+                          final hiddenOnly =
+                              isLocal &&
+                              !_showHiddenFiles &&
+                              _activeTab.localFilter.isEmpty &&
+                              !state.isSearching;
+                          return Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  hiddenOnly
+                                      ? strings.l10n.showHiddenDotfiles
+                                      : strings.emptyFolder,
+                                  style: Theme.of(context).textTheme.bodyMedium
+                                      ?.copyWith(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onSurfaceVariant,
+                                      ),
+                                ),
+                                if (hiddenOnly) ...[
+                                  const SizedBox(height: 10),
+                                  OutlinedButton.icon(
+                                    onPressed: () => _updateState(
+                                      () => _showHiddenFiles = true,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.visibility_outlined,
+                                      size: 16,
+                                    ),
+                                    label: Text(
+                                      '${strings.l10n.showHiddenDotfiles} (${state.entries.length})',
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          );
+                        }
+                        return currentViewMode == DesktopViewMode.details
+                            ? _buildDetailsList(
+                                context,
+                                state,
+                                sizeColWidth: effSizeW,
+                                modifiedColWidth: effModW,
+                              )
+                            : _buildThumbnailGrid(context, state);
+                      },
+                    ),
                   ),
                 ),
               ],
@@ -217,19 +263,27 @@ extension _DesktopShellContent on _DesktopShellState {
             }
             final entry = entries[index];
             final isSelected = _selectedPaths.contains(entry.path);
-            return GestureDetector(
-              onSecondaryTapDown: (details) =>
-                  _showContextMenu(context, details.globalPosition, entry),
-              child: FileListTile(
-                entry: entry,
-                strings: strings,
-                tabular: true,
-                touchFriendly: isTouchTablet,
-                sizeColumnWidth: sizeColWidth,
-                modifiedColumnWidth: modifiedColWidth,
-                selected: isSelected,
-                onTap: () => _handleRowTap(state, index, entry),
-                onMorePressed: (pos) => _showContextMenu(context, pos, entry),
+            return CallbackShortcuts(
+              bindings: <ShortcutActivator, VoidCallback>{
+                const SingleActivator(LogicalKeyboardKey.enter): () =>
+                    _open(entry),
+                const SingleActivator(LogicalKeyboardKey.numpadEnter): () =>
+                    _open(entry),
+              },
+              child: GestureDetector(
+                onSecondaryTapDown: (details) =>
+                    _showContextMenu(context, details.globalPosition, entry),
+                child: FileListTile(
+                  entry: entry,
+                  strings: strings,
+                  tabular: true,
+                  touchFriendly: isTouchTablet,
+                  sizeColumnWidth: sizeColWidth,
+                  modifiedColumnWidth: modifiedColWidth,
+                  selected: isSelected,
+                  onTap: () => _handleRowTap(state, index, entry),
+                  onMorePressed: (pos) => _showContextMenu(context, pos, entry),
+                ),
               ),
             );
           },
@@ -302,12 +356,23 @@ extension _DesktopShellContent on _DesktopShellState {
               final entry = entries[index];
               final isSelected = _selectedPaths.contains(entry.path);
               return RepaintBoundary(
-                child: DesktopGridFileCard(
-                  entry: entry,
-                  selected: isSelected,
-                  onTap: () => _handleRowTap(state, index, entry),
-                  onSecondaryTapDown: (details) =>
-                      _showContextMenu(context, details.globalPosition, entry),
+                child: CallbackShortcuts(
+                  bindings: <ShortcutActivator, VoidCallback>{
+                    const SingleActivator(LogicalKeyboardKey.enter): () =>
+                        _open(entry),
+                    const SingleActivator(LogicalKeyboardKey.numpadEnter): () =>
+                        _open(entry),
+                  },
+                  child: DesktopGridFileCard(
+                    entry: entry,
+                    selected: isSelected,
+                    onTap: () => _handleRowTap(state, index, entry),
+                    onSecondaryTapDown: (details) => _showContextMenu(
+                      context,
+                      details.globalPosition,
+                      entry,
+                    ),
+                  ),
                 ),
               );
             },

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +14,8 @@ import 'package:orbis/features/browser/shells/tv_shell.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/preview/image_preview_page.dart';
 import 'package:orbis/features/preview/player/player_chrome.dart';
+import 'package:orbis/features/preview/player_backend.dart';
+import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
@@ -90,6 +94,7 @@ void main() {
           );
           await tester.pumpAndSettle();
 
+          await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
           await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
           await expectLater(tester, meetsGuideline(textContrastGuideline));
           expect(find.byType(InkWell), findsNWidgets(2));
@@ -100,6 +105,7 @@ void main() {
               isButton: true,
               hasSelectedState: true,
               isSelected: true,
+              isInMutuallyExclusiveGroup: true,
               hasTapAction: true,
               hasFocusAction: true,
               isFocusable: true,
@@ -335,5 +341,189 @@ void main() {
         expect(find.byIcon(Icons.open_in_new_rounded), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'PlayerBottomDock play/pause & dock pills expose semantic labels and pass labeledTapTargetGuideline',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          tester.view.physicalSize = const Size(1280, 720);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          final container = ProviderContainer(
+            overrides: [
+              appStringsProvider.overrideWithValue(
+                const AppStrings(AppLanguage.en),
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
+
+          final dummyBackend = _DummyDockBackend();
+          addTearDown(dummyBackend.dispose);
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                theme: AppTheme.dark(),
+                home: Scaffold(
+                  backgroundColor: Colors.black,
+                  body: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: PlayerBottomDock(
+                      backend: dummyBackend,
+                      status: const PlaybackStatus(
+                        state: PlaybackState.playing,
+                        position: Duration(minutes: 2),
+                        duration: Duration(minutes: 10),
+                      ),
+                      isAudio: false,
+                      isTv: false,
+                      isFullscreen: false,
+                      playlistLength: 1,
+                      hasPrevEpisode: false,
+                      hasNextEpisode: false,
+                      switchingEngine: false,
+                      seekSeconds: 15,
+                      onTogglePlayPause: () {},
+                      onPrevEpisode: () {},
+                      onNextEpisode: () {},
+                      onOpenPlaylist: () {},
+                      onSeek: (_) {},
+                      onStepSeek: (_) {},
+                      onOpenAudio: () {},
+                      onOpenSubtitles: () {},
+                      onOpenSpeed: () {},
+                      onOpenMore: () {},
+                      onToggleFullscreen: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+          expect(find.bySemanticsLabel('Pause'), findsOneWidget);
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'TransfersPanel status badges satisfy textContrastGuideline on Light & Dark themes and survive 2.0x textScaler',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          for (final theme in <ThemeData>[AppTheme.light(), AppTheme.dark()]) {
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: theme,
+                home: MediaQuery(
+                  data: const MediaQueryData(
+                    size: Size(600, 800),
+                    textScaler: TextScaler.linear(2.0),
+                  ),
+                  child: Scaffold(
+                    body: Builder(
+                      builder: (context) {
+                        final scheme = Theme.of(context).colorScheme;
+                        return Container(
+                          color: AppTheme.panelSurface(context),
+                          padding: const EdgeInsets.all(16),
+                          child: Wrap(
+                            spacing: 12,
+                            runSpacing: 12,
+                            children: [
+                              for (final st in TransferStatus.values)
+                                Text(
+                                  st.name.toUpperCase(),
+                                  style: Theme.of(context).textTheme.labelMedium
+                                      ?.copyWith(
+                                        color: transferStatusColor(st, scheme),
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            expect(tester.takeException(), isNull);
+            await expectLater(tester, meetsGuideline(textContrastGuideline));
+          }
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
   });
+}
+
+class _DummyDockBackend implements PlayerBackend {
+  final StreamController<PlaybackStatus> _ctrl =
+      StreamController<PlaybackStatus>.broadcast();
+
+  @override
+  PlaybackStatus get status => const PlaybackStatus();
+
+  @override
+  Stream<PlaybackStatus> get statusStream => _ctrl.stream;
+
+  @override
+  Future<void> open(
+    String url, {
+    bool autoPlay = true,
+    Duration? startPosition,
+  }) async {}
+
+  @override
+  Future<void> play() async {}
+
+  @override
+  Future<void> pause() async {}
+
+  @override
+  Future<void> seek(Duration position) async {}
+
+  @override
+  Future<void> setHardwareDecode({required bool enabled}) async {}
+
+  @override
+  Future<void> setRate(double rate) async {}
+
+  @override
+  Future<void> setVolume(double volume) async {}
+
+  @override
+  Future<void> setAudioTrack(String trackId) async {}
+
+  @override
+  Future<void> setSubtitleTrack(String? trackId) async {}
+
+  @override
+  Future<void> loadExternalSubtitle(
+    String uri, {
+    String? title,
+    String? language,
+  }) async {}
+
+  @override
+  Future<void> setSubtitleDelay(Duration delay) async {}
+
+  @override
+  Future<void> setFitMode(VideoFitMode mode) async {}
+
+  @override
+  Future<void> dispose() async => _ctrl.close();
 }

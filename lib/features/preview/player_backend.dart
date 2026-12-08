@@ -413,8 +413,13 @@ class PlaybackStatus {
 /// Ships [MediaKitBackend] (`libmpv` primary) and [Media3Backend] (Android TV
 /// hardware decode fallback).
 abstract interface class PlayerBackend {
-  /// Opens a URL (usually the loopback proxy URL) and starts playing it.
-  Future<void> open(String url, {bool autoPlay = true});
+  /// Opens a URL (usually the loopback proxy URL) and starts playing it,
+  /// optionally seeking natively to [startPosition] from the very first frame.
+  Future<void> open(
+    String url, {
+    bool autoPlay = true,
+    Duration? startPosition,
+  });
 
   /// Resumes playback.
   Future<void> play();
@@ -518,6 +523,37 @@ abstract final class PlayerErrorClassifier {
     return false;
   }
 
+  /// Returns `true` when [track] looks like a commentary, audio-description,
+  /// isolated score, or other secondary track rather than the main feature audio.
+  static bool isCommentaryOrSecondaryTrack(MediaTrackInfo track) {
+    final title = (track.title ?? '').toLowerCase();
+    if (title.isEmpty) return false;
+    const secondaryKeywords = <String>[
+      'commentary',
+      'comment',
+      'director',
+      'cast',
+      'crew',
+      'audio description',
+      'descriptive',
+      'visually impaired',
+      'narration',
+      'isolated score',
+      'music only',
+      'sdh',
+      '评论',
+      '解说',
+      '导评',
+      '花絮',
+      '旁白',
+      '口述',
+    ];
+    for (final keyword in secondaryKeywords) {
+      if (title.contains(keyword)) return true;
+    }
+    return false;
+  }
+
   static MediaTrackInfo? pickFallbackAudioTrack(
     List<MediaTrackInfo> tracks,
     String failedCodec, {
@@ -526,20 +562,21 @@ abstract final class PlayerErrorClassifier {
   }) {
     final blocked = failedCodec.toLowerCase();
     final prefLang = (preferredLanguage ?? '').trim().toLowerCase();
-    final candidates = tracks
-        .where((t) {
-          if (excludeTrackId != null && t.id == excludeTrackId) return false;
-          final codec = (t.codec ?? '').toLowerCase();
-          final title = (t.title ?? '').toLowerCase();
-          if (codec.contains(blocked) || title.contains(blocked)) return false;
-          if (blocked == 'truehd' && isTrueHdTrack(t)) return false;
-          return true;
-        })
-        .toList(growable: false);
-    if (candidates.isEmpty) return null;
+    final indexedCandidates = <(int, MediaTrackInfo)>[];
+    for (var i = 0; i < tracks.length; i++) {
+      final t = tracks[i];
+      if (excludeTrackId != null && t.id == excludeTrackId) continue;
+      final codec = (t.codec ?? '').toLowerCase();
+      final title = (t.title ?? '').toLowerCase();
+      if (codec.contains(blocked) || title.contains(blocked)) continue;
+      if (blocked == 'truehd' && isTrueHdTrack(t)) continue;
+      indexedCandidates.add((i, t));
+    }
+    if (indexedCandidates.isEmpty) return null;
 
     int score(MediaTrackInfo t) {
       final c = (t.codec ?? '').toLowerCase();
+      final title = (t.title ?? '').toLowerCase();
       var base = 50;
       if (c.contains('eac3')) {
         base = 100;
@@ -560,10 +597,24 @@ abstract final class PlayerErrorClassifier {
       if (prefLang.isNotEmpty && lang == prefLang) {
         base += 50;
       }
+      // Prefer multi-channel main mixes (5.1/7.1) over 2.0 auxiliary tracks.
+      if (title.contains('7.1') ||
+          title.contains('5.1') ||
+          title.contains('surround')) {
+        base += 25;
+      }
+      // Strongly penalize commentary / audio-description tracks so fallback
+      // never jumps from the main movie mix into director commentary.
+      if (isCommentaryOrSecondaryTrack(t)) {
+        base -= 300;
+      }
       return base;
     }
 
-    candidates.sort((a, b) => score(b).compareTo(score(a)));
-    return candidates.first;
+    indexedCandidates.sort((a, b) {
+      final diff = score(b.$2).compareTo(score(a.$2));
+      return diff != 0 ? diff : a.$1.compareTo(b.$1);
+    });
+    return indexedCandidates.first.$2;
   }
 }

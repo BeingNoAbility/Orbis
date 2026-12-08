@@ -43,7 +43,11 @@ class _SimplePlayerBackend implements PlayerBackend {
   }
 
   @override
-  Future<void> open(String url, {bool autoPlay = true}) async =>
+  Future<void> open(
+    String url, {
+    bool autoPlay = true,
+    Duration? startPosition,
+  }) async =>
       _emit(_s.copyWith(state: PlaybackState.playing));
   @override
   Future<void> play() async {

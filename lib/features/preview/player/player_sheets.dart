@@ -126,12 +126,13 @@ class _CinemaOptionTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
-      child: TvFocusableSurface(
-        autofocus: autofocus,
-        height: isTv ? 48 : 44,
-        borderRadius: AppTheme.radiusMd,
-        borderWidth: 2,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: TvFocusableSurface(
+          autofocus: autofocus,
+          borderRadius: AppTheme.radiusMd,
+          borderWidth: 2,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         backgroundColor: selected
             ? AppTheme.seed.withValues(alpha: 0.22)
             : Colors.white.withValues(alpha: 0.04),
@@ -169,6 +170,7 @@ class _CinemaOptionTile extends StatelessWidget {
               const Icon(Icons.check_rounded, color: AppTheme.focusRing, size: 20),
           ],
         ),
+        ),
       ),
     );
   }
@@ -191,8 +193,19 @@ Future<void> showPlayerSubtitleSheet({
     context: context,
     isTv: isTv,
     builder: (sheetCtx) {
+      final sidecarNames = sidecarSubtitles
+          .map((c) => c.entry.name.trim().toLowerCase())
+          .toSet();
+      // Exclude external subtitles AND Media3-injected sidecar tracks whose
+      // label matches a listed sidecar file so they never duplicate or light up
+      // two simultaneous checkmarks.
       final embedded = status.subtitleTracks
-          .where((t) => !t.isExternal)
+          .where((t) {
+            if (t.isExternal) return false;
+            final label = (t.title ?? '').trim().toLowerCase();
+            if (label.isNotEmpty && sidecarNames.contains(label)) return false;
+            return true;
+          })
           .toList(growable: false);
       return _cinemaSheetShell(
         isTv: isTv,
@@ -236,7 +249,9 @@ Future<void> showPlayerSubtitleSheet({
                   activeSidecarPath == null,
               icon: Icons.subtitles_off_outlined,
               title: strings.subtitlesOff,
-              selected: status.activeSubtitleTrackId == null,
+              selected:
+                  status.activeSubtitleTrackId == null &&
+                  activeSidecarPath == null,
               onTap: () {
                 unawaited(backend.setSubtitleTrack(null));
                 onClearSidecar();
@@ -253,7 +268,9 @@ Future<void> showPlayerSubtitleSheet({
                       status.activeSubtitleTrackId == track.id,
                   icon: Icons.closed_caption_outlined,
                   title: friendlyTrackLabel(track, isZh: strings.isZh),
-                  selected: status.activeSubtitleTrackId == track.id,
+                  selected:
+                      activeSidecarPath == null &&
+                      status.activeSubtitleTrackId == track.id,
                   onTap: () {
                     unawaited(backend.setSubtitleTrack(track.id));
                     onClearSidecar();
@@ -850,9 +867,11 @@ class _CinemaOptionChip extends StatelessWidget {
       autofocus: autofocus,
       borderRadius: AppTheme.radiusMd,
       borderWidth: 2.0,
-      backgroundColor: selected ? AppTheme.seed : const Color(0xFF1A2538),
+      backgroundColor: selected
+          ? const Color(0xFF0B5ED7)
+          : const Color(0xFF1A2538),
       focusedBackgroundColor: selected
-          ? AppTheme.seed
+          ? const Color(0xFF0B5ED7)
           : const Color(0xFF233856),
       borderColor: selected
           ? AppTheme.focusRing.withValues(alpha: 0.75)

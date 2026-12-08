@@ -155,6 +155,7 @@ Future<void> showMobileEntryActionSheet({
   final size = MediaQuery.sizeOf(context);
   final anchor = anchorPosition ?? Offset(size.width - 18, size.height * 0.45);
 
+  final isLocal = serverId == kLocalServerId;
   final primaryTiles = <OrbisQuickTile>[
     OrbisQuickTile(
       id: 'open',
@@ -163,12 +164,13 @@ Future<void> showMobileEntryActionSheet({
           : Icons.play_circle_outline_rounded,
       label: entry.isDir ? strings.open : strings.preview,
     ),
-    if (!entry.isDir) ...[
+    if (serverId != null && !isLocal)
       OrbisQuickTile(
         id: 'download',
         icon: Icons.download_outlined,
         label: strings.download,
       ),
+    if (!entry.isDir) ...[
       if (onShare != null)
         OrbisQuickTile(
           id: 'share',
@@ -314,7 +316,8 @@ class MobileSelectionBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final perms = ref.watch(activeDirectoryPermissionsProvider);
-    final files = selected.where((e) => !e.isDir).toList(growable: false);
+    final isLocal = ref.watch(isLocalStorageActiveProvider);
+    final canDownload = !isLocal && selected.isNotEmpty;
 
     return SafeArea(
       top: false,
@@ -363,10 +366,10 @@ class MobileSelectionBar extends ConsumerWidget {
             const SizedBox(width: 6),
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: files.isEmpty
+                onPressed: !canDownload
                     ? null
                     : () async {
-                        await onDownloadSelected(files);
+                        await onDownloadSelected(selected);
                         onClearSelection();
                       },
                 icon: const Icon(Icons.download_outlined, size: 18),

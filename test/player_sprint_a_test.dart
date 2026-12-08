@@ -55,7 +55,11 @@ class _FullFakePlayerBackend implements PlayerBackend {
   }
 
   @override
-  Future<void> open(String url, {bool autoPlay = true}) async {
+  Future<void> open(
+    String url, {
+    bool autoPlay = true,
+    Duration? startPosition,
+  }) async {
     openedUrls.add(url);
     _emit(_status.copyWith(state: PlaybackState.playing));
   }

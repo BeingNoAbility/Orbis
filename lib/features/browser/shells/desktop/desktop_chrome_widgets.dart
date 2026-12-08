@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
+import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
@@ -562,7 +563,8 @@ class DesktopSelectionBar extends ConsumerWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final strings = ref.watch(appStringsProvider);
-    final hasFiles = selected.any((e) => !e.isDir);
+    final isLocal = ref.watch(isLocalStorageActiveProvider);
+    final canDownload = !isLocal && selected.isNotEmpty;
 
     return Container(
       height: 44,
@@ -618,7 +620,7 @@ class DesktopSelectionBar extends ConsumerWidget {
                       ),
                       label: Text(strings.l10n.moveTo),
                     ),
-                  if (onDownload != null && hasFiles)
+                  if (onDownload != null && canDownload)
                     TextButton.icon(
                       onPressed: onDownload,
                       icon: const Icon(Icons.download_outlined, size: 15),
@@ -764,16 +766,16 @@ class DesktopStatusBar extends ConsumerWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.swap_vert_rounded,
                       size: 14,
-                      color: AppTheme.accent,
+                      color: scheme.secondary,
                     ),
                     const SizedBox(width: 4),
                     Text(
                       strings.l10n.active(runningCount),
                       style: theme.textTheme.labelSmall?.copyWith(
-                        color: AppTheme.accent,
+                        color: scheme.secondary,
                         fontWeight: FontWeight.w700,
                       ),
                     ),

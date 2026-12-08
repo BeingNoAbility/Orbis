@@ -21,6 +21,7 @@ class DesktopSecondaryPane extends ConsumerStatefulWidget {
     required this.onLocationChanged,
     required this.onTransferToPrimary,
     required this.onClose,
+    this.showHiddenFiles = false,
     super.key,
   });
 
@@ -29,6 +30,9 @@ class DesktopSecondaryPane extends ConsumerStatefulWidget {
 
   /// Primary (left) pane active path.
   final String primaryPath;
+
+  /// Mirrors the primary pane's dotfile visibility toggle for local folders.
+  final bool showHiddenFiles;
 
   /// Notifies parent when the right pane changes `(serverId, path)`.
   final void Function(String serverId, String path) onLocationChanged;
@@ -62,7 +66,10 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
   @override
   void initState() {
     super.initState();
-    final roots = ref.read(localRootsProvider);
+    final visibleRoots = ref.read(visibleLocalRootsProvider);
+    final roots = visibleRoots.isNotEmpty
+        ? visibleRoots.map((e) => e.root).toList(growable: false)
+        : ref.read(localRootsProvider);
     final servers =
         ref.read(serverListProvider).value ?? const <ServerConfig>[];
     if (widget.primaryServerId == kLocalServerId && servers.isNotEmpty) {
@@ -143,7 +150,10 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final strings = ref.watch(appStringsProvider);
-    final roots = ref.watch(localRootsProvider);
+    final visibleRoots = ref.watch(visibleLocalRootsProvider);
+    final roots = visibleRoots.isNotEmpty
+        ? visibleRoots.map((e) => e.root).toList(growable: false)
+        : ref.watch(localRootsProvider);
     final secondaryPerms =
         ref
             .watch(pathPermissionsProvider((serverId: _serverId, path: _path)))
@@ -269,65 +279,78 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                     ),
                   ),
                 )
-              : _entries.isEmpty
-              ? Center(child: Text(strings.emptyFolder))
-              : Scrollbar(
-                  controller: _scrollController,
-                  interactive: true,
-                  child: ListView.builder(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    itemCount: _entries.length,
-                    itemExtent: AppTheme.desktopRowHeight + 4,
-                    itemBuilder: (ctx, idx) {
-                      final entry = _entries[idx];
-                      final isSelected = _selectedNames.contains(entry.name);
-                      return FileListTile(
-                        entry: entry,
-                        strings: strings,
-                        tabular: true,
-                        sizeColumnWidth: 78,
-                        modifiedColumnWidth: 118,
-                        selected: isSelected,
-                        onTap: () {
-                          if (entry.isDir && _selectedNames.isEmpty) {
-                            _path = entry.path;
-                            _load();
-                          } else {
-                            setState(() {
-                              if (isSelected) {
-                                _selectedNames.remove(entry.name);
+              : Builder(
+                  builder: (context) {
+                    final visible =
+                        (_serverId == kLocalServerId && !widget.showHiddenFiles)
+                        ? _entries
+                              .where((e) => !e.name.startsWith('.'))
+                              .toList(growable: false)
+                        : _entries;
+                    if (visible.isEmpty) {
+                      return Center(child: Text(strings.emptyFolder));
+                    }
+                    return Scrollbar(
+                      controller: _scrollController,
+                      interactive: true,
+                      child: ListView.builder(
+                        controller: _scrollController,
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        itemCount: visible.length,
+                        itemExtent: AppTheme.desktopRowHeight + 4,
+                        itemBuilder: (ctx, idx) {
+                          final entry = visible[idx];
+                          final isSelected = _selectedNames.contains(
+                            entry.name,
+                          );
+                          return FileListTile(
+                            entry: entry,
+                            strings: strings,
+                            tabular: true,
+                            sizeColumnWidth: 78,
+                            modifiedColumnWidth: 118,
+                            selected: isSelected,
+                            onTap: () {
+                              if (entry.isDir && _selectedNames.isEmpty) {
+                                _path = entry.path;
+                                _load();
                               } else {
-                                _selectedNames.add(entry.name);
+                                setState(() {
+                                  if (isSelected) {
+                                    _selectedNames.remove(entry.name);
+                                  } else {
+                                    _selectedNames.add(entry.name);
+                                  }
+                                });
                               }
-                            });
-                          }
+                            },
+                            trailing: IconButton(
+                              tooltip: isSelected
+                                  ? (strings.l10n.unselect)
+                                  : (strings.l10n.select),
+                              visualDensity: VisualDensity.compact,
+                              iconSize: 18,
+                              onPressed: () => setState(() {
+                                if (isSelected) {
+                                  _selectedNames.remove(entry.name);
+                                } else {
+                                  _selectedNames.add(entry.name);
+                                }
+                              }),
+                              icon: Icon(
+                                isSelected
+                                    ? Icons.check_box_rounded
+                                    : Icons.check_box_outline_blank_rounded,
+                                color: isSelected
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          );
                         },
-                        trailing: IconButton(
-                          tooltip: isSelected
-                              ? (strings.l10n.unselect)
-                              : (strings.l10n.select),
-                          visualDensity: VisualDensity.compact,
-                          iconSize: 18,
-                          onPressed: () => setState(() {
-                            if (isSelected) {
-                              _selectedNames.remove(entry.name);
-                            } else {
-                              _selectedNames.add(entry.name);
-                            }
-                          }),
-                          icon: Icon(
-                            isSelected
-                                ? Icons.check_box_rounded
-                                : Icons.check_box_outline_blank_rounded,
-                            color: isSelected
-                                ? scheme.primary
-                                : scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                      ),
+                    );
+                  },
                 ),
         ),
         if (_selectedNames.isNotEmpty && widget.primaryServerId != null) ...[

@@ -31,7 +31,14 @@ extension _TvShellFocus on _TvShellState {
           .listRecentPlaybackProgress(serverId: serverId, limit: 8);
       if (!mounted || _continueServerId != serverId) return;
       final filtered = items
-          .where((item) => item.positionMs > 0)
+          .where((item) {
+            final pos = item.positionMs.toInt();
+            final dur = item.durationMs.toInt();
+            // Skip accidental sub-15s opens and nearly finished items (>= 95%).
+            if (pos < 15000) return false;
+            if (dur > 0 && pos / dur >= 0.95) return false;
+            return true;
+          })
           .toList(growable: false);
       _updateState(() {
         _continueItems = filtered;
@@ -152,6 +159,13 @@ extension _TvShellFocus on _TvShellState {
     _pruneFocusNodes(visible.length);
     if (visible.isEmpty) {
       _focusedIndexNotifier.value = 0;
+      if (state.isAtRoot && !mediaOnly) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _sitePillNode.context != null) {
+            _sitePillNode.requestFocus();
+          }
+        });
+      }
       return;
     }
     // Always restore parent focus position when returning, or start cleanly at

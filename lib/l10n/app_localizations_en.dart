@@ -1,3 +1,5 @@
+// ignore_for_file: deprecated_member_use
+
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
 
@@ -2469,6 +2471,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pause => 'Pause';
 
   @override
+  String get playAction => 'Play';
+
+  @override
   String get resume => 'Resume';
 
   @override
@@ -2527,6 +2532,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String connectedPasswordStoredInOs(Object p0) {
     return 'Connected: $p0 (password stored in OS Keychain)';
+  }
+
+  @override
+  String connectedPasswordInSessionMemory(Object p0) {
+    return 'Connected: $p0 (protected in session memory; OS keyring unavailable)';
   }
 
   @override
@@ -2740,9 +2750,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String couldNotOpenInA(Object p0) {
     return 'Could not open $p0 in a native app';
   }
-
-  @override
-  String get playAction => 'Play';
 
   @override
   String seekBackwardSeconds(Object seconds) {
