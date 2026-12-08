@@ -48,7 +48,6 @@ import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegLibrary
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegMediaSourceFactory
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegSubtitleExtractorsFactory
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegVideoRenderer
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.setSubtitleViewportSize
@@ -598,11 +597,12 @@ class Media3PlayerController(
             .setReadTimeoutMs(20_000)
             .setUserAgent("Orbis-Media3/3.0.0")
 
-        // Route embedded MKV ASS/SSA + font attachments (FfmpegSubtitleExtractorsFactory),
-        // external ASS/SSA, and PGS/VobSub/DVB subtitles through NextLib's native libass 0.17.5 pipeline.
+        // Route embedded MKV ASS/SSA + font attachments + zlib-compressed subtitle tracks
+        // (OrbisMatroskaExtractorsFactory), external ASS/SSA, and PGS/VobSub/DVB subtitles
+        // through NextLib's native libass 0.17.5 + Media3 subtitle pipeline.
         val mediaSourceFactory = DefaultMediaSourceFactory(
             context,
-            FfmpegSubtitleExtractorsFactory(),
+            OrbisMatroskaExtractorsFactory(),
         )
             .setDataSourceFactory(httpFactory)
             .withFfmpegSubtitles(httpFactory)
