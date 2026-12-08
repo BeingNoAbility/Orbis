@@ -352,12 +352,25 @@ class Media3PlayerController(
                 val reqBufferMb = (call.argument<Int>("bufferMb") ?: 64).coerceIn(16, 256)
                 val startPositionMs = (call.argument<Number>("startPositionMs")?.toLong() ?: 0L).coerceAtLeast(0L)
                 val hdrToneMap = (call.argument<String>("hdrToneMapping") ?: "auto").lowercase()
+                val initialSubUri = call.argument<String>("initialSubUri")
+                val initialSubTitle = call.argument<String>("initialSubTitle")
+                val initialSubLang = call.argument<String>("initialSubLanguage")
                 if (url.isBlank()) {
                     result.error("INVALID_ARGS", "url must not be empty", null)
                     return
                 }
                 try {
-                    val textureId = openMedia(url, autoPlay, hwdec, reqBufferMb, startPositionMs, hdrToneMap)
+                    val textureId = openMedia(
+                        url,
+                        autoPlay,
+                        hwdec,
+                        reqBufferMb,
+                        startPositionMs,
+                        hdrToneMap,
+                        initialSubUri,
+                        initialSubTitle,
+                        initialSubLang,
+                    )
                     result.success(
                         mapOf(
                             "textureId" to textureId,
@@ -547,6 +560,9 @@ class Media3PlayerController(
         reqBufferMb: Int,
         startPositionMs: Long = 0L,
         hdrToneMap: String = "auto",
+        initialSubUri: String? = null,
+        initialSubTitle: String? = null,
+        initialSubLang: String? = null,
     ): Long? {
         hardwareDecode = hwdec
         hdrToneMappingMode = when (hdrToneMap) {
@@ -558,6 +574,22 @@ class Media3PlayerController(
         currentExternalSubs.clear()
         pendingExternalSubId = null
         pendingExternalSubLabel = null
+        if (!initialSubUri.isNullOrBlank()) {
+            val mime = guessSubtitleMime(initialSubUri, initialSubTitle)
+            externalSubCounter += 1
+            val extId = "orbis-ext-$externalSubCounter"
+            val extLabel = initialSubTitle ?: "External subtitle"
+            val subCfg = MediaItem.SubtitleConfiguration.Builder(Uri.parse(initialSubUri))
+                .setId(extId)
+                .setMimeType(mime)
+                .setLanguage(initialSubLang)
+                .setLabel(extLabel)
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .build()
+            currentExternalSubs.add(subCfg)
+            pendingExternalSubId = extId
+            pendingExternalSubLabel = extLabel
+        }
         subtitleDelayMs = 0L
         retriedWithFfmpegDemuxer = false
         lastKnownGoodPositionMs = startPositionMs
@@ -598,14 +630,19 @@ class Media3PlayerController(
             .setUserAgent("Orbis-Media3/3.0.0")
 
         // Route embedded MKV ASS/SSA + font attachments + zlib-compressed subtitle tracks
-        // (OrbisMatroskaExtractorsFactory), external ASS/SSA, and PGS/VobSub/DVB subtitles
-        // through NextLib's native libass 0.17.5 + Media3 subtitle pipeline.
-        val mediaSourceFactory = DefaultMediaSourceFactory(
+        // (OrbisMatroskaExtractorsFactory), external ASS/SSA (NextLib libass 0.17.5),
+        // external streaming Blu-ray PGS .sup (OrbisSupSubtitleSourceFactory), and
+        // embedded PGS/VobSub/DVB subtitles through a unified non-blocking Media3 pipeline.
+        val baseMediaSourceFactory = DefaultMediaSourceFactory(
             context,
             OrbisMatroskaExtractorsFactory(),
         )
             .setDataSourceFactory(httpFactory)
             .withFfmpegSubtitles(httpFactory)
+        val mediaSourceFactory = OrbisSupSubtitleSourceFactory(
+            delegate = baseMediaSourceFactory,
+            dataSourceFactory = httpFactory,
+        )
 
         // Use NextRenderersFactory (FFmpeg audio/video + libass text extension) with
         // EXTENSION_RENDERER_MODE_ON so hardware codecs / HDMI passthrough remain
@@ -1020,6 +1057,7 @@ class Media3PlayerController(
             hint.endsWith(".vtt") -> MimeTypes.TEXT_VTT
             hint.endsWith(".ass") || hint.endsWith(".ssa") -> MimeTypes.TEXT_SSA
             hint.endsWith(".ttml") || hint.endsWith(".xml") -> MimeTypes.APPLICATION_TTML
+            hint.endsWith(".sup") || hint.endsWith(".pgs") -> MimeTypes.APPLICATION_PGS
             else -> MimeTypes.APPLICATION_SUBRIP
         }
     }

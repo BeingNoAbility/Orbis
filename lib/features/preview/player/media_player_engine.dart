@@ -414,30 +414,67 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
       _engineResumeSeekIssued = false;
     });
     try {
-      final url = await repository.resolvePlaybackUrl(
+      final autoSidecar = (!_isAudio && _sidecarSubtitles.isNotEmpty)
+          ? _sidecarSubtitles.where((c) => c.isDirectMatch).firstOrNull
+          : null;
+      final preloadSidecarOnOpen =
+          autoSidecar != null && backend is Media3Backend;
+
+      // Resolve playback URL, saved SQLite resume point, and (for Media3)
+      // direct-match sidecar subtitle URL in parallel so the player opens in
+      // ONE single prepare/seek pass with zero redundant restarts.
+      final urlFuture = repository.resolvePlaybackUrl(
         serverId: serverId,
         path: _currentPath,
       );
-      if (!mounted) return;
-      await backend.open(url);
+      final savedFuture = repository
+          .getPlaybackProgress(serverId: serverId, remotePath: _currentPath)
+          .catchError((_) => null);
+      final sidecarUrlFuture = preloadSidecarOnOpen
+          ? repository
+                .resolvePassthroughUrl(
+                  serverId: serverId,
+                  path: autoSidecar.entry.path,
+                )
+                .then<String?>((v) => v)
+                .catchError((_) => null)
+          : Future<String?>.value(null);
+
+      final url = await urlFuture;
+      final saved = await savedFuture;
+      final preloadedSubUrl = await sidecarUrlFuture;
       if (!mounted) return;
 
-      try {
-        final saved = await repository.getPlaybackProgress(
-          serverId: serverId,
-          remotePath: _currentPath,
+      final resumePos = (saved != null && saved.positionMs > 5000)
+          ? Duration(milliseconds: saved.positionMs)
+          : null;
+      if (resumePos != null) {
+        _lastSavedPositionMs = saved!.positionMs;
+      }
+
+      if (preloadSidecarOnOpen && preloadedSubUrl != null) {
+        backend.queueInitialExternalSubtitle(
+          preloadedSubUrl,
+          title: autoSidecar.entry.name,
+          language: autoSidecar.languageHint,
         );
-        if (mounted && saved != null && saved.positionMs > 5000) {
-          _lastSavedPositionMs = saved.positionMs;
-          await backend.seek(Duration(milliseconds: saved.positionMs));
-        }
-      } catch (_) {}
+      }
 
-      if (!_isAudio && _sidecarSubtitles.isNotEmpty) {
-        final autoMatch = _sidecarSubtitles.where((c) => c.isDirectMatch);
-        if (autoMatch.isNotEmpty) {
-          unawaited(_attachSidecarSubtitle(autoMatch.first, silent: true));
-        }
+      await backend.open(url, startPosition: resumePos);
+      if (!mounted) return;
+      // Fallback seek only for backends that ignore `startPosition` on synchronous open.
+      if (resumePos != null &&
+          backend.status.duration > Duration.zero &&
+          (backend.status.position - resumePos).abs() >
+              const Duration(seconds: 5)) {
+        await backend.seek(resumePos);
+        if (!mounted) return;
+      }
+
+      if (preloadSidecarOnOpen && preloadedSubUrl != null) {
+        _updateState(() => _activeSidecarPath = autoSidecar.entry.path);
+      } else if (autoSidecar != null) {
+        unawaited(_attachSidecarSubtitle(autoSidecar, silent: true));
       }
 
       if (!mounted) return;

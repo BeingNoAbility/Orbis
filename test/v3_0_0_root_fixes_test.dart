@@ -15,6 +15,7 @@ import 'package:orbis/features/browser/shells/desktop/desktop_hub_views.dart';
 import 'package:orbis/features/browser/shells/desktop_shell.dart';
 import 'package:orbis/features/browser/shells/mobile_shell.dart';
 import 'package:orbis/features/browser/shells/tv_shell.dart';
+import 'package:orbis/features/preview/media3_backend.dart';
 import 'package:orbis/features/preview/media_player_page.dart';
 import 'package:orbis/features/preview/player/player_sheets.dart';
 import 'package:orbis/features/preview/player_backend.dart';
@@ -685,6 +686,54 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Audio Sheet OK'), findsOneWidget);
+      },
+    );
+
+    test(
+      'Media3Backend.queueInitialExternalSubtitle bundles sidecar .sup into single open() invoke and clears after open',
+      () async {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        const ch = MethodChannel('com.orbis.orbis/test_media3_initial_sub');
+        const ev = EventChannel('com.orbis.orbis/test_media3_initial_sub_ev');
+        final openCalls = <Map<Object?, Object?>>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(ch, (call) async {
+              if (call.method == 'open') {
+                openCalls.add(call.arguments as Map<Object?, Object?>);
+                return <String, Object>{
+                  'textureId': 1,
+                  'useSurfaceView': true,
+                };
+              }
+              return null;
+            });
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(ch, null);
+        });
+
+        final backend = Media3Backend(channel: ch, eventChannel: ev);
+        backend.queueInitialExternalSubtitle(
+          'http://127.0.0.1:9999/sub.sup',
+          title: 'Movie.sup',
+          language: 'ZH',
+        );
+        await backend.open(
+          'http://127.0.0.1:9999/movie.mkv',
+          startPosition: const Duration(minutes: 11, seconds: 47),
+        );
+        expect(openCalls, hasLength(1));
+        expect(openCalls.first['startPositionMs'], 707000);
+        expect(openCalls.first['initialSubUri'], 'http://127.0.0.1:9999/sub.sup');
+        expect(openCalls.first['initialSubTitle'], 'Movie.sup');
+        expect(openCalls.first['initialSubLanguage'], 'ZH');
+
+        // Second open without queuing must not leak the prior initial subtitle.
+        await backend.open('http://127.0.0.1:9999/next.mkv');
+        expect(openCalls, hasLength(2));
+        expect(openCalls.last.containsKey('initialSubUri'), isFalse);
+
+        await backend.dispose();
       },
     );
   });

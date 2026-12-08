@@ -46,6 +46,17 @@ class Media3Backend implements PlayerBackend {
   StreamSubscription<dynamic>? _eventSub;
   PlaybackStatus _status;
   bool _disposed = false;
+  ({String uri, String? title, String? language})? _queuedInitialSubtitle;
+
+  /// Queues a sidecar external subtitle to attach atomically on the next [open]
+  /// call so Media3 prepares the video + sidecar in a single `prepare()` pass.
+  void queueInitialExternalSubtitle(
+    String uri, {
+    String? title,
+    String? language,
+  }) {
+    _queuedInitialSubtitle = (uri: uri, title: title, language: language);
+  }
 
   /// Active engine configuration applied when opening streams.
   PlayerEngineConfig get engineConfig => _engineConfig;
@@ -208,6 +219,8 @@ class Media3Backend implements PlayerBackend {
       ),
     );
     try {
+      final initialSub = _queuedInitialSubtitle;
+      _queuedInitialSubtitle = null;
       final res = await _channel.invokeMethod<dynamic>('open', <String, Object>{
         'url': url,
         'autoPlay': autoPlay,
@@ -217,6 +230,10 @@ class Media3Backend implements PlayerBackend {
         'hdrToneMapping': _engineConfig.hdrToneMapping == HdrToneMapping.auto
             ? 'auto'
             : 'force',
+        if (initialSub != null) 'initialSubUri': initialSub.uri,
+        if (initialSub?.title != null) 'initialSubTitle': initialSub!.title!,
+        if (initialSub?.language != null)
+          'initialSubLanguage': initialSub!.language!,
       });
       if (res is Map<Object?, Object?>) {
         final texId = (res['textureId'] as num?)?.toInt();
