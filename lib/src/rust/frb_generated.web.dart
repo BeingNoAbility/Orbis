@@ -127,7 +127,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<ResolvedTransferItem> dco_decode_list_resolved_transfer_item(
+    dynamic raw,
+  );
+
+  @protected
   List<ServerConfig> dco_decode_list_server_config(dynamic raw);
+
+  @protected
+  List<TransferConflictInfo> dco_decode_list_transfer_conflict_info(
+    dynamic raw,
+  );
 
   @protected
   List<TransferTask> dco_decode_list_transfer_task(dynamic raw);
@@ -169,6 +179,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlaybackProgress dco_decode_playback_progress(dynamic raw);
 
   @protected
+  ResolvedTransferItem dco_decode_resolved_transfer_item(dynamic raw);
+
+  @protected
   ServerConfig dco_decode_server_config(dynamic raw);
 
   @protected
@@ -179,6 +192,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SidecarPhase dco_decode_sidecar_phase(dynamic raw);
+
+  @protected
+  TransferConflictInfo dco_decode_transfer_conflict_info(dynamic raw);
 
   @protected
   TransferDirection dco_decode_transfer_direction(dynamic raw);
@@ -321,7 +337,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<ResolvedTransferItem> sse_decode_list_resolved_transfer_item(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ServerConfig> sse_decode_list_server_config(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TransferConflictInfo> sse_decode_list_transfer_conflict_info(
     SseDeserializer deserializer,
   );
 
@@ -381,6 +407,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlaybackProgress sse_decode_playback_progress(SseDeserializer deserializer);
 
   @protected
+  ResolvedTransferItem sse_decode_resolved_transfer_item(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ServerConfig sse_decode_server_config(SseDeserializer deserializer);
 
   @protected
@@ -391,6 +422,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SidecarPhase sse_decode_sidecar_phase(SseDeserializer deserializer);
+
+  @protected
+  TransferConflictInfo sse_decode_transfer_conflict_info(
+    SseDeserializer deserializer,
+  );
 
   @protected
   TransferDirection sse_decode_transfer_direction(SseDeserializer deserializer);
@@ -563,8 +599,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_resolved_transfer_item(
+    List<ResolvedTransferItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_server_config(
     List<ServerConfig> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_transfer_conflict_info(
+    List<TransferConflictInfo> self,
     SseSerializer serializer,
   );
 
@@ -638,6 +686,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_resolved_transfer_item(
+    ResolvedTransferItem self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_server_config(ServerConfig self, SseSerializer serializer);
 
   @protected
@@ -648,6 +702,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_sidecar_phase(SidecarPhase self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_transfer_conflict_info(
+    TransferConflictInfo self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_transfer_direction(

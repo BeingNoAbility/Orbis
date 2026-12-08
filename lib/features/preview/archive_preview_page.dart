@@ -76,6 +76,7 @@ class LiveArchivePreviewPage extends ConsumerStatefulWidget {
   const LiveArchivePreviewPage({
     required this.remotePath,
     required this.displayName,
+    this.serverId,
     this.totalArchiveBytes = 0,
     super.key,
   });
@@ -85,6 +86,9 @@ class LiveArchivePreviewPage extends ConsumerStatefulWidget {
 
   /// Display name shown in the AppBar.
   final String displayName;
+
+  /// Optional explicit server ID (falls back to [activeServerIdProvider]).
+  final String? serverId;
 
   /// Total size of the archive in bytes (optional metadata from file list).
   final int totalArchiveBytes;
@@ -135,7 +139,7 @@ class _LiveArchivePreviewPageState
   }
 
   Future<void> _loadEntries() async {
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
       final strings = ref.read(appStringsProvider);
       setState(() {
@@ -175,7 +179,7 @@ class _LiveArchivePreviewPageState
     final cached = _cacheGet(entryName);
     if (cached != null) return cached;
     if (_inFlightPages.contains(entryName)) return null;
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) return null;
 
     _inFlightPages.add(entryName);
@@ -214,7 +218,7 @@ class _LiveArchivePreviewPageState
   }
 
   Future<void> _extractAndPreview(ArchiveItemView item) async {
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) return;
     try {
       final bytes = await ref

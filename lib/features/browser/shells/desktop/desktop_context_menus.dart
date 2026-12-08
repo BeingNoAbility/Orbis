@@ -16,11 +16,19 @@ Future<String?> showDesktopEntryContextMenu({
   required WidgetRef ref,
   required Offset globalPosition,
   required FileEntry entry,
+  String? serverIdOverride,
+  AccountPermissions? permissionsOverride,
+  bool showInspect = true,
+  bool canCopyToOtherPane = false,
+  bool canMoveToOtherPane = false,
+  String? copyToOtherLabel,
+  String? moveToOtherLabel,
 }) {
   final strings = ref.read(appStringsProvider);
   final shortcuts = ref.read(appSettingsProvider).shortcuts;
-  final activeServerId = ref.read(activeServerIdProvider);
-  final perms = ref.read(activeDirectoryPermissionsProvider);
+  final activeServerId = serverIdOverride ?? ref.read(activeServerIdProvider);
+  final AccountPermissions perms =
+      permissionsOverride ?? ref.read(activeDirectoryPermissionsProvider);
   final clip = ref.read(remoteClipboardProvider);
   final isStarred = ref
       .read(libraryProvider)
@@ -95,6 +103,22 @@ Future<String?> showDesktopEntryContextMenu({
           icon: Icons.drive_file_move_outlined,
         ),
       ),
+    if (canCopyToOtherPane)
+      OrbisMenuAction(
+        OrbisMenuItem(
+          id: 'copy_to_other_pane',
+          label: copyToOtherLabel ?? strings.l10n.copyToRightPane,
+          icon: Icons.compare_arrows_rounded,
+        ),
+      ),
+    if (canMoveToOtherPane)
+      OrbisMenuAction(
+        OrbisMenuItem(
+          id: 'move_to_other_pane',
+          label: moveToOtherLabel ?? strings.l10n.moveToRightPane,
+          icon: Icons.drive_file_move_rounded,
+        ),
+      ),
     const OrbisMenuDivider(),
     if (activeServerId != null && activeServerId != kLocalServerId)
       OrbisMenuAction(
@@ -129,13 +153,14 @@ Future<String?> showDesktopEntryContextMenu({
         icon: isStarred ? Icons.star_rounded : Icons.star_border_rounded,
       ),
     ),
-    OrbisMenuAction(
-      OrbisMenuItem(
-        id: 'inspect',
-        label: strings.inspect,
-        icon: Icons.info_outline_rounded,
+    if (showInspect)
+      OrbisMenuAction(
+        OrbisMenuItem(
+          id: 'inspect',
+          label: strings.inspect,
+          icon: Icons.info_outline_rounded,
+        ),
       ),
-    ),
     if (perms.canRename)
       OrbisMenuAction(
         OrbisMenuItem(
@@ -176,13 +201,17 @@ Future<String?> showDesktopBlankContextMenu({
   required Offset globalPosition,
   required DesktopViewMode viewMode,
   bool supportsOfflineDl = false,
+  bool supportsUploadFolder = false,
+  String? serverIdOverride,
+  AccountPermissions? permissionsOverride,
 }) {
   final strings = ref.read(appStringsProvider);
   final settings = ref.read(appSettingsProvider);
   final shortcuts = settings.shortcuts;
-  final perms = ref.read(activeDirectoryPermissionsProvider);
+  final AccountPermissions perms =
+      permissionsOverride ?? ref.read(activeDirectoryPermissionsProvider);
   final clip = ref.read(remoteClipboardProvider);
-  final activeServerId = ref.read(activeServerIdProvider);
+  final activeServerId = serverIdOverride ?? ref.read(activeServerIdProvider);
   final canPasteHere = canPasteRemoteClipboard(
     clip: clip,
     activeServerId: activeServerId,
@@ -225,6 +254,14 @@ Future<String?> showDesktopBlankContextMenu({
           icon: Icons.upload_file_outlined,
         ),
       ),
+      if (supportsUploadFolder)
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'upload_folder',
+            label: strings.l10n.uploadFolder,
+            icon: Icons.drive_folder_upload_outlined,
+          ),
+        ),
     ],
     if (supportsOfflineDl && perms.canOfflineDl)
       OrbisMenuAction(

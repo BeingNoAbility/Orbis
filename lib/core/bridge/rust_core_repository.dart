@@ -130,6 +130,38 @@ class RustCoreRepository implements CoreRepository {
   );
 
   @override
+  Future<List<TransferConflictInfo>> probeTransferConflicts({
+    required String srcServerId,
+    required String srcDir,
+    required String dstServerId,
+    required String dstDir,
+    required List<String> names,
+  }) => rust.probeTransferConflicts(
+    srcServerId: srcServerId,
+    srcDir: srcDir,
+    dstServerId: dstServerId,
+    dstDir: dstDir,
+    names: names,
+  );
+
+  @override
+  Future<List<TransferTask>> transferItemsResolved({
+    required String srcServerId,
+    required String srcDir,
+    required String dstServerId,
+    required String dstDir,
+    required List<ResolvedTransferItem> items,
+    required bool isMove,
+  }) => rust.transferItemsResolved(
+    srcServerId: srcServerId,
+    srcDir: srcDir,
+    dstServerId: dstServerId,
+    dstDir: dstDir,
+    items: items,
+    isMove: isMove,
+  );
+
+  @override
   Future<List<FileEntry>> sortFileEntriesAsync({
     required List<FileEntry> entries,
     required String sortBy,

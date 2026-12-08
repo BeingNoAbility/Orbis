@@ -34,6 +34,20 @@ extension _DesktopShellActions on _DesktopShellState {
         await _promptMoveEntry(context, entry);
       case 'remote_copy_to':
         await _promptMoveEntry(context, entry, isCopy: true);
+      case 'copy_to_other_pane':
+        final state = ref.read(browserProvider);
+        final sel = _selectedEntries(state);
+        final targets = sel.any((e) => e.path == entry.path)
+            ? sel
+            : <FileEntry>[entry];
+        await _transferToSplitPane(context, targets, isMove: false);
+      case 'move_to_other_pane':
+        final state = ref.read(browserProvider);
+        final sel = _selectedEntries(state);
+        final targets = sel.any((e) => e.path == entry.path)
+            ? sel
+            : <FileEntry>[entry];
+        await _transferToSplitPane(context, targets, isMove: true);
       case 'open_external':
         await _openExternally(context, ref, entry);
       case 'share_link':
@@ -218,23 +232,10 @@ extension _DesktopShellActions on _DesktopShellState {
   }
 
   Future<void> _pasteRemoteClipboard(BuildContext context) async {
-    final clip = ref.read(remoteClipboardProvider);
-    if (clip == null) return;
-    final dstServerId = ref.read(activeServerIdProvider);
-    final crossSite = dstServerId != null && clip.serverId != dstServerId;
-    final ok = await ref.read(browserProvider.notifier).pasteFromClipboard();
-    if (!ok || !context.mounted) return;
-    final strings = ref.read(appStringsProvider);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          crossSite
-              ? (strings.l10n.queuedItemSForTransfer(clip.names.length))
-              : clip.isCut
-              ? (strings.l10n.movedItemSHere(clip.names.length))
-              : (strings.l10n.copiedItemSHere(clip.names.length)),
-        ),
-      ),
+    await BrowserEntryActions.pasteClipboardWithConflictResolution(
+      context,
+      ref,
+      openTransferDrawer: true,
     );
   }
 
@@ -247,29 +248,39 @@ extension _DesktopShellActions on _DesktopShellState {
     if (srcSid == null || targets.isEmpty) return;
     final state = ref.read(browserProvider);
     final strings = ref.read(appStringsProvider);
-    final queued = await ref
-        .read(browserProvider.notifier)
-        .transferItemsTo(
-          srcServerId: srcSid,
-          srcDir: state.path,
-          dstServerId: _splitServerId,
-          dstDir: _splitPath,
-          names: targets.map((e) => e.name).toList(growable: false),
-          isMove: isMove,
-        );
+    final outcome = await BrowserEntryActions.transferWithConflictResolution(
+      context,
+      ref,
+      srcServerId: srcSid,
+      srcDir: state.path,
+      dstServerId: _splitServerId,
+      dstDir: _splitPath,
+      names: targets.map((e) => e.name).toList(growable: false),
+      isMove: isMove,
+      openTransferDrawer: true,
+    );
+    if (outcome.cancelled) return;
     _clearSelection();
-    if (queued > 0) {
-      ref.read(transferDrawerProvider.notifier).setOpen(true);
+    if (outcome.executedCount > 0 && !outcome.hasError) {
+      _splitRefreshTick.value += 1;
     }
-    if (!context.mounted || queued < 0) return;
+    if (!context.mounted || outcome.hasError) return;
+    if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(strings.l10n.conflictAllSkipped(outcome.skippedCount)),
+        ),
+      );
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          queued > 0
-              ? (strings.l10n.queuedFileSForTransfer(queued))
+          outcome.queuedTasks > 0
+              ? (strings.l10n.queuedFileSForTransfer(outcome.queuedTasks))
               : isMove
-              ? (strings.l10n.movedItemSToRight(targets.length))
-              : (strings.l10n.copiedItemSToRight(targets.length)),
+              ? (strings.l10n.movedItemSToRight(outcome.executedCount))
+              : (strings.l10n.copiedItemSToRight(outcome.executedCount)),
         ),
       ),
     );

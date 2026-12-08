@@ -86,6 +86,46 @@ pub trait StorageProvider: Send + Sync {
         ))
     }
 
+    /// Copies a single item from `src_dir/src_name` to `dst_dir/dst_name` with
+    /// explicit conflict-overwrite control.
+    async fn copy_item_resolved(
+        &self,
+        src_dir: &str,
+        dst_dir: &str,
+        src_name: &str,
+        dst_name: &str,
+        overwrite: bool,
+    ) -> CoreResult<()> {
+        if src_name == dst_name && !overwrite {
+            return self
+                .copy_items(src_dir, dst_dir, &[src_name.to_string()])
+                .await;
+        }
+        Err(CoreError::Unsupported(
+            "conflict-aware copy not supported by this provider".to_string(),
+        ))
+    }
+
+    /// Moves a single item from `src_dir/src_name` to `dst_dir/dst_name` with
+    /// explicit conflict-overwrite control.
+    async fn move_item_resolved(
+        &self,
+        src_dir: &str,
+        dst_dir: &str,
+        src_name: &str,
+        dst_name: &str,
+        overwrite: bool,
+    ) -> CoreResult<()> {
+        if src_name == dst_name && !overwrite {
+            return self
+                .move_items(src_dir, dst_dir, &[src_name.to_string()])
+                .await;
+        }
+        Err(CoreError::Unsupported(
+            "conflict-aware move not supported by this provider".to_string(),
+        ))
+    }
+
     /// Server-side search; drivers without support keep this default.
     async fn search(
         &self,

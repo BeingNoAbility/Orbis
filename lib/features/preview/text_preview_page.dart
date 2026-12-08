@@ -18,6 +18,7 @@ class TextPreviewPage extends ConsumerStatefulWidget {
   const TextPreviewPage({
     required this.remotePath,
     required this.displayName,
+    this.serverId,
     super.key,
   });
 
@@ -26,6 +27,9 @@ class TextPreviewPage extends ConsumerStatefulWidget {
 
   /// Name shown in the app bar.
   final String displayName;
+
+  /// Optional explicit server ID (falls back to [activeServerIdProvider]).
+  final String? serverId;
 
   @override
   ConsumerState<TextPreviewPage> createState() => _TextPreviewPageState();
@@ -56,7 +60,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
   }
 
   Future<void> _load() async {
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
       setState(() => _error = 'No server selected');
       return;

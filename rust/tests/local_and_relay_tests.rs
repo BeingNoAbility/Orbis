@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use rust_lib_orbis::db::Database;
+use rust_lib_orbis::error::CoreError;
 use rust_lib_orbis::models::{ServerConfig, ServerType, TransferDirection, TransferStatus};
 use rust_lib_orbis::proxy::LocalProxyServer;
 use rust_lib_orbis::storage::local::{
@@ -331,10 +332,110 @@ async fn local_path_permissions_detects_writable_and_read_only_directories() {
     }
     let _ = std::fs::set_permissions(&ro_dir, restore);
 
-    assert!(ro_perms.is_read_only);
-    assert!(!ro_perms.can_write);
-    assert!(!ro_perms.can_move);
-    assert!(!ro_perms.can_delete);
+    // On Unix, `set_readonly(true)` clears write bits (0o555) -> truly read-only.
+    // On Windows, `FILE_ATTRIBUTE_READONLY` on a directory is purely Explorer's
+    // `desktop.ini` flag (Desktop/Documents/Downloads) and does NOT block writes!
+    #[cfg(unix)]
+    {
+        assert!(ro_perms.is_read_only);
+        assert!(!ro_perms.can_write);
+        assert!(!ro_perms.can_move);
+        assert!(!ro_perms.can_delete);
+
+        // Regression: an unreadable `0000` subdirectory inside a writable parent
+        // must NEVER walk up to the writable parent and falsely report writable.
+        use std::os::unix::fs::PermissionsExt;
+        let denied_dir = writable_dir.join("denied_000");
+        std::fs::create_dir_all(&denied_dir).expect("mkdir denied");
+        std::fs::set_permissions(&denied_dir, std::fs::Permissions::from_mode(0o000))
+            .expect("chmod 000");
+        let denied_perms = provider
+            .path_permissions(&fs_path_to_local_virtual(&denied_dir))
+            .await
+            .expect("denied perms");
+        let _ = std::fs::set_permissions(&denied_dir, std::fs::Permissions::from_mode(0o755));
+        assert!(denied_perms.is_read_only);
+        assert!(!denied_perms.can_write);
+    }
+    #[cfg(windows)]
+    {
+        assert!(!ro_perms.is_read_only);
+        assert!(ro_perms.can_write);
+    }
+}
+
+#[tokio::test]
+async fn local_conflict_resolved_copy_and_move_supports_overwrite_keep_both_and_safety() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let src_dir = dir.path().join("src");
+    let dst_dir = dir.path().join("dst");
+    std::fs::create_dir_all(&src_dir).expect("mkdir src");
+    std::fs::create_dir_all(&dst_dir).expect("mkdir dst");
+    std::fs::write(src_dir.join("doc.txt"), b"new-content").expect("write src");
+    std::fs::write(dst_dir.join("doc.txt"), b"old-content").expect("write dst");
+
+    let provider = LocalStorageProvider::new();
+    let src_v = fs_path_to_local_virtual(&src_dir);
+    let dst_v = fs_path_to_local_virtual(&dst_dir);
+
+    // 1. Default overwrite=false raises Conflict without clobbering destination.
+    let err = provider
+        .copy_item_resolved(&src_v, &dst_v, "doc.txt", "doc.txt", false)
+        .await
+        .expect_err("must report conflict");
+    assert!(matches!(err, CoreError::Conflict(_)));
+    assert_eq!(
+        std::fs::read(dst_dir.join("doc.txt")).unwrap(),
+        b"old-content"
+    );
+
+    // 2. Keep Both (renamed dst_name) preserves existing file and writes copy alongside it.
+    provider
+        .copy_item_resolved(&src_v, &dst_v, "doc.txt", "doc (1).txt", false)
+        .await
+        .expect("keep both copy");
+    assert_eq!(
+        std::fs::read(dst_dir.join("doc.txt")).unwrap(),
+        b"old-content"
+    );
+    assert_eq!(
+        std::fs::read(dst_dir.join("doc (1).txt")).unwrap(),
+        b"new-content"
+    );
+
+    // 3. Overwrite=true replaces existing destination file cleanly.
+    provider
+        .copy_item_resolved(&src_v, &dst_v, "doc.txt", "doc.txt", true)
+        .await
+        .expect("overwrite copy");
+    assert_eq!(
+        std::fs::read(dst_dir.join("doc.txt")).unwrap(),
+        b"new-content"
+    );
+
+    // 4. Same-directory Keep Both duplicates file without touching original.
+    provider
+        .copy_item_resolved(&src_v, &src_v, "doc.txt", "doc (1).txt", false)
+        .await
+        .expect("same-dir keep both");
+    assert_eq!(
+        std::fs::read(src_dir.join("doc.txt")).unwrap(),
+        b"new-content"
+    );
+    assert_eq!(
+        std::fs::read(src_dir.join("doc (1).txt")).unwrap(),
+        b"new-content"
+    );
+
+    // 5. Move with overwrite replaces destination and removes source.
+    std::fs::write(src_dir.join("mv.txt"), b"moved-v2").expect("write mv src");
+    std::fs::write(dst_dir.join("mv.txt"), b"moved-v1").expect("write mv dst");
+    provider
+        .move_item_resolved(&src_v, &dst_v, "mv.txt", "mv.txt", true)
+        .await
+        .expect("overwrite move");
+    assert!(!src_dir.join("mv.txt").exists());
+    assert_eq!(std::fs::read(dst_dir.join("mv.txt")).unwrap(), b"moved-v2");
 }
 
 #[tokio::test]

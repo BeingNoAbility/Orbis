@@ -8,6 +8,7 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
@@ -455,20 +456,11 @@ class MobileRemotePasteBar extends ConsumerWidget {
                 await onPaste!();
                 return;
               }
-              final ok = await ref
-                  .read(browserProvider.notifier)
-                  .pasteFromClipboard();
-              if (ok && context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      clip.isCut
-                          ? (strings.l10n.movedItemSHere2(clip.names.length))
-                          : (strings.l10n.copiedItemSHere2(clip.names.length)),
-                    ),
-                  ),
-                );
-              }
+              await BrowserEntryActions.pasteClipboardWithConflictResolution(
+                context,
+                ref,
+                openTransferDrawer: false,
+              );
             },
             icon: const Icon(Icons.content_paste_rounded, size: 16),
             label: Text(strings.l10n.paste),

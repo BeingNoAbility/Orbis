@@ -414,6 +414,42 @@ pub async fn transfer_items(
     .await
 }
 
+pub async fn probe_transfer_conflicts(
+    src_server_id: String,
+    src_dir: String,
+    dst_server_id: String,
+    dst_dir: String,
+    names: Vec<String>,
+) -> Result<Vec<TransferConflictInfo>, String> {
+    ffi_async(transfer_api::probe_transfer_conflicts(
+        src_server_id,
+        src_dir,
+        dst_server_id,
+        dst_dir,
+        names,
+    ))
+    .await
+}
+
+pub async fn transfer_items_resolved(
+    src_server_id: String,
+    src_dir: String,
+    dst_server_id: String,
+    dst_dir: String,
+    items: Vec<ResolvedTransferItem>,
+    is_move: bool,
+) -> Result<Vec<TransferTask>, String> {
+    ffi_async(transfer_api::transfer_items_resolved(
+        src_server_id,
+        src_dir,
+        dst_server_id,
+        dst_dir,
+        items,
+        is_move,
+    ))
+    .await
+}
+
 // -------------------------------------------------------- playback progress & sorting
 
 pub async fn save_playback_progress(progress: PlaybackProgress) -> Result<(), String> {

@@ -5138,6 +5138,114 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Not enough free storage space to stage the selected file for upload'**
   String get uploadInsufficientSpace;
+
+  /// No description provided for @conflictDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Name Conflict ({current} / {total})'**
+  String conflictDialogTitle(Object current, Object total);
+
+  /// No description provided for @conflictExistsSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'\"{name}\" already exists in the destination'**
+  String conflictExistsSubtitle(Object name);
+
+  /// No description provided for @conflictSourceLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Source'**
+  String get conflictSourceLabel;
+
+  /// No description provided for @conflictExistingLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Existing'**
+  String get conflictExistingLabel;
+
+  /// No description provided for @conflictFolderOverwriteWarn.
+  ///
+  /// In en, this message translates to:
+  /// **'Replacing will overwrite the existing destination folder and all of its contents'**
+  String get conflictFolderOverwriteWarn;
+
+  /// No description provided for @conflictSameLocationHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Source and destination are the same folder; overwrite is disabled to prevent data loss'**
+  String get conflictSameLocationHint;
+
+  /// No description provided for @conflictKeepBothPreview.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep both will save as: {name}'**
+  String conflictKeepBothPreview(Object name);
+
+  /// No description provided for @conflictApplyToRemaining.
+  ///
+  /// In en, this message translates to:
+  /// **'Apply this choice to all {count} remaining conflicts'**
+  String conflictApplyToRemaining(Object count);
+
+  /// No description provided for @conflictSkip.
+  ///
+  /// In en, this message translates to:
+  /// **'Skip'**
+  String get conflictSkip;
+
+  /// No description provided for @conflictKeepBoth.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep both'**
+  String get conflictKeepBoth;
+
+  /// No description provided for @conflictOverwrite.
+  ///
+  /// In en, this message translates to:
+  /// **'Overwrite'**
+  String get conflictOverwrite;
+
+  /// No description provided for @conflictReplaceFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Replace folder'**
+  String get conflictReplaceFolder;
+
+  /// No description provided for @conflictAllSkipped.
+  ///
+  /// In en, this message translates to:
+  /// **'Skipped all {count} conflicting item(s)'**
+  String conflictAllSkipped(Object count);
+
+  /// No description provided for @moveRight.
+  ///
+  /// In en, this message translates to:
+  /// **'Move Right'**
+  String get moveRight;
+
+  /// No description provided for @copyToLeftPane.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy to left pane'**
+  String get copyToLeftPane;
+
+  /// No description provided for @moveToLeftPane.
+  ///
+  /// In en, this message translates to:
+  /// **'Move to left pane'**
+  String get moveToLeftPane;
+
+  /// No description provided for @copyToRightPane.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy to right pane'**
+  String get copyToRightPane;
+
+  /// No description provided for @moveToRightPane.
+  ///
+  /// In en, this message translates to:
+  /// **'Move to right pane'**
+  String get moveToRightPane;
 }
 
 class _AppLocalizationsDelegate

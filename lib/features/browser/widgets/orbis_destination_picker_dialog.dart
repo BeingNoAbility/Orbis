@@ -309,7 +309,11 @@ class _OrbisDestinationPickerDialogState
           Container(
             padding: const EdgeInsets.fromLTRB(20, 16, 12, 14),
             decoration: BoxDecoration(
-              color: AppTheme.chromeSurface(context).withValues(alpha: 0.6),
+              color: AppTheme.chromeSurface(
+                context,
+                lightAlpha: 0.62,
+                darkAlpha: 0.58,
+              ),
               border: Border(
                 bottom: BorderSide(color: AppTheme.hairline(context)),
               ),
@@ -431,7 +435,11 @@ class _OrbisDestinationPickerDialogState
           Container(
             padding: const EdgeInsets.fromLTRB(18, 12, 16, 14),
             decoration: BoxDecoration(
-              color: AppTheme.chromeSurface(context).withValues(alpha: 0.52),
+              color: AppTheme.chromeSurface(
+                context,
+                lightAlpha: 0.54,
+                darkAlpha: 0.54,
+              ),
               border: Border(
                 top: BorderSide(color: AppTheme.hairline(context)),
               ),
@@ -510,7 +518,7 @@ class _OrbisDestinationPickerDialogState
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return Container(
-      color: AppTheme.chromeSurface(context).withValues(alpha: 0.35),
+      color: AppTheme.chromeSurface(context, lightAlpha: 0.38, darkAlpha: 0.36),
       child: Scrollbar(
         controller: _sourceScrollController,
         thumbVisibility: true,

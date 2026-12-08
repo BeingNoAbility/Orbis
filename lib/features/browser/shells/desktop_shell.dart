@@ -65,6 +65,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   final TextEditingController _search = TextEditingController();
   final FocusNode _searchFocus = FocusNode(debugLabel: 'desktop-search');
   final FocusNode _shellFocus = FocusNode(debugLabel: 'desktop-shell');
+  final FocusScopeNode _splitScopeNode = FocusScopeNode(
+    debugLabel: 'desktop-split-scope',
+  );
+  final ValueNotifier<int> _splitRefreshTick = ValueNotifier<int>(0);
   final ScrollController _scrollController = ScrollController();
 
   double _gridTileExtent = 184;
@@ -147,6 +151,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     _search.dispose();
     _searchFocus.dispose();
     _shellFocus.dispose();
+    _splitScopeNode.dispose();
+    _splitRefreshTick.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -194,7 +200,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     });
     final drawerOpen = ref.watch(transferDrawerProvider);
     final state = ref.watch(browserProvider);
-    final notifier = ref.read(browserProvider.notifier);
     final perms = ref.watch(activeDirectoryPermissionsProvider);
     if (_activeTab.trackedNavEntry == null) {
       _syncNavHistory(state);
@@ -239,138 +244,125 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             _closeTab(_activeTabIndex);
           }
         },
-        bind('refresh', const SingleActivator(LogicalKeyboardKey.f5)): () {
-          if (_section == DesktopContentSection.files) {
-            notifier.refresh();
-          }
-        },
-        bind(
-          'focusSearch',
-          const SingleActivator(LogicalKeyboardKey.keyF, control: true),
-        ): () {
-          if (_section == DesktopContentSection.files) {
-            _searchFocus.requestFocus();
-          }
-        },
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_selectedPaths.isNotEmpty) {
-            _clearSelection();
-          } else if (_search.text.isNotEmpty ||
-              _activeTab.localFilter.isNotEmpty ||
-              state.isSearching) {
-            _clearFilterState();
-          }
-        },
-        const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true):
-            _navigateBack,
-        const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true):
-            _navigateForward,
       },
       child: Focus(
         focusNode: _shellFocus,
         autofocus: true,
         skipTraversal: true,
         onKeyEvent: (node, event) => _handleKeyEvent(context, event, state),
-        child: Listener(
-          onPointerDown: (event) {
-            if (event.buttons == kBackMouseButton) {
-              _navigateBack();
-            } else if (event.buttons == kForwardMouseButton) {
-              _navigateForward();
-            }
-          },
-          child: Scaffold(
-            backgroundColor: Colors.transparent,
-            body: AppTheme.micaBackdrop(
-              context,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  // On 1366px-class laptops, avoid squeezing the center file
-                  // pane by rendering Inspector and Transfers mutually
-                  // exclusively when width < 1480px.
-                  final canShowBothSidePanes = constraints.maxWidth >= 1480;
-                  final showSplit =
-                      inFiles && _splitViewOpen && constraints.maxWidth >= 960;
-                  final activeServerId = ref.watch(activeServerIdProvider);
-                  final secondaryPerms = showSplit
-                      ? (ref
-                                .watch(
-                                  pathPermissionsProvider((
-                                    serverId: _splitServerId,
-                                    path: _splitPath,
-                                  )),
-                                )
-                                .value ??
-                            defaultAccountPermissions)
-                      : defaultAccountPermissions;
-                  final canCopyToSplit =
-                      showSplit &&
-                      activeServerId != null &&
-                      canAcceptTransferInto(
-                        srcServerId: activeServerId,
-                        dstServerId: _splitServerId,
-                        isMove: false,
-                        dstPerms: secondaryPerms,
-                      );
-                  final showTransfers =
-                      drawerOpen &&
-                      (!showSplit || constraints.maxWidth >= 1560);
-                  final showInspector =
-                      inFiles &&
-                      _inspectorOpen &&
-                      !showSplit &&
-                      (canShowBothSidePanes || !showTransfers);
-                  final serversList =
-                      ref.watch(serverListProvider).value ??
-                      const <ServerConfig>[];
-                  final localRootsList = ref.watch(localRootsProvider);
-                  final libraryState = ref.watch(libraryProvider);
-                  final strings = ref.watch(appStringsProvider);
-                  final statusCustomSummary = switch (_section) {
-                    DesktopContentSection.files => null,
-                    DesktopContentSection.hub =>
-                      strings.l10n.cloudSitesLocalLocations(
-                        serversList.length,
-                        localRootsList.length,
-                      ),
-                    DesktopContentSection.favorites => strings.l10n.favorites(
-                      libraryState.favorites.length,
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: AppTheme.micaBackdrop(
+            context,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // On 1366px-class laptops, avoid squeezing the center file
+                // pane by rendering Inspector and Transfers mutually
+                // exclusively when width < 1480px.
+                final canShowBothSidePanes = constraints.maxWidth >= 1480;
+                final showSplit =
+                    inFiles && _splitViewOpen && constraints.maxWidth >= 960;
+                final activeServerId = ref.watch(activeServerIdProvider);
+                final secondaryPerms = showSplit
+                    ? (ref
+                              .watch(
+                                pathPermissionsProvider((
+                                  serverId: _splitServerId,
+                                  path: _splitPath,
+                                )),
+                              )
+                              .value ??
+                          defaultAccountPermissions)
+                    : defaultAccountPermissions;
+                final canCopyToSplit =
+                    showSplit &&
+                    activeServerId != null &&
+                    canAcceptTransferInto(
+                      srcServerId: activeServerId,
+                      dstServerId: _splitServerId,
+                      isMove: false,
+                      dstPerms: secondaryPerms,
+                    );
+                final canMoveToSplit =
+                    showSplit &&
+                    activeServerId != null &&
+                    perms.canMove &&
+                    canAcceptTransferInto(
+                      srcServerId: activeServerId,
+                      dstServerId: _splitServerId,
+                      isMove: true,
+                      dstPerms: secondaryPerms,
+                    );
+                final showTransfers =
+                    drawerOpen && (!showSplit || constraints.maxWidth >= 1560);
+                final showInspector =
+                    inFiles &&
+                    _inspectorOpen &&
+                    !showSplit &&
+                    (canShowBothSidePanes || !showTransfers);
+                final serversList =
+                    ref.watch(serverListProvider).value ??
+                    const <ServerConfig>[];
+                final localRootsList = ref.watch(localRootsProvider);
+                final libraryState = ref.watch(libraryProvider);
+                final strings = ref.watch(appStringsProvider);
+                final statusCustomSummary = switch (_section) {
+                  DesktopContentSection.files => null,
+                  DesktopContentSection.hub =>
+                    strings.l10n.cloudSitesLocalLocations(
+                      serversList.length,
+                      localRootsList.length,
                     ),
-                    DesktopContentSection.history => strings.l10n.recentItems(
-                      libraryState.history.length,
-                    ),
-                  };
-                  return Padding(
-                    padding: const EdgeInsets.all(AppTheme.gutter),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 238,
-                          child: AppTheme.frostedPanel(
-                            context,
-                            enableBlur: false,
-                            child: DesktopSiteSidebar(
-                              section: _section,
-                              transfersOpen: drawerOpen,
-                              onSelectSection: _openSection,
-                              onOpenLocation: _openLocation,
-                              onToggleTransfers: _toggleTransferDrawer,
-                              pinnedFolders: libraryState
-                                  .favoritesFor(activeServerId)
-                                  .where((f) => f.isDir)
-                                  .map((f) => f.toFileEntry())
-                                  .toList(growable: false),
-                              onOpenPinned: (path) {
-                                final sid = activeServerId;
-                                if (sid != null) {
-                                  _openLocation(sid, path);
-                                }
-                              },
-                            ),
+                  DesktopContentSection.favorites => strings.l10n.favorites(
+                    libraryState.favorites.length,
+                  ),
+                  DesktopContentSection.history => strings.l10n.recentItems(
+                    libraryState.history.length,
+                  ),
+                };
+                return Padding(
+                  padding: const EdgeInsets.all(AppTheme.gutter),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 238,
+                        child: AppTheme.frostedPanel(
+                          context,
+                          enableBlur: false,
+                          child: DesktopSiteSidebar(
+                            section: _section,
+                            transfersOpen: drawerOpen,
+                            onSelectSection: _openSection,
+                            onOpenLocation: _openLocation,
+                            onToggleTransfers: _toggleTransferDrawer,
+                            pinnedFolders: libraryState
+                                .favoritesFor(activeServerId)
+                                .where((f) => f.isDir)
+                                .map((f) => f.toFileEntry())
+                                .toList(growable: false),
+                            onOpenPinned: (path) {
+                              final sid = activeServerId;
+                              if (sid != null) {
+                                _openLocation(sid, path);
+                              }
+                            },
                           ),
                         ),
-                        const SizedBox(width: AppTheme.gutter),
-                        Expanded(
+                      ),
+                      const SizedBox(width: AppTheme.gutter),
+                      Expanded(
+                        child: Listener(
+                          behavior: HitTestBehavior.translucent,
+                          onPointerDown: (event) {
+                            if (_splitScopeNode.hasFocus) {
+                              _shellFocus.requestFocus();
+                            }
+                            if (event.buttons == kBackMouseButton) {
+                              _navigateBack();
+                            } else if (event.buttons == kForwardMouseButton) {
+                              _navigateForward();
+                            }
+                          },
                           child: AppTheme.frostedPanel(
                             context,
                             elevated: true,
@@ -459,6 +451,16 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                             ),
                                           )
                                         : null,
+                                    onMoveToSplit:
+                                        canMoveToSplit && selected.isNotEmpty
+                                        ? () => unawaited(
+                                            _transferToSplitPane(
+                                              context,
+                                              selected,
+                                              isMove: true,
+                                            ),
+                                          )
+                                        : null,
                                     onDownload: () => unawaited(
                                       _batchDownload(context, ref, selected),
                                     ),
@@ -501,164 +503,212 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                             ),
                           ),
                         ),
-                        if (showSplit) ...[
-                          const SizedBox(width: AppTheme.gutter),
-                          Expanded(
-                            child: AppTheme.frostedPanel(
-                              context,
-                              elevated: true,
-                              enableBlur: false,
-                              child: DesktopSecondaryPane(
-                                primaryServerId: ref.watch(
-                                  activeServerIdProvider,
-                                ),
-                                primaryPath: state.path,
-                                showHiddenFiles: _showHiddenFiles,
-                                onLocationChanged: (sid, path) {
-                                  if (_splitServerId == sid &&
-                                      _splitPath == path) {
-                                    return;
-                                  }
-                                  if (mounted) {
-                                    setState(() {
-                                      _splitServerId = sid;
-                                      _splitPath = path;
-                                    });
-                                  } else {
+                      ),
+                      if (showSplit) ...[
+                        const SizedBox(width: AppTheme.gutter),
+                        Expanded(
+                          child: AppTheme.frostedPanel(
+                            context,
+                            elevated: true,
+                            enableBlur: false,
+                            child: DesktopSecondaryPane(
+                              primaryServerId: ref.watch(
+                                activeServerIdProvider,
+                              ),
+                              primaryPath: state.path,
+                              showHiddenFiles: _showHiddenFiles,
+                              refreshTrigger: _splitRefreshTick,
+                              focusScopeNode: _splitScopeNode,
+                              onOpenEntry: (sid, entry) {
+                                if (sid == ref.read(activeServerIdProvider)) {
+                                  widget.onOpenEntry(entry);
+                                } else if (GoRouter.maybeOf(context) != null) {
+                                  BrowserEntryActions.openEntry(
+                                    context,
+                                    ref,
+                                    entry,
+                                    serverIdOverride: sid,
+                                  );
+                                } else {
+                                  widget.onOpenEntry(entry);
+                                }
+                              },
+                              onLocationChanged: (sid, path) {
+                                if (_splitServerId == sid &&
+                                    _splitPath == path) {
+                                  return;
+                                }
+                                if (mounted) {
+                                  setState(() {
                                     _splitServerId = sid;
                                     _splitPath = path;
-                                  }
-                                },
-                                onTransferToPrimary:
-                                    ({
-                                      required String srcServerId,
-                                      required String srcDir,
-                                      required List<String> names,
-                                      required bool isMove,
-                                    }) async {
-                                      final dstSid = ref.read(
-                                        activeServerIdProvider,
-                                      );
-                                      if (dstSid == null) return;
-                                      final queued = await ref
-                                          .read(browserProvider.notifier)
-                                          .transferItemsTo(
-                                            srcServerId: srcServerId,
-                                            srcDir: srcDir,
-                                            dstServerId: dstSid,
-                                            dstDir: ref
-                                                .read(browserProvider)
-                                                .path,
-                                            names: names,
-                                            isMove: isMove,
-                                          );
-                                      if (queued > 0) {
-                                        ref
-                                            .read(
-                                              transferDrawerProvider.notifier,
-                                            )
-                                            .setOpen(true);
-                                      }
-                                    },
-                                onClose: () =>
-                                    setState(() => _splitViewOpen = false),
-                              ),
-                            ),
-                          ),
-                        ],
-                        if (showInspector) ...[
-                          const SizedBox(width: AppTheme.gutter),
-                          SizedBox(
-                            width: 284,
-                            child: AppTheme.frostedPanel(
-                              context,
-                              enableBlur: false,
-                              child: DesktopInspectorPane(
-                                entry: inspectedEntry,
-                                selectedEntries: selected,
-                                canRename: perms.canRename,
-                                canDelete: perms.canDelete,
-                                onClose: () =>
-                                    setState(() => _inspectorOpen = false),
-                                onOpen: inspectedEntry == null
-                                    ? null
-                                    : () => _open(inspectedEntry),
-                                onDownload:
-                                    inspectedEntry == null ||
-                                        ref.watch(isLocalStorageActiveProvider)
-                                    ? null
-                                    : () => _enqueueDownload(
-                                        context,
-                                        ref,
-                                        inspectedEntry,
-                                      ),
-                                onShare:
-                                    inspectedEntry == null ||
-                                        inspectedEntry.isDir
-                                    ? null
-                                    : () => unawaited(
-                                        _openShareDialog(
+                                  });
+                                } else {
+                                  _splitServerId = sid;
+                                  _splitPath = path;
+                                }
+                              },
+                              onTransferToPrimary:
+                                  ({
+                                    required String srcServerId,
+                                    required String srcDir,
+                                    required List<String> names,
+                                    required bool isMove,
+                                  }) async {
+                                    final dstSid = ref.read(
+                                      activeServerIdProvider,
+                                    );
+                                    if (dstSid == null) return false;
+                                    final outcome =
+                                        await BrowserEntryActions.transferWithConflictResolution(
                                           context,
-                                          inspectedEntry,
-                                        ),
-                                      ),
-                                isFavorite:
-                                    inspectedEntry != null &&
-                                    activeServerId != null &&
-                                    libraryState.isFavorite(
-                                      activeServerId,
-                                      inspectedEntry.path,
-                                    ),
-                                onToggleFavorite:
-                                    inspectedEntry == null ||
-                                        activeServerId == null
-                                    ? null
-                                    : () => ref
-                                          .read(libraryProvider.notifier)
-                                          .toggleFavorite(
-                                            serverId: activeServerId,
-                                            entry: inspectedEntry,
+                                          ref,
+                                          srcServerId: srcServerId,
+                                          srcDir: srcDir,
+                                          dstServerId: dstSid,
+                                          dstDir: ref
+                                              .read(browserProvider)
+                                              .path,
+                                          names: names,
+                                          isMove: isMove,
+                                          openTransferDrawer: true,
+                                        );
+                                    if (outcome.cancelled || outcome.hasError) {
+                                      return false;
+                                    }
+                                    if (context.mounted) {
+                                      final s = ref.read(appStringsProvider);
+                                      if (outcome.executedCount == 0 &&
+                                          outcome.skippedCount > 0) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  s.l10n.conflictAllSkipped(
+                                                    outcome.skippedCount,
+                                                  ),
+                                                ),
+                                              ),
+                                            );
+                                      } else if (outcome.executedCount > 0) {
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              outcome.queuedTasks > 0
+                                                  ? s.l10n
+                                                        .queuedFileSForTransfer(
+                                                          outcome.queuedTasks,
+                                                        )
+                                                  : isMove
+                                                  ? s.l10n.movedItemSHere(
+                                                      outcome.executedCount,
+                                                    )
+                                                  : s.l10n.copiedItemSHere(
+                                                      outcome.executedCount,
+                                                    ),
+                                            ),
                                           ),
-                                onRename: inspectedEntry == null
-                                    ? null
-                                    : () => _promptRename(
-                                        context,
-                                        ref,
+                                        );
+                                      }
+                                    }
+                                    return outcome.executedCount > 0;
+                                  },
+                              onClose: () =>
+                                  setState(() => _splitViewOpen = false),
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (showInspector) ...[
+                        const SizedBox(width: AppTheme.gutter),
+                        SizedBox(
+                          width: 284,
+                          child: AppTheme.frostedPanel(
+                            context,
+                            enableBlur: false,
+                            child: DesktopInspectorPane(
+                              entry: inspectedEntry,
+                              selectedEntries: selected,
+                              canRename: perms.canRename,
+                              canDelete: perms.canDelete,
+                              onClose: () =>
+                                  setState(() => _inspectorOpen = false),
+                              onOpen: inspectedEntry == null
+                                  ? null
+                                  : () => _open(inspectedEntry),
+                              onDownload:
+                                  inspectedEntry == null ||
+                                      ref.watch(isLocalStorageActiveProvider)
+                                  ? null
+                                  : () => _enqueueDownload(
+                                      context,
+                                      ref,
+                                      inspectedEntry,
+                                    ),
+                              onShare:
+                                  inspectedEntry == null || inspectedEntry.isDir
+                                  ? null
+                                  : () => unawaited(
+                                      _openShareDialog(context, inspectedEntry),
+                                    ),
+                              isFavorite:
+                                  inspectedEntry != null &&
+                                  activeServerId != null &&
+                                  libraryState.isFavorite(
+                                    activeServerId,
+                                    inspectedEntry.path,
+                                  ),
+                              onToggleFavorite:
+                                  inspectedEntry == null ||
+                                      activeServerId == null
+                                  ? null
+                                  : () => ref
+                                        .read(libraryProvider.notifier)
+                                        .toggleFavorite(
+                                          serverId: activeServerId,
+                                          entry: inspectedEntry,
+                                        ),
+                              onRename: inspectedEntry == null
+                                  ? null
+                                  : () => _promptRename(
+                                      context,
+                                      ref,
+                                      inspectedEntry,
+                                    ),
+                              onDelete: inspectedEntry == null
+                                  ? null
+                                  : () => unawaited(
+                                      _confirmAndDelete(context, <FileEntry>[
                                         inspectedEntry,
-                                      ),
-                                onDelete: inspectedEntry == null
-                                    ? null
-                                    : () => unawaited(
-                                        _confirmAndDelete(context, <FileEntry>[
-                                          inspectedEntry,
-                                        ]),
-                                      ),
-                                onBatchDownload: () => unawaited(
-                                  _batchDownload(context, ref, selected),
-                                ),
-                                onBatchDelete: () => unawaited(
-                                  _confirmAndDelete(context, selected),
-                                ),
+                                      ]),
+                                    ),
+                              onBatchDownload: () => unawaited(
+                                _batchDownload(context, ref, selected),
+                              ),
+                              onBatchDelete: () => unawaited(
+                                _confirmAndDelete(context, selected),
                               ),
                             ),
                           ),
-                        ],
-                        if (showTransfers) ...[
-                          const SizedBox(width: AppTheme.gutter),
-                          SizedBox(
-                            width: 304,
-                            child: AppTheme.frostedPanel(
-                              context,
-                              enableBlur: false,
-                              child: const TransfersPanel(compact: true),
-                            ),
-                          ),
-                        ],
+                        ),
                       ],
-                    ),
-                  );
-                },
-              ),
+                      if (showTransfers) ...[
+                        const SizedBox(width: AppTheme.gutter),
+                        SizedBox(
+                          width: 304,
+                          child: AppTheme.frostedPanel(
+                            context,
+                            enableBlur: false,
+                            child: const TransfersPanel(compact: true),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
             ),
           ),
         ),

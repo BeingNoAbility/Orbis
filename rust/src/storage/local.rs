@@ -217,13 +217,12 @@ fn metadata_to_entry(name: String, vpath: String, meta: &std::fs::Metadata) -> F
     }
 }
 
-/// Recursively copies a file or directory tree from `src` to `dst`, guarding
-/// against self-nesting (`dst` inside `src`) and symlink cycles.
-fn copy_recursive_blocking(src: &Path, dst: &Path) -> CoreResult<()> {
-    let mut visited = std::collections::HashSet::new();
+/// Resolves `dst`'s effective canonical path (even if `dst` does not yet exist)
+/// and returns `(src_canon, dst_resolved)` while rejecting self-nesting
+/// (`dst` strictly inside `src`).
+fn check_self_nesting(src: &Path, dst: &Path) -> CoreResult<(PathBuf, Option<PathBuf>)> {
     let src_canon = std::fs::canonicalize(src)
         .map_err(|e| CoreError::Io(format!("stat {}: {e}", src.display())))?;
-    // Resolve destination's nearest existing ancestor to detect self-nesting copy.
     let mut ancestor = dst;
     let mut suffix_parts = Vec::new();
     while !ancestor.exists() {
@@ -235,21 +234,66 @@ fn copy_recursive_blocking(src: &Path, dst: &Path) -> CoreResult<()> {
             _ => break,
         }
     }
+    let mut resolved = None;
     if ancestor.exists() {
         if let Ok(mut dst_resolved) = std::fs::canonicalize(ancestor) {
             for part in suffix_parts.into_iter().rev() {
                 dst_resolved.push(part);
             }
-            if dst_resolved == src_canon || dst_resolved.starts_with(&src_canon) {
+            if dst_resolved.starts_with(&src_canon) && dst_resolved != src_canon {
                 return Err(CoreError::InvalidArgument(format!(
-                    "cannot copy directory '{}' into itself or its descendant '{}'",
+                    "cannot copy or move directory '{}' into its descendant '{}'",
                     src.display(),
                     dst.display()
                 )));
             }
+            resolved = Some(dst_resolved);
+        }
+    }
+    Ok((src_canon, resolved))
+}
+
+/// Recursively copies a file or directory tree from `src` to `dst`, guarding
+/// against self-nesting (`dst` inside `src`) and symlink cycles.
+fn copy_recursive_blocking(src: &Path, dst: &Path) -> CoreResult<()> {
+    let mut visited = std::collections::HashSet::new();
+    let (src_canon, dst_resolved) = check_self_nesting(src, dst)?;
+    if let Some(ref resolved) = dst_resolved {
+        if resolved == &src_canon {
+            return Err(CoreError::InvalidArgument(format!(
+                "cannot copy directory '{}' onto itself '{}'",
+                src.display(),
+                dst.display()
+            )));
         }
     }
     copy_recursive_inner(src, dst, &mut visited)
+}
+
+/// Removes an existing file, symlink, or directory tree at `target`.
+fn remove_existing_blocking(target: &Path) -> CoreResult<()> {
+    let meta = match std::fs::symlink_metadata(target) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(CoreError::Io(format!("stat {}: {e}", target.display()))),
+    };
+    if meta.is_dir() && !meta.file_type().is_symlink() {
+        std::fs::remove_dir_all(target).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                CoreError::PermissionDenied(format!("remove {}: {e}", target.display()))
+            } else {
+                CoreError::Io(format!("remove {}: {e}", target.display()))
+            }
+        })
+    } else {
+        std::fs::remove_file(target).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                CoreError::PermissionDenied(format!("remove {}: {e}", target.display()))
+            } else {
+                CoreError::Io(format!("remove {}: {e}", target.display()))
+            }
+        })
+    }
 }
 
 fn copy_recursive_inner(
@@ -299,28 +343,140 @@ fn copy_recursive_inner(
     Ok(())
 }
 
-/// Checks whether the current process can create, modify, or delete entries
-/// inside `path` (falling back to the nearest existing ancestor directory).
-pub(crate) fn is_local_dir_writable(path: &Path) -> bool {
-    let mut candidate = path;
-    while !candidate.exists() {
-        match candidate.parent() {
-            Some(parent) => candidate = parent,
-            None => return false,
-        }
+/// Pure classifier for Win32 `GetLastError()` codes returned when opening an
+/// existing directory with `FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY`.
+///
+/// - `Some(false)`: definitive permission denial or write-protected volume.
+/// - `None`: unsupported virtual/FUSE filesystem error code that should fall back
+///   to checking the volume's `FILE_READ_ONLY_VOLUME` flag.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn classify_win32_dir_access_error(code: u32) -> Option<bool> {
+    const WIN32_ERROR_INVALID_FUNCTION: u32 = 1;
+    const WIN32_ERROR_ACCESS_DENIED: u32 = 5;
+    const WIN32_ERROR_WRITE_PROTECT: u32 = 19;
+    const WIN32_ERROR_NOT_SUPPORTED: u32 = 50;
+    const WIN32_ERROR_INVALID_PARAMETER: u32 = 87;
+    const WIN32_ERROR_PRIVILEGE_NOT_HELD: u32 = 1314;
+    const WIN32_ERROR_CANT_ACCESS_FILE: u32 = 1920;
+
+    match code {
+        WIN32_ERROR_ACCESS_DENIED
+        | WIN32_ERROR_WRITE_PROTECT
+        | WIN32_ERROR_PRIVILEGE_NOT_HELD
+        | WIN32_ERROR_CANT_ACCESS_FILE => Some(false),
+        WIN32_ERROR_INVALID_FUNCTION
+        | WIN32_ERROR_NOT_SUPPORTED
+        | WIN32_ERROR_INVALID_PARAMETER => None,
+        _ => Some(false),
     }
-    let dir = if candidate.is_file() {
-        candidate.parent().unwrap_or(candidate)
-    } else {
-        candidate
+}
+
+#[cfg(windows)]
+fn is_windows_volume_read_only(wide_dir: &[u16]) -> Option<bool> {
+    use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
+    const FILE_READ_ONLY_VOLUME: u32 = 0x0008_0000;
+
+    let mut vol_root = vec![0u16; wide_dir.len().max(260) + 16];
+    let ok_root = unsafe {
+        GetVolumePathNameW(
+            wide_dir.as_ptr(),
+            vol_root.as_mut_ptr(),
+            vol_root.len() as u32,
+        )
     };
-    let meta = match std::fs::metadata(dir) {
-        Ok(m) => m,
-        Err(_) => return false,
+    if ok_root == 0 {
+        return None;
+    }
+    let mut fs_flags: u32 = 0;
+    let ok_info = unsafe {
+        GetVolumeInformationW(
+            vol_root.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut fs_flags,
+            std::ptr::null_mut(),
+            0,
+        )
     };
-    if meta.permissions().readonly() {
+    if ok_info == 0 {
+        return None;
+    }
+    Some((fs_flags & FILE_READ_ONLY_VOLUME) != 0)
+}
+
+#[cfg(windows)]
+fn is_windows_dir_writable(dir: &Path) -> bool {
+    use std::iter::once;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(once(0)).collect();
+    if is_windows_volume_read_only(&wide) == Some(true) {
         return false;
     }
+    // Ask the NT kernel (`SeAccessCheck`) directly whether the current process
+    // token holds `FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY` on `dir`.
+    // - Zero disk writes / zero `mtime` mutation / zero AV or OneDrive noise.
+    // - Completely ignores Windows Explorer's `FILE_ATTRIBUTE_READONLY` (`desktop.ini`)
+    //   flag on Desktop / Documents / Downloads / Pictures / Music / Videos.
+    // - Enforces real NTFS DACLs & Deny ACEs on `System Volume Information`,
+    //   `C:\Program Files`, `C:\Windows\System32`, etc.
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle != INVALID_HANDLE_VALUE {
+        unsafe {
+            CloseHandle(handle);
+        }
+        return true;
+    }
+    let err = unsafe { GetLastError() };
+    match classify_win32_dir_access_error(err) {
+        Some(result) => result,
+        None => is_windows_volume_read_only(&wide)
+            .map(|ro| !ro)
+            .unwrap_or(true),
+    }
+}
+
+/// Checks whether the current process can create, modify, or delete entries
+/// inside `path` (falling back to the nearest existing ancestor directory ONLY
+/// when `path` genuinely does not exist yet — never on `PermissionDenied`).
+pub(crate) fn is_local_dir_writable(path: &Path) -> bool {
+    let mut candidate = path;
+    let dir = loop {
+        match std::fs::metadata(candidate) {
+            Ok(meta) => {
+                break if meta.is_file() {
+                    candidate.parent().unwrap_or(candidate)
+                } else {
+                    candidate
+                };
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => match candidate.parent() {
+                Some(parent) => candidate = parent,
+                None => return false,
+            },
+            // PermissionDenied (e.g. `C:\System Volume Information` or Unix `0000` dir)
+            // must immediately return false instead of walking up to a writable parent.
+            Err(_) => return false,
+        }
+    };
+
     #[cfg(unix)]
     {
         use std::ffi::{c_char, c_int, CString};
@@ -335,8 +491,13 @@ pub(crate) fn is_local_dir_writable(path: &Path) -> bool {
             Err(_) => false,
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
+        is_windows_dir_writable(dir)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = dir;
         true
     }
 }
@@ -597,77 +758,88 @@ impl StorageProvider for LocalStorageProvider {
     }
 
     async fn copy_items(&self, src_dir: &str, dst_dir: &str, names: &[String]) -> CoreResult<()> {
+        for name in names {
+            self.copy_item_resolved(src_dir, dst_dir, name, name, false)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn move_items(&self, src_dir: &str, dst_dir: &str, names: &[String]) -> CoreResult<()> {
+        for name in names {
+            self.move_item_resolved(src_dir, dst_dir, name, name, false)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn copy_item_resolved(
+        &self,
+        src_dir: &str,
+        dst_dir: &str,
+        src_name: &str,
+        dst_name: &str,
+        overwrite: bool,
+    ) -> CoreResult<()> {
         let src_norm = normalize_virtual_path(src_dir);
         let dst_norm = normalize_virtual_path(dst_dir);
-        let pairs: Vec<(PathBuf, PathBuf)> = names
-            .iter()
-            .map(|n| {
-                (
-                    local_virtual_to_fs_path(&join_virtual_path(&src_norm, n)),
-                    local_virtual_to_fs_path(&join_virtual_path(&dst_norm, n)),
-                )
-            })
-            .collect();
+        let src = local_virtual_to_fs_path(&join_virtual_path(&src_norm, src_name));
+        let dst = local_virtual_to_fs_path(&join_virtual_path(&dst_norm, dst_name));
+        let dst_label = dst_name.to_string();
         tokio::task::spawn_blocking(move || -> CoreResult<()> {
-            for (src, dst) in pairs {
-                if src == dst {
-                    continue;
-                }
-                if dst.exists() {
-                    return Err(CoreError::Conflict(format!(
-                        "file [{}] exists",
-                        dst.file_name()
-                            .map(|s| s.to_string_lossy().to_string())
-                            .unwrap_or_default()
-                    )));
-                }
-                copy_recursive_blocking(&src, &dst)?;
+            let (src_canon, dst_resolved) = check_self_nesting(&src, &dst)?;
+            if dst_resolved.as_ref() == Some(&src_canon) {
+                // Never overwrite/copy onto the exact same path.
+                return Ok(());
             }
+            let dst_exists = std::fs::symlink_metadata(&dst).is_ok();
+            if dst_exists {
+                if !overwrite {
+                    return Err(CoreError::Conflict(format!("file [{dst_label}] exists")));
+                }
+                remove_existing_blocking(&dst)?;
+            }
+            copy_recursive_blocking(&src, &dst)?;
             Ok(())
         })
         .await
         .map_err(|e| CoreError::Io(format!("local copy task failed: {e}")))?
     }
 
-    async fn move_items(&self, src_dir: &str, dst_dir: &str, names: &[String]) -> CoreResult<()> {
+    async fn move_item_resolved(
+        &self,
+        src_dir: &str,
+        dst_dir: &str,
+        src_name: &str,
+        dst_name: &str,
+        overwrite: bool,
+    ) -> CoreResult<()> {
         let src_norm = normalize_virtual_path(src_dir);
         let dst_norm = normalize_virtual_path(dst_dir);
-        let pairs: Vec<(PathBuf, PathBuf)> = names
-            .iter()
-            .map(|n| {
-                (
-                    local_virtual_to_fs_path(&join_virtual_path(&src_norm, n)),
-                    local_virtual_to_fs_path(&join_virtual_path(&dst_norm, n)),
-                )
-            })
-            .collect();
+        let src = local_virtual_to_fs_path(&join_virtual_path(&src_norm, src_name));
+        let dst = local_virtual_to_fs_path(&join_virtual_path(&dst_norm, dst_name));
+        let dst_label = dst_name.to_string();
         tokio::task::spawn_blocking(move || -> CoreResult<()> {
-            for (src, dst) in pairs {
-                if src == dst {
-                    continue;
+            let (src_canon, dst_resolved) = check_self_nesting(&src, &dst)?;
+            if dst_resolved.as_ref() == Some(&src_canon) {
+                return Ok(());
+            }
+            let dst_exists = std::fs::symlink_metadata(&dst).is_ok();
+            if dst_exists {
+                if !overwrite {
+                    return Err(CoreError::Conflict(format!("file [{dst_label}] exists")));
                 }
-                if dst.exists() {
-                    return Err(CoreError::Conflict(format!(
-                        "file [{}] exists",
-                        dst.file_name()
-                            .map(|s| s.to_string_lossy().to_string())
-                            .unwrap_or_default()
-                    )));
+                remove_existing_blocking(&dst)?;
+            }
+            if let Some(parent) = dst.parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent)?;
                 }
-                if let Some(parent) = dst.parent() {
-                    if !parent.as_os_str().is_empty() {
-                        std::fs::create_dir_all(parent)?;
-                    }
-                }
-                // Try O(1) atomic rename first; fall back to copy + delete on cross-device moves (EXDEV).
-                if std::fs::rename(&src, &dst).is_err() {
-                    copy_recursive_blocking(&src, &dst)?;
-                    if src.is_dir() {
-                        std::fs::remove_dir_all(&src)?;
-                    } else {
-                        std::fs::remove_file(&src)?;
-                    }
-                }
+            }
+            // Try O(1) atomic rename first; fall back to copy + delete on cross-device moves (EXDEV).
+            if std::fs::rename(&src, &dst).is_err() {
+                copy_recursive_blocking(&src, &dst)?;
+                remove_existing_blocking(&src)?;
             }
             Ok(())
         })
@@ -743,5 +915,23 @@ impl StorageProvider for LocalStorageProvider {
             has_more: false,
             from_cache: false,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::classify_win32_dir_access_error;
+
+    #[test]
+    fn classify_win32_dir_access_error_maps_denials_vs_unsupported_fs() {
+        // Definitive denials / write-protected volume
+        assert_eq!(classify_win32_dir_access_error(5), Some(false)); // ERROR_ACCESS_DENIED
+        assert_eq!(classify_win32_dir_access_error(19), Some(false)); // ERROR_WRITE_PROTECT
+        assert_eq!(classify_win32_dir_access_error(1314), Some(false)); // ERROR_PRIVILEGE_NOT_HELD
+        assert_eq!(classify_win32_dir_access_error(1920), Some(false)); // ERROR_CANT_ACCESS_FILE
+                                                                        // Virtual / FUSE filesystems returning unsupported -> delegate to volume check
+        assert_eq!(classify_win32_dir_access_error(1), None); // ERROR_INVALID_FUNCTION
+        assert_eq!(classify_win32_dir_access_error(50), None); // ERROR_NOT_SUPPORTED
+        assert_eq!(classify_win32_dir_access_error(87), None); // ERROR_INVALID_PARAMETER
     }
 }

@@ -599,6 +599,7 @@ class OrbisFrostedDialog extends ConsumerWidget {
     final blur = enableBlur ?? !isTv;
     return Dialog(
       backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
       elevation: 0,
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
       child: ConstrainedBox(

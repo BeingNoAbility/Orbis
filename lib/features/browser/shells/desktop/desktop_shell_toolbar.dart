@@ -26,8 +26,46 @@ extension _DesktopShellToolbar on _DesktopShellState {
       _toggleTransferDrawer();
       return KeyEventResult.handled;
     }
+    if (_splitViewOpen && _splitScopeNode.hasFocus) {
+      // Secondary Split View pane owns its own scoped file shortcuts.
+      if (hit('toggleSplitView', 'Ctrl+\\')) {
+        _updateState(() => _splitViewOpen = false);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      if (_selectedPaths.isNotEmpty) {
+        _clearSelection();
+        return KeyEventResult.handled;
+      }
+      if (_search.text.isNotEmpty ||
+          _activeTab.localFilter.isNotEmpty ||
+          state.isSearching) {
+        _clearFilterState();
+        return KeyEventResult.handled;
+      }
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
+        HardwareKeyboard.instance.isAltPressed) {
+      _navigateBack();
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowRight &&
+        HardwareKeyboard.instance.isAltPressed) {
+      _navigateForward();
+      return KeyEventResult.handled;
+    }
     if (_section != DesktopContentSection.files) {
       return KeyEventResult.ignored;
+    }
+    if (hit('refresh', 'F5')) {
+      notifier.refresh();
+      return KeyEventResult.handled;
+    }
+    if (hit('focusSearch', 'Ctrl+F')) {
+      _searchFocus.requestFocus();
+      return KeyEventResult.handled;
     }
     if (hit('toggleInspector', 'Ctrl+I')) {
       final next = !_inspectorOpen;

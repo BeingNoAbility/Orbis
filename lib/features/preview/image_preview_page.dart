@@ -26,6 +26,7 @@ class ImagePreviewPage extends ConsumerStatefulWidget {
   const ImagePreviewPage({
     required this.remotePath,
     required this.displayName,
+    this.serverId,
     super.key,
   });
 
@@ -34,6 +35,9 @@ class ImagePreviewPage extends ConsumerStatefulWidget {
 
   /// Name shown in the app bar.
   final String displayName;
+
+  /// Optional explicit server ID (falls back to [activeServerIdProvider]).
+  final String? serverId;
 
   @override
   ConsumerState<ImagePreviewPage> createState() => _ImagePreviewPageState();
@@ -54,10 +58,18 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
   bool _isZoomed = false;
   Offset? _lastDoubleTapLocalPos;
 
+  String? get _effectiveServerId =>
+      widget.serverId ?? ref.read(activeServerIdProvider);
+
   @override
   void initState() {
     super.initState();
-    final browserEntries = ref.read(browserProvider).entries;
+    final sameServer =
+        widget.serverId == null ||
+        widget.serverId == ref.read(activeServerIdProvider);
+    final browserEntries = sameServer
+        ? ref.read(browserProvider).entries
+        : const <FileEntry>[];
     final siblings = browserEntries
         .where((e) => !e.isDir && e.fileType == FileType.image)
         .toList();
@@ -121,7 +133,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
   Future<void> _resolveIndex(int index) async {
     if (index < 0 || index >= _images.length) return;
     if (_resolvedUrls.containsKey(index) || _inFlight.contains(index)) return;
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = _effectiveServerId;
     if (serverId == null) {
       if (mounted) {
         setState(() => _errors[index] = 'No server selected');
@@ -201,7 +213,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
   }
 
   Future<void> _downloadCurrent(FileEntry entry) async {
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = _effectiveServerId;
     if (serverId == null || !mounted) return;
     final strings = ref.read(appStringsProvider);
     final target = await NativeFileBridge.pickSaveFilePath(
@@ -223,7 +235,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
   }
 
   Future<void> _shareOrOpenExternally(FileEntry entry) async {
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = _effectiveServerId;
     if (serverId == null || !mounted) return;
     await SmartExternalOpener.open(
       context: context,

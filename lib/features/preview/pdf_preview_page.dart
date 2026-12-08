@@ -21,6 +21,7 @@ class PdfPreviewPage extends ConsumerStatefulWidget {
   const PdfPreviewPage({
     required this.remotePath,
     required this.displayName,
+    this.serverId,
     super.key,
   });
 
@@ -29,6 +30,9 @@ class PdfPreviewPage extends ConsumerStatefulWidget {
 
   /// Human-readable file name shown in the app bar.
   final String displayName;
+
+  /// Optional explicit server ID (falls back to [activeServerIdProvider]).
+  final String? serverId;
 
   @override
   ConsumerState<PdfPreviewPage> createState() => _PdfPreviewPageState();
@@ -64,7 +68,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
       _reloadToken += 1;
     });
 
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
       setState(() {
         _error = 'No server selected';
@@ -92,7 +96,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
   }
 
   Future<void> _openExternally() async {
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null || !mounted) return;
     await SmartExternalOpener.open(
       context: context,

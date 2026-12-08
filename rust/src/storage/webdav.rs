@@ -143,6 +143,11 @@ impl WebDavProvider {
                 message.to_string()
             }),
             404 => CoreError::NotFound(path.to_string()),
+            409 | 412 => CoreError::Conflict(if message.is_empty() {
+                format!("destination already exists: {path}")
+            } else {
+                message.to_string()
+            }),
             429 => CoreError::RateLimited {
                 retry_after_secs: None,
             },
@@ -237,6 +242,33 @@ impl WebDavProvider {
         let xml = body_text;
         let exclude_self = if depth == "0" { None } else { Some(path) };
         parse_multistatus_inner(&xml, &self.base_path, exclude_self)
+    }
+
+    async fn transfer_dav_single(
+        &self,
+        verb: &str,
+        src_dir: &str,
+        dst_dir: &str,
+        src_name: &str,
+        dst_name: &str,
+        overwrite: bool,
+    ) -> CoreResult<()> {
+        let src_parent = normalize_virtual_path(src_dir);
+        let dst_parent = normalize_virtual_path(dst_dir);
+        let src = join_virtual_path(&src_parent, src_name);
+        let dst = join_virtual_path(&dst_parent, dst_name);
+        if src == dst {
+            return Ok(());
+        }
+        let method = custom_method(verb)?;
+        let src_url = self.url_for(&src);
+        let dst_url = self.url_for(&dst);
+        let req = self
+            .authorize(self.http.request(method, &src_url))
+            .header("Destination", dst_url)
+            .header("Overwrite", if overwrite { "T" } else { "F" });
+        self.send_checked(req, &dst, &[201, 204]).await?;
+        Ok(())
     }
 
     async fn transfer_dav_items(
@@ -594,6 +626,30 @@ impl StorageProvider for WebDavProvider {
 
     async fn move_items(&self, src_dir: &str, dst_dir: &str, names: &[String]) -> CoreResult<()> {
         self.transfer_dav_items("MOVE", src_dir, dst_dir, names)
+            .await
+    }
+
+    async fn copy_item_resolved(
+        &self,
+        src_dir: &str,
+        dst_dir: &str,
+        src_name: &str,
+        dst_name: &str,
+        overwrite: bool,
+    ) -> CoreResult<()> {
+        self.transfer_dav_single("COPY", src_dir, dst_dir, src_name, dst_name, overwrite)
+            .await
+    }
+
+    async fn move_item_resolved(
+        &self,
+        src_dir: &str,
+        dst_dir: &str,
+        src_name: &str,
+        dst_name: &str,
+        overwrite: bool,
+    ) -> CoreResult<()> {
+        self.transfer_dav_single("MOVE", src_dir, dst_dir, src_name, dst_name, overwrite)
             .await
     }
 

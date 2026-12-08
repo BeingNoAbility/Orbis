@@ -16,6 +16,7 @@ class FileInfoPreviewPage extends ConsumerStatefulWidget {
   const FileInfoPreviewPage({
     required this.remotePath,
     required this.displayName,
+    this.serverId,
     this.fileSize = 0,
     this.fileTypeName = 'other',
     super.key,
@@ -26,6 +27,9 @@ class FileInfoPreviewPage extends ConsumerStatefulWidget {
 
   /// File name shown in the header.
   final String displayName;
+
+  /// Optional explicit server ID (falls back to [activeServerIdProvider]).
+  final String? serverId;
 
   /// File size in bytes when known.
   final int fileSize;
@@ -58,7 +62,7 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
 
   Future<String?> _ensureDirectLink() async {
     if (_proxyUrl != null) return _proxyUrl;
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) return null;
     setState(() => _resolving = true);
     try {
@@ -79,7 +83,7 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
   }
 
   Future<void> _openExternally() async {
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null || !mounted) return;
     setState(() => _resolving = true);
     try {

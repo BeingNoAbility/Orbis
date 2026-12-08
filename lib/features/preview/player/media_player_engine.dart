@@ -360,7 +360,7 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
   }
 
   Future<void> _prepare() async {
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
       _updateState(() {
         _error = 'No server selected';
@@ -402,8 +402,9 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
     String serverId,
     CoreRepository repository,
   ) async {
+    final activeSid = ref.read(activeServerIdProvider);
     final browserState = ref.read(browserProvider);
-    var entries = browserState.path == _parentDir
+    var entries = (serverId == activeSid && browserState.path == _parentDir)
         ? browserState.entries
         : const <FileEntry>[];
 
@@ -600,7 +601,8 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
       _playlistIndex = nextIndex;
     });
     final browserState = ref.read(browserProvider);
-    if (browserState.path == _parentDir) {
+    if (serverId == ref.read(activeServerIdProvider) &&
+        browserState.path == _parentDir) {
       _updateDirectoryDerivedState(browserState.entries);
     }
     var activeBackend = backend;

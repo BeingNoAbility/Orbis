@@ -712,6 +712,45 @@ class BrowserNotifier extends Notifier<BrowserState> {
     }
   }
 
+  /// Unified 4-way transfer with explicit per-item conflict resolutions
+  /// (`srcName`, `dstName`, `overwrite`).
+  ///
+  /// Returns the number of background transfer tasks queued (`0` for instant
+  /// same-site copy/move), or `-1` on error.
+  Future<int> transferResolvedItemsTo({
+    required String srcServerId,
+    required String srcDir,
+    required String dstServerId,
+    required String dstDir,
+    required List<ResolvedTransferItem> items,
+    required bool isMove,
+  }) async {
+    if (items.isEmpty) return 0;
+    try {
+      final tasks = await ref
+          .read(coreRepositoryProvider)
+          .transferItemsResolved(
+            srcServerId: srcServerId,
+            srcDir: srcDir,
+            dstServerId: dstServerId,
+            dstDir: dstDir,
+            items: items,
+            isMove: isMove,
+          );
+      if (!ref.mounted) return tasks.length;
+      if (tasks.isNotEmpty) {
+        await ref.read(transferListProvider.notifier).reload();
+      } else if (srcServerId == _serverId || dstServerId == _serverId) {
+        await refresh();
+      }
+      return tasks.length;
+    } catch (error) {
+      if (!ref.mounted) return -1;
+      state = state.copyWith(errorMessage: error.toString());
+      return -1;
+    }
+  }
+
   /// Unified 4-way transfer (Same-site / Local <-> Remote / Cross-site Relay).
   ///
   /// Returns the number of background transfer tasks queued (`0` for instant

@@ -452,6 +452,42 @@ pub struct ExternalLaunchTarget {
     pub provider_label: String,
 }
 
+/// Metadata describing a single destination filename collision detected before
+/// executing a copy, move, paste, split-pane transfer, or upload.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TransferConflictInfo {
+    /// Colliding entry name (basename).
+    pub name: String,
+    /// True when source and destination point to the exact same storage & directory
+    /// (overwrite must be disabled to prevent self-destruction).
+    pub is_same_location: bool,
+    /// True when the source item is a directory.
+    pub src_is_dir: bool,
+    /// Source file size in bytes (`0` for directories or when unknown).
+    pub src_size: i64,
+    /// Source last-modified timestamp in Unix seconds (`0` when unknown).
+    pub src_modified_at: i64,
+    /// True when the existing destination entry is a directory.
+    pub dst_is_dir: bool,
+    /// Existing destination file size in bytes (`0` for directories or when unknown).
+    pub dst_size: i64,
+    /// Existing destination last-modified timestamp in Unix seconds (`0` when unknown).
+    pub dst_modified_at: i64,
+    /// Guaranteed-unused target filename in the destination directory for "Keep both".
+    pub suggested_rename: String,
+}
+
+/// Per-item execution plan produced after resolving any name conflicts.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ResolvedTransferItem {
+    /// Original entry name inside `src_dir`.
+    pub src_name: String,
+    /// Target entry name inside `dst_dir` (equals `src_name` unless "Keep both" renamed it).
+    pub dst_name: String,
+    /// Whether an existing target at `dst_dir/dst_name` should be replaced.
+    pub overwrite: bool,
+}
+
 /// Lifecycle phase of the Desktop on-demand Local OpenList sidecar engine.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum SidecarPhase {
@@ -622,6 +658,48 @@ pub fn infer_file_type(name: &str, is_dir: bool) -> FileType {
         | "lrc" | "toml" | "ini" | "rs" | "dart" => FileType::Text,
         _ => FileType::Other,
     }
+}
+
+/// Generates a unique filename/folder name in a directory by appending ` (1)`,
+/// ` (2)`, … before the extension while preserving dotfiles (`.env` -> `.env (1)`)
+/// and common multi-part archive extensions (`backup.tar.gz` -> `backup (1).tar.gz`).
+pub fn suggest_unique_name<F>(name: &str, is_dir: bool, exists: F) -> String
+where
+    F: Fn(&str) -> bool,
+{
+    const MULTI_EXTS: &[&str] = &[
+        ".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar.lz4", ".tar.br",
+    ];
+    let (stem, ext) = if is_dir {
+        (name, "")
+    } else {
+        let lower = name.to_ascii_lowercase();
+        if let Some(mext) = MULTI_EXTS
+            .iter()
+            .find(|suffix| lower.ends_with(**suffix) && name.len() > suffix.len())
+        {
+            let split_at = name.len() - mext.len();
+            (&name[..split_at], &name[split_at..])
+        } else if let Some(dot) = name.rfind('.') {
+            if dot == 0 {
+                // Hidden dotfile with no extension (e.g. `.gitignore`).
+                (name, "")
+            } else {
+                (&name[..dot], &name[dot..])
+            }
+        } else {
+            (name, "")
+        }
+    };
+
+    for idx in 1..=9_999u32 {
+        let candidate = format!("{stem} ({idx}){ext}");
+        if !exists(&candidate) {
+            return candidate;
+        }
+    }
+    let fallback = format!("{stem} ({}){ext}", uuid::Uuid::new_v4().simple());
+    fallback
 }
 
 /// Priority-ordered local folder cover stems (no external scraping).
@@ -798,5 +876,34 @@ mod tests {
 
         let none_entries = vec![mk("movie.mkv", false), mk("notes.txt", false)];
         assert!(detect_folder_cover(&none_entries).is_none());
+    }
+
+    #[test]
+    fn suggest_unique_name_preserves_extensions_dotfiles_multi_exts_and_folders() {
+        let taken: std::collections::HashSet<&str> = [
+            "report.pdf",
+            "report (1).pdf",
+            "archive.tar.gz",
+            ".env",
+            "Photos",
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            suggest_unique_name("report.pdf", false, |c| taken.contains(c)),
+            "report (2).pdf"
+        );
+        assert_eq!(
+            suggest_unique_name("archive.tar.gz", false, |c| taken.contains(c)),
+            "archive (1).tar.gz"
+        );
+        assert_eq!(
+            suggest_unique_name(".env", false, |c| taken.contains(c)),
+            ".env (1)"
+        );
+        assert_eq!(
+            suggest_unique_name("Photos", true, |c| taken.contains(c)),
+            "Photos (1)"
+        );
     }
 }

@@ -1703,5 +1703,61 @@
   "subtitleTextOnlyNote": "Scale & vertical position apply to SRT/VTT text subtitles; libass & Blu-ray PGS keep native styling",
   "appCacheTitle": "App Cache",
   "appCacheMobileSubtitle": "Inspect and selectively clear directory cache, artwork, archive indexes & temp files",
-  "uploadInsufficientSpace": "Not enough free storage space to stage the selected file for upload"
+  "uploadInsufficientSpace": "Not enough free storage space to stage the selected file for upload",
+  "conflictDialogTitle": "Name Conflict ({current} / {total})",
+  "@conflictDialogTitle": {
+    "placeholders": {
+      "current": {
+        "type": "Object"
+      },
+      "total": {
+        "type": "Object"
+      }
+    }
+  },
+  "conflictExistsSubtitle": "\"{name}\" already exists in the destination",
+  "@conflictExistsSubtitle": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "conflictSourceLabel": "Source",
+  "conflictExistingLabel": "Existing",
+  "conflictFolderOverwriteWarn": "Replacing will overwrite the existing destination folder and all of its contents",
+  "conflictSameLocationHint": "Source and destination are the same folder; overwrite is disabled to prevent data loss",
+  "conflictKeepBothPreview": "Keep both will save as: {name}",
+  "@conflictKeepBothPreview": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "conflictApplyToRemaining": "Apply this choice to all {count} remaining conflicts",
+  "@conflictApplyToRemaining": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "conflictSkip": "Skip",
+  "conflictKeepBoth": "Keep both",
+  "conflictOverwrite": "Overwrite",
+  "conflictReplaceFolder": "Replace folder",
+  "conflictAllSkipped": "Skipped all {count} conflicting item(s)",
+  "@conflictAllSkipped": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "moveRight": "Move Right",
+  "copyToLeftPane": "Copy to left pane",
+  "moveToLeftPane": "Move to left pane",
+  "copyToRightPane": "Copy to right pane",
+  "moveToRightPane": "Move to right pane"
 }

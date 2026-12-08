@@ -2899,4 +2899,70 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get uploadInsufficientSpace =>
       'Not enough free storage space to stage the selected file for upload';
+
+  @override
+  String conflictDialogTitle(Object current, Object total) {
+    return 'Name Conflict ($current / $total)';
+  }
+
+  @override
+  String conflictExistsSubtitle(Object name) {
+    return '\"$name\" already exists in the destination';
+  }
+
+  @override
+  String get conflictSourceLabel => 'Source';
+
+  @override
+  String get conflictExistingLabel => 'Existing';
+
+  @override
+  String get conflictFolderOverwriteWarn =>
+      'Replacing will overwrite the existing destination folder and all of its contents';
+
+  @override
+  String get conflictSameLocationHint =>
+      'Source and destination are the same folder; overwrite is disabled to prevent data loss';
+
+  @override
+  String conflictKeepBothPreview(Object name) {
+    return 'Keep both will save as: $name';
+  }
+
+  @override
+  String conflictApplyToRemaining(Object count) {
+    return 'Apply this choice to all $count remaining conflicts';
+  }
+
+  @override
+  String get conflictSkip => 'Skip';
+
+  @override
+  String get conflictKeepBoth => 'Keep both';
+
+  @override
+  String get conflictOverwrite => 'Overwrite';
+
+  @override
+  String get conflictReplaceFolder => 'Replace folder';
+
+  @override
+  String conflictAllSkipped(Object count) {
+    return 'Skipped all $count conflicting item(s)';
+  }
+
+  @override
+  String get moveRight => 'Move Right';
+
+  @override
+  String get copyToLeftPane => 'Copy to left pane';
+
+  @override
+  String get moveToLeftPane => 'Move to left pane';
+
+  @override
+  String get copyToRightPane => 'Copy to right pane';
+
+  @override
+  String get moveToRightPane => 'Move to right pane';
 }

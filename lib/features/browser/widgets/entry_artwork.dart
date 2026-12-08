@@ -79,6 +79,7 @@ class EntryArtwork extends ConsumerStatefulWidget {
   /// Creates the artwork widget.
   const EntryArtwork({
     required this.entry,
+    this.serverId,
     this.borderRadius = 10,
     this.iconSize = 44,
     this.darkFallback = false,
@@ -89,6 +90,9 @@ class EntryArtwork extends ConsumerStatefulWidget {
 
   /// File or directory entry.
   final FileEntry entry;
+
+  /// Optional explicit server ID (falls back to [activeServerIdProvider]).
+  final String? serverId;
 
   /// Corner radius of the clipped artwork.
   final double borderRadius;
@@ -130,12 +134,16 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
     super.dispose();
   }
 
+  String? get _effectiveServerId =>
+      widget.serverId ?? ref.read(activeServerIdProvider);
+
   @override
   void didUpdateWidget(covariant EntryArtwork oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.entry.path != widget.entry.path ||
         oldWidget.entry.thumbUrl != widget.entry.thumbUrl ||
         oldWidget.entry.isDir != widget.entry.isDir ||
+        oldWidget.serverId != widget.serverId ||
         oldWidget.fallbackCoverPath != widget.fallbackCoverPath) {
       _deferTimer?.cancel();
       _resolvedUrl = null;
@@ -144,6 +152,13 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
   }
 
   bool get _allowDirectThumbUrl {
+    final targetId = _effectiveServerId;
+    if (targetId == null || targetId == kLocalServerId) return true;
+    final servers =
+        ref.read(serverListProvider).value ?? const <ServerConfig>[];
+    for (final s in servers) {
+      if (s.id == targetId) return !s.allowInsecureTls;
+    }
     final active = ref.read(activeServerProvider);
     // Self-signed HTTPS sites must route thumbnails via the Rust loopback proxy
     // so `allowInsecureTls` is respected instead of failing Dart's HttpClient TLS check.
@@ -156,7 +171,7 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
       _resolvedUrl = thumb;
       return;
     }
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = _effectiveServerId;
     if (serverId == null) return;
     final key = widget.fallbackCoverPath != null && !widget.entry.isDir
         ? '$serverId:img:${widget.fallbackCoverPath}'
@@ -190,7 +205,7 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
       _resolvedUrl = thumb;
       return;
     }
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = _effectiveServerId;
     if (serverId == null) return;
     final expectedPath = widget.entry.path;
     final expectedIsDir = widget.entry.isDir;
@@ -220,7 +235,7 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
               if (mounted &&
                   widget.entry.path == expectedPath &&
                   widget.entry.isDir == expectedIsDir &&
-                  ref.read(activeServerIdProvider) == serverId &&
+                  _effectiveServerId == serverId &&
                   url != null &&
                   url.isNotEmpty) {
                 setState(() => _resolvedUrl = url);
@@ -264,7 +279,7 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
               if (mounted &&
                   widget.entry.path == expectedPath &&
                   !widget.entry.isDir &&
-                  ref.read(activeServerIdProvider) == serverId &&
+                  _effectiveServerId == serverId &&
                   url.isNotEmpty) {
                 setState(() => _resolvedUrl = url);
               }
@@ -312,7 +327,7 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
           errorBuilder: (_, _, _) {
             // Evict potentially expired/evicted loopback proxy URLs so future
             // mounts re-resolve fresh artwork cleanly.
-            final serverId = ref.read(activeServerIdProvider);
+            final serverId = _effectiveServerId;
             if (serverId != null) {
               final key =
                   '$serverId:${widget.entry.isDir ? 'dir' : 'img'}:${widget.entry.path}';

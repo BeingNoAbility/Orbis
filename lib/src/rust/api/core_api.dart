@@ -8,9 +8,7 @@ import '../models.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `core_or_ffi`, `core`, `ffi_async`, `ffi`, `forward_broadcast_to_sink`, `get_or_peek_archive`, `require_id`, `resolve_proxied_url_inner`
-// These functions are ignored because they have generic arguments: `resolve`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ProviderStreamResolver`
+// These functions are ignored because they are not marked as `pub`: `core_or_ffi`, `ffi_async`, `ffi`, `forward_broadcast_to_sink`, `require_id_ffi`
 
 /// Initializes the global core (idempotent).
 Future<void> initCore({required String dataDir}) =>
@@ -50,9 +48,7 @@ Future<void> clearServerSecret({required String serverId}) =>
 Future<Capabilities> testServerConnection({required ServerConfig config}) =>
     RustLib.instance.api.crateApiCoreApiTestServerConnection(config: config);
 
-/// Returns effective permissions for a configured site (e.g. OpenList `/api/me`,
-/// WebDAV `OPTIONS Allow`), or host directory writability for local storage when
-/// `path` is supplied.
+/// Returns effective permissions for a configured site or host local path.
 Future<AccountPermissions> getServerPermissions({
   required String serverId,
   String? path,
@@ -72,13 +68,11 @@ Future<ShareLinkInfo> resolveShareLink({
   password: password,
 );
 
-/// Lists server-side offline download tools available on an OpenList site.
 Future<List<String>> listOfflineDownloadTools({required String serverId}) =>
     RustLib.instance.api.crateApiCoreApiListOfflineDownloadTools(
       serverId: serverId,
     );
 
-/// Submits one or more URLs to server-side OpenList offline download.
 Future<List<OfflineDownloadTask>> addOfflineDownload({
   required String serverId,
   required String path,
@@ -93,12 +87,10 @@ Future<List<OfflineDownloadTask>> addOfflineDownload({
   deletePolicy: deletePolicy,
 );
 
-/// Lists active (`undone`) and completed (`done`) OpenList offline download tasks.
 Future<List<OfflineDownloadTask>> listOfflineTasks({
   required String serverId,
 }) => RustLib.instance.api.crateApiCoreApiListOfflineTasks(serverId: serverId);
 
-/// Cancels an active OpenList offline download task.
 Future<void> cancelOfflineTask({
   required String serverId,
   required String tid,
@@ -107,7 +99,6 @@ Future<void> cancelOfflineTask({
   tid: tid,
 );
 
-/// Deletes a finished OpenList offline download task record.
 Future<void> deleteOfflineTask({
   required String serverId,
   required String tid,
@@ -116,7 +107,6 @@ Future<void> deleteOfflineTask({
   tid: tid,
 );
 
-/// Retries a failed OpenList offline download task.
 Future<void> retryOfflineTask({
   required String serverId,
   required String tid,
@@ -125,15 +115,11 @@ Future<void> retryOfflineTask({
   tid: tid,
 );
 
-/// Clears all completed OpenList offline download task records.
 Future<void> clearDoneOfflineTasks({required String serverId}) => RustLib
     .instance
     .api
     .crateApiCoreApiClearDoneOfflineTasks(serverId: serverId);
 
-/// Lists a directory page using Stale-While-Revalidate caching and automatic
-/// longest-prefix folder password lookup. Local storage (`__local__`) always
-/// reads directly from the host OS filesystem without SQLite dir caching.
 Future<DirPage> listDirectory({
   required String serverId,
   required String path,
@@ -150,11 +136,9 @@ Future<DirPage> listDirectory({
   password: password,
 );
 
-/// Streams SWR background directory refresh events to Flutter.
 Stream<DirUpdatedEvent> subscribeDirUpdates() =>
     RustLib.instance.api.crateApiCoreApiSubscribeDirUpdates();
 
-/// Server-side search inside a parent directory.
 Future<DirPage> searchFiles({
   required String serverId,
   required String parent,
@@ -169,14 +153,12 @@ Future<DirPage> searchFiles({
   perPage: perPage,
 );
 
-/// Creates a folder and invalidates its parent listing.
 Future<void> createFolder({required String serverId, required String path}) =>
     RustLib.instance.api.crateApiCoreApiCreateFolder(
       serverId: serverId,
       path: path,
     );
 
-/// Renames an item inside its parent directory.
 Future<void> renameItem({
   required String serverId,
   required String path,
@@ -187,7 +169,6 @@ Future<void> renameItem({
   newName: newName,
 );
 
-/// Deletes several items from one directory.
 Future<void> deleteItems({
   required String serverId,
   required String dirPath,
@@ -198,7 +179,6 @@ Future<void> deleteItems({
   names: names,
 );
 
-/// Copies one or more items (files or folders) server-side into `dst_dir`.
 Future<void> copyItems({
   required String serverId,
   required String srcDir,
@@ -211,7 +191,6 @@ Future<void> copyItems({
   names: names,
 );
 
-/// Moves one or more items (files or folders) server-side from `src_dir` into `dst_dir`.
 Future<void> moveItems({
   required String serverId,
   required String srcDir,
@@ -224,8 +203,6 @@ Future<void> moveItems({
   names: names,
 );
 
-/// Resolves a playable loopback URL for a media file with transparent 401/403/410
-/// link re-resolution and sliding-window read-ahead caching.
 Future<String> resolvePlaybackUrl({
   required String serverId,
   required String path,
@@ -236,9 +213,6 @@ Future<String> resolvePlaybackUrl({
   password: password,
 );
 
-/// Resolves a lightweight zero-cache loopback URL for thumbnails, inline gallery
-/// previews, or sidecar subtitles. Uses the isolated Passthrough session pool so
-/// browsing images can never evict an active video/audio Media playback session.
 Future<String> resolvePassthroughUrl({
   required String serverId,
   required String path,
@@ -249,13 +223,11 @@ Future<String> resolvePassthroughUrl({
   password: password,
 );
 
-/// Configures the local proxy's per-session RingBuffer memory cap (e.g. 16 MiB on TV).
 Future<void> setProxyMemoryCap({required PlatformInt64 maxCacheBytes}) =>
     RustLib.instance.api.crateApiCoreApiSetProxyMemoryCap(
       maxCacheBytes: maxCacheBytes,
     );
 
-/// Peeks a remote ZIP/CBZ archive's Central Directory over HTTP Range without downloading the file.
 Future<List<ArchiveEntryInfo>> peekArchive({
   required String serverId,
   required String remotePath,
@@ -266,8 +238,6 @@ Future<List<ArchiveEntryInfo>> peekArchive({
   password: password,
 );
 
-/// Extracts one file from a remote ZIP/CBZ archive via a targeted HTTP Range request,
-/// reusing the cached Central Directory and passthrough proxy session across comic pages.
 Future<Uint8List> extractArchiveEntry({
   required String serverId,
   required String remotePath,
@@ -280,25 +250,15 @@ Future<Uint8List> extractArchiveEntry({
   password: password,
 );
 
-/// Starts an ephemeral LAN QR pairing server for Android TV.
-///
-/// When a phone pushes a site configuration, the config is held strictly in RAM
-/// (never written plaintext to SQLite) and the LAN listener shuts down immediately;
-/// Flutter retrieves it via [`take_paired_tv_server`] and persists the password
-/// through the OS Keychain.
 Future<PairingSessionInfo> startTvPairing() =>
     RustLib.instance.api.crateApiCoreApiStartTvPairing();
 
-/// Immediately shuts down any active TV LAN QR pairing HTTP listener and releases its port.
 Future<void> stopTvPairing() =>
     RustLib.instance.api.crateApiCoreApiStopTvPairing();
 
-/// Atomically retrieves a newly paired TV site held in RAM so Flutter can store its
-/// password in OS Keychain and persist scrubbed metadata to SQLite.
 Future<ServerConfig?> takePairedTvServer() =>
     RustLib.instance.api.crateApiCoreApiTakePairedTvServer();
 
-/// Queues a download and returns the pending task.
 Future<TransferTask> enqueueDownload({
   required String serverId,
   required String remotePath,
@@ -309,7 +269,6 @@ Future<TransferTask> enqueueDownload({
   localPath: localPath,
 );
 
-/// Queues a zero-copy streaming upload and returns the pending task.
 Future<TransferTask> enqueueUpload({
   required String serverId,
   required String localPath,
@@ -320,53 +279,35 @@ Future<TransferTask> enqueueUpload({
   remotePath: remotePath,
 );
 
-/// Pauses an active transfer while preserving `.part` and SQLite chunk checkpoints.
 Future<void> pauseTransfer({required String taskId}) =>
     RustLib.instance.api.crateApiCoreApiPauseTransfer(taskId: taskId);
 
-/// Resumes a paused or failed transfer respecting its direction (download or upload).
 Future<TransferTask> resumeTransfer({required String taskId}) =>
     RustLib.instance.api.crateApiCoreApiResumeTransfer(taskId: taskId);
 
-/// Sets a global transfer speed limit in bytes/second (`0` = unlimited).
 Future<void> setTransferSpeedLimit({required PlatformInt64 bytesPerSec}) =>
     RustLib.instance.api.crateApiCoreApiSetTransferSpeedLimit(
       bytesPerSec: bytesPerSec,
     );
 
-/// Lists the transfer queue.
 Future<List<TransferTask>> listTransfers() =>
     RustLib.instance.api.crateApiCoreApiListTransfers();
 
-/// Cancels a queued or running transfer.
 Future<void> cancelTransfer({required String taskId}) =>
     RustLib.instance.api.crateApiCoreApiCancelTransfer(taskId: taskId);
 
-/// Deletes one transfer record from the queue/history (cancelling if active).
 Future<void> removeTransfer({required String taskId}) =>
     RustLib.instance.api.crateApiCoreApiRemoveTransfer(taskId: taskId);
 
-/// Clears all completed, failed, and cancelled transfer records.
 Future<void> clearTransfers() =>
     RustLib.instance.api.crateApiCoreApiClearTransfers();
 
-/// Streams progress events to Dart.
 Stream<TransferProgressEvent> subscribeTransferProgress() =>
     RustLib.instance.api.crateApiCoreApiSubscribeTransferProgress();
 
-/// Discovers quick-access local folders and mounted drives/volumes on the host OS.
-/// Returns the background-warmed cache from `AppCore` so the Flutter UI thread never blocks.
 List<LocalRootEntry> listLocalRoots() =>
     RustLib.instance.api.crateApiCoreApiListLocalRoots();
 
-/// Unified 4-way Copy / Move router across Local, Same-Site, and Cross-Site storage:
-/// - Same-site (`src == dst`): native server/local copy or move (returns empty task list).
-/// - Remote -> Local: enqueues concurrent downloads (expanding folders recursively).
-/// - Local -> Remote: enqueues zero-copy streaming uploads (expanding folders recursively).
-/// - Remote A -> Remote B: enqueues zero-disk streaming relays (expanding folders recursively).
-///
-/// Cross-storage moves (`is_move == true`) strictly preserve source files until
-/// destination writes succeed.
 Future<List<TransferTask>> transferItems({
   required String srcServerId,
   required String srcDir,
@@ -383,13 +324,41 @@ Future<List<TransferTask>> transferItems({
   isMove: isMove,
 );
 
-/// Persists the resume position of a file (supports both remote sites and local files).
+Future<List<TransferConflictInfo>> probeTransferConflicts({
+  required String srcServerId,
+  required String srcDir,
+  required String dstServerId,
+  required String dstDir,
+  required List<String> names,
+}) => RustLib.instance.api.crateApiCoreApiProbeTransferConflicts(
+  srcServerId: srcServerId,
+  srcDir: srcDir,
+  dstServerId: dstServerId,
+  dstDir: dstDir,
+  names: names,
+);
+
+Future<List<TransferTask>> transferItemsResolved({
+  required String srcServerId,
+  required String srcDir,
+  required String dstServerId,
+  required String dstDir,
+  required List<ResolvedTransferItem> items,
+  required bool isMove,
+}) => RustLib.instance.api.crateApiCoreApiTransferItemsResolved(
+  srcServerId: srcServerId,
+  srcDir: srcDir,
+  dstServerId: dstServerId,
+  dstDir: dstDir,
+  items: items,
+  isMove: isMove,
+);
+
 Future<void> savePlaybackProgress({required PlaybackProgress progress}) =>
     RustLib.instance.api.crateApiCoreApiSavePlaybackProgress(
       progress: progress,
     );
 
-/// Reads the resume position of a file (supports both remote sites and local files).
 Future<PlaybackProgress?> getPlaybackProgress({
   required String serverId,
   required String remotePath,
@@ -398,7 +367,6 @@ Future<PlaybackProgress?> getPlaybackProgress({
   remotePath: remotePath,
 );
 
-/// Lists recently played media files for `server_id` (most recent first) for Continue Watching.
 Future<List<PlaybackProgress>> listRecentPlaybackProgress({
   required String serverId,
   required int limit,
@@ -407,8 +375,6 @@ Future<List<PlaybackProgress>> listRecentPlaybackProgress({
   limit: limit,
 );
 
-/// Sorts file entries off the UI thread using Windows Explorer-style natural +
-/// locale-aware collation (ICU4X: numeric ordering + Chinese Pinyin / native locale rules).
 Future<List<FileEntry>> sortFileEntriesAsync({
   required List<FileEntry> entries,
   required String sortBy,
@@ -421,13 +387,9 @@ Future<List<FileEntry>> sortFileEntriesAsync({
   locale: locale,
 );
 
-/// Batch-classifies file/folder names off the UI thread into natural A–Z initial
-/// buckets (Latin, Chinese Pinyin via ICU4X, Japanese Kana Romaji) or `#`.
 Future<List<String>> classifyEntryBucketsAsync({required List<String> names}) =>
     RustLib.instance.api.crateApiCoreApiClassifyEntryBucketsAsync(names: names);
 
-/// Sorts file entries synchronously (kept for small lists and tests; prefer `sort_file_entries_async`
-/// for large directories so Flutter's UI thread never stalls).
 List<FileEntry> sortFileEntries({
   required List<FileEntry> entries,
   required String sortBy,
@@ -440,16 +402,9 @@ List<FileEntry> sortFileEntries({
   locale: locale,
 );
 
-/// Batch-classifies file/folder names synchronously (kept for small lists and tests; prefer
-/// `classify_entry_buckets_async` on TV/mobile to prevent UI jank).
 List<String> classifyEntryBuckets({required List<String> names}) =>
     RustLib.instance.api.crateApiCoreApiClassifyEntryBuckets(names: names);
 
-/// Resolves a lightweight local cover image (`folder.jpg`, `poster.jpg`,
-/// `cover.png`, `backdrop.jpg`, `fanart.jpg`) inside `dir_path` without any
-/// external scraping. Checks SQLite `dir_cache` first; never pollutes `dir_cache`
-/// with partial pages, and probes high-priority cover filenames directly via
-/// `stat` when a directory listing is paginated behind subdirectories.
 Future<String?> resolveFolderCover({
   required String serverId,
   required String dirPath,
@@ -458,26 +413,15 @@ Future<String?> resolveFolderCover({
   dirPath: dirPath,
 );
 
-/// Returns current occupancy statistics for SQLite directory cache and in-RAM archive index cache.
 Future<CacheStats> getCacheStats() =>
     RustLib.instance.api.crateApiCoreApiGetCacheStats();
 
-/// Clears all cached directory listings from SQLite `dir_cache` (preserves sites, passwords,
-/// playback progress, and transfer history).
 Future<PlatformInt64> clearDirCache() =>
     RustLib.instance.api.crateApiCoreApiClearDirCache();
 
-/// Clears all cached remote archive central-directory entries from RAM.
 Future<PlatformInt64> clearArchiveCache() =>
     RustLib.instance.api.crateApiCoreApiClearArchiveCache();
 
-/// Resolves the optimal external-app launch strategy for `(server_id, path)`:
-/// - Local files (`LOCAL_SERVER_ID`) return the native OS filesystem path directly.
-/// - Remote OpenList / WebDAV items resolve the upstream stream URL + required headers,
-///   marking `is_direct_passthrough = headers.is_empty()` so external video/audio players
-///   can stream directly without downloading or fragile background proxying.
-/// - Registers an on-demand `fallback_proxy_url` ONLY when headers/auth are required
-///   (safe for Desktop external players where the OS does not freeze background processes).
 Future<ExternalLaunchTarget> resolveExternalLaunchTarget({
   required String serverId,
   required String path,
@@ -488,49 +432,39 @@ Future<ExternalLaunchTarget> resolveExternalLaunchTarget({
   password: password,
 );
 
-/// Returns the live status of the Desktop on-demand Local OpenList sidecar engine.
 Future<LocalOpenListStatus> getLocalOpenlistStatus() =>
     RustLib.instance.api.crateApiCoreApiGetLocalOpenlistStatus();
 
-/// Downloads, verifies (MD5), and installs the official OpenList binary for this Desktop host.
 Future<LocalOpenListStatus> installLocalOpenlist({String? mirrorPrefix}) =>
     RustLib.instance.api.crateApiCoreApiInstallLocalOpenlist(
       mirrorPrefix: mirrorPrefix,
     );
 
-/// Imports a user-supplied local `openlist` executable or `.tar.gz`/`.zip` release archive.
 Future<LocalOpenListStatus> importLocalOpenlistBinary({
   required String sourcePath,
 }) => RustLib.instance.api.crateApiCoreApiImportLocalOpenlistBinary(
   sourcePath: sourcePath,
 );
 
-/// Starts the managed Local OpenList sidecar (bootstrapping a random admin password on first run).
 Future<LocalOpenListStartResult> startLocalOpenlist() =>
     RustLib.instance.api.crateApiCoreApiStartLocalOpenlist();
 
-/// Gracefully stops the running Local OpenList sidecar process.
 Future<LocalOpenListStatus> stopLocalOpenlist() =>
     RustLib.instance.api.crateApiCoreApiStopLocalOpenlist();
 
-/// Updates sidecar preferences (`preferred_port`, `bind_lan`, `auto_start`, `mirror_prefix`),
-/// smoothly restarting when network binding changes while running.
 Future<LocalOpenListStatus> updateLocalOpenlistConfig({
   required LocalOpenListConfigPatch patch,
 }) =>
     RustLib.instance.api.crateApiCoreApiUpdateLocalOpenlistConfig(patch: patch);
 
-/// Resets the managed Local OpenList `admin` password and returns the fresh secret for OS Keychain.
 Future<String> resetLocalOpenlistAdminPassword() =>
     RustLib.instance.api.crateApiCoreApiResetLocalOpenlistAdminPassword();
 
-/// Stops and removes the managed Local OpenList binary (optionally clearing `data/`).
 Future<LocalOpenListStatus> uninstallLocalOpenlist({
   required bool removeData,
 }) => RustLib.instance.api.crateApiCoreApiUninstallLocalOpenlist(
   removeData: removeData,
 );
 
-/// Streams real-time sidecar lifecycle & download progress updates to Flutter.
 Stream<LocalOpenListStatus> subscribeLocalOpenlistEvents() =>
     RustLib.instance.api.crateApiCoreApiSubscribeLocalOpenlistEvents();

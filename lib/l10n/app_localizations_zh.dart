@@ -2799,4 +2799,68 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get uploadInsufficientSpace => '设备可用存储空间不足，无法暂存所选大文件进行上传';
+
+  @override
+  String conflictDialogTitle(Object current, Object total) {
+    return '同名文件冲突 ($current / $total)';
+  }
+
+  @override
+  String conflictExistsSubtitle(Object name) {
+    return '目标位置已存在同名项目「$name」';
+  }
+
+  @override
+  String get conflictSourceLabel => '源文件';
+
+  @override
+  String get conflictExistingLabel => '目标已存在';
+
+  @override
+  String get conflictFolderOverwriteWarn => '选择替换将覆盖整个目标文件夹及其原有内容';
+
+  @override
+  String get conflictSameLocationHint => '源目录与目标目录相同，已禁用覆盖以防损毁源文件';
+
+  @override
+  String conflictKeepBothPreview(Object name) {
+    return '保留两者将保存为：$name';
+  }
+
+  @override
+  String conflictApplyToRemaining(Object count) {
+    return '对剩余 $count 个冲突全部应用此操作';
+  }
+
+  @override
+  String get conflictSkip => '跳过';
+
+  @override
+  String get conflictKeepBoth => '保留两者';
+
+  @override
+  String get conflictOverwrite => '覆盖';
+
+  @override
+  String get conflictReplaceFolder => '替换文件夹';
+
+  @override
+  String conflictAllSkipped(Object count) {
+    return '已跳过全部 $count 个冲突项';
+  }
+
+  @override
+  String get moveRight => '移动到右栏';
+
+  @override
+  String get copyToLeftPane => '复制到左栏';
+
+  @override
+  String get moveToLeftPane => '移动到左栏';
+
+  @override
+  String get copyToRightPane => '复制到右栏';
+
+  @override
+  String get moveToRightPane => '移动到右栏';
 }

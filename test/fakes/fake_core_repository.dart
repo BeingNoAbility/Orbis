@@ -14,8 +14,12 @@ class FakeCoreRepository implements CoreRepository {
   FakeCoreRepository({
     List<ServerConfig>? servers,
     Map<String, List<FileEntry>>? tree,
-  }) : _servers = servers ?? <ServerConfig>[_seedServer()],
-       _tree = tree ?? _seedTree();
+  }) : _servers = servers != null
+           ? List<ServerConfig>.from(servers)
+           : <ServerConfig>[_seedServer()],
+       _tree = tree != null
+           ? Map<String, List<FileEntry>>.from(tree)
+           : _seedTree();
 
   /// Builds the default OpenList site used by tests.
   static ServerConfig _seedServer() => const ServerConfig(
@@ -1017,6 +1021,178 @@ class FakeCoreRepository implements CoreRepository {
   @override
   List<LocalRootEntry> listLocalRoots() =>
       List<LocalRootEntry>.from(localRoots);
+
+  /// Records the last resolved items passed to [transferItemsResolved] (for tests).
+  List<ResolvedTransferItem> lastResolvedTransferItems =
+      const <ResolvedTransferItem>[];
+
+  static String _suggestFakeUniqueName(
+    String name,
+    bool isDir,
+    bool Function(String candidate) exists,
+  ) {
+    String stem = name;
+    String ext = '';
+    if (!isDir) {
+      final dot = name.lastIndexOf('.');
+      if (dot > 0) {
+        stem = name.substring(0, dot);
+        ext = name.substring(dot);
+      }
+    }
+    for (var i = 1; i < 1000; i++) {
+      final cand = '$stem ($i)$ext';
+      if (!exists(cand)) return cand;
+    }
+    return '$stem (copy)$ext';
+  }
+
+  static String _normPath(String raw) {
+    final trimmed = raw.trim().replaceAll('\\', '/');
+    if (trimmed.isEmpty || trimmed == '/') return '/';
+    final cleaned = trimmed.endsWith('/')
+        ? trimmed.substring(0, trimmed.length - 1)
+        : trimmed;
+    return cleaned.startsWith('/') ? cleaned : '/$cleaned';
+  }
+
+  @override
+  Future<List<TransferConflictInfo>> probeTransferConflicts({
+    required String srcServerId,
+    required String srcDir,
+    required String dstServerId,
+    required String dstDir,
+    required List<String> names,
+  }) async {
+    _guard();
+    final normSrc = _normPath(srcDir);
+    final normDst = _normPath(dstDir);
+    final isSameLocation = srcServerId == dstServerId && normSrc == normDst;
+    final srcList = _tree[normSrc] ?? const <FileEntry>[];
+    final dstList = _tree[normDst] ?? const <FileEntry>[];
+    final dstByName = <String, FileEntry>{for (final e in dstList) e.name: e};
+    final srcByName = <String, FileEntry>{for (final e in srcList) e.name: e};
+    final reserved = <String>{...dstByName.keys, ...names};
+    final conflicts = <TransferConflictInfo>[];
+    for (final name in names) {
+      final dst = dstByName[name];
+      if (dst == null) continue;
+      final src = srcByName[name];
+      final srcIsDir = src?.isDir ?? dst.isDir;
+      final suggested = _suggestFakeUniqueName(
+        name,
+        srcIsDir,
+        reserved.contains,
+      );
+      reserved.add(suggested);
+      conflicts.add(
+        TransferConflictInfo(
+          name: name,
+          isSameLocation: isSameLocation,
+          srcIsDir: srcIsDir,
+          srcSize: src?.size ?? 0,
+          srcModifiedAt: src?.modifiedAt ?? 0,
+          dstIsDir: dst.isDir,
+          dstSize: dst.size,
+          dstModifiedAt: dst.modifiedAt,
+          suggestedRename: suggested,
+        ),
+      );
+    }
+    return conflicts;
+  }
+
+  @override
+  Future<List<TransferTask>> transferItemsResolved({
+    required String srcServerId,
+    required String srcDir,
+    required String dstServerId,
+    required String dstDir,
+    required List<ResolvedTransferItem> items,
+    required bool isMove,
+  }) async {
+    _guard();
+    lastResolvedTransferItems = List<ResolvedTransferItem>.unmodifiable(items);
+    if (items.isEmpty) return const <TransferTask>[];
+    final normSrc = _normPath(srcDir);
+    final normDst = _normPath(dstDir);
+    if (srcServerId == dstServerId) {
+      final srcList = List<FileEntry>.from(
+        _tree[normSrc] ?? const <FileEntry>[],
+      );
+      final dstList = normSrc == normDst
+          ? srcList
+          : List<FileEntry>.from(_tree[normDst] ?? const <FileEntry>[]);
+      for (final item in items) {
+        final idx = srcList.indexWhere((e) => e.name == item.srcName);
+        if (idx < 0) continue;
+        final srcEntry = srcList[idx];
+        final targetPath = normDst == '/'
+            ? '/${item.dstName}'
+            : '$normDst/${item.dstName}';
+        if (normSrc == normDst && item.srcName == item.dstName) {
+          continue;
+        }
+        final existingIdx = dstList.indexWhere((e) => e.name == item.dstName);
+        if (existingIdx >= 0) {
+          if (!item.overwrite) {
+            throw StateError('[CONFLICT] file [${item.dstName}] exists');
+          }
+          dstList.removeAt(existingIdx);
+        }
+        dstList.add(
+          FileEntry(
+            name: item.dstName,
+            path: targetPath,
+            isDir: srcEntry.isDir,
+            size: srcEntry.size,
+            modifiedAt: srcEntry.modifiedAt,
+            fileType: srcEntry.fileType,
+            thumbUrl: srcEntry.thumbUrl,
+            etag: srcEntry.etag,
+            sign: srcEntry.sign,
+          ),
+        );
+        if (isMove) {
+          srcList.removeWhere((e) => e.name == item.srcName);
+        }
+      }
+      _tree[normSrc] = srcList;
+      _tree[normDst] = dstList;
+      return const <TransferTask>[];
+    }
+    final tasks = <TransferTask>[];
+    for (final item in items) {
+      final dstPath = normDst == '/'
+          ? '/${item.dstName}'
+          : '$normDst/${item.dstName}';
+      final direction = dstServerId == '__local__'
+          ? TransferDirection.download
+          : (srcServerId == '__local__'
+                ? TransferDirection.upload
+                : TransferDirection.relay);
+      final task = TransferTask(
+        id: 'tx-${_transfers.length + 1}',
+        serverId: dstServerId == '__local__' ? srcServerId : dstServerId,
+        direction: direction,
+        remotePath: dstPath,
+        localPath: srcServerId == '__local__'
+            ? '$normSrc/${item.srcName}'
+            : dstPath,
+        fileName: item.dstName,
+        totalBytes: 1024,
+        transferredBytes: 1024,
+        status: TransferStatus.completed,
+        errorMessage: null,
+        etag: null,
+        createdAt: DateTime.now().millisecondsSinceEpoch,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      );
+      _transfers.insert(0, task);
+      tasks.add(task);
+    }
+    return tasks;
+  }
 
   @override
   Future<List<TransferTask>> transferItems({

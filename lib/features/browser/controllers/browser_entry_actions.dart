@@ -13,9 +13,37 @@ import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/folder_password_dialog.dart';
+import 'package:orbis/features/browser/widgets/orbis_conflict_dialog.dart';
 import 'package:orbis/features/browser/widgets/orbis_destination_picker_dialog.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/src/rust/models.dart';
+
+/// Result of a conflict-checked copy / move / paste / upload operation.
+class TransferConflictOutcome {
+  /// Creates an outcome.
+  const TransferConflictOutcome({
+    required this.cancelled,
+    required this.executedCount,
+    required this.skippedCount,
+    required this.queuedTasks,
+    required this.hasError,
+  });
+
+  /// True when the user aborted from the conflict dialog.
+  final bool cancelled;
+
+  /// Number of items actually transferred or queued.
+  final int executedCount;
+
+  /// Number of colliding items skipped by user choice.
+  final int skippedCount;
+
+  /// Number of background transfer tasks queued (`0` for instant same-site ops).
+  final int queuedTasks;
+
+  /// True if the underlying Rust core call reported an error.
+  final bool hasError;
+}
 
 /// Shared browser file-action controller unifying Desktop, Mobile, and TV
 /// folder/file operations, OpenList password-protected directory unlocking,
@@ -58,20 +86,235 @@ abstract final class BrowserEntryActions {
     await ref.read(browserProvider.notifier).rename(entry, nextName);
   }
 
+  /// Resolves any destination filename collisions interactively (Overwrite /
+  /// Skip / Keep Both + Apply to remaining) and executes the transfer.
+  static Future<TransferConflictOutcome> transferWithConflictResolution(
+    BuildContext context,
+    WidgetRef ref, {
+    required String srcServerId,
+    required String srcDir,
+    required String dstServerId,
+    required String dstDir,
+    required List<String> names,
+    required bool isMove,
+    bool openTransferDrawer = false,
+  }) async {
+    if (names.isEmpty) {
+      return const TransferConflictOutcome(
+        cancelled: false,
+        executedCount: 0,
+        skippedCount: 0,
+        queuedTasks: 0,
+        hasError: false,
+      );
+    }
+    final repo = ref.read(coreRepositoryProvider);
+    final strings = ref.read(appStringsProvider);
+
+    List<TransferConflictInfo> conflicts = const <TransferConflictInfo>[];
+    try {
+      conflicts = await repo.probeTransferConflicts(
+        srcServerId: srcServerId,
+        srcDir: srcDir,
+        dstServerId: dstServerId,
+        dstDir: dstDir,
+        names: names,
+      );
+    } catch (_) {
+      // Fall back cleanly if a restricted remote denies preflight stat/listing.
+      conflicts = const <TransferConflictInfo>[];
+    }
+
+    final conflictByName = <String, TransferConflictInfo>{
+      for (final c in conflicts) c.name: c,
+    };
+    final resolvedItems = <ResolvedTransferItem>[];
+    var skippedCount = 0;
+    var conflictIndex = 0;
+    ConflictAction? applyAllAction;
+
+    for (final name in names) {
+      final conflict = conflictByName[name];
+      if (conflict == null) {
+        resolvedItems.add(
+          ResolvedTransferItem(srcName: name, dstName: name, overwrite: false),
+        );
+        continue;
+      }
+
+      conflictIndex += 1;
+      ConflictAction chosen;
+      if (applyAllAction != null) {
+        chosen = applyAllAction;
+      } else {
+        if (!context.mounted) {
+          return const TransferConflictOutcome(
+            cancelled: true,
+            executedCount: 0,
+            skippedCount: 0,
+            queuedTasks: 0,
+            hasError: false,
+          );
+        }
+        final decision = await showOrbisConflictDialog(
+          context: context,
+          strings: strings,
+          conflict: conflict,
+          currentIndex: conflictIndex,
+          totalConflicts: conflicts.length,
+        );
+        if (decision == null) {
+          return const TransferConflictOutcome(
+            cancelled: true,
+            executedCount: 0,
+            skippedCount: 0,
+            queuedTasks: 0,
+            hasError: false,
+          );
+        }
+        chosen = decision.action;
+        if (decision.applyToAll) {
+          applyAllAction = chosen;
+        }
+      }
+
+      // Guard against self-overwrite even if "apply to all" carried overwrite.
+      if (chosen == ConflictAction.overwrite && conflict.isSameLocation) {
+        chosen = ConflictAction.skip;
+      }
+
+      switch (chosen) {
+        case ConflictAction.skip:
+          skippedCount += 1;
+        case ConflictAction.overwrite:
+          resolvedItems.add(
+            ResolvedTransferItem(srcName: name, dstName: name, overwrite: true),
+          );
+        case ConflictAction.keepBoth:
+          resolvedItems.add(
+            ResolvedTransferItem(
+              srcName: name,
+              dstName: conflict.suggestedRename,
+              overwrite: false,
+            ),
+          );
+      }
+    }
+
+    if (resolvedItems.isEmpty) {
+      return TransferConflictOutcome(
+        cancelled: false,
+        executedCount: 0,
+        skippedCount: skippedCount,
+        queuedTasks: 0,
+        hasError: false,
+      );
+    }
+
+    final queued = await ref
+        .read(browserProvider.notifier)
+        .transferResolvedItemsTo(
+          srcServerId: srcServerId,
+          srcDir: srcDir,
+          dstServerId: dstServerId,
+          dstDir: dstDir,
+          items: resolvedItems,
+          isMove: isMove,
+        );
+    if (openTransferDrawer && queued > 0) {
+      ref.read(transferDrawerProvider.notifier).setOpen(true);
+    }
+    return TransferConflictOutcome(
+      cancelled: false,
+      executedCount: resolvedItems.length,
+      skippedCount: skippedCount,
+      queuedTasks: queued < 0 ? 0 : queued,
+      hasError: queued < 0,
+    );
+  }
+
+  /// Pastes items from [remoteClipboardProvider] into `[dstServerId]/[dstDir]`
+  /// with interactive conflict resolution across Desktop, Split Pane & Mobile.
+  static Future<bool> pasteClipboardWithConflictResolution(
+    BuildContext context,
+    WidgetRef ref, {
+    String? dstServerIdOverride,
+    String? dstDirOverride,
+    bool openTransferDrawer = true,
+  }) async {
+    final clip = ref.read(remoteClipboardProvider);
+    final dstServerId = dstServerIdOverride ?? ref.read(activeServerIdProvider);
+    final dstDir = dstDirOverride ?? ref.read(browserProvider).path;
+    if (clip == null || dstServerId == null) return false;
+
+    if (clip.serverId == dstServerId && clip.isCut && clip.srcDir == dstDir) {
+      ref.read(remoteClipboardProvider.notifier).clear();
+      return true;
+    }
+
+    final crossSite = clip.serverId != dstServerId;
+    final outcome = await transferWithConflictResolution(
+      context,
+      ref,
+      srcServerId: clip.serverId,
+      srcDir: clip.srcDir,
+      dstServerId: dstServerId,
+      dstDir: dstDir,
+      names: clip.names,
+      isMove: clip.isCut,
+      openTransferDrawer: openTransferDrawer,
+    );
+    if (outcome.cancelled || outcome.hasError) return false;
+
+    final strings = ref.read(appStringsProvider);
+    if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              strings.l10n.conflictAllSkipped(outcome.skippedCount),
+            ),
+          ),
+        );
+      }
+      return true;
+    }
+
+    if (clip.isCut) {
+      ref.read(remoteClipboardProvider.notifier).clear();
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            crossSite || outcome.queuedTasks > 0
+                ? strings.l10n.queuedItemSForTransfer(outcome.executedCount)
+                : clip.isCut
+                ? strings.l10n.movedItemSHere(outcome.executedCount)
+                : strings.l10n.copiedItemSHere(outcome.executedCount),
+          ),
+        ),
+      );
+    }
+    return true;
+  }
+
   /// Prompts for a destination folder across Local Storage / current site /
-  /// other sites and moves or copies [targets] there.
+  /// other sites and moves or copies [targets] there with conflict resolution.
   static Future<void> promptMoveOrCopy(
     BuildContext context,
     WidgetRef ref, {
     required List<FileEntry> targets,
     required bool isCopy,
+    String? srcServerIdOverride,
+    String? srcDirOverride,
     bool openTransferDrawer = false,
     VoidCallback? onCompleted,
   }) async {
-    final srcServerId = ref.read(activeServerIdProvider);
+    final srcServerId = srcServerIdOverride ?? ref.read(activeServerIdProvider);
     if (srcServerId == null || targets.isEmpty) return;
     final strings = ref.read(appStringsProvider);
-    final currentPath = ref.read(browserProvider).path;
+    final currentPath = srcDirOverride ?? ref.read(browserProvider).path;
     final choice = await showOrbisDestinationPickerDialog(
       context: context,
       ref: ref,
@@ -79,41 +322,51 @@ abstract final class BrowserEntryActions {
       currentPath: currentPath,
       isMove: !isCopy,
     );
-    if (choice == null) return;
+    if (choice == null || !context.mounted) return;
     if (choice.serverId == srcServerId &&
         choice.dirPath == currentPath &&
         !isCopy) {
       return;
     }
     final names = targets.map((e) => e.name).toList(growable: false);
-    final queued = await ref
-        .read(browserProvider.notifier)
-        .transferItemsTo(
-          srcServerId: srcServerId,
-          srcDir: currentPath,
-          dstServerId: choice.serverId,
-          dstDir: choice.dirPath,
-          names: names,
-          isMove: !isCopy,
-        );
+    final outcome = await transferWithConflictResolution(
+      context,
+      ref,
+      srcServerId: srcServerId,
+      srcDir: currentPath,
+      dstServerId: choice.serverId,
+      dstDir: choice.dirPath,
+      names: names,
+      isMove: !isCopy,
+      openTransferDrawer: openTransferDrawer,
+    );
+    if (outcome.cancelled) return;
     onCompleted?.call();
-    if (openTransferDrawer && queued > 0) {
-      ref.read(transferDrawerProvider.notifier).setOpen(true);
+    if (!context.mounted || outcome.hasError) return;
+    if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(strings.l10n.conflictAllSkipped(outcome.skippedCount)),
+        ),
+      );
+      return;
     }
-    if (!context.mounted || queued < 0) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          queued > 0
-              ? (strings.l10n.queuedTransferS(queued, choice.serverName))
+          outcome.queuedTasks > 0
+              ? (strings.l10n.queuedTransferS(
+                  outcome.queuedTasks,
+                  choice.serverName,
+                ))
               : isCopy
               ? (strings.l10n.copiedItemSTo(
-                  names.length,
+                  outcome.executedCount,
                   choice.serverName,
                   choice.dirPath,
                 ))
               : (strings.l10n.movedItemSTo(
-                  names.length,
+                  outcome.executedCount,
                   choice.serverName,
                   choice.dirPath,
                 )),
@@ -122,15 +375,17 @@ abstract final class BrowserEntryActions {
     );
   }
 
-  /// Opens the native multi-file picker and queues selected files for upload.
+  /// Opens the native multi-file picker and queues selected files for upload,
+  /// checking for destination name conflicts first.
   static Future<void> promptUpload(
     BuildContext context,
     WidgetRef ref, {
     required String currentDir,
+    String? serverIdOverride,
     bool allowManualPathFallback = false,
     bool openTransferDrawer = false,
   }) async {
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = serverIdOverride ?? ref.read(activeServerIdProvider);
     if (serverId == null) return;
     final strings = ref.read(appStringsProvider);
     final outcome = await NativeFileBridge.pickOpenFilePaths(
@@ -158,29 +413,115 @@ abstract final class BrowserEntryActions {
       if (manual == null || manual.trim().isEmpty) return;
       localPaths = <String>[manual.trim()];
     }
-    if (localPaths.isEmpty) return;
-    for (final raw in localPaths) {
-      final trimmed = raw.trim();
-      if (trimmed.isEmpty) continue;
-      final name = trimmed.split(RegExp(r'[/\\]')).last;
-      final remotePath = currentDir == '/' ? '/$name' : '$currentDir/$name';
-      await ref
-          .read(transferListProvider.notifier)
-          .enqueueUpload(
-            serverId: serverId,
-            localPath: trimmed,
-            remotePath: remotePath,
-          );
+    final cleanPaths = localPaths
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+    if (cleanPaths.isEmpty || !context.mounted) return;
+
+    // Group selected files by local parent directory so `probeTransferConflicts`
+    // can compare real source sizes/timestamps against destination entries.
+    final grouped = <String, List<({String localPath, String name})>>{};
+    for (final raw in cleanPaths) {
+      final normalized = raw.replaceAll('\\', '/');
+      final slash = normalized.lastIndexOf('/');
+      final srcDir = slash <= 0 ? '/' : normalized.substring(0, slash);
+      final name = slash >= 0 ? normalized.substring(slash + 1) : normalized;
+      if (name.isEmpty) continue;
+      grouped
+          .putIfAbsent(srcDir, () => <({String localPath, String name})>[])
+          .add((localPath: raw, name: name));
     }
-    if (openTransferDrawer) {
+    final allNames = <String>[
+      for (final g in grouped.values)
+        for (final f in g) f.name,
+    ];
+    final repo = ref.read(coreRepositoryProvider);
+    final conflictByName = <String, TransferConflictInfo>{};
+    for (final entry in grouped.entries) {
+      try {
+        final hits = await repo.probeTransferConflicts(
+          srcServerId: kLocalServerId,
+          srcDir: entry.key,
+          dstServerId: serverId,
+          dstDir: currentDir,
+          names: entry.value.map((e) => e.name).toList(growable: false),
+        );
+        for (final hit in hits) {
+          conflictByName[hit.name] = hit;
+        }
+      } catch (_) {
+        // Non-fatal preflight probe failure: proceed with upload.
+      }
+    }
+
+    var conflictIdx = 0;
+    final totalConflicts = conflictByName.length;
+    ConflictAction? applyAllAction;
+    var queuedCount = 0;
+    var skippedCount = 0;
+
+    for (final entry in grouped.entries) {
+      for (final file in entry.value) {
+        final conflict = conflictByName[file.name];
+        var targetName = file.name;
+        if (conflict != null) {
+          conflictIdx += 1;
+          ConflictAction chosen;
+          if (applyAllAction != null) {
+            chosen = applyAllAction;
+          } else {
+            if (!context.mounted) return;
+            final decision = await showOrbisConflictDialog(
+              context: context,
+              strings: strings,
+              conflict: conflict,
+              currentIndex: conflictIdx,
+              totalConflicts: totalConflicts,
+            );
+            if (decision == null) return;
+            chosen = decision.action;
+            if (decision.applyToAll) {
+              applyAllAction = chosen;
+            }
+          }
+          if (chosen == ConflictAction.skip) {
+            skippedCount += 1;
+            continue;
+          }
+          if (chosen == ConflictAction.keepBoth) {
+            targetName = conflict.suggestedRename;
+          }
+        }
+        final remotePath = currentDir == '/'
+            ? '/$targetName'
+            : '$currentDir/$targetName';
+        await ref
+            .read(transferListProvider.notifier)
+            .enqueueUpload(
+              serverId: serverId,
+              localPath: file.localPath,
+              remotePath: remotePath,
+            );
+        queuedCount += 1;
+      }
+    }
+
+    if (queuedCount > 0 && openTransferDrawer) {
       ref.read(transferDrawerProvider.notifier).setOpen(true);
     }
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(strings.l10n.queuedFileSForUpload(localPaths.length)),
-      ),
-    );
+    if (queuedCount == 0 && skippedCount > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(strings.l10n.conflictAllSkipped(skippedCount))),
+      );
+      return;
+    }
+    if (allNames.isNotEmpty && queuedCount > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(strings.l10n.queuedFileSForUpload(queuedCount))),
+      );
+    }
   }
 
   /// Opens the native directory picker on Desktop and queues a local folder
@@ -189,9 +530,10 @@ abstract final class BrowserEntryActions {
     BuildContext context,
     WidgetRef ref, {
     required String currentDir,
+    String? serverIdOverride,
     bool openTransferDrawer = false,
   }) async {
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = serverIdOverride ?? ref.read(activeServerIdProvider);
     if (serverId == null || serverId == kLocalServerId) return;
     final strings = ref.read(appStringsProvider);
     final picked = await NativeFileBridge.pickDirectoryPath(
@@ -207,19 +549,25 @@ abstract final class BrowserEntryActions {
     final folderName = slash >= 0 ? stripped.substring(slash + 1) : stripped;
     if (folderName.isEmpty) return;
 
-    final queued = await ref
-        .read(browserProvider.notifier)
-        .transferItemsTo(
-          srcServerId: kLocalServerId,
-          srcDir: srcDir,
-          dstServerId: serverId,
-          dstDir: currentDir,
-          names: <String>[folderName],
-          isMove: false,
-        );
-    if (!context.mounted || queued < 0) return;
-    if (openTransferDrawer) {
-      ref.read(transferDrawerProvider.notifier).setOpen(true);
+    final outcome = await transferWithConflictResolution(
+      context,
+      ref,
+      srcServerId: kLocalServerId,
+      srcDir: srcDir,
+      dstServerId: serverId,
+      dstDir: currentDir,
+      names: <String>[folderName],
+      isMove: false,
+      openTransferDrawer: openTransferDrawer,
+    );
+    if (!context.mounted || outcome.cancelled || outcome.hasError) return;
+    if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(strings.l10n.conflictAllSkipped(outcome.skippedCount)),
+        ),
+      );
+      return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(strings.l10n.queuedFolderForUpload(folderName))),
@@ -231,9 +579,10 @@ abstract final class BrowserEntryActions {
     BuildContext context,
     WidgetRef ref,
     FileEntry entry, {
+    String? serverIdOverride,
     bool openTransferDrawerOnDownload = false,
   }) async {
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = serverIdOverride ?? ref.read(activeServerIdProvider);
     if (serverId == null || !context.mounted) return;
     await SmartExternalOpener.open(
       context: context,
@@ -251,6 +600,7 @@ abstract final class BrowserEntryActions {
     BuildContext context,
     WidgetRef ref,
     FileEntry entry, {
+    String? serverIdOverride,
     void Function(FileEntry entry)? onOpenEntry,
     VoidCallback? beforeEnterDir,
   }) {
@@ -259,11 +609,11 @@ abstract final class BrowserEntryActions {
       unawaited(ref.read(browserProvider.notifier).enterDirectory(entry));
       return;
     }
-    if (onOpenEntry != null) {
+    if (onOpenEntry != null && serverIdOverride == null) {
       onOpenEntry(entry);
       return;
     }
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = serverIdOverride ?? ref.read(activeServerIdProvider);
     if (serverId != null) {
       ref
           .read(libraryProvider.notifier)
@@ -287,6 +637,7 @@ abstract final class BrowserEntryActions {
       queryParameters: <String, String>{
         'path': entry.path,
         'name': entry.name,
+        'serverId': ?serverId,
         if (route == 'archive' || route == 'info')
           'size': entry.size.toString(),
         if (route == 'info') 'type': entry.fileType.name,

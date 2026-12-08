@@ -370,7 +370,9 @@ class _ColumnResizeHandleState extends State<_ColumnResizeHandle> {
               decoration: BoxDecoration(
                 color: active
                     ? scheme.primary
-                    : AppTheme.hairline(context).withValues(alpha: 0.9),
+                    : (Theme.of(context).brightness == Brightness.dark
+                          ? Colors.white.withValues(alpha: 0.24)
+                          : const Color(0xFF0F172A).withValues(alpha: 0.22)),
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -395,11 +397,15 @@ class DesktopGridFileCard extends ConsumerWidget {
     required this.selected,
     required this.onTap,
     required this.onSecondaryTapDown,
+    this.serverId,
     super.key,
   });
 
   /// File or directory entry.
   final FileEntry entry;
+
+  /// Optional explicit server ID (falls back to [activeServerIdProvider]).
+  final String? serverId;
 
   /// Whether selected.
   final bool selected;
@@ -440,6 +446,7 @@ class DesktopGridFileCard extends ConsumerWidget {
                     padding: const EdgeInsets.all(8),
                     child: EntryArtwork(
                       entry: entry,
+                      serverId: serverId,
                       borderRadius: 9,
                       iconSize: 42,
                     ),
@@ -529,7 +536,12 @@ class DesktopSelectionBar extends ConsumerWidget {
     this.onCut,
     this.onMoveTo,
     this.onCopyToSplit,
+    this.onMoveToSplit,
+    this.copyToSplitLabel,
+    this.moveToSplitLabel,
+    this.copyToSplitIcon = Icons.arrow_forward_rounded,
     this.onDownload,
+    this.isLocalOverride,
     this.canRename = true,
     this.canMove = true,
     this.canDelete = true,
@@ -563,8 +575,23 @@ class DesktopSelectionBar extends ConsumerWidget {
   /// Copies selected entries directly to the opposite Split View pane.
   final VoidCallback? onCopyToSplit;
 
+  /// Moves selected entries directly to the opposite Split View pane.
+  final VoidCallback? onMoveToSplit;
+
+  /// Optional label override for [onCopyToSplit] (defaults to `Copy →`).
+  final String? copyToSplitLabel;
+
+  /// Optional label override for [onMoveToSplit] (defaults to `Move →`).
+  final String? moveToSplitLabel;
+
+  /// Directional icon for [onCopyToSplit].
+  final IconData copyToSplitIcon;
+
   /// Downloads selected files.
   final VoidCallback? onDownload;
+
+  /// Optional override indicating whether the owning pane is browsing local storage.
+  final bool? isLocalOverride;
 
   /// Whether rename is allowed on the active site.
   final bool canRename;
@@ -580,7 +607,8 @@ class DesktopSelectionBar extends ConsumerWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final strings = ref.watch(appStringsProvider);
-    final isLocal = ref.watch(isLocalStorageActiveProvider);
+    final bool isLocal =
+        isLocalOverride ?? ref.watch(isLocalStorageActiveProvider);
     final canDownload = !isLocal && selected.isNotEmpty;
 
     return Container(
@@ -625,8 +653,14 @@ class DesktopSelectionBar extends ConsumerWidget {
                   if (onCopyToSplit != null)
                     TextButton.icon(
                       onPressed: onCopyToSplit,
-                      icon: const Icon(Icons.arrow_forward_rounded, size: 15),
-                      label: Text(strings.l10n.copyRight),
+                      icon: Icon(copyToSplitIcon, size: 15),
+                      label: Text(copyToSplitLabel ?? strings.l10n.copyRight),
+                    ),
+                  if (onMoveToSplit != null && canMove)
+                    TextButton.icon(
+                      onPressed: onMoveToSplit,
+                      icon: const Icon(Icons.drive_file_move_rounded, size: 15),
+                      label: Text(moveToSplitLabel ?? strings.l10n.moveRight),
                     ),
                   if (onMoveTo != null && canMove)
                     TextButton.icon(

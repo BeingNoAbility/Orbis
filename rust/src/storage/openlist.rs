@@ -844,6 +844,126 @@ impl StorageProvider for OpenListProvider {
         self.post_mutation("/api/fs/move", body, dst_dir).await
     }
 
+    async fn copy_item_resolved(
+        &self,
+        src_dir: &str,
+        dst_dir: &str,
+        src_name: &str,
+        dst_name: &str,
+        overwrite: bool,
+    ) -> CoreResult<()> {
+        let src_norm = normalize_virtual_path(src_dir);
+        let dst_norm = normalize_virtual_path(dst_dir);
+        let src_full = join_virtual_path(&src_norm, src_name);
+        let dst_full = join_virtual_path(&dst_norm, dst_name);
+        if src_full == dst_full {
+            return Ok(());
+        }
+        if src_name == dst_name {
+            if overwrite {
+                let _ = self.delete(&dst_norm, &[dst_name.to_string()]).await;
+            }
+            return self
+                .copy_items(&src_norm, &dst_norm, &[src_name.to_string()])
+                .await;
+        }
+        // OpenList `/api/fs/copy` cannot rename inline: stage via an ephemeral
+        // sibling folder inside `dst_dir` so the transfer stays 100% server-side.
+        let staging_name = format!(
+            ".orbis_tmp_{}",
+            &uuid::Uuid::new_v4().simple().to_string()[..10]
+        );
+        let staging_dir = join_virtual_path(&dst_norm, &staging_name);
+        self.mkdir(&staging_dir).await?;
+        let res = async {
+            self.copy_items(&src_norm, &staging_dir, &[src_name.to_string()])
+                .await?;
+            let staged_item = join_virtual_path(&staging_dir, src_name);
+            self.rename(&staged_item, dst_name).await?;
+            if overwrite {
+                let _ = self.delete(&dst_norm, &[dst_name.to_string()]).await;
+            }
+            self.move_items(&staging_dir, &dst_norm, &[dst_name.to_string()])
+                .await
+        }
+        .await;
+        let _ = self.delete(&dst_norm, &[staging_name]).await;
+        res
+    }
+
+    async fn move_item_resolved(
+        &self,
+        src_dir: &str,
+        dst_dir: &str,
+        src_name: &str,
+        dst_name: &str,
+        overwrite: bool,
+    ) -> CoreResult<()> {
+        let src_norm = normalize_virtual_path(src_dir);
+        let dst_norm = normalize_virtual_path(dst_dir);
+        let src_full = join_virtual_path(&src_norm, src_name);
+        let dst_full = join_virtual_path(&dst_norm, dst_name);
+        if src_full == dst_full {
+            return Ok(());
+        }
+        if src_name == dst_name {
+            if overwrite {
+                let _ = self.delete(&dst_norm, &[dst_name.to_string()]).await;
+            }
+            return self
+                .move_items(&src_norm, &dst_norm, &[src_name.to_string()])
+                .await;
+        }
+        if src_norm == dst_norm {
+            if overwrite {
+                let _ = self.delete(&dst_norm, &[dst_name.to_string()]).await;
+            }
+            return self.rename(&src_full, dst_name).await;
+        }
+        // Prefer renaming in-place before moving when `dst_name` is unused in `src_dir`;
+        // otherwise stage via an ephemeral folder inside `dst_dir`.
+        if self
+            .stat(&join_virtual_path(&src_norm, dst_name), None)
+            .await
+            .is_err()
+        {
+            self.rename(&src_full, dst_name).await?;
+            if overwrite {
+                let _ = self.delete(&dst_norm, &[dst_name.to_string()]).await;
+            }
+            if let Err(err) = self
+                .move_items(&src_norm, &dst_norm, &[dst_name.to_string()])
+                .await
+            {
+                let _ = self
+                    .rename(&join_virtual_path(&src_norm, dst_name), src_name)
+                    .await;
+                return Err(err);
+            }
+            return Ok(());
+        }
+        let staging_name = format!(
+            ".orbis_tmp_{}",
+            &uuid::Uuid::new_v4().simple().to_string()[..10]
+        );
+        let staging_dir = join_virtual_path(&dst_norm, &staging_name);
+        self.mkdir(&staging_dir).await?;
+        let res = async {
+            self.move_items(&src_norm, &staging_dir, &[src_name.to_string()])
+                .await?;
+            let staged_item = join_virtual_path(&staging_dir, src_name);
+            self.rename(&staged_item, dst_name).await?;
+            if overwrite {
+                let _ = self.delete(&dst_norm, &[dst_name.to_string()]).await;
+            }
+            self.move_items(&staging_dir, &dst_norm, &[dst_name.to_string()])
+                .await
+        }
+        .await;
+        let _ = self.delete(&dst_norm, &[staging_name]).await;
+        res
+    }
+
     async fn search(
         &self,
         parent: &str,

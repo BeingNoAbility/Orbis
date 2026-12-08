@@ -75,6 +75,7 @@ class EpubPreviewPage extends ConsumerStatefulWidget {
   const EpubPreviewPage({
     required this.remotePath,
     required this.displayName,
+    this.serverId,
     super.key,
   });
 
@@ -83,6 +84,9 @@ class EpubPreviewPage extends ConsumerStatefulWidget {
 
   /// Display filename fallback shown before metadata loads.
   final String displayName;
+
+  /// Optional explicit server ID (falls back to [activeServerIdProvider]).
+  final String? serverId;
 
   @override
   ConsumerState<EpubPreviewPage> createState() => _EpubPreviewPageState();
@@ -167,7 +171,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
   }
 
   Future<void> _loadBook() async {
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
       setState(() {
         _error = 'No server selected';
@@ -299,7 +303,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
 
   Future<void> _openChapter(int index) async {
     final book = _book;
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (book == null || serverId == null) return;
     final safeIdx = index.clamp(0, book.chapters.length - 1);
     final chapter = book.chapters[safeIdx];

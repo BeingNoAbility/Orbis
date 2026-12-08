@@ -412,11 +412,48 @@ extension _DesktopShellTabs on _DesktopShellState {
     FileEntry entry,
   ) async {
     _lastEntryMenuAt = DateTime.now();
+    final strings = ref.read(appStringsProvider);
+    final activeServerId = ref.read(activeServerIdProvider);
+    final perms = ref.read(activeDirectoryPermissionsProvider);
+    final secondaryPerms = _splitViewOpen
+        ? (ref
+                  .read(
+                    pathPermissionsProvider((
+                      serverId: _splitServerId,
+                      path: _splitPath,
+                    )),
+                  )
+                  .value ??
+              defaultAccountPermissions)
+        : defaultAccountPermissions;
+    final canCopyToSplit =
+        _splitViewOpen &&
+        activeServerId != null &&
+        canAcceptTransferInto(
+          srcServerId: activeServerId,
+          dstServerId: _splitServerId,
+          isMove: false,
+          dstPerms: secondaryPerms,
+        );
+    final canMoveToSplit =
+        _splitViewOpen &&
+        activeServerId != null &&
+        perms.canMove &&
+        canAcceptTransferInto(
+          srcServerId: activeServerId,
+          dstServerId: _splitServerId,
+          isMove: true,
+          dstPerms: secondaryPerms,
+        );
     final action = await showDesktopEntryContextMenu(
       context: context,
       ref: ref,
       globalPosition: globalPosition,
       entry: entry,
+      canCopyToOtherPane: canCopyToSplit,
+      canMoveToOtherPane: canMoveToSplit,
+      copyToOtherLabel: strings.l10n.copyToRightPane,
+      moveToOtherLabel: strings.l10n.moveToRightPane,
     );
     if (!context.mounted || action == null) return;
     if (action == 'open') {
@@ -450,12 +487,18 @@ extension _DesktopShellTabs on _DesktopShellState {
     }
     final settings = ref.read(appSettingsProvider);
     final supportsOfflineDl = ref.read(activeOfflineToolsProvider).isNotEmpty;
+    final caps = PlatformCapabilities.resolve(
+      formFactor: AppFormFactor.desktop,
+      platform: Theme.of(context).platform,
+    );
+    final isLocal = ref.read(isLocalStorageActiveProvider);
     final action = await showDesktopBlankContextMenu(
       context: context,
       ref: ref,
       globalPosition: globalPosition,
       viewMode: _viewMode,
       supportsOfflineDl: supportsOfflineDl,
+      supportsUploadFolder: !isLocal && !caps.isTouchPrimary,
     );
     if (!context.mounted || action == null) return;
     final state = ref.read(browserProvider);
@@ -468,6 +511,13 @@ extension _DesktopShellTabs on _DesktopShellState {
         await _promptNewFolder(context, ref);
       case 'upload':
         await _promptUpload(context, ref, state.path);
+      case 'upload_folder':
+        await BrowserEntryActions.promptUploadFolder(
+          context,
+          ref,
+          currentDir: state.path,
+          openTransferDrawer: true,
+        );
       case 'offline_download':
         await showOfflineDownloadDialog(
           context: context,

@@ -662,6 +662,36 @@ class PlaybackProgress {
           updatedAt == other.updatedAt;
 }
 
+/// Per-item execution plan produced after resolving any name conflicts.
+class ResolvedTransferItem {
+  /// Original entry name inside `src_dir`.
+  final String srcName;
+
+  /// Target entry name inside `dst_dir` (equals `src_name` unless "Keep both" renamed it).
+  final String dstName;
+
+  /// Whether an existing target at `dst_dir/dst_name` should be replaced.
+  final bool overwrite;
+
+  const ResolvedTransferItem({
+    required this.srcName,
+    required this.dstName,
+    required this.overwrite,
+  });
+
+  @override
+  int get hashCode => srcName.hashCode ^ dstName.hashCode ^ overwrite.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ResolvedTransferItem &&
+          runtimeType == other.runtimeType &&
+          srcName == other.srcName &&
+          dstName == other.dstName &&
+          overwrite == other.overwrite;
+}
+
 /// Persisted configuration of a single remote site.
 class ServerConfig {
   final String id;
@@ -770,6 +800,77 @@ enum SidecarPhase {
   starting,
   running,
   error,
+}
+
+/// Metadata describing a single destination filename collision detected before
+/// executing a copy, move, paste, split-pane transfer, or upload.
+class TransferConflictInfo {
+  /// Colliding entry name (basename).
+  final String name;
+
+  /// True when source and destination point to the exact same storage & directory
+  /// (overwrite must be disabled to prevent self-destruction).
+  final bool isSameLocation;
+
+  /// True when the source item is a directory.
+  final bool srcIsDir;
+
+  /// Source file size in bytes (`0` for directories or when unknown).
+  final PlatformInt64 srcSize;
+
+  /// Source last-modified timestamp in Unix seconds (`0` when unknown).
+  final PlatformInt64 srcModifiedAt;
+
+  /// True when the existing destination entry is a directory.
+  final bool dstIsDir;
+
+  /// Existing destination file size in bytes (`0` for directories or when unknown).
+  final PlatformInt64 dstSize;
+
+  /// Existing destination last-modified timestamp in Unix seconds (`0` when unknown).
+  final PlatformInt64 dstModifiedAt;
+
+  /// Guaranteed-unused target filename in the destination directory for "Keep both".
+  final String suggestedRename;
+
+  const TransferConflictInfo({
+    required this.name,
+    required this.isSameLocation,
+    required this.srcIsDir,
+    required this.srcSize,
+    required this.srcModifiedAt,
+    required this.dstIsDir,
+    required this.dstSize,
+    required this.dstModifiedAt,
+    required this.suggestedRename,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      isSameLocation.hashCode ^
+      srcIsDir.hashCode ^
+      srcSize.hashCode ^
+      srcModifiedAt.hashCode ^
+      dstIsDir.hashCode ^
+      dstSize.hashCode ^
+      dstModifiedAt.hashCode ^
+      suggestedRename.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TransferConflictInfo &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          isSameLocation == other.isSameLocation &&
+          srcIsDir == other.srcIsDir &&
+          srcSize == other.srcSize &&
+          srcModifiedAt == other.srcModifiedAt &&
+          dstIsDir == other.dstIsDir &&
+          dstSize == other.dstSize &&
+          dstModifiedAt == other.dstModifiedAt &&
+          suggestedRename == other.suggestedRename;
 }
 
 enum TransferDirection { download, upload, relay }

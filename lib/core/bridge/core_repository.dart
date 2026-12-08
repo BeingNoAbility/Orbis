@@ -97,6 +97,26 @@ abstract interface class CoreRepository {
     required bool isMove,
   });
 
+  /// Probes destination collisions before executing a copy, move, paste,
+  /// split-pane transfer, or upload.
+  Future<List<TransferConflictInfo>> probeTransferConflicts({
+    required String srcServerId,
+    required String srcDir,
+    required String dstServerId,
+    required String dstDir,
+    required List<String> names,
+  });
+
+  /// Executes a unified 4-way Copy / Move with per-item conflict resolutions.
+  Future<List<TransferTask>> transferItemsResolved({
+    required String srcServerId,
+    required String srcDir,
+    required String dstServerId,
+    required String dstDir,
+    required List<ResolvedTransferItem> items,
+    required bool isMove,
+  });
+
   /// Sorts entries off the UI thread using Windows Explorer-style natural +
   /// locale-aware rules (ICU4X numeric ordering + Chinese Pinyin / native collation).
   Future<List<FileEntry>> sortFileEntriesAsync({

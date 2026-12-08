@@ -343,7 +343,7 @@ void main() {
                     required srcDir,
                     required names,
                     required isMove,
-                  }) async {},
+                  }) async => true,
                   onClose: () {},
                 ),
               ),

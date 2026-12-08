@@ -39,6 +39,7 @@ class MediaPlayerPage extends ConsumerStatefulWidget {
   const MediaPlayerPage({
     required this.remotePath,
     required this.displayName,
+    this.serverId,
     super.key,
   });
 
@@ -47,6 +48,9 @@ class MediaPlayerPage extends ConsumerStatefulWidget {
 
   /// Name shown in the floating top bar.
   final String displayName;
+
+  /// Optional explicit server ID (falls back to [activeServerIdProvider]).
+  final String? serverId;
 
   @override
   ConsumerState<MediaPlayerPage> createState() => _MediaPlayerPageState();

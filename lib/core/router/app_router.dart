@@ -34,6 +34,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => MediaPlayerPage(
           remotePath: state.uri.queryParameters['path'] ?? '/',
           displayName: state.uri.queryParameters['name'] ?? '',
+          serverId: state.uri.queryParameters['serverId'],
         ),
       ),
       GoRoute(
@@ -41,6 +42,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => ImagePreviewPage(
           remotePath: state.uri.queryParameters['path'] ?? '/',
           displayName: state.uri.queryParameters['name'] ?? '',
+          serverId: state.uri.queryParameters['serverId'],
         ),
       ),
       GoRoute(
@@ -48,6 +50,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => LiveArchivePreviewPage(
           remotePath: state.uri.queryParameters['path'] ?? '/',
           displayName: state.uri.queryParameters['name'] ?? '',
+          serverId: state.uri.queryParameters['serverId'],
           totalArchiveBytes:
               int.tryParse(state.uri.queryParameters['size'] ?? '') ?? 0,
         ),
@@ -57,6 +60,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => PdfPreviewPage(
           remotePath: state.uri.queryParameters['path'] ?? '/',
           displayName: state.uri.queryParameters['name'] ?? '',
+          serverId: state.uri.queryParameters['serverId'],
         ),
       ),
       GoRoute(
@@ -64,6 +68,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => EpubPreviewPage(
           remotePath: state.uri.queryParameters['path'] ?? '/',
           displayName: state.uri.queryParameters['name'] ?? '',
+          serverId: state.uri.queryParameters['serverId'],
         ),
       ),
       GoRoute(
@@ -71,6 +76,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => TextPreviewPage(
           remotePath: state.uri.queryParameters['path'] ?? '/',
           displayName: state.uri.queryParameters['name'] ?? '',
+          serverId: state.uri.queryParameters['serverId'],
         ),
       ),
       GoRoute(
@@ -78,6 +84,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => FileInfoPreviewPage(
           remotePath: state.uri.queryParameters['path'] ?? '/',
           displayName: state.uri.queryParameters['name'] ?? '',
+          serverId: state.uri.queryParameters['serverId'],
           fileSize: int.tryParse(state.uri.queryParameters['size'] ?? '') ?? 0,
           fileTypeName: state.uri.queryParameters['type'] ?? 'other',
         ),

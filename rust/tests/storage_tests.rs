@@ -1585,3 +1585,54 @@ async fn webdav_delete_retries_trailing_slash_and_clears_non_empty_collection() 
         .expect("non-empty dir cleaned recursively");
     assert!(child_deleted.load(Ordering::SeqCst));
 }
+
+#[tokio::test]
+async fn webdav_conflict_412_and_resolved_overwrite_and_rename() {
+    let server = MockServer::start().await;
+    let dst_same = format!("{}/Dst/a.mkv", server.uri());
+    let dst_renamed = format!("{}/Dst/a%20%281%29.mkv", server.uri());
+
+    // 1. Overwrite: F -> 412 Precondition Failed maps to CoreError::Conflict.
+    Mock::given(method("COPY"))
+        .and(path("/Src/a.mkv"))
+        .and(header("Destination", dst_same.as_str()))
+        .and(header("Overwrite", "F"))
+        .respond_with(ResponseTemplate::new(412))
+        .mount(&server)
+        .await;
+
+    // 2. Overwrite: T -> 204 replaces existing target.
+    Mock::given(method("COPY"))
+        .and(path("/Src/a.mkv"))
+        .and(header("Destination", dst_same.as_str()))
+        .and(header("Overwrite", "T"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+
+    // 3. Keep Both rename sends renamed Destination with Overwrite: F.
+    Mock::given(method("MOVE"))
+        .and(path("/Src/a.mkv"))
+        .and(header("Destination", dst_renamed.as_str()))
+        .and(header("Overwrite", "F"))
+        .respond_with(ResponseTemplate::new(201))
+        .mount(&server)
+        .await;
+
+    let driver = dav(&server.uri());
+    let conflict = driver
+        .copy_item_resolved("/Src", "/Dst", "a.mkv", "a.mkv", false)
+        .await
+        .expect_err("412 must map to Conflict");
+    assert!(matches!(conflict, CoreError::Conflict(_)));
+
+    driver
+        .copy_item_resolved("/Src", "/Dst", "a.mkv", "a.mkv", true)
+        .await
+        .expect("overwrite T succeeds");
+
+    driver
+        .move_item_resolved("/Src", "/Dst", "a.mkv", "a (1).mkv", false)
+        .await
+        .expect("renamed move succeeds");
+}

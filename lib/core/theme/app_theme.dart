@@ -269,11 +269,18 @@ abstract final class AppTheme {
   }
 
   /// Translucent Fluent toolbar / status bar tint.
-  static Color chromeSurface(BuildContext context) {
+  ///
+  /// Uses a dark obsidian RGB base in Dark Mode (never white RGB with low alpha)
+  /// so dialogs and panes can adjust opacity without accidentally turning white.
+  static Color chromeSurface(
+    BuildContext context, {
+    double lightAlpha = 0.52,
+    double darkAlpha = 0.44,
+  }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return isDark
-        ? Colors.white.withValues(alpha: 0.04)
-        : Colors.white.withValues(alpha: 0.52);
+        ? const Color(0xFF0E1624).withValues(alpha: darkAlpha)
+        : Colors.white.withValues(alpha: lightAlpha);
   }
 
   /// Lightweight inner card surface (zero BackdropFilter for fast scrolling).
