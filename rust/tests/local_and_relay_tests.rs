@@ -336,3 +336,26 @@ async fn local_path_permissions_detects_writable_and_read_only_directories() {
     assert!(!ro_perms.can_move);
     assert!(!ro_perms.can_delete);
 }
+
+#[tokio::test]
+async fn local_copy_rejects_self_nesting_into_subdirectory() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let src_root = dir.path().join("parent");
+    let sub_dir = src_root.join("child");
+    std::fs::create_dir_all(&sub_dir).expect("mkdir sub");
+    std::fs::write(src_root.join("note.txt"), b"hello").expect("write");
+
+    let provider = LocalStorageProvider::new();
+    let src_parent_vpath = fs_path_to_local_virtual(dir.path());
+    let dst_child_vpath = fs_path_to_local_virtual(&sub_dir);
+
+    let err = provider
+        .copy_items(&src_parent_vpath, &dst_child_vpath, &["parent".to_string()])
+        .await
+        .expect_err("copying a directory into its own descendant must be rejected");
+    let msg = err.to_string().to_lowercase();
+    assert!(
+        msg.contains("inside itself") || msg.contains("invalid") || msg.contains("sub"),
+        "unexpected error: {msg}"
+    );
+}

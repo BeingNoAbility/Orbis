@@ -1,3 +1,7 @@
+import 'package:orbis/l10n/app_localizations.dart';
+import 'package:orbis/l10n/app_localizations_en.dart';
+import 'package:orbis/l10n/app_localizations_zh.dart';
+
 /// Supported resolved UI display languages.
 enum AppLanguage {
   /// English.
@@ -20,224 +24,186 @@ class AppStrings {
   /// Active resolved language.
   final AppLanguage language;
 
+  static final AppLocalizations _enL10n = AppLocalizationsEn();
+  static final AppLocalizations _zhL10n = AppLocalizationsZh();
+
+  /// Generated Flutter ARB localizations bundle for this language.
+  AppLocalizations get l10n => switch (language) {
+    AppLanguage.zh => _zhL10n,
+    AppLanguage.en => _enL10n,
+  };
+
+  /// Resolves the generated ARB bundle from a boolean flag.
+  static AppLocalizations l10nFor(bool zhFlag) {
+    if (zhFlag) return _zhL10n;
+    return _enL10n;
+  }
+
   /// True when rendering Simplified Chinese.
   bool get isZh => language == AppLanguage.zh;
 
   // -- Common & Navigation --
-  String get files => isZh ? '文件' : 'Files';
-  String get library => isZh ? '收藏与历史' : 'Library';
-  String get transfers => isZh ? '传输' : 'Transfers';
-  String get settings => isZh ? '设置' : 'Settings';
-  String get home => isZh ? '根目录' : 'Home';
-  String get root => isZh ? '根目录' : 'Root';
-  String get ok => isZh ? '确定' : 'OK';
-  String get cancel => isZh ? '取消' : 'Cancel';
-  String get save => isZh ? '保存' : 'Save';
-  String get delete => isZh ? '删除' : 'Delete';
-  String get rename => isZh ? '重命名' : 'Rename';
-  String get open => isZh ? '打开' : 'Open';
-  String get preview => isZh ? '预览' : 'Preview';
-  String get download => isZh ? '下载' : 'Download';
-  String get inspect => isZh ? '详情' : 'Inspect';
-  String get refresh => isZh ? '刷新' : 'Refresh';
-  String get back => isZh ? '返回' : 'Back';
-  String get forward => isZh ? '前进' : 'Forward';
-  String get folder => isZh ? '文件夹' : 'Folder';
-  String get emptyFolder => isZh ? '此文件夹为空' : 'This folder is empty';
-  String get quickAccess => isZh ? '快捷访问' : 'Quick Access';
+  String get files => l10n.files;
+  String get library => l10n.libraryLabel;
+  String get transfers => l10n.transfers;
+  String get settings => l10n.settings;
+  String get home => l10n.home;
+  String get root => l10n.root;
+  String get ok => l10n.ok;
+  String get cancel => l10n.cancel;
+  String get save => l10n.save;
+  String get delete => l10n.delete;
+  String get rename => l10n.rename;
+  String get open => l10n.open;
+  String get preview => l10n.preview;
+  String get download => l10n.download;
+  String get inspect => l10n.inspect;
+  String get refresh => l10n.refresh;
+  String get back => l10n.back;
+  String get forward => l10n.forward;
+  String get folder => l10n.folder;
+  String get emptyFolder => l10n.emptyFolder;
+  String get quickAccess => l10n.quickAccess;
 
   // -- Sites --
-  String get addSite => isZh ? '添加站点' : 'Add site';
-  String get editSite => isZh ? '编辑站点' : 'Edit site';
-  String get deleteSite => isZh ? '删除站点' : 'Delete site';
-  String get sitesTooltip => isZh ? '切换站点' : 'Sites';
-  String get displayName => isZh ? '显示名称' : 'Display name';
-  String get baseUrl => isZh ? '服务器地址' : 'Base URL';
-  String get username =>
-      isZh ? '用户名（匿名可留空）' : 'Username (leave empty if anonymous)';
-  String get password => isZh ? '密码' : 'Password';
-  String get allowInsecureTls =>
-      isZh ? '允许自签名 HTTPS 证书' : 'Allow self-signed TLS';
-  String get testConnection => isZh ? '测试连接' : 'Test connection';
+  String get addSite => l10n.addSite;
+  String get editSite => l10n.editSite;
+  String get deleteSite => l10n.deleteSite;
+  String get sitesTooltip => l10n.sitesTooltip;
+  String get displayName => l10n.displayName;
+  String get baseUrl => l10n.baseUrl;
+  String get username => l10n.username;
+  String get password => l10n.password;
+  String get allowInsecureTls => l10n.allowInsecureTls;
+  String get testConnection => l10n.testConnection;
 
   // -- Toolbar & Context Menu --
-  String get backToParent => isZh ? '返回上级目录' : 'Back to parent';
-  String get searchThisFolder => isZh ? '搜索或过滤当前目录' : 'Search this folder';
-  String get switchToGrid => isZh ? '切换到缩略图网格' : 'Switch to thumbnail grid';
-  String get switchToList => isZh ? '切换到详细列表' : 'Switch to details list';
-  String get inspectorPane => isZh ? '属性面板' : 'Inspector pane';
-  String get uploadFile => isZh ? '上传文件' : 'Upload file';
-  String get newFolder => isZh ? '新建文件夹' : 'New folder';
-  String get newTabTooltip => isZh ? '新建标签页' : 'New tab';
-  String get openExternalApp => isZh ? '使用外部应用打开' : 'Open in External App';
-  String get copyProxyLink => isZh ? '复制代理直链' : 'Copy Stream Link';
-  String get pinToQuickAccess => isZh ? '固定到快捷访问' : 'Pin to Quick Access';
-  String get unpinFromSidebar => isZh ? '取消固定' : 'Unpin from sidebar';
-  String get selectAll => isZh ? '全选' : 'Select all';
-  String get toggleGridPreview => isZh ? '网格图片实时预览' : 'Grid image preview';
-  String get confirmDeleteTitle => isZh ? '确认删除' : 'Confirm Delete';
-  String confirmDeleteBody(String name) =>
-      isZh ? '确定删除“$name”？此操作不可撤销。' : 'Delete "$name"? This cannot be undone.';
-  String get sortName => isZh ? '按名称（自然排序）' : 'Name (Natural)';
-  String get sortSize => isZh ? '按大小' : 'Size';
-  String get sortModified => isZh ? '按修改时间' : 'Modified';
-  String get colName => isZh ? '名称' : 'Name';
-  String get colSize => isZh ? '大小' : 'Size';
-  String get colModified => isZh ? '修改时间' : 'Modified';
+  String get backToParent => l10n.backToParent;
+  String get searchThisFolder => l10n.searchThisFolder;
+  String get switchToGrid => l10n.switchToGrid;
+  String get switchToList => l10n.switchToList;
+  String get inspectorPane => l10n.inspectorPane;
+  String get uploadFile => l10n.uploadFile;
+  String get newFolder => l10n.newFolder;
+  String get newTabTooltip => l10n.newTabTooltip;
+  String get openExternalApp => l10n.openExternalApp;
+  String get copyProxyLink => l10n.copyProxyLink;
+  String get pinToQuickAccess => l10n.pinToQuickAccess;
+  String get unpinFromSidebar => l10n.unpinFromSidebar;
+  String get selectAll => l10n.selectAll;
+  String get toggleGridPreview => l10n.toggleGridPreview;
+  String get confirmDeleteTitle => l10n.confirmDeleteTitle;
+  String confirmDeleteBody(String name) => l10n.confirmDeleteBody(name);
+  String get sortName => l10n.sortName;
+  String get sortSize => l10n.sortSize;
+  String get sortModified => l10n.sortModified;
+  String get colName => l10n.colName;
+  String get colSize => l10n.colSize;
+  String get colModified => l10n.colModified;
 
   // -- Settings --
-  String get settingsTitle => isZh ? '设置' : 'Settings';
-  String get appearanceSection => isZh ? '外观与显示' : 'Appearance & Display';
-  String get themeModeLabel => isZh ? '主题模式' : 'Theme Mode';
-  String get themeSystem => isZh ? '跟随系统' : 'System';
-  String get themeLight => isZh ? '浅色' : 'Light';
-  String get themeDark => isZh ? '深色' : 'Dark';
-  String get languageLabel => isZh ? '界面语言' : 'Language';
-  String get languageSystem => isZh ? '跟随系统' : 'System';
-  String get fontSizeLabel => isZh ? '界面字体大小' : 'UI Font Size';
-  String get fontSizeSubtitle => isZh
-      ? '自动适配系统 DPI，可按屏幕观感微调文字缩放'
-      : 'Adapts to system DPI with customizable text scaling';
+  String get settingsTitle => l10n.settingsTitle;
+  String get appearanceSection => l10n.appearanceSection;
+  String get themeModeLabel => l10n.themeModeLabel;
+  String get themeSystem => l10n.themeSystem;
+  String get themeLight => l10n.themeLight;
+  String get themeDark => l10n.themeDark;
+  String get languageLabel => l10n.languageLabel;
+  String get languageSystem => l10n.languageSystem;
+  String get fontSizeLabel => l10n.fontSizeLabel;
+  String get fontSizeSubtitle => l10n.fontSizeSubtitle;
 
-  String get browsingSection => isZh ? '浏览与桌面体验' : 'Browsing & Desktop';
-  String get gridPreviewTitle =>
-      isZh ? '缩略图网格实时预览图片' : 'Live Image Preview in Grid';
-  String get gridPreviewSubtitle => isZh
-      ? '开启后网格视图直接加载并缓存图片缩略图；公网慢速网络可关闭以省流量'
-      : 'Render cached image thumbnails in grid mode; turn off on slow WAN links';
-  String get closeToTrayTitle =>
-      isZh ? '关闭窗口时最小化到任务栏托盘' : 'Close to System Tray';
-  String get closeToTraySubtitle => isZh
-      ? '点击右上角关闭按钮时隐藏至托盘图标，后台继续传输'
-      : 'Hide to taskbar notification tray instead of quitting when closing window';
+  String get browsingSection => l10n.browsingSection;
+  String get gridPreviewTitle => l10n.gridPreviewTitle;
+  String get gridPreviewSubtitle => l10n.gridPreviewSubtitle;
+  String get closeToTrayTitle => l10n.closeToTrayTitle;
+  String get closeToTraySubtitle => l10n.closeToTraySubtitle;
 
-  String get privacySection => isZh ? '隐私与历史' : 'Privacy & History';
-  String get historyToggleTitle =>
-      isZh ? '记录浏览与播放历史' : 'Save Browsing & Playback History';
-  String get historyToggleSubtitle => isZh
-      ? '关闭后将不再记录最近打开的文件与视频'
-      : 'Turn off to stop recording recently opened files and media';
-  String get clearHistoryTitle => isZh ? '清空历史记录' : 'Clear History';
-  String get historyCleared => isZh ? '已清空历史记录' : 'History cleared';
+  String get privacySection => l10n.privacySection;
+  String get historyToggleTitle => l10n.historyToggleTitle;
+  String get historyToggleSubtitle => l10n.historyToggleSubtitle;
+  String get clearHistoryTitle => l10n.clearHistoryTitle;
+  String get historyCleared => l10n.historyCleared;
 
-  String get playbackSection => isZh ? '播放与字幕' : 'Playback & Subtitles';
-  String get subtitleEncodingTitle => isZh ? '字幕编码自动识别' : 'Subtitle Encoding';
-  String get subtitleEncodingSubtitle => isZh
-      ? '自动识别 UTF-8 / GB18030 / Big5 / Shift-JIS，防止中文字幕乱码'
-      : 'Auto-detect UTF-8 / GB18030 / Big5 / Shift-JIS to prevent garbled subtitles';
-  String get subtitleFontTitle => isZh ? '字幕兜底字体' : 'Subtitle Fallback Font';
-  String get subtitleFontSubtitle => isZh
-      ? '防止 TV 或系统缺字出现方块，也可将自定义字体放入应用 fonts 目录'
-      : 'Fallback font for libass/libmpv; custom .ttf/.otf also loaded from app fonts/ folder';
-  String get playerEngineTitle => isZh ? '播放器内核' : 'Player Engine';
-  String get hwdecModeTitle => isZh ? '硬件解码策略' : 'Hardware Decode Mode';
-  String get hwdecModeSubtitle => isZh
-      ? '自动安全兼顾功耗与稳定；老显卡或花屏时可切换兼容拷贝或软解'
-      : 'Auto-safe balances speed and stability; use auto-copy or software for compatibility';
-  String get hwdecAutoSafe => isZh ? '自动安全' : 'Auto Safe';
-  String get hwdecAutoCopy => isZh ? '兼容拷贝' : 'Auto Copy';
-  String get hwdecDisabled => isZh ? '纯软解' : 'Software';
+  String get playbackSection => l10n.playbackSection;
+  String get subtitleEncodingTitle => l10n.subtitleEncodingTitle;
+  String get subtitleEncodingSubtitle => l10n.subtitleEncodingSubtitle;
+  String get subtitleFontTitle => l10n.subtitleFontTitle;
+  String get subtitleFontSubtitle => l10n.subtitleFontSubtitle;
+  String get playerEngineTitle => l10n.playerEngineTitle;
+  String get hwdecModeTitle => l10n.hwdecModeTitle;
+  String get hwdecModeSubtitle => l10n.hwdecModeSubtitle;
+  String get hwdecAutoSafe => l10n.hwdecAutoSafe;
+  String get hwdecAutoCopy => l10n.hwdecAutoCopy;
+  String get hwdecDisabled => l10n.hwdecDisabled;
 
-  String get videoQualityTitle => isZh ? '画质与去色带预设' : 'Video Quality & Deband';
-  String get videoQualitySubtitle => isZh
-      ? '全端兼容 libmpv 渲染；高画质启用锐利缩放与去色带，改善动漫与低码率片源'
-      : 'Cross-platform libmpv scaling preset; High enables sharp scaling and debanding';
-  String get qualityFast => isZh ? '省电流畅' : 'Fast';
-  String get qualityBalanced => isZh ? '均衡' : 'Balanced';
-  String get qualityHigh => isZh ? '高画质' : 'High';
+  String get videoQualityTitle => l10n.videoQualityTitle;
+  String get videoQualitySubtitle => l10n.videoQualitySubtitle;
+  String get qualityFast => l10n.qualityFast;
+  String get qualityBalanced => l10n.qualityBalanced;
+  String get qualityHigh => l10n.qualityHigh;
 
-  String get hdrToneMappingTitle => isZh ? 'HDR 色调映射' : 'HDR Tone Mapping';
-  String get hdrToneMappingSubtitle => isZh
-      ? '改善普通 SDR 屏幕播放 4K HDR 电影发灰的问题'
-      : 'Maps HDR highlights naturally onto standard SDR displays';
+  String get hdrToneMappingTitle => l10n.hdrToneMappingTitle;
+  String get hdrToneMappingSubtitle => l10n.hdrToneMappingSubtitle;
 
-  String get bufferSizeTitle => isZh ? '流媒体预读缓冲' : 'Streaming Buffer Size';
-  String get bufferSizeSubtitle => isZh
-      ? '配合本地滑窗代理使用；TV 端建议 32 MB，公网弱网可调至 256 MB'
-      : 'Paired with the local sliding-window proxy (32 MB for TV, 256 MB for WAN)';
+  String get bufferSizeTitle => l10n.bufferSizeTitle;
+  String get bufferSizeSubtitle => l10n.bufferSizeSubtitle;
 
-  String get audioDownmixTitle =>
-      isZh ? '多声道下混为立体声' : 'Downmix Surround to Stereo';
-  String get audioDownmixSubtitle => isZh
-      ? '解决 5.1/7.1 片源在笔记本或耳机上人声偏小的问题'
-      : 'Improves dialogue clarity for 5.1/7.1 audio on laptops and headphones';
+  String get audioDownmixTitle => l10n.audioDownmixTitle;
+  String get audioDownmixSubtitle => l10n.audioDownmixSubtitle;
 
-  String get audioNightModeTitle =>
-      isZh ? '夜间模式（人声均衡）' : 'Night Mode (Dynamic Compression)';
-  String get audioNightModeSubtitle => isZh
-      ? '压低爆炸声、抬高对白音量，深夜观影更舒适'
-      : 'Compresses loud peaks and boosts quiet dialogue for late-night viewing';
+  String get audioNightModeTitle => l10n.audioNightModeTitle;
+  String get audioNightModeSubtitle => l10n.audioNightModeSubtitle;
 
-  String get audioPassthroughTitle =>
-      isZh ? '音频源码直通' : 'Audio Bitstream Passthrough';
-  String get audioPassthroughSubtitle => isZh
-      ? '将 AC3 / EAC3 / DTS / TrueHD 直通输出给功放或回音壁'
-      : 'Pass AC3 / EAC3 / DTS / TrueHD directly to AV receivers or soundbars';
+  String get audioPassthroughTitle => l10n.audioPassthroughTitle;
+  String get audioPassthroughSubtitle => l10n.audioPassthroughSubtitle;
 
-  String get subtitleScaleTitle => isZh ? '字幕缩放大小' : 'Subtitle Scale';
-  String get subtitlePosTitle => isZh ? '字幕垂直位置' : 'Subtitle Vertical Position';
-  String get subtitleAssOverrideTitle =>
-      isZh ? '强制统一 ASS 字幕样式' : 'Override Embedded ASS Styles';
-  String get subtitleAssOverrideSubtitle => isZh
-      ? '忽略内嵌特效字体，强制应用上方字体与缩放大小'
-      : 'Force user subtitle font and scale over embedded ASS/SSA styles';
+  String get subtitleScaleTitle => l10n.subtitleScaleTitle;
+  String get subtitlePosTitle => l10n.subtitlePosTitle;
+  String get subtitleAssOverrideTitle => l10n.subtitleAssOverrideTitle;
+  String get subtitleAssOverrideSubtitle => l10n.subtitleAssOverrideSubtitle;
 
-  String get customMpvTitle =>
-      isZh ? '高级自定义 mpv 参数' : 'Advanced Custom mpv Options';
-  String get customMpvSubtitle => isZh
-      ? '每行一条 key=value（自动拦截 vo=gpu-next 等会破坏嵌入画面的危险键）'
-      : 'One key=value per line (unsafe renderer keys like vo=gpu-next are blocked)';
-  String get customMpvBlockedNotice =>
-      isZh ? '已自动拦截不兼容渲染键：' : 'Blocked unsafe renderer keys: ';
+  String get customMpvTitle => l10n.customMpvTitle;
+  String get customMpvSubtitle => l10n.customMpvSubtitle;
+  String get customMpvBlockedNotice => l10n.customMpvBlockedNotice;
 
-  String get shortcutsSection =>
-      isZh ? '快捷键与鼠标操作' : 'Shortcuts & Mouse Controls';
-  String get mouseShortcutsSummary => isZh
-      ? '鼠标侧键：目录前进/后退 · 播放器双击：暂停/播放 · 目录/站点右键：快捷菜单'
-      : 'Mouse side buttons: Back/Forward · Video double-click: Play/Pause · Right-click: Context menu';
-  String get resetShortcuts => isZh ? '恢复默认按键' : 'Reset Defaults';
-  String get pressNewKeyHint => isZh ? '请按下新的按键...' : 'Press a new key...';
+  String get shortcutsSection => l10n.shortcutsSection;
+  String get mouseShortcutsSummary => l10n.mouseShortcutsSummary;
+  String get resetShortcuts => l10n.resetShortcuts;
+  String get pressNewKeyHint => l10n.pressNewKeyHint;
 
-  String get credentialStorageTitle => isZh ? '凭据安全存储' : 'Credential Storage';
-  String get localProxyTitle => isZh ? '本地回环流媒体代理' : 'Local Streaming Proxy';
-  String get localProxySubtitle => isZh
-      ? '滑窗环形预读缓存 · 403 自动续期 · 302 重定向鉴权头保留'
-      : 'Sliding-window RingBuffer read-ahead · 403 auto-refresh · 302 header preservation';
+  String get credentialStorageTitle => l10n.credentialStorageTitle;
+  String get localProxyTitle => l10n.localProxyTitle;
+  String get localProxySubtitle => l10n.localProxySubtitle;
 
-  String get aboutSubtitle => isZh
-      ? '高性能跨平台 OpenList / WebDAV 客户端 · GPL-3.0'
-      : 'High-Performance OpenList & WebDAV Client · GPL-3.0';
+  String get aboutSubtitle => l10n.aboutSubtitle;
 
   // -- Library & Transfers --
-  String get transfersTitle => isZh ? '传输队列' : 'Transfers';
-  String get libraryTitle => isZh ? '收藏与历史' : 'Library';
-  String get favoritesTitle => isZh ? '我的收藏' : 'Favorites';
-  String get recentHistoryTitle => isZh ? '最近打开' : 'Recent History';
-  String get historyPausedLabel =>
-      isZh ? '历史记录已在设置中关闭' : 'History recording is turned off in Settings';
-  String get noRecentFiles => isZh ? '暂无最近记录' : 'No recent files yet';
-  String get noFavoritesYet => isZh ? '暂无收藏项目' : 'No favorites pinned yet';
+  String get transfersTitle => l10n.transfersTitle;
+  String get libraryTitle => l10n.libraryTitle;
+  String get favoritesTitle => l10n.favoritesTitle;
+  String get recentHistoryTitle => l10n.recentHistoryTitle;
+  String get historyPausedLabel => l10n.historyPausedLabel;
+  String get noRecentFiles => l10n.noRecentFiles;
+  String get noFavoritesYet => l10n.noFavoritesYet;
 
   // -- Player & Preview --
-  String get subtitles => isZh ? '字幕' : 'Subtitles';
-  String get audioTrack => isZh ? '音轨' : 'Audio';
-  String get episodes => isZh ? '选集' : 'Episodes';
-  String get playlist => isZh ? '播放列表' : 'Playlist';
-  String get autoNext => isZh ? '自动连播' : 'Auto-next';
-  String get fullscreen => isZh ? '全屏' : 'Fullscreen';
-  String get exitFullscreen => isZh ? '退出全屏' : 'Exit fullscreen';
-  String get playbackSpeed => isZh ? '倍速播放' : 'Playback Speed';
-  String get subtitlesOff => isZh ? '关闭字幕' : 'Off';
-  String get embeddedTracks => isZh ? '内封字幕轨' : 'Embedded Tracks';
-  String get sidecarSubtitles => isZh ? '同目录外挂字幕' : 'Same-Directory Subtitles';
-  String get fitContain => isZh ? '适应' : 'Fit';
-  String get fitCover => isZh ? '铺满' : 'Fill';
-  String get fitStretch => isZh ? '拉伸' : 'Stretch';
+  String get subtitles => l10n.subtitles;
+  String get audioTrack => l10n.audioTrack;
+  String get episodes => l10n.episodes;
+  String get playlist => l10n.playlist;
+  String get autoNext => l10n.autoNext;
+  String get fullscreen => l10n.fullscreen;
+  String get exitFullscreen => l10n.exitFullscreen;
+  String get playbackSpeed => l10n.playbackSpeed;
+  String get subtitlesOff => l10n.subtitlesOff;
+  String get embeddedTracks => l10n.embeddedTracks;
+  String get sidecarSubtitles => l10n.sidecarSubtitles;
+  String get fitContain => l10n.fitContain;
+  String get fitCover => l10n.fitCover;
+  String get fitStretch => l10n.fitStretch;
 
-  String get fileInfoNoInlineTitle =>
-      isZh ? '此文件格式暂不支持内联预览' : 'Inline preview is not built in for this format';
-  String get linkCopied => isZh ? '已复制代理直链' : 'Stream link copied';
-  String get binaryFallbackBanner => isZh
-      ? '检测到二进制内容，已阻止乱码渲染'
-      : 'Binary content detected — rendering skipped to prevent garbled text';
+  String get fileInfoNoInlineTitle => l10n.fileInfoNoInlineTitle;
+  String get linkCopied => l10n.linkCopied;
+  String get binaryFallbackBanner => l10n.binaryFallbackBanner;
 }

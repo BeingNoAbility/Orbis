@@ -9,6 +9,7 @@ import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/router/app_router.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Root widget: design system + persisted theme/DPI text scale + DWM title bar sync + router.
 class OrbisApp extends ConsumerWidget {
@@ -22,9 +23,20 @@ class OrbisApp extends ConsumerWidget {
     final fontScale = ref.watch(
       appSettingsProvider.select((s) => s.uiFontScale),
     );
+    final langPref = ref.watch(
+      appSettingsProvider.select((s) => s.languagePreference),
+    );
+    final explicitLocale = switch (langPref) {
+      AppLanguagePreference.zh => const Locale('zh'),
+      AppLanguagePreference.en => const Locale('en'),
+      AppLanguagePreference.system => null,
+    };
     return MaterialApp.router(
       title: 'Orbis',
       debugShowCheckedModeBanner: false,
+      locale: explicitLocale,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
       themeMode: themeMode,
@@ -32,9 +44,10 @@ class OrbisApp extends ConsumerWidget {
       builder: (context, child) {
         final mq = MediaQuery.of(context);
         final isDark = Theme.of(context).brightness == Brightness.dark;
+        // WCAG 2.1 AA 1.4.4 Resize Text: allow up to 200% combined scaling.
         final combinedScale = (mq.textScaler.scale(1.0) * fontScale).clamp(
           0.80,
-          1.60,
+          2.00,
         );
         return _TitleBarThemeSync(
           isDark: isDark,

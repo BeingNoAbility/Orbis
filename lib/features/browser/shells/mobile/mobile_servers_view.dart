@@ -38,7 +38,7 @@ class MobileInlineServersView extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
             child: Text(
-              strings.isZh ? '本机设备' : 'This Device',
+              strings.l10n.thisDevice,
               style: theme.textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w700,
                 color: scheme.primary,
@@ -75,7 +75,7 @@ class MobileInlineServersView extends ConsumerWidget {
                   ),
                 ),
                 title: Text(
-                  strings.isZh ? '本机存储' : 'Local Storage',
+                  strings.l10n.localStorage,
                   style: const TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 15,
@@ -83,12 +83,8 @@ class MobileInlineServersView extends ConsumerWidget {
                 ),
                 subtitle: Text(
                   hasAllFiles
-                      ? (strings.isZh
-                            ? '全盘文件管理已就绪 · 支持与云盘双向互传'
-                            : 'Full local storage access · Copy/Move with cloud sites')
-                      : (strings.isZh
-                            ? '点击授予全盘文件管理权限'
-                            : 'Tap to grant full storage access'),
+                      ? (strings.l10n.fullLocalStorageAccessCopy)
+                      : (strings.l10n.tapToGrantFullStorage),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(
@@ -110,7 +106,7 @@ class MobileInlineServersView extends ConsumerWidget {
             children: [
               Expanded(
                 child: Text(
-                  strings.isZh ? '已配置站点' : 'Configured Sites',
+                  strings.l10n.configuredSites,
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
@@ -189,8 +185,34 @@ class MobileInlineServersView extends ConsumerWidget {
                         size: 20,
                         color: scheme.error,
                       ),
-                      onPressed: () =>
-                          ref.read(serverListProvider.notifier).remove(srv.id),
+                      onPressed: () async {
+                        final confirmed = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: Text(strings.confirmDeleteTitle),
+                            content: Text(strings.confirmDeleteBody(srv.name)),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.of(ctx).pop(false),
+                                child: Text(strings.cancel),
+                              ),
+                              FilledButton(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: scheme.error,
+                                  foregroundColor: scheme.onError,
+                                ),
+                                onPressed: () => Navigator.of(ctx).pop(true),
+                                child: Text(strings.delete),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (confirmed == true) {
+                          await ref
+                              .read(serverListProvider.notifier)
+                              .remove(srv.id);
+                        }
+                      },
                     ),
                   ],
                 ),
@@ -228,14 +250,14 @@ class MobileOnboardingEmptyState extends StatelessWidget {
                 AppTheme.brandLogo(size: 76),
                 const SizedBox(height: 16),
                 Text(
-                  strings.isZh ? '欢迎使用 Orbis' : 'Welcome to Orbis',
+                  strings.l10n.welcomeToOrbis,
                   style: theme.textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  strings.isZh ? '添加你的 OpenList 或 WebDAV 站点，即可直接浏览与播放媒体文件。' : 'Add your OpenList or WebDAV server to start browsing and streaming.',
+                  strings.l10n.addYourOpenlistOrWebdav,
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: scheme.onSurfaceVariant,
@@ -245,7 +267,7 @@ class MobileOnboardingEmptyState extends StatelessWidget {
                 FilledButton.icon(
                   onPressed: () => ServerFormDialog.show(context),
                   icon: const Icon(Icons.add_rounded),
-                  label: Text(strings.isZh ? '添加第一个站点' : 'Add your first site'),
+                  label: Text(strings.l10n.addYourFirstSite),
                 ),
               ],
             ),

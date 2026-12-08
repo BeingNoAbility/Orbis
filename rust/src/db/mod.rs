@@ -1,23 +1,30 @@
-//! SQLite persistence layer — connection bootstrap, WAL pragmas and DDL.
+//! SQLite persistence layer — read/write WAL connection split, `PRAGMA user_version`
+//! schema migrations, and blocking-pool async wrappers.
 //!
-//! **Concurrency rule (Stage-1 red line #5):** every method on [`Database`] is a
-//! plain synchronous `fn`. Each one takes the `std::sync::Mutex` guard, performs
-//! a short burst of SQLite work and drops the guard before returning. No guard is
-//! ever held across an `.await`.
-//!
-//! The synchronous CRUD surface lives in [`repository`].
+//! **Concurrency architecture:**
+//! - File-backed databases open one read-write WAL connection (`writer`) and a
+//!   dedicated `SQLITE_OPEN_READ_ONLY` WAL connection (`reader`) so concurrent
+//!   directory/metadata reads never stall behind transfer-progress writes.
+//! - Every low-level method on [`Database`] takes a short-lived `std::sync::Mutex`
+//!   guard and drops it before returning (never held across `.await`).
+//! - Async callers in `api/` invoke [`Database::read_async`] / [`Database::write_async`]
+//!   which offload SQL execution onto `tokio::task::spawn_blocking`, keeping Tokio's
+//!   async networking & stream-proxy threads non-blocking.
 
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, RwLock};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 
 use crate::error::{CoreError, CoreResult};
 
 pub mod repository;
 
-/// Complete schema for the Stage-1 database (6 tables).
-const SCHEMA_SQL: &str = r#"
+/// Current SQLite schema revision tracked in `PRAGMA user_version`.
+pub const CURRENT_SCHEMA_VERSION: i32 = 3;
+
+/// Migration v1: core 6 tables & indexes.
+const MIGRATION_V1_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS servers (
     id                 TEXT PRIMARY KEY,
     name               TEXT NOT NULL,
@@ -94,79 +101,194 @@ CREATE INDEX IF NOT EXISTS idx_transfer_tasks_status_created ON transfer_tasks (
 CREATE INDEX IF NOT EXISTS idx_dir_cache_fetched_at ON dir_cache (server_id, fetched_at);
 "#;
 
-/// Synchronous SQLite handle wrapped in a short-lived `Mutex`.
+/// Migration v2: local filesystem (`__local__`) playback resume table.
+const MIGRATION_V2_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS local_playback_progress (
+    remote_path TEXT PRIMARY KEY,
+    position_ms INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
+"#;
+
+/// WAL-backed SQLite database with separated writer and read-only reader handles.
 pub struct Database {
-    conn: Mutex<Connection>,
+    writer: Mutex<Connection>,
+    reader: Option<Mutex<Connection>>,
+    /// Optional 32-byte key hydrated from OS Keychain to seal `folder_passwords` at rest.
+    folder_key: RwLock<Option<[u8; 32]>>,
 }
 
 impl std::fmt::Debug for Database {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Database").finish_non_exhaustive()
+        f.debug_struct("Database")
+            .field("has_dedicated_reader", &self.reader.is_some())
+            .finish_non_exhaustive()
     }
 }
 
 impl Database {
-    /// Opens (creating if needed) the SQLite database at `path` in WAL mode.
+    /// Opens (creating if needed) the SQLite database at `path` in WAL mode with
+    /// a dedicated read-only WAL connection for concurrent reads.
     pub fn open(path: &Path) -> CoreResult<Self> {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        let conn = Connection::open(path)?;
-        Self::from_connection(conn)
+        let writer = Connection::open(path)?;
+        configure_and_migrate(&writer)?;
+
+        let reader = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        reader.execute_batch(
+            "PRAGMA foreign_keys = ON;\nPRAGMA busy_timeout = 5000;\nPRAGMA query_only = ON;",
+        )?;
+
+        Ok(Self {
+            writer: Mutex::new(writer),
+            reader: Some(Mutex::new(reader)),
+            folder_key: RwLock::new(None),
+        })
     }
 
     /// Opens a throw-away in-memory database (used by unit tests).
     pub fn open_in_memory() -> CoreResult<Self> {
-        let conn = Connection::open_in_memory()?;
-        Self::from_connection(conn)
-    }
-
-    fn from_connection(conn: Connection) -> CoreResult<Self> {
-        // WAL keeps readers non-blocking while a transfer writes progress rows.
-        let journal_mode: String =
-            conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
-        if !journal_mode.eq_ignore_ascii_case("wal") && !journal_mode.eq_ignore_ascii_case("memory")
-        {
-            return Err(CoreError::Database(format!(
-                "failed to enable WAL journal mode (got '{journal_mode}')"
-            )));
-        }
-        conn.execute_batch(
-            "PRAGMA synchronous = NORMAL;\nPRAGMA foreign_keys = ON;\nPRAGMA busy_timeout = 5000;",
-        )?;
-        conn.execute_batch(SCHEMA_SQL)?;
+        let writer = Connection::open_in_memory()?;
+        configure_and_migrate(&writer)?;
         Ok(Self {
-            conn: Mutex::new(conn),
+            writer: Mutex::new(writer),
+            reader: None,
+            folder_key: RwLock::new(None),
         })
     }
 
-    /// Runs `f` with a short-lived lock guard.
-    ///
-    /// Callers must be synchronous: holding this guard across an `.await` is
-    /// forbidden by the Stage-1 red lines.
+    /// Sets the 32-byte OS-Keychain-backed encryption key for `folder_passwords`.
+    pub fn set_folder_key(&self, key: [u8; 32]) {
+        if let Ok(mut guard) = self.folder_key.write() {
+            *guard = Some(key);
+        }
+    }
+
+    pub(crate) fn folder_key(&self) -> Option<[u8; 32]> {
+        self.folder_key.read().ok().and_then(|g| *g)
+    }
+
+    /// Returns true if this database instance uses a dedicated read-only WAL connection.
+    pub fn has_dedicated_reader(&self) -> bool {
+        self.reader.is_some()
+    }
+
+    /// Runs a write (or transactional) closure `f` on the writer connection.
     pub(crate) fn with_conn<T>(
         &self,
         f: impl FnOnce(&Connection) -> CoreResult<T>,
     ) -> CoreResult<T> {
         let guard = self
-            .conn
+            .writer
             .lock()
-            .map_err(|_| CoreError::Database("database mutex poisoned".to_string()))?;
+            .map_err(|_| CoreError::Database("database writer mutex poisoned".to_string()))?;
         f(&guard)
     }
 
-    /// Returns `PRAGMA journal_mode` of the live connection (used by tests).
+    /// Runs a read-only query closure `f` on the dedicated WAL reader connection
+    /// (or the shared connection for in-memory test databases).
+    pub(crate) fn with_read_conn<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> CoreResult<T>,
+    ) -> CoreResult<T> {
+        if let Some(ref reader) = self.reader {
+            let guard = reader
+                .lock()
+                .map_err(|_| CoreError::Database("database reader mutex poisoned".to_string()))?;
+            f(&guard)
+        } else {
+            self.with_conn(f)
+        }
+    }
+
+    /// Offloads a database operation onto Tokio's blocking thread pool so async
+    /// HTTP/proxy tasks never stall waiting on SQLite I/O or mutex locks.
+    pub async fn run_blocking<T, F>(self: &Arc<Self>, f: F) -> CoreResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Database) -> CoreResult<T> + Send + 'static,
+    {
+        let db = Arc::clone(self);
+        tokio::task::spawn_blocking(move || f(&db))
+            .await
+            .map_err(|e| CoreError::Database(format!("database worker task failed: {e}")))?
+    }
+
+    /// Returns `PRAGMA journal_mode` of the writer connection (used by tests).
     pub fn journal_mode(&self) -> CoreResult<String> {
         self.with_conn(|conn| Ok(conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?))
     }
 
-    /// Returns `PRAGMA foreign_keys` of the live connection (used by tests).
+    /// Returns `PRAGMA foreign_keys` of the writer connection (used by tests).
     pub fn foreign_keys_enabled(&self) -> CoreResult<bool> {
         self.with_conn(|conn| {
             let enabled: i64 = conn.query_row("PRAGMA foreign_keys", [], |row| row.get(0))?;
             Ok(enabled != 0)
         })
     }
+
+    /// Returns `PRAGMA user_version` of the live schema (used by migration tests).
+    pub fn schema_version(&self) -> CoreResult<i32> {
+        self.with_read_conn(|conn| {
+            let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            Ok(version)
+        })
+    }
+}
+
+fn configure_and_migrate(conn: &Connection) -> CoreResult<()> {
+    // WAL keeps readers non-blocking while a transfer writes progress rows.
+    let journal_mode: String =
+        conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+    if !journal_mode.eq_ignore_ascii_case("wal") && !journal_mode.eq_ignore_ascii_case("memory") {
+        return Err(CoreError::Database(format!(
+            "failed to enable WAL journal mode (got '{journal_mode}')"
+        )));
+    }
+    conn.execute_batch(
+        "PRAGMA synchronous = NORMAL;\nPRAGMA foreign_keys = ON;\nPRAGMA busy_timeout = 5000;",
+    )?;
+
+    let mut version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version < 1 {
+        conn.execute_batch(MIGRATION_V1_SQL)?;
+        conn.pragma_update(None, "user_version", 1)?;
+        version = 1;
+    }
+    if version < 2 {
+        conn.execute_batch(MIGRATION_V2_SQL)?;
+        conn.pragma_update(None, "user_version", 2)?;
+        version = 2;
+    }
+    if version < 3 {
+        if !column_exists(conn, "transfer_tasks", "delete_source")? {
+            conn.execute(
+                "ALTER TABLE transfer_tasks ADD COLUMN delete_source INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        conn.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
+    }
+    Ok(())
+}
+
+fn column_exists(conn: &Connection, table: &str, column: &str) -> CoreResult<bool> {
+    let sql = format!("PRAGMA table_info({table})");
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name.eq_ignore_ascii_case(column) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

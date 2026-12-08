@@ -11,6 +11,9 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.webkit.MimeTypeMap
@@ -22,7 +25,6 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
-import java.lang.ref.WeakReference
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -430,9 +432,50 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /**
+     * Resolves a SAF `content://` URI to a direct local filesystem path when the
+     * URI points to primary external storage and is directly readable by Rust,
+     * avoiding multi-GB cache duplication. Falls back to streaming copy with
+     * free-space guard when scoped storage or third-party providers require it.
+     */
+    private fun resolveDirectFilePathIfReadable(uri: Uri): String? {
+        return try {
+            if ("file".equals(uri.scheme, ignoreCase = true)) {
+                val f = uri.path?.let(::File)
+                if (f != null && f.exists() && f.isFile && f.canRead()) {
+                    return f.absolutePath
+                }
+            }
+            if (DocumentsContract.isDocumentUri(this, uri) &&
+                uri.authority == "com.android.externalstorage.documents"
+            ) {
+                val docId = DocumentsContract.getDocumentId(uri)
+                val parts = docId.split(":", limit = 2)
+                if (parts.size == 2 && "primary".equals(parts[0], ignoreCase = true)) {
+                    val candidate = File(Environment.getExternalStorageDirectory(), parts[1])
+                    if (candidate.exists() && candidate.isFile && candidate.canRead()) {
+                        return candidate.absolutePath
+                    }
+                }
+            }
+            null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun materializeContentUri(appContext: Context, uri: Uri, batchId: Long, index: Int): String? {
+        resolveDirectFilePathIfReadable(uri)?.let { return it }
+
         var displayName = "upload_${batchId}_$index"
-        appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        var declaredSize = -1L
+        appContext.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
             if (cursor.moveToFirst()) {
                 val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 if (idx >= 0) {
@@ -441,17 +484,30 @@ class MainActivity : FlutterActivity() {
                         displayName = candidate.replace(Regex("[\\\\/:*?\"<>|]"), "_")
                     }
                 }
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                    declaredSize = cursor.getLong(sizeIdx)
+                }
             }
         }
         // Unique per-batch subdirectory prevents filename collisions while preserving original displayName.
         val stageDir = File(File(appContext.cacheDir, "orbis_uploads"), "${batchId}_$index").apply {
             mkdirs()
         }
+        if (declaredSize > 0 && stageDir.usableSpace < declaredSize + (16L * 1024L * 1024L)) {
+            return null
+        }
         val dst = File(stageDir, displayName)
         return try {
             appContext.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(dst).use { output ->
-                    input.copyTo(output, bufferSize = 64 * 1024)
+                    val buffer = ByteArray(256 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                    }
+                    output.flush()
                 }
             } ?: return null
             dst.absolutePath
@@ -481,15 +537,22 @@ class MainActivity : FlutterActivity() {
                 } else {
                     data.data?.let(uris::add)
                 }
-                // Copy picked SAF streams off the main thread without leaking the Activity.
+                // Copy/resolve SAF URIs off the main thread and deliver via main Looper so
+                // brief Activity config changes never silently drop the MethodChannel result.
                 val appCtx = applicationContext
-                val weakActivity = WeakReference(this)
+                val mainHandler = Handler(Looper.getMainLooper())
                 val batchId = System.currentTimeMillis()
                 ioExecutor.execute {
                     val paths = uris.mapIndexedNotNull { idx, u ->
                         materializeContentUri(appCtx, u, batchId, idx)
                     }
-                    weakActivity.get()?.runOnUiThread { callback.success(paths) }
+                    mainHandler.post {
+                        try {
+                            callback.success(paths)
+                        } catch (_: Throwable) {
+                            // Engine already detached; staged files will be cleaned on next launch.
+                        }
+                    }
                 }
             }
             REQ_ALL_FILES_ACCESS -> {

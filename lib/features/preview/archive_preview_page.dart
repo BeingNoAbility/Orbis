@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
@@ -55,6 +56,13 @@ class ArchiveItemView {
     0 => 'STORE',
     8 => 'DEFLATE',
     _ => 'M$compressionMethod',
+  };
+
+  /// Localized human-readable compression label without ZIP spec jargon.
+  String localizedMethodLabel({required bool isZh}) => switch (compressionMethod) {
+    0 => AppStrings.l10nFor(isZh).stored,
+    8 => AppStrings.l10nFor(isZh).deflated,
+    _ => AppStrings.l10nFor(isZh).method(compressionMethod),
   };
 }
 
@@ -128,8 +136,9 @@ class _LiveArchivePreviewPageState
   Future<void> _loadEntries() async {
     final serverId = ref.read(activeServerIdProvider);
     if (serverId == null) {
+      final strings = ref.read(appStringsProvider);
       setState(() {
-        _error = 'No server selected';
+        _error = strings.l10n.noServerSelected;
         _loading = false;
       });
       return;
@@ -218,14 +227,21 @@ class _LiveArchivePreviewPageState
       await _showExtractedDialog(item, bytes);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Extract failed: $error')));
+      final strings = ref.read(appStringsProvider);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            strings.l10n.extractFailed(error),
+          ),
+        ),
+      );
     }
   }
 
   static const int _maxExtractedTextPreviewBytes = 256 * 1024;
 
   Future<void> _showExtractedDialog(ArchiveItemView item, Uint8List bytes) {
+    final strings = ref.read(appStringsProvider);
     final isTruncatedText =
         !item.isImage && bytes.length > _maxExtractedTextPreviewBytes;
     final previewText = item.isImage
@@ -248,7 +264,7 @@ class _LiveArchivePreviewPageState
                   cacheWidth: 960,
                   fit: BoxFit.contain,
                   errorBuilder: (_, _, _) => Text(
-                    'Extracted ${formatFileSize(bytes.length)} (image preview unavailable)',
+                    strings.l10n.extractedImagePreviewUnavailable(formatFileSize(bytes.length)),
                   ),
                 )
               : SingleChildScrollView(
@@ -260,7 +276,7 @@ class _LiveArchivePreviewPageState
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
                           child: Text(
-                            'Showing first 256 KB of ${formatFileSize(bytes.length)}',
+                            strings.l10n.showingFirst256KbOf(formatFileSize(bytes.length)),
                             style: Theme.of(context).textTheme.labelSmall,
                           ),
                         ),
@@ -272,7 +288,7 @@ class _LiveArchivePreviewPageState
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Close'),
+            child: Text(strings.l10n.close),
           ),
         ],
       ),
@@ -281,22 +297,40 @@ class _LiveArchivePreviewPageState
 
   @override
   Widget build(BuildContext context) {
+    final strings = ref.watch(appStringsProvider);
+    final isLocal = ref.watch(isLocalStorageActiveProvider);
     final title = widget.displayName.isEmpty
         ? widget.remotePath
         : widget.displayName;
+    Widget wrapEsc(Widget child) => CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_comicMode) {
+            setState(() => _comicMode = false);
+          } else {
+            Navigator.of(context).maybePop();
+          }
+        },
+      },
+      child: Focus(autofocus: true, child: child),
+    );
     if (_loading) {
-      return Scaffold(
-        appBar: AppBar(title: Text(title)),
-        body: const Center(child: CircularProgressIndicator()),
+      return wrapEsc(
+        Scaffold(
+          appBar: AppBar(title: Text(title)),
+          body: const Center(child: CircularProgressIndicator()),
+        ),
       );
     }
     if (_error != null) {
-      return Scaffold(
-        appBar: AppBar(title: Text(title)),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(_error!, textAlign: TextAlign.center),
+      return wrapEsc(
+        Scaffold(
+          appBar: AppBar(title: Text(title)),
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(_error!, textAlign: TextAlign.center),
+            ),
           ),
         ),
       );
@@ -305,70 +339,72 @@ class _LiveArchivePreviewPageState
     final imagePages = entries.where((e) => e.isImage).toList(growable: false);
     if (_comicMode && imagePages.isNotEmpty) {
       final safeIdx = _comicPageIndex.clamp(0, imagePages.length - 1);
-      return Scaffold(
-        backgroundColor: const Color(0xFF0B0E14),
-        appBar: AppBar(
-          title: Text('$title · ${safeIdx + 1}/${imagePages.length}'),
-          actions: [
-            IconButton(
-              tooltip: 'Archive list view',
-              onPressed: () => setState(() => _comicMode = false),
-              icon: const Icon(Icons.view_list_outlined),
-            ),
-          ],
-        ),
-        body: PageView.builder(
-          itemCount: imagePages.length,
-          onPageChanged: (index) {
-            setState(() => _comicPageIndex = index);
-            _ensureComicPageWindow(imagePages, index);
-          },
-          itemBuilder: (context, index) {
-            final item = imagePages[index];
-            final bytes = _pageCache[item.name];
-            final err = _pageErrors[item.name];
-            if (err != null) {
-              return Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      err,
+      return wrapEsc(
+        Scaffold(
+          backgroundColor: const Color(0xFF0B0E14),
+          appBar: AppBar(
+            title: Text('$title · ${safeIdx + 1}/${imagePages.length}'),
+            actions: [
+              IconButton(
+                tooltip: strings.l10n.archiveListView,
+                onPressed: () => setState(() => _comicMode = false),
+                icon: const Icon(Icons.view_list_outlined),
+              ),
+            ],
+          ),
+          body: PageView.builder(
+            itemCount: imagePages.length,
+            onPageChanged: (index) {
+              setState(() => _comicPageIndex = index);
+              _ensureComicPageWindow(imagePages, index);
+            },
+            itemBuilder: (context, index) {
+              final item = imagePages[index];
+              final bytes = _pageCache[item.name];
+              final err = _pageErrors[item.name];
+              if (err != null) {
+                return Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        err,
+                        style: const TextStyle(color: Colors.white70),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: () => unawaited(_loadComicPage(item.name)),
+                        child: Text(strings.l10n.retry),
+                      ),
+                    ],
+                  ),
+                );
+              }
+              if (bytes == null) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final widthPx =
+                  MediaQuery.sizeOf(context).width *
+                  MediaQuery.devicePixelRatioOf(context);
+              final cacheWidth = widthPx.round().clamp(1080, 2560);
+              return InteractiveViewer(
+                minScale: 0.7,
+                maxScale: 4,
+                child: Center(
+                  child: Image.memory(
+                    bytes,
+                    cacheWidth: cacheWidth,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => Text(
+                      strings.l10n.page(index + 1, item.name, formatFileSize(bytes.length)),
                       style: const TextStyle(color: Colors.white70),
-                      textAlign: TextAlign.center,
                     ),
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: () => unawaited(_loadComicPage(item.name)),
-                      child: const Text('Retry'),
-                    ),
-                  ],
-                ),
-              );
-            }
-            if (bytes == null) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            final widthPx =
-                MediaQuery.sizeOf(context).width *
-                MediaQuery.devicePixelRatioOf(context);
-            final cacheWidth = widthPx.round().clamp(1080, 2560);
-            return InteractiveViewer(
-              minScale: 0.7,
-              maxScale: 4,
-              child: Center(
-                child: Image.memory(
-                  bytes,
-                  cacheWidth: cacheWidth,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, _, _) => Text(
-                    'Page ${index + 1}: ${item.name} (${formatFileSize(bytes.length)})',
-                    style: const TextStyle(color: Colors.white70),
                   ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       );
     }
@@ -376,20 +412,24 @@ class _LiveArchivePreviewPageState
     final computedTotal = widget.totalArchiveBytes > 0
         ? widget.totalArchiveBytes
         : entries.fold<int>(0, (acc, e) => acc + e.compressedSize);
-    return ArchivePreviewPage(
-      archiveName: title,
-      totalArchiveBytes: computedTotal,
-      entries: entries,
-      onExtractEntry: _extractAndPreview,
-      onOpenComicReader: imagePages.isNotEmpty
-          ? () {
-              setState(() {
-                _comicMode = true;
-                _comicPageIndex = 0;
-              });
-              _ensureComicPageWindow(imagePages, 0);
-            }
-          : null,
+    return wrapEsc(
+      ArchivePreviewPage(
+        archiveName: title,
+        totalArchiveBytes: computedTotal,
+        entries: entries,
+        strings: strings,
+        isLocal: isLocal,
+        onExtractEntry: _extractAndPreview,
+        onOpenComicReader: imagePages.isNotEmpty
+            ? () {
+                setState(() {
+                  _comicMode = true;
+                  _comicPageIndex = 0;
+                });
+                _ensureComicPageWindow(imagePages, 0);
+              }
+            : null,
+      ),
     );
   }
 }
@@ -405,6 +445,8 @@ class ArchivePreviewPage extends StatelessWidget {
     required this.totalArchiveBytes,
     required this.entries,
     this.tailBytesRead = 65536,
+    this.strings,
+    this.isLocal = false,
     this.onExtractEntry,
     this.onOpenComicReader,
     super.key,
@@ -422,6 +464,12 @@ class ArchivePreviewPage extends StatelessWidget {
   /// Number of tail bytes transferred to peek the index.
   final int tailBytesRead;
 
+  /// Optional localized strings (falls back to ambient locale when omitted).
+  final AppStrings? strings;
+
+  /// Whether the archive is opened from local disk (hides network savings banner).
+  final bool isLocal;
+
   /// Called when the user requests on-demand extraction of one entry.
   final ValueChanged<ArchiveItemView>? onExtractEntry;
 
@@ -432,12 +480,20 @@ class ArchivePreviewPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final resolvedStrings =
+        strings ??
+        AppStrings(
+          Localizations.maybeLocaleOf(context)?.languageCode == 'zh'
+              ? AppLanguage.zh
+              : AppLanguage.en,
+        );
+    final isZh = resolvedStrings.isZh;
     final fileCount = entries.where((e) => !e.isDir).length;
-    final savedPct = totalArchiveBytes > 0
-        ? ((1 - (tailBytesRead / totalArchiveBytes)) * 100)
-              .clamp(0, 99.9)
-              .toStringAsFixed(1)
-        : '0.0';
+    final savedRatio = totalArchiveBytes > tailBytesRead
+        ? ((1 - (tailBytesRead / totalArchiveBytes)) * 100).clamp(0.0, 99.9)
+        : 0.0;
+    final savedPct = savedRatio.toStringAsFixed(1);
+    final showNetworkSavingsBanner = !isLocal && savedRatio > 0.1;
 
     return Scaffold(
       extendBodyBehindAppBar: true,
@@ -447,7 +503,9 @@ class ArchivePreviewPage extends StatelessWidget {
           children: [
             Text(archiveName, style: theme.textTheme.titleMedium),
             Text(
-              'HTTP Range Peek · $fileCount files · ${formatFileSize(totalArchiveBytes)}',
+              isLocal
+                  ? (AppStrings.l10nFor(isZh).localArchiveFiles(fileCount, formatFileSize(totalArchiveBytes)))
+                  : (AppStrings.l10nFor(isZh).onlinePeekFiles(fileCount, formatFileSize(totalArchiveBytes))),
               style: theme.textTheme.labelSmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
@@ -461,7 +519,7 @@ class ArchivePreviewPage extends StatelessWidget {
               child: TextButton.icon(
                 onPressed: onOpenComicReader,
                 icon: const Icon(Icons.auto_stories_outlined, size: 18),
-                label: const Text('Comic Mode'),
+                label: Text(AppStrings.l10nFor(isZh).comicMode),
               ),
             ),
         ],
@@ -476,28 +534,29 @@ class ArchivePreviewPage extends StatelessWidget {
               borderRadius: AppTheme.radiusLg,
               child: Column(
                 children: [
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
-                    ),
-                    color: scheme.primaryContainer.withValues(alpha: 0.3),
-                    child: Row(
-                      children: [
-                        Icon(Icons.bolt, size: 18, color: scheme.primary),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Central Directory peeked using only ${formatFileSize(tailBytesRead)} '
-                            '($savedPct% bandwidth saved — zero full download).',
-                            style: theme.textTheme.bodySmall,
+                  if (showNetworkSavingsBanner) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      color: scheme.primaryContainer.withValues(alpha: 0.3),
+                      child: Row(
+                        children: [
+                          Icon(Icons.bolt, size: 18, color: scheme.primary),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              AppStrings.l10nFor(isZh).directoryIndexedUsingOnlyBandwidth(formatFileSize(tailBytesRead), savedPct),
+                              style: theme.textTheme.bodySmall,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  const Divider(height: 1),
+                    const Divider(height: 1),
+                  ],
                   Expanded(
                     child: ListView.builder(
                       itemCount: entries.length,
@@ -538,7 +597,7 @@ class ArchivePreviewPage extends StatelessWidget {
                                 ? null
                                 : Text(
                                     '${formatFileSize(item.uncompressedSize)}  ·  '
-                                    '${item.methodLabel} (${formatFileSize(item.compressedSize)})',
+                                    '${item.localizedMethodLabel(isZh: isZh)} (${formatFileSize(item.compressedSize)})',
                                     style: theme.textTheme.bodySmall?.copyWith(
                                       color: scheme.onSurfaceVariant,
                                     ),
@@ -553,7 +612,11 @@ class ArchivePreviewPage extends StatelessWidget {
                                           : Icons.download,
                                       size: 16,
                                     ),
-                                    label: Text(isImage ? 'Peek' : 'Extract'),
+                                    label: Text(
+                                      isImage
+                                          ? (AppStrings.l10nFor(isZh).peek)
+                                          : (AppStrings.l10nFor(isZh).extract),
+                                    ),
                                   ),
                           ),
                         );

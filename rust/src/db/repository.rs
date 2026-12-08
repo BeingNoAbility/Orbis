@@ -104,7 +104,7 @@ impl Database {
 
     /// Lists every configured server ordered by creation time.
     pub fn list_servers(&self) -> CoreResult<Vec<ServerConfig>> {
-        self.with_conn(|conn| {
+        self.with_read_conn(|conn| {
             let sql =
                 format!("SELECT {SERVER_COLUMNS} FROM servers ORDER BY created_at ASC, id ASC");
             let mut stmt = conn.prepare(&sql)?;
@@ -119,7 +119,7 @@ impl Database {
 
     /// Fetches one server by id.
     pub fn get_server(&self, server_id: &str) -> CoreResult<Option<ServerConfig>> {
-        self.with_conn(|conn| {
+        self.with_read_conn(|conn| {
             let sql = format!("SELECT {SERVER_COLUMNS} FROM servers WHERE id = ?1");
             let found = conn
                 .query_row(&sql, params![server_id], row_to_server)
@@ -171,7 +171,7 @@ impl Database {
         now_ms: i64,
         max_age_ms: Option<i64>,
     ) -> CoreResult<Option<DirCacheRow>> {
-        let row = self.with_conn(|conn| {
+        let row = self.with_read_conn(|conn| {
             let found = conn
                 .query_row(
                     "SELECT dir_path, entries_json, total, fetched_at
@@ -231,7 +231,7 @@ impl Database {
 
     /// Returns `(cached_directory_count, payload_bytes)` for `dir_cache`.
     pub fn dir_cache_stats(&self) -> CoreResult<(i64, i64)> {
-        self.with_conn(|conn| {
+        self.with_read_conn(|conn| {
             let (count, bytes): (i64, i64) = conn.query_row(
                 "SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(entries_json AS BLOB))), 0) FROM dir_cache",
                 [],
@@ -252,7 +252,8 @@ impl Database {
 
     // --------------------------------------------------------- folder passwords
 
-    /// Remembers the password protecting a folder prefix.
+    /// Remembers the password protecting a folder prefix (sealed at rest when a
+    /// Keychain-backed folder key is hydrated).
     pub fn save_folder_password(
         &self,
         server_id: &str,
@@ -260,6 +261,10 @@ impl Database {
         password: &str,
         updated_at: i64,
     ) -> CoreResult<()> {
+        let stored_value = match self.folder_key() {
+            Some(ref key) => crate::crypto::seal_secret(key, password),
+            None => password.to_string(),
+        };
         self.with_conn(|conn| {
             conn.execute(
                 "INSERT INTO folder_passwords (server_id, path_prefix, password, updated_at)
@@ -267,7 +272,7 @@ impl Database {
                  ON CONFLICT(server_id, path_prefix) DO UPDATE SET
                     password = excluded.password,
                     updated_at = excluded.updated_at",
-                params![server_id, path_prefix, password, updated_at],
+                params![server_id, path_prefix, stored_value, updated_at],
             )?;
             Ok(())
         })
@@ -279,7 +284,7 @@ impl Database {
         server_id: &str,
         path_prefix: &str,
     ) -> CoreResult<Option<String>> {
-        self.with_conn(|conn| {
+        let raw = self.with_read_conn(|conn| {
             let found = conn
                 .query_row(
                     "SELECT password FROM folder_passwords WHERE server_id = ?1 AND path_prefix = ?2",
@@ -288,7 +293,9 @@ impl Database {
                 )
                 .optional()?;
             Ok(found)
-        })
+        })?;
+        let key = self.folder_key();
+        Ok(raw.and_then(|v| crate::crypto::open_secret(key.as_ref(), &v)))
     }
 
     /// Finds the saved folder password whose normalized prefix is the longest match
@@ -299,7 +306,7 @@ impl Database {
         path: &str,
     ) -> CoreResult<Option<String>> {
         let target = normalize_virtual_path(path);
-        let candidates = self.with_conn(|conn| {
+        let candidates = self.with_read_conn(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT path_prefix, password FROM folder_passwords WHERE server_id = ?1",
             )?;
@@ -313,8 +320,12 @@ impl Database {
             Ok(out)
         })?;
 
+        let key = self.folder_key();
         let mut best: Option<(usize, String)> = None;
-        for (raw_prefix, password) in candidates {
+        for (raw_prefix, raw_password) in candidates {
+            let Some(password) = crate::crypto::open_secret(key.as_ref(), &raw_password) else {
+                continue;
+            };
             let prefix = normalize_virtual_path(&raw_prefix);
             let matches = target == prefix
                 || prefix == "/"
@@ -375,7 +386,7 @@ impl Database {
 
     /// Fetches one transfer task by id.
     pub fn get_transfer_task(&self, task_id: &str) -> CoreResult<Option<TransferTask>> {
-        self.with_conn(|conn| {
+        self.with_read_conn(|conn| {
             let sql = format!("SELECT {TASK_COLUMNS} FROM transfer_tasks WHERE id = ?1");
             let found = conn
                 .query_row(&sql, params![task_id], row_to_transfer_task)
@@ -386,7 +397,7 @@ impl Database {
 
     /// Lists transfer tasks, newest first.
     pub fn list_transfer_tasks(&self) -> CoreResult<Vec<TransferTask>> {
-        self.with_conn(|conn| {
+        self.with_read_conn(|conn| {
             let sql = format!(
                 "SELECT {TASK_COLUMNS} FROM transfer_tasks ORDER BY created_at DESC, id ASC"
             );
@@ -498,7 +509,7 @@ impl Database {
 
     /// Lists the recorded chunk rows of a task as `(index, start, end, completed)`.
     pub fn list_transfer_chunks(&self, task_id: &str) -> CoreResult<Vec<(i32, i64, i64, bool)>> {
-        self.with_conn(|conn| {
+        self.with_read_conn(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT chunk_index, start_byte, end_byte, completed
                  FROM transfer_chunks WHERE task_id = ?1 ORDER BY chunk_index ASC",
@@ -524,7 +535,7 @@ impl Database {
         &self,
         task_id: &str,
     ) -> CoreResult<Vec<TransferChunkRow>> {
-        self.with_conn(|conn| {
+        self.with_read_conn(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT chunk_index, start_byte, end_byte, downloaded_bytes, completed
                  FROM transfer_chunks WHERE task_id = ?1 ORDER BY chunk_index ASC",
@@ -565,10 +576,70 @@ impl Database {
         })
     }
 
+    /// Marks any stale `running` or `pending` transfers left behind from a prior
+    /// process crash as `paused` on startup so they never remain stuck forever.
+    pub fn recover_interrupted_transfers(&self, updated_at: i64) -> CoreResult<usize> {
+        self.with_conn(|conn| {
+            let count = conn.execute(
+                "UPDATE transfer_tasks
+                 SET status = 'paused', updated_at = ?1
+                 WHERE status IN ('running', 'pending')",
+                params![updated_at],
+            )?;
+            Ok(count)
+        })
+    }
+
+    /// Persists whether a transfer should delete its source file upon completion (Cut semantics).
+    pub fn set_transfer_delete_source(&self, task_id: &str, delete_source: bool) -> CoreResult<()> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE transfer_tasks SET delete_source = ?2 WHERE id = ?1",
+                params![task_id, i64::from(delete_source)],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Reads whether a transfer has persisted Cut (`delete_source`) semantics.
+    pub fn get_transfer_delete_source(&self, task_id: &str) -> CoreResult<bool> {
+        self.with_read_conn(|conn| {
+            let flag = conn
+                .query_row(
+                    "SELECT delete_source FROM transfer_tasks WHERE id = ?1",
+                    params![task_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?
+                .unwrap_or(0);
+            Ok(flag != 0)
+        })
+    }
+
     // -------------------------------------------------------- playback progress
 
-    /// Upserts the resume position of a played file.
+    /// Upserts the resume position of a played file (supports both remote sites and `__local__`).
     pub fn save_playback_progress(&self, progress: &PlaybackProgress) -> CoreResult<()> {
+        if progress.server_id == crate::models::LOCAL_SERVER_ID {
+            return self.with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO local_playback_progress
+                        (remote_path, position_ms, duration_ms, updated_at)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(remote_path) DO UPDATE SET
+                        position_ms = excluded.position_ms,
+                        duration_ms = excluded.duration_ms,
+                        updated_at = excluded.updated_at",
+                    params![
+                        progress.remote_path,
+                        progress.position_ms,
+                        progress.duration_ms,
+                        progress.updated_at,
+                    ],
+                )?;
+                Ok(())
+            });
+        }
         self.with_conn(|conn| {
             conn.execute(
                 "INSERT INTO playback_progress
@@ -590,13 +661,34 @@ impl Database {
         })
     }
 
-    /// Reads the resume position of a file.
+    /// Reads the resume position of a file (supports both remote sites and `__local__`).
     pub fn get_playback_progress(
         &self,
         server_id: &str,
         remote_path: &str,
     ) -> CoreResult<Option<PlaybackProgress>> {
-        self.with_conn(|conn| {
+        if server_id == crate::models::LOCAL_SERVER_ID {
+            return self.with_read_conn(|conn| {
+                let found = conn
+                    .query_row(
+                        "SELECT remote_path, position_ms, duration_ms, updated_at
+                         FROM local_playback_progress WHERE remote_path = ?1",
+                        params![remote_path],
+                        |row| {
+                            Ok(PlaybackProgress {
+                                server_id: crate::models::LOCAL_SERVER_ID.to_string(),
+                                remote_path: row.get(0)?,
+                                position_ms: row.get(1)?,
+                                duration_ms: row.get(2)?,
+                                updated_at: row.get(3)?,
+                            })
+                        },
+                    )
+                    .optional()?;
+                Ok(found)
+            });
+        }
+        self.with_read_conn(|conn| {
             let found = conn
                 .query_row(
                     "SELECT server_id, remote_path, position_ms, duration_ms, updated_at
@@ -614,6 +706,63 @@ impl Database {
                 )
                 .optional()?;
             Ok(found)
+        })
+    }
+
+    /// Lists recently played items for `server_id` (most recent first) for TV/Mobile Continue Watching.
+    pub fn list_recent_playback_progress(
+        &self,
+        server_id: &str,
+        limit: usize,
+    ) -> CoreResult<Vec<PlaybackProgress>> {
+        let cap = limit.clamp(1, 50) as i64;
+        if server_id == crate::models::LOCAL_SERVER_ID {
+            return self.with_read_conn(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT remote_path, position_ms, duration_ms, updated_at
+                     FROM local_playback_progress
+                     WHERE position_ms > 0
+                     ORDER BY updated_at DESC
+                     LIMIT ?1",
+                )?;
+                let rows = stmt.query_map(params![cap], |row| {
+                    Ok(PlaybackProgress {
+                        server_id: crate::models::LOCAL_SERVER_ID.to_string(),
+                        remote_path: row.get(0)?,
+                        position_ms: row.get(1)?,
+                        duration_ms: row.get(2)?,
+                        updated_at: row.get(3)?,
+                    })
+                })?;
+                let mut out = Vec::new();
+                for r in rows {
+                    out.push(r?);
+                }
+                Ok(out)
+            });
+        }
+        self.with_read_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT server_id, remote_path, position_ms, duration_ms, updated_at
+                 FROM playback_progress
+                 WHERE server_id = ?1 AND position_ms > 0
+                 ORDER BY updated_at DESC
+                 LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![server_id, cap], |row| {
+                Ok(PlaybackProgress {
+                    server_id: row.get(0)?,
+                    remote_path: row.get(1)?,
+                    position_ms: row.get(2)?,
+                    duration_ms: row.get(3)?,
+                    updated_at: row.get(4)?,
+                })
+            })?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r?);
+            }
+            Ok(out)
         })
     }
 }

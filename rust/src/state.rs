@@ -66,6 +66,9 @@ pub struct AppCore {
     dir_updates: broadcast::Sender<DirUpdatedEvent>,
     /// Active Android TV LAN QR pairing server, if any.
     pairing_server: Mutex<Option<Arc<PairingServer>>>,
+    /// Ephemeral RAM-only handoff slot for a newly paired TV site so Flutter can
+    /// persist its password via OS Keychain instead of writing plaintext to SQLite.
+    paired_tv_server: Mutex<Option<ServerConfig>>,
     /// Cancellation watch replacing any prior transfer progress FFI forwarder (prevents hot-restart leaks).
     transfer_stream_cancel: std::sync::Mutex<Option<watch::Sender<bool>>>,
     /// Cancellation watch replacing any prior dir-update FFI forwarder.
@@ -123,6 +126,7 @@ impl AppCore {
             swr_in_flight: Mutex::new(HashSet::new()),
             dir_updates,
             pairing_server: Mutex::new(None),
+            paired_tv_server: Mutex::new(None),
             transfer_stream_cancel: std::sync::Mutex::new(None),
             dir_stream_cancel: std::sync::Mutex::new(None),
             sidecar_stream_cancel: std::sync::Mutex::new(None),
@@ -331,6 +335,23 @@ impl AppCore {
         if let Some(old) = prev {
             old.shutdown();
         }
+    }
+
+    /// Explicitly stops and clears any active TV LAN pairing server immediately.
+    pub async fn clear_pairing_server(&self) {
+        if let Some(old) = self.pairing_server.lock().await.take() {
+            old.shutdown();
+        }
+    }
+
+    /// Stores a newly paired TV site in RAM awaiting OS Keychain persistence on Flutter side.
+    pub async fn store_paired_tv_server(&self, server: ServerConfig) {
+        *self.paired_tv_server.lock().await = Some(server);
+    }
+
+    /// Takes the pending paired TV site from RAM (one-shot handoff).
+    pub async fn take_paired_tv_server(&self) -> Option<ServerConfig> {
+        self.paired_tv_server.lock().await.take()
     }
 
     fn reset_cancel_slot(

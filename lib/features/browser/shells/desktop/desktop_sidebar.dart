@@ -200,21 +200,22 @@ class DesktopSiteSidebar extends ConsumerWidget {
         ),
         const Divider(height: 1),
         Expanded(
-          child: ListView(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            children: [
+          child: Scrollbar(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 24),
+              children: [
               // 0. Top-level workspace navigation
               if (onSelectSection != null || onToggleTransfers != null) ...[
                 if (onSelectSection != null) ...[
                   navRow(
                     icon: Icons.apps_rounded,
-                    label: strings.isZh ? '全部位置' : 'All Locations',
+                    label: strings.l10n.allLocations,
                     selected: section == DesktopContentSection.hub,
                     onTap: () => onSelectSection!(DesktopContentSection.hub),
                   ),
                   navRow(
                     icon: Icons.star_outline_rounded,
-                    label: strings.isZh ? '收藏夹' : 'Favorites',
+                    label: strings.l10n.favorites3,
                     selected: section == DesktopContentSection.favorites,
                     count: library.favorites.length,
                     onTap: () =>
@@ -222,7 +223,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                   ),
                   navRow(
                     icon: Icons.history_rounded,
-                    label: strings.isZh ? '最近访问' : 'Recent History',
+                    label: strings.l10n.recentHistory,
                     selected: section == DesktopContentSection.history,
                     count: library.history.length,
                     onTap: () =>
@@ -232,7 +233,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                 if (onToggleTransfers != null)
                   navRow(
                     icon: Icons.swap_vert_rounded,
-                    label: strings.isZh ? '传输队列' : 'Transfers',
+                    label: strings.l10n.transfersTitle,
                     selected: transfersOpen,
                     count: runningTransfers,
                     accentCount: true,
@@ -248,7 +249,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
                 child: Text(
-                  strings.isZh ? '云端站点' : 'Cloud Sites',
+                  strings.l10n.cloudSites,
                   style: theme.textTheme.labelMedium?.copyWith(
                     color: scheme.primary,
                     fontWeight: FontWeight.w700,
@@ -274,7 +275,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                     return Padding(
                       padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
                       child: Text(
-                        strings.isZh ? '暂无云端站点' : 'No cloud sites yet',
+                        strings.l10n.noCloudSitesYet,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
@@ -309,7 +310,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          strings.isZh ? '本机位置' : 'Local Drives',
+                          strings.l10n.localDrives3,
                           style: theme.textTheme.labelMedium?.copyWith(
                             color: scheme.primary,
                             fontWeight: FontWeight.w700,
@@ -318,9 +319,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                       ),
                       Builder(
                         builder: (btnCtx) => IconButton(
-                          tooltip: strings.isZh
-                              ? '添加或管理侧栏本机目录'
-                              : 'Add or restore local folders',
+                          tooltip: strings.l10n.addOrRestoreLocalFolders,
                           visualDensity: VisualDensity.compact,
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(
@@ -361,9 +360,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                         section == DesktopContentSection.files &&
                         activeId == kLocalServerId &&
                         currentPath == root.path,
-                    removeTooltip: strings.isZh
-                        ? '从侧栏移除'
-                        : 'Remove from sidebar',
+                    removeTooltip: strings.l10n.removeFromSidebar,
                     onTap: () {
                       if (onOpenLocation != null) {
                         onOpenLocation!(kLocalServerId, root.path);
@@ -395,6 +392,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                   ),
               ],
             ],
+            ),
           ),
         ),
         if (pinnedFolders.isNotEmpty) ...[
@@ -419,7 +417,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                 overflow: TextOverflow.ellipsis,
               ),
               trailing: IconButton(
-                tooltip: strings.isZh ? '取消固定' : 'Unpin',
+                tooltip: strings.l10n.unpin,
                 visualDensity: VisualDensity.compact,
                 icon: const Icon(Icons.close_rounded, size: 15),
                 onPressed: () {
@@ -491,11 +489,11 @@ class DesktopSiteSidebar extends ConsumerWidget {
         : scheme.onSurfaceVariant.withValues(alpha: 0.45);
     final subtitleText = isLocalSidecar && sidecarState != null
         ? (sidecarState.isRunning
-              ? (strings.isZh ? '本机引擎 · 运行中' : 'Local Engine · Running')
+              ? (strings.l10n.localEngineRunning)
               : sidecarState.isTransitioning
-              ? (strings.isZh ? '本机引擎 · 启动中…' : 'Local Engine · Starting…')
-              : (strings.isZh ? '本机引擎 · 已停止' : 'Local Engine · Stopped'))
-        : (isReadOnly ? '$proto · ${strings.isZh ? '只读' : 'RO'}' : proto);
+              ? (strings.l10n.localEngineStarting)
+              : (strings.l10n.localEngineStopped))
+        : (isReadOnly ? '$proto · ${strings.l10n.ro}' : proto);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
@@ -628,8 +626,8 @@ class DesktopSiteSidebar extends ConsumerWidget {
             OrbisMenuItem(
               id: sidecarState.isRunning ? 'sidecar_stop' : 'sidecar_start',
               label: sidecarState.isRunning
-                  ? (strings.isZh ? '停止本机服务' : 'Stop Local Engine')
-                  : (strings.isZh ? '启动本机服务' : 'Start Local Engine'),
+                  ? (strings.l10n.stopLocalEngine)
+                  : (strings.l10n.startLocalEngine),
               icon: sidecarState.isRunning
                   ? Icons.stop_circle_outlined
                   : Icons.play_arrow_rounded,
@@ -639,14 +637,14 @@ class DesktopSiteSidebar extends ConsumerWidget {
             OrbisMenuAction(
               OrbisMenuItem(
                 id: 'sidecar_webui',
-                label: strings.isZh ? '打开 WebUI 管理后台' : 'Open WebUI Admin',
+                label: strings.l10n.openWebuiAdmin2,
                 icon: Icons.open_in_browser_rounded,
               ),
             ),
           OrbisMenuAction(
             OrbisMenuItem(
               id: 'sidecar_console',
-              label: strings.isZh ? '本机引擎控制台…' : 'Local Engine Console…',
+              label: strings.l10n.localEngineConsole,
               icon: Icons.hub_rounded,
             ),
           ),
@@ -712,6 +710,10 @@ class DesktopSiteSidebar extends ConsumerWidget {
               child: Text(strings.cancel),
             ),
             FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(ctx).colorScheme.error,
+                foregroundColor: Theme.of(ctx).colorScheme.onError,
+              ),
               onPressed: () => Navigator.of(ctx).pop(true),
               child: Text(strings.delete),
             ),
@@ -739,7 +741,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
         OrbisMenuAction(
           OrbisMenuItem(
             id: 'remove',
-            label: strings.isZh ? '从侧栏移除' : 'Remove from Sidebar',
+            label: strings.l10n.removeFromSidebar2,
             icon: Icons.close_rounded,
           ),
         ),
@@ -769,7 +771,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'add_custom',
-          label: strings.isZh ? '添加本机目录…' : 'Pin Local Folder…',
+          label: strings.l10n.pinLocalFolder,
           icon: Icons.create_new_folder_outlined,
         ),
       ),
@@ -779,9 +781,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
           OrbisMenuAction(
             OrbisMenuItem(
               id: 'restore:${hidden.path}',
-              label: strings.isZh
-                  ? '恢复「${localLabel(hidden)}」'
-                  : 'Restore ${localLabel(hidden)}',
+              label: strings.l10n.restore(localLabel(hidden)),
               icon: Icons.restore_rounded,
             ),
           ),
@@ -790,7 +790,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
           OrbisMenuAction(
             OrbisMenuItem(
               id: 'restore_all',
-              label: strings.isZh ? '恢复全部默认目录' : 'Restore All Defaults',
+              label: strings.l10n.restoreAllDefaults,
               icon: Icons.settings_backup_restore_rounded,
             ),
           ),
@@ -808,7 +808,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
     final notifier = ref.read(appSettingsProvider.notifier);
     if (action == 'add_custom') {
       final picked = await NativeFileBridge.pickDirectoryPath(
-        title: strings.isZh ? '选择要固定到侧栏的目录' : 'Choose folder to pin',
+        title: strings.l10n.chooseFolderToPin,
       );
       if (picked != null && picked.trim().isNotEmpty) {
         notifier.addCustomLocalRoot(picked);

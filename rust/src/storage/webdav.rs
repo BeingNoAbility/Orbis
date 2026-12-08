@@ -63,7 +63,15 @@ impl WebDavProvider {
                 "WebDAV base_url must not be empty".to_string(),
             ));
         }
-        let (origin, base_path) = split_origin_and_path(&base_url);
+        let (origin, raw_base_path) = split_origin_and_path(&base_url);
+        let norm_root = normalize_virtual_path(&config.root_path);
+        let base_path = if norm_root == "/" {
+            raw_base_path
+        } else if raw_base_path.is_empty() {
+            norm_root
+        } else {
+            format!("{}{}", raw_base_path.trim_end_matches('/'), norm_root)
+        };
         let authorization = if config.username.trim().is_empty() {
             None
         } else {
@@ -129,7 +137,7 @@ impl WebDavProvider {
             403 if message.to_ascii_lowercase().contains("password") => {
                 CoreError::PasswordRequired(path.to_string())
             }
-            403 => CoreError::Auth(if message.is_empty() {
+            403 => CoreError::PermissionDenied(if message.is_empty() {
                 "forbidden".to_string()
             } else {
                 message.to_string()
@@ -327,14 +335,20 @@ impl StorageProvider for WebDavProvider {
             .into_iter()
             .filter(|entry| !same_path(&entry.path, &target))
             .map(|entry| {
-                let name = if entry.display_name.is_empty() {
-                    file_name_of(&entry.path)
+                let path = if entry.path.is_empty() || entry.path == "/" {
+                    join_virtual_path(&target, &entry.display_name)
+                } else {
+                    normalize_virtual_path(&entry.path)
+                };
+                let derived_name = file_name_of(&path);
+                let name = if !derived_name.is_empty() && derived_name != "/" {
+                    derived_name
                 } else {
                     entry.display_name.clone()
                 };
                 FileEntry {
                     name: name.clone(),
-                    path: join_virtual_path(&target, &name),
+                    path,
                     is_dir: entry.is_collection,
                     size: entry.content_length,
                     modified_at: entry.modified_at,
@@ -673,8 +687,10 @@ fn parse_multistatus_inner(
             }
             Ok(Event::Text(event)) => {
                 if capture.is_some() {
-                    let decoded = event.decode().unwrap_or_default();
-                    buffer.push_str(decoded.as_ref());
+                    let raw = event.decode().unwrap_or_default();
+                    let unescaped = quick_xml::escape::unescape(raw.as_ref())
+                        .unwrap_or_else(|_| raw.clone());
+                    buffer.push_str(unescaped.as_ref());
                 }
             }
             Ok(Event::CData(event)) => {
@@ -787,13 +803,15 @@ fn href_to_virtual_path(href: &str, base_path: &str) -> String {
         },
         None => href,
     };
-    let decoded = percent_decode_str(without_scheme)
+    // Strip URL query/fragment delimiters BEFORE percent-decoding so filenames
+    // containing literal `#` or `?` (encoded as `%23` / `%3F` in href) survive intact.
+    let raw_path = match without_scheme.find(['?', '#']) {
+        Some(idx) => &without_scheme[..idx],
+        None => without_scheme,
+    };
+    let decoded = percent_decode_str(raw_path)
         .decode_utf8_lossy()
         .to_string();
-    let decoded = match decoded.find(['?', '#']) {
-        Some(idx) => decoded[..idx].to_string(),
-        None => decoded,
-    };
     let stripped = if base_path.is_empty() {
         decoded
     } else {

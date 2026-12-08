@@ -217,11 +217,65 @@ fn metadata_to_entry(name: String, vpath: String, meta: &std::fs::Metadata) -> F
     }
 }
 
-/// Recursively copies a file or directory tree from `src` to `dst`.
+/// Recursively copies a file or directory tree from `src` to `dst`, guarding
+/// against self-nesting (`dst` inside `src`) and symlink cycles.
 fn copy_recursive_blocking(src: &Path, dst: &Path) -> CoreResult<()> {
+    let mut visited = std::collections::HashSet::new();
+    let src_canon = std::fs::canonicalize(src)
+        .map_err(|e| CoreError::Io(format!("stat {}: {e}", src.display())))?;
+    // Resolve destination's nearest existing ancestor to detect self-nesting copy.
+    let mut ancestor = dst;
+    let mut suffix_parts = Vec::new();
+    while !ancestor.exists() {
+        if let Some(name) = ancestor.file_name() {
+            suffix_parts.push(name.to_os_string());
+        }
+        match ancestor.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => ancestor = parent,
+            _ => break,
+        }
+    }
+    if ancestor.exists() {
+        if let Ok(mut dst_resolved) = std::fs::canonicalize(ancestor) {
+            for part in suffix_parts.into_iter().rev() {
+                dst_resolved.push(part);
+            }
+            if dst_resolved == src_canon || dst_resolved.starts_with(&src_canon) {
+                return Err(CoreError::InvalidArgument(format!(
+                    "cannot copy directory '{}' into itself or its descendant '{}'",
+                    src.display(),
+                    dst.display()
+                )));
+            }
+        }
+    }
+    copy_recursive_inner(src, dst, &mut visited)
+}
+
+fn copy_recursive_inner(
+    src: &Path,
+    dst: &Path,
+    visited_dirs: &mut std::collections::HashSet<std::path::PathBuf>,
+) -> CoreResult<()> {
+    let link_meta = std::fs::symlink_metadata(src)
+        .map_err(|e| CoreError::Io(format!("stat {}: {e}", src.display())))?;
+    if link_meta.file_type().is_symlink() {
+        // Guard against symlink cycles while still copying safe symlinked files.
+        let Ok(target_canon) = std::fs::canonicalize(src) else {
+            return Ok(());
+        };
+        if target_canon.is_dir() && !visited_dirs.insert(target_canon) {
+            return Ok(());
+        }
+    }
     let meta = std::fs::metadata(src)
         .map_err(|e| CoreError::Io(format!("stat {}: {e}", src.display())))?;
     if meta.is_dir() {
+        if let Ok(canon) = std::fs::canonicalize(src) {
+            if !visited_dirs.insert(canon) {
+                return Ok(());
+            }
+        }
         std::fs::create_dir_all(dst)
             .map_err(|e| CoreError::Io(format!("mkdir {}: {e}", dst.display())))?;
         let entries = std::fs::read_dir(src)
@@ -230,7 +284,7 @@ fn copy_recursive_blocking(src: &Path, dst: &Path) -> CoreResult<()> {
             let entry = entry.map_err(|e| CoreError::Io(e.to_string()))?;
             let child_src = entry.path();
             let child_dst = dst.join(entry.file_name());
-            copy_recursive_blocking(&child_src, &child_dst)?;
+            copy_recursive_inner(&child_src, &child_dst, visited_dirs)?;
         }
     } else {
         if let Some(parent) = dst.parent() {

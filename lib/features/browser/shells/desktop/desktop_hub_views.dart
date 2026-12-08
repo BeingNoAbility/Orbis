@@ -61,14 +61,14 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    strings.isZh ? '全部位置' : 'All Locations',
+                    strings.l10n.allLocations,
                     style: theme.textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    strings.isZh ? '一站式浏览所有已连接的云端站点与本机存储磁盘' : 'Browse all connected cloud sites and local drives in one place',
+                    strings.l10n.browseAllConnectedCloudSites,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
@@ -86,9 +86,7 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
         const SizedBox(height: 20),
         _SectionLabel(
           icon: Icons.cloud_outlined,
-          label: strings.isZh
-              ? '云端站点 (${servers.length})'
-              : 'Cloud Sites (${servers.length})',
+          label: strings.l10n.cloudSites2(servers.length),
         ),
         const SizedBox(height: 10),
         if (servers.isEmpty)
@@ -112,9 +110,7 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
                     const SizedBox(width: 14),
                     Expanded(
                       child: Text(
-                        strings.isZh
-                            ? '尚未添加云端站点，可连接已有 OpenList / WebDAV，或一键启用本机聚合引擎挂载 40+ 网盘。'
-                            : 'No cloud sites yet — connect an OpenList/WebDAV server or launch the Local OpenList Engine for 40+ storages.',
+                        strings.l10n.noCloudSitesYetConnect,
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
@@ -132,9 +128,7 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
                         onPressed: () => LocalOpenListDialog.show(context),
                         icon: const Icon(Icons.hub_rounded, size: 18),
                         label: Text(
-                          strings.isZh
-                              ? '一键启用本机 OpenList 引擎'
-                              : 'Launch Local OpenList Engine',
+                          strings.l10n.localCloudAggregationService,
                         ),
                       ),
                       OutlinedButton.icon(
@@ -165,9 +159,7 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
           const SizedBox(height: 24),
           _SectionLabel(
             icon: Icons.storage_rounded,
-            label: strings.isZh
-                ? '本机磁盘与位置 (${localRoots.length})'
-                : 'Local Drives (${localRoots.length})',
+            label: strings.l10n.localDrives2(localRoots.length),
           ),
           const SizedBox(height: 10),
           Wrap(
@@ -250,7 +242,30 @@ class _HubSiteCard extends ConsumerWidget {
           } else if (action == 'edit') {
             await ServerFormDialog.show(context, existing: server);
           } else if (action == 'delete') {
-            await ref.read(serverListProvider.notifier).remove(server.id);
+            final confirmed = await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: Text(strings.confirmDeleteTitle),
+                content: Text(strings.confirmDeleteBody(server.name)),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(false),
+                    child: Text(strings.cancel),
+                  ),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Theme.of(ctx).colorScheme.error,
+                      foregroundColor: Theme.of(ctx).colorScheme.onError,
+                    ),
+                    onPressed: () => Navigator.of(ctx).pop(true),
+                    child: Text(strings.delete),
+                  ),
+                ],
+              ),
+            );
+            if (confirmed == true) {
+              await ref.read(serverListProvider.notifier).remove(server.id);
+            }
           }
         },
         child: Material(
@@ -318,7 +333,7 @@ class _HubSiteCard extends ConsumerWidget {
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
-                                  strings.isZh ? '只读' : 'RO',
+                                  strings.l10n.ro,
                                   style: theme.textTheme.labelSmall?.copyWith(
                                     color: scheme.onSecondaryContainer,
                                     fontWeight: FontWeight.w700,
@@ -505,16 +520,12 @@ class DesktopLibraryView extends ConsumerWidget {
                     OrbisSegmentOption<int>(
                       value: 0,
                       icon: Icons.star_rounded,
-                      label: strings.isZh
-                          ? '收藏夹 (${library.favorites.length})'
-                          : 'Favorites (${library.favorites.length})',
+                      label: strings.l10n.favorites2(library.favorites.length),
                     ),
                     OrbisSegmentOption<int>(
                       value: 1,
                       icon: Icons.history_rounded,
-                      label: strings.isZh
-                          ? '最近访问 (${library.history.length})'
-                          : 'History (${library.history.length})',
+                      label: strings.l10n.history(library.history.length),
                     ),
                   ],
                   selected: activeTab,
@@ -535,8 +546,8 @@ class DesktopLibraryView extends ConsumerWidget {
                   ),
                   label: Text(
                     library.historyEnabled
-                        ? (strings.isZh ? '暂停记录' : 'Pause History')
-                        : (strings.isZh ? '恢复记录' : 'Resume History'),
+                        ? (strings.l10n.pauseHistory2)
+                        : (strings.l10n.resumeHistory2),
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -545,7 +556,7 @@ class DesktopLibraryView extends ConsumerWidget {
                       ? null
                       : () => ref.read(libraryProvider.notifier).clearHistory(),
                   icon: const Icon(Icons.delete_sweep_outlined, size: 16),
-                  label: Text(strings.isZh ? '清空历史' : 'Clear History'),
+                  label: Text(strings.l10n.clearHistory),
                 ),
               ],
             ],
@@ -558,7 +569,7 @@ class DesktopLibraryView extends ConsumerWidget {
                   strings: strings,
                   library: library,
                   servers: servers,
-                  emptyHint: strings.isZh ? '在文件列表中右键任意文件夹或文件即可添加到收藏夹' : 'Right-click any folder or file to star it for quick access',
+                  emptyHint: strings.l10n.rightClickAnyFolderOr,
                   onTapFavorite: (fav) {
                     if (fav.isDir) {
                       onOpenFolder(fav.serverId, fav.path);

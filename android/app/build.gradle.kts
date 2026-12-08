@@ -61,9 +61,9 @@ android {
                 System.getenv("CI") == "true" &&
                 (System.getenv("GITHUB_REF") ?: "").startsWith("refs/tags/v")
             if (isTaggedCiRelease && !hasReleaseKeystore) {
-                logger.warn(
-                    "Orbis release warning: android/key.properties is not configured on tagged CI release; " +
-                    "falling back to debug signing."
+                throw GradleException(
+                    "Orbis release build aborted: release keystore is required for tagged CI releases " +
+                    "(configure ANDROID_KEYSTORE_FILE / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD or android/key.properties)."
                 )
             }
             signingConfig = if (hasReleaseKeystore) {

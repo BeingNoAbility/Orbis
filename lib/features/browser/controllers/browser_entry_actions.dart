@@ -34,7 +34,7 @@ abstract final class BrowserEntryActions {
       context: context,
       strings: strings,
       title: strings.newFolder,
-      label: strings.isZh ? '文件夹名称' : 'Folder name',
+      label: strings.l10n.folderName,
     );
     if (name == null || name.isEmpty) return;
     await ref.read(browserProvider.notifier).createFolder(name);
@@ -51,7 +51,7 @@ abstract final class BrowserEntryActions {
       context: context,
       strings: strings,
       title: strings.rename,
-      label: strings.isZh ? '新名称' : 'New name',
+      label: strings.l10n.newName,
       initial: entry.name,
     );
     if (nextName == null || nextName.isEmpty || nextName == entry.name) return;
@@ -105,12 +105,10 @@ abstract final class BrowserEntryActions {
       SnackBar(
         content: Text(
           queued > 0
-              ? (strings.isZh
-                    ? '已将 $queued 个任务加入传输队列 -> ${choice.serverName}'
-                    : 'Queued $queued transfer(s) -> ${choice.serverName}')
-              : (strings.isZh
-                    ? '已${isCopy ? '复制' : '移动'} ${names.length} 项到 ${choice.serverName} · ${choice.dirPath}'
-                    : '${isCopy ? 'Copied' : 'Moved'} ${names.length} item(s) to ${choice.serverName}'),
+              ? (strings.l10n.queuedTransferS(queued, choice.serverName))
+              : isCopy
+              ? (strings.l10n.copiedItemSTo(names.length, choice.serverName, choice.dirPath))
+              : (strings.l10n.movedItemSTo(names.length, choice.serverName, choice.dirPath)),
         ),
       ),
     );
@@ -128,7 +126,7 @@ abstract final class BrowserEntryActions {
     if (serverId == null) return;
     final strings = ref.read(appStringsProvider);
     final outcome = await NativeFileBridge.pickOpenFilePaths(
-      title: strings.isZh ? '选择要上传的文件' : 'Select Files to Upload',
+      title: strings.l10n.selectFilesToUpload,
     );
     if (outcome.status == NativePickerStatus.cancelled) return;
     var localPaths = outcome.paths;
@@ -139,7 +137,7 @@ abstract final class BrowserEntryActions {
         context: context,
         strings: strings,
         title: strings.uploadFile,
-        label: strings.isZh ? '本地文件路径' : 'Local file path',
+        label: strings.l10n.localFilePath,
       );
       if (manual == null || manual.trim().isEmpty) return;
       localPaths = <String>[manual.trim()];
@@ -165,9 +163,7 @@ abstract final class BrowserEntryActions {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          strings.isZh
-              ? '已将 ${localPaths.length} 个文件加入上传队列'
-              : 'Queued ${localPaths.length} file(s) for upload',
+          strings.l10n.queuedFileSForUpload(localPaths.length),
         ),
       ),
     );
@@ -338,7 +334,7 @@ class BrowserErrorBanner extends ConsumerWidget {
                 ),
               ),
               child: Text(
-                strings.isZh ? '输入密码' : 'Unlock',
+                strings.l10n.unlock2,
                 style: TextStyle(color: scheme.onErrorContainer),
               ),
             )

@@ -45,6 +45,135 @@ Widget _cinemaSheetShell({
   );
 }
 
+/// Formats raw Media3/FFmpeg codec MIME identifiers (`APPLICATION/PGS`,
+/// `TEXT/X-SSA`, `AUDIO/VND.DTS`, etc.) into human-friendly track labels.
+String friendlyTrackLabel(MediaTrackInfo track, {required bool isZh}) {
+  var label = track.displayLabel;
+  final replacements = <RegExp, String>{
+    RegExp(r'\bAPPLICATION/PGS\b', caseSensitive: false):
+        AppStrings.l10nFor(isZh).bluRayPgs,
+    RegExp(r'\bAPPLICATION/VOBSUB\b', caseSensitive: false):
+        AppStrings.l10nFor(isZh).dvdVobsub,
+    RegExp(r'\bTEXT/X-SSA\b', caseSensitive: false):
+        AppStrings.l10nFor(isZh).assSsa,
+    RegExp(r'\bAPPLICATION/X-SUBRIP\b', caseSensitive: false): 'SRT',
+    RegExp(r'\bTEXT/VTT\b', caseSensitive: false): 'WebVTT',
+    RegExp(r'\bAUDIO/VND\.DTS\.HD\b', caseSensitive: false): 'DTS-HD',
+    RegExp(r'\bAUDIO/VND\.DTS\b', caseSensitive: false): 'DTS',
+    RegExp(r'\bAUDIO/TRUE-HD\b', caseSensitive: false): 'Dolby TrueHD',
+    RegExp(r'\bAUDIO/EAC3\b', caseSensitive: false): 'Dolby Digital+',
+    RegExp(r'\bAUDIO/AC3\b', caseSensitive: false): 'Dolby AC-3',
+    RegExp(r'\bAUDIO/MP4A-LATM\b', caseSensitive: false): 'AAC',
+    RegExp(r'\bAUDIO/FLAC\b', caseSensitive: false): 'FLAC',
+    RegExp(r'\bAUDIO/OPUS\b', caseSensitive: false): 'Opus',
+  };
+  for (final entry in replacements.entries) {
+    label = label.replaceAll(entry.key, entry.value);
+  }
+  return label;
+}
+
+/// Presents a dark cinema picker modal: centered floating dialog on TV (so it
+/// never overlaps the bottom transport dock) or modal bottom sheet on touch/desktop.
+Future<void> _showCinemaModal({
+  required BuildContext context,
+  required bool isTv,
+  required WidgetBuilder builder,
+}) {
+  if (isTv) {
+    return showDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (dialogCtx) => Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560, maxHeight: 500),
+          child: Material(
+            color: Colors.transparent,
+            child: builder(dialogCtx),
+          ),
+        ),
+      ),
+    );
+  }
+  return showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    builder: builder,
+  );
+}
+
+/// High-contrast TV/keyboard focusable option tile used inside player sheets.
+class _CinemaOptionTile extends StatelessWidget {
+  const _CinemaOptionTile({
+    required this.icon,
+    required this.title,
+    required this.selected,
+    required this.onTap,
+    this.autofocus = false,
+    this.iconColor,
+    this.isTv = false,
+  });
+
+  final IconData icon;
+  final String title;
+  final bool selected;
+  final VoidCallback onTap;
+  final bool autofocus;
+  final Color? iconColor;
+  final bool isTv;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: TvFocusableSurface(
+        autofocus: autofocus,
+        height: isTv ? 48 : 44,
+        borderRadius: AppTheme.radiusMd,
+        borderWidth: 2,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        backgroundColor: selected
+            ? AppTheme.seed.withValues(alpha: 0.22)
+            : Colors.white.withValues(alpha: 0.04),
+        focusedBackgroundColor: Colors.white.withValues(alpha: 0.16),
+        borderColor: selected
+            ? AppTheme.focusRing.withValues(alpha: 0.45)
+            : Colors.transparent,
+        focusedBorderColor: Colors.white,
+        onPressed: onTap,
+        builder: (context, focused) => Row(
+          children: [
+            Icon(
+              icon,
+              size: 20,
+              color: focused
+                  ? Colors.white
+                  : (iconColor ?? (selected ? AppTheme.focusRing : Colors.white70)),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: isTv ? 15 : 14,
+                  fontWeight: selected || focused
+                      ? FontWeight.w700
+                      : FontWeight.w500,
+                ),
+              ),
+            ),
+            if (selected)
+              const Icon(Icons.check_rounded, color: AppTheme.focusRing, size: 20),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Subtitle track, delay stepper, and sidecar file picker modal sheet.
 Future<void> showPlayerSubtitleSheet({
   required BuildContext context,
@@ -58,9 +187,9 @@ Future<void> showPlayerSubtitleSheet({
   required ValueChanged<String> onShowHud,
   bool isTv = false,
 }) {
-  return showModalBottomSheet<void>(
+  return _showCinemaModal(
     context: context,
-    backgroundColor: Colors.transparent,
+    isTv: isTv,
     builder: (sheetCtx) {
       final embedded = status.subtitleTracks
           .where((t) => !t.isExternal)
@@ -94,32 +223,20 @@ Future<void> showPlayerSubtitleSheet({
                   )
                 else
                   Text(
-                    strings.isZh ? '字幕偏移仅 libmpv 支持' : 'Offset requires libmpv',
+                    strings.l10n.offsetRequiresLibmpv,
                     style: const TextStyle(color: Colors.white54, fontSize: 12),
                   ),
               ],
             ),
             const SizedBox(height: 10),
-            ListTile(
-              visualDensity: VisualDensity.compact,
+            _CinemaOptionTile(
+              isTv: isTv,
               autofocus:
                   status.activeSubtitleTrackId == null &&
                   activeSidecarPath == null,
-              focusColor: AppTheme.focusRing.withValues(alpha: 0.24),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              ),
-              leading: const Icon(
-                Icons.subtitles_off_outlined,
-                color: Colors.white70,
-              ),
-              title: Text(
-                strings.subtitlesOff,
-                style: const TextStyle(color: Colors.white),
-              ),
-              trailing: status.activeSubtitleTrackId == null
-                  ? const Icon(Icons.check, color: AppTheme.focusRing)
-                  : null,
+              icon: Icons.subtitles_off_outlined,
+              title: strings.subtitlesOff,
+              selected: status.activeSubtitleTrackId == null,
               onTap: () {
                 unawaited(backend.setSubtitleTrack(null));
                 onClearSidecar();
@@ -129,26 +246,14 @@ Future<void> showPlayerSubtitleSheet({
             if (embedded.isNotEmpty) ...[
               PlayerSheetSection(strings.embeddedTracks),
               for (final track in embedded)
-                ListTile(
-                  visualDensity: VisualDensity.compact,
+                _CinemaOptionTile(
+                  isTv: isTv,
                   autofocus:
                       activeSidecarPath == null &&
                       status.activeSubtitleTrackId == track.id,
-                  focusColor: AppTheme.focusRing.withValues(alpha: 0.24),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                  ),
-                  leading: const Icon(
-                    Icons.closed_caption_outlined,
-                    color: Colors.white70,
-                  ),
-                  title: Text(
-                    track.displayLabel,
-                    style: const TextStyle(color: Colors.white),
-                  ),
-                  trailing: status.activeSubtitleTrackId == track.id
-                      ? const Icon(Icons.check, color: AppTheme.focusRing)
-                      : null,
+                  icon: Icons.closed_caption_outlined,
+                  title: friendlyTrackLabel(track, isZh: strings.isZh),
+                  selected: status.activeSubtitleTrackId == track.id,
                   onTap: () {
                     unawaited(backend.setSubtitleTrack(track.id));
                     onClearSidecar();
@@ -159,28 +264,15 @@ Future<void> showPlayerSubtitleSheet({
             if (sidecarSubtitles.isNotEmpty) ...[
               PlayerSheetSection(strings.sidecarSubtitles),
               for (final candidate in sidecarSubtitles)
-                ListTile(
-                  visualDensity: VisualDensity.compact,
+                _CinemaOptionTile(
+                  isTv: isTv,
                   autofocus: activeSidecarPath == candidate.entry.path,
-                  focusColor: AppTheme.focusRing.withValues(alpha: 0.24),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                  ),
-                  leading: Icon(
-                    Icons.description_outlined,
-                    color: candidate.isDirectMatch
-                        ? AppTheme.accent
-                        : Colors.white60,
-                  ),
-                  title: Text(
-                    candidate.entry.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white),
-                  ),
-                  trailing: activeSidecarPath == candidate.entry.path
-                      ? const Icon(Icons.check, color: AppTheme.focusRing)
-                      : null,
+                  icon: Icons.description_outlined,
+                  iconColor: candidate.isDirectMatch
+                      ? AppTheme.accent
+                      : Colors.white60,
+                  title: candidate.entry.name,
+                  selected: activeSidecarPath == candidate.entry.path,
                   onTap: () {
                     Navigator.of(sheetCtx).pop();
                     onPickSidecar(candidate);
@@ -203,9 +295,9 @@ Future<void> showPlayerAudioSheet({
   required ValueChanged<String> onShowHud,
   bool isTv = false,
 }) {
-  return showModalBottomSheet<void>(
+  return _showCinemaModal(
     context: context,
-    backgroundColor: Colors.transparent,
+    isTv: isTv,
     builder: (sheetCtx) {
       return _cinemaSheetShell(
         isTv: isTv,
@@ -225,37 +317,25 @@ Future<void> showPlayerAudioSheet({
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Text(
-                  strings.isZh ? '默认音轨' : 'Default audio stream',
+                  strings.l10n.defaultAudioStream,
                   style: const TextStyle(color: Colors.white60),
                 ),
               )
             else
               for (final track in status.audioTracks)
-                ListTile(
-                  visualDensity: VisualDensity.compact,
+                _CinemaOptionTile(
+                  isTv: isTv,
                   autofocus:
                       status.activeAudioTrackId == track.id ||
                       (status.activeAudioTrackId == null &&
                           track == status.audioTracks.first),
-                  focusColor: AppTheme.focusRing.withValues(alpha: 0.24),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                  ),
-                  leading: const Icon(
-                    Icons.graphic_eq_rounded,
-                    color: Colors.white70,
-                  ),
-                  title: Text(
-                    track.displayLabel,
-                    style: const TextStyle(color: Colors.white),
-                  ),
-                  trailing: status.activeAudioTrackId == track.id
-                      ? const Icon(Icons.check, color: AppTheme.focusRing)
-                      : null,
+                  icon: Icons.graphic_eq_rounded,
+                  title: friendlyTrackLabel(track, isZh: strings.isZh),
+                  selected: status.activeAudioTrackId == track.id,
                   onTap: () {
                     unawaited(backend.setAudioTrack(track.id));
                     Navigator.of(sheetCtx).pop();
-                    onShowHud(track.displayLabel);
+                    onShowHud(friendlyTrackLabel(track, isZh: strings.isZh));
                   },
                 ),
           ],
@@ -275,9 +355,9 @@ Future<void> showPlayerSpeedSheet({
   required ValueChanged<String> onShowHud,
   bool isTv = false,
 }) {
-  return showModalBottomSheet<void>(
+  return _showCinemaModal(
     context: context,
-    backgroundColor: Colors.transparent,
+    isTv: isTv,
     builder: (sheetCtx) {
       return _cinemaSheetShell(
         isTv: isTv,
@@ -389,9 +469,9 @@ Future<void> showPlayerPlaylistSheet({
   required ValueChanged<int> onSelectEpisode,
   bool isTv = false,
 }) {
-  return showModalBottomSheet<void>(
+  return _showCinemaModal(
     context: context,
-    backgroundColor: Colors.transparent,
+    isTv: isTv,
     builder: (sheetCtx) {
       return _cinemaSheetShell(
         isTv: isTv,
@@ -436,50 +516,18 @@ Future<void> showPlayerPlaylistSheet({
                 itemBuilder: (_, idx) {
                   final item = playlist[idx];
                   final active = idx == playlistIndex;
-                  return Container(
-                    margin: const EdgeInsets.symmetric(vertical: 2),
-                    decoration: BoxDecoration(
-                      color: active
-                          ? AppTheme.seed.withValues(alpha: 0.24)
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    ),
-                    child: ListTile(
-                      visualDensity: VisualDensity.compact,
-                      autofocus: active,
-                      focusColor: AppTheme.focusRing.withValues(alpha: 0.24),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                      ),
-                      leading: Text(
-                        '${idx + 1}',
-                        style: TextStyle(
-                          color: active ? AppTheme.focusRing : Colors.white54,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      title: Text(
-                        item.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: active ? Colors.white : Colors.white70,
-                          fontWeight: active
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                        ),
-                      ),
-                      trailing: active
-                          ? const Icon(
-                              Icons.play_arrow_rounded,
-                              color: AppTheme.focusRing,
-                            )
-                          : null,
-                      onTap: () {
-                        Navigator.of(sheetCtx).pop();
-                        onSelectEpisode(idx);
-                      },
-                    ),
+                  return _CinemaOptionTile(
+                    isTv: isTv,
+                    autofocus: active,
+                    icon: active
+                        ? Icons.play_arrow_rounded
+                        : Icons.movie_outlined,
+                    title: '${idx + 1}. ${item.name}',
+                    selected: active,
+                    onTap: () {
+                      Navigator.of(sheetCtx).pop();
+                      onSelectEpisode(idx);
+                    },
                   );
                 },
               ),
@@ -509,9 +557,9 @@ Future<void> showPlayerMoreSheet({
   VoidCallback? onHotSwitchEngine,
   bool isTv = false,
 }) {
-  return showModalBottomSheet<void>(
+  return _showCinemaModal(
     context: context,
-    backgroundColor: Colors.transparent,
+    isTv: isTv,
     builder: (sheetCtx) {
       final fitLabel = switch (status.fitMode) {
         VideoFitMode.contain => strings.fitContain,
@@ -642,14 +690,14 @@ class _PlayerMoreSheetBodyState extends State<_PlayerMoreSheetBody> {
         _MoreActionSpec(
           key: 'fit',
           icon: Icons.aspect_ratio_rounded,
-          title: strings.isZh ? '画面比例' : 'Aspect Ratio',
+          title: strings.l10n.aspectRatio,
           trailingLabel: widget.fitLabel,
           onTap: widget.onCycleFitMode,
         ),
       _MoreActionSpec(
         key: 'hwdec',
         icon: Icons.memory_rounded,
-        title: strings.isZh ? '硬件解码' : 'Hardware Decoding',
+        title: strings.l10n.hardwareDecoding,
         trailingLabel: widget.hardwareDecode ? 'HW' : 'SW',
         onTap: widget.onToggleHwdec,
       ),
@@ -657,7 +705,7 @@ class _PlayerMoreSheetBodyState extends State<_PlayerMoreSheetBody> {
         _MoreActionSpec(
           key: 'engine',
           icon: Icons.swap_horiz_rounded,
-          title: strings.isZh ? '热切播放引擎（保留进度）' : 'Hot-Switch Engine',
+          title: strings.l10n.hotSwitchEngine,
           trailingLabel: widget.switchingEngine
               ? '…'
               : widget.activeEngineLabel!,
@@ -674,7 +722,7 @@ class _PlayerMoreSheetBodyState extends State<_PlayerMoreSheetBody> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            strings.isZh ? '播放选项' : 'Playback Options',
+            strings.l10n.playbackOptions,
             style: const TextStyle(
               color: Colors.white,
               fontSize: 16,
@@ -683,7 +731,7 @@ class _PlayerMoreSheetBodyState extends State<_PlayerMoreSheetBody> {
           ),
           const SizedBox(height: 12),
           Text(
-            strings.isZh ? '快进 / 快退步进秒数' : 'Seek Forward / Back Step',
+            strings.l10n.seekForwardBackStep,
             style: const TextStyle(
               color: AppTheme.focusRing,
               fontSize: 13,

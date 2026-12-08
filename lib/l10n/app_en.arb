@@ -1,0 +1,1637 @@
+{
+  "@@locale": "en",
+  "files": "Files",
+  "libraryLabel": "Library",
+  "transfers": "Transfers",
+  "settings": "Settings",
+  "home": "Home",
+  "root": "Root",
+  "ok": "OK",
+  "cancel": "Cancel",
+  "save": "Save",
+  "delete": "Delete",
+  "rename": "Rename",
+  "open": "Open",
+  "preview": "Preview",
+  "download": "Download",
+  "inspect": "Inspect",
+  "refresh": "Refresh",
+  "back": "Back",
+  "forward": "Forward",
+  "folder": "Folder",
+  "emptyFolder": "This folder is empty",
+  "quickAccess": "Quick Access",
+  "addSite": "Add site",
+  "editSite": "Edit site",
+  "deleteSite": "Delete site",
+  "sitesTooltip": "Sites",
+  "displayName": "Display name",
+  "baseUrl": "Base URL",
+  "username": "Username (leave empty if anonymous)",
+  "password": "Password",
+  "allowInsecureTls": "Allow self-signed TLS",
+  "testConnection": "Test connection",
+  "backToParent": "Back to parent",
+  "searchThisFolder": "Search this folder",
+  "switchToGrid": "Switch to thumbnail grid",
+  "switchToList": "Switch to details list",
+  "inspectorPane": "Inspector pane",
+  "uploadFile": "Upload file",
+  "newFolder": "New folder",
+  "newTabTooltip": "New tab",
+  "openExternalApp": "Open in External App",
+  "copyProxyLink": "Copy Stream Link",
+  "pinToQuickAccess": "Pin to Quick Access",
+  "unpinFromSidebar": "Unpin from sidebar",
+  "selectAll": "Select all",
+  "toggleGridPreview": "Grid image preview",
+  "confirmDeleteTitle": "Confirm Delete",
+  "sortName": "Name (Natural)",
+  "sortSize": "Size",
+  "sortModified": "Modified",
+  "colName": "Name",
+  "colSize": "Size",
+  "colModified": "Modified",
+  "settingsTitle": "Settings",
+  "appearanceSection": "Appearance & Display",
+  "themeModeLabel": "Theme Mode",
+  "themeSystem": "System",
+  "themeLight": "Light",
+  "themeDark": "Dark",
+  "languageLabel": "Language",
+  "languageSystem": "System",
+  "fontSizeLabel": "UI Font Size",
+  "fontSizeSubtitle": "Adapts to system DPI with customizable text scaling",
+  "browsingSection": "Browsing & Desktop",
+  "gridPreviewTitle": "Live Image Preview in Grid",
+  "gridPreviewSubtitle": "Render cached image thumbnails in grid mode; turn off on slow WAN links",
+  "closeToTrayTitle": "Close to System Tray",
+  "closeToTraySubtitle": "Hide to taskbar notification tray instead of quitting when closing window",
+  "privacySection": "Privacy & History",
+  "historyToggleTitle": "Save Browsing & Playback History",
+  "historyToggleSubtitle": "Turn off to stop recording recently opened files and media",
+  "clearHistoryTitle": "Clear History",
+  "historyCleared": "History cleared",
+  "playbackSection": "Playback & Subtitles",
+  "subtitleEncodingTitle": "Subtitle Encoding",
+  "subtitleEncodingSubtitle": "Auto-detect UTF-8 / GB18030 / Big5 / Shift-JIS to prevent garbled subtitles",
+  "subtitleFontTitle": "Subtitle Fallback Font",
+  "subtitleFontSubtitle": "Fallback font for libass/libmpv; custom .ttf/.otf also loaded from app fonts/ folder",
+  "playerEngineTitle": "Player Engine",
+  "hwdecModeTitle": "Hardware Decode Mode",
+  "hwdecModeSubtitle": "Auto-safe balances speed and stability; use auto-copy or software for compatibility",
+  "hwdecAutoSafe": "Auto Safe",
+  "hwdecAutoCopy": "Auto Copy",
+  "hwdecDisabled": "Software",
+  "videoQualityTitle": "Video Quality & Deband",
+  "videoQualitySubtitle": "Cross-platform libmpv scaling preset; High enables sharp scaling and debanding",
+  "qualityFast": "Fast",
+  "qualityBalanced": "Balanced",
+  "qualityHigh": "High",
+  "hdrToneMappingTitle": "HDR Tone Mapping",
+  "hdrToneMappingSubtitle": "Maps HDR highlights naturally onto standard SDR displays",
+  "bufferSizeTitle": "Streaming Buffer Size",
+  "bufferSizeSubtitle": "Paired with the local sliding-window proxy (32 MB for TV, 256 MB for WAN)",
+  "audioDownmixTitle": "Downmix Surround to Stereo",
+  "audioDownmixSubtitle": "Improves dialogue clarity for 5.1/7.1 audio on laptops and headphones",
+  "audioNightModeTitle": "Night Mode (Dynamic Compression)",
+  "audioNightModeSubtitle": "Compresses loud peaks and boosts quiet dialogue for late-night viewing",
+  "audioPassthroughTitle": "Audio Bitstream Passthrough",
+  "audioPassthroughSubtitle": "Pass AC3 / EAC3 / DTS / TrueHD directly to AV receivers or soundbars",
+  "subtitleScaleTitle": "Subtitle Scale",
+  "subtitlePosTitle": "Subtitle Vertical Position",
+  "subtitleAssOverrideTitle": "Override Embedded ASS Styles",
+  "subtitleAssOverrideSubtitle": "Force user subtitle font and scale over embedded ASS/SSA styles",
+  "customMpvTitle": "Advanced Custom mpv Options",
+  "customMpvSubtitle": "One key=value per line (unsafe renderer keys like vo=gpu-next are blocked)",
+  "customMpvBlockedNotice": "Blocked unsafe renderer keys: ",
+  "shortcutsSection": "Shortcuts & Mouse Controls",
+  "mouseShortcutsSummary": "Mouse side buttons: Back/Forward · Video double-click: Play/Pause · Right-click: Context menu",
+  "resetShortcuts": "Reset Defaults",
+  "pressNewKeyHint": "Press a new key...",
+  "credentialStorageTitle": "Credential Storage",
+  "localProxyTitle": "Local Streaming Proxy",
+  "localProxySubtitle": "Sliding-window RingBuffer read-ahead · 403 auto-refresh · 302 header preservation",
+  "aboutSubtitle": "High-Performance OpenList & WebDAV Client · GPL-3.0",
+  "transfersTitle": "Transfers",
+  "libraryTitle": "Library",
+  "favoritesTitle": "Favorites",
+  "recentHistoryTitle": "Recent History",
+  "historyPausedLabel": "History recording is turned off in Settings",
+  "noRecentFiles": "No recent files yet",
+  "noFavoritesYet": "No favorites pinned yet",
+  "subtitles": "Subtitles",
+  "audioTrack": "Audio",
+  "episodes": "Episodes",
+  "playlist": "Playlist",
+  "autoNext": "Auto-next",
+  "fullscreen": "Fullscreen",
+  "exitFullscreen": "Exit fullscreen",
+  "playbackSpeed": "Playback Speed",
+  "subtitlesOff": "Off",
+  "embeddedTracks": "Embedded Tracks",
+  "sidecarSubtitles": "Same-Directory Subtitles",
+  "fitContain": "Fit",
+  "fitCover": "Fill",
+  "fitStretch": "Stretch",
+  "fileInfoNoInlineTitle": "Inline preview is not built in for this format",
+  "linkCopied": "Stream link copied",
+  "binaryFallbackBanner": "Binary content detected — rendering skipped to prevent garbled text",
+  "confirmDeleteBody": "Delete \"{name}\"? This cannot be undone.",
+  "@confirmDeleteBody": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "copiedJsonBundleToClipboard": "Copied JSON bundle to clipboard",
+  "exportOrbisConfiguration": "Export Orbis Configuration",
+  "savedTo": "Saved to {p0}",
+  "@savedTo": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "saveFailed": "Save failed: {p0}",
+  "@saveFailed": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "selectOrbisSyncConfigJson": "Select Orbis Sync Config (.json)",
+  "loadedFileClickImportBelow": "Loaded file — click Import below",
+  "failedToReadFile": "Failed to read file: {p0}",
+  "@failedToReadFile": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "added": "{p0} added",
+  "@added": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "updated": "{p0} updated",
+  "@updated": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "skipped": "{p0} skipped",
+  "@skipped": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "msgText": ", ",
+  "importedPreferencesApplied": "Imported: {p0} · preferences applied",
+  "@importedPreferencesApplied": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "imported": "Imported: {p0}",
+  "@imported": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "importFailedInvalidBundle": "Import failed: invalid bundle ({p0})",
+  "@importFailedInvalidBundle": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "crossDeviceConfigSync": "Cross-Device Config Sync",
+  "l10nExport": "Export",
+  "l10nImport": "Import",
+  "close": "Close",
+  "includeSitePasswordsOffBy": "Include site passwords (OFF by default)",
+  "enableOnlyBetweenYourOwn": "Enable only between your own trusted devices; never share screenshots",
+  "exportBundleCurrentlyContainsPlaintext": "Export bundle currently contains plaintext site passwords.",
+  "includeAppearancePlaybackSettings": "Include appearance & playback settings",
+  "payloadSizeBytesQrScan": "Payload size: {p0} bytes · QR scan ready",
+  "@payloadSizeBytesQrScan": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "payloadSizeBytesOver1": "Payload size: {p0} bytes · Over 1,800 B — use Copy or Save JSON",
+  "@payloadSizeBytesOver1": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "copyJson": "Copy JSON",
+  "saveJsonFile": "Save .json File",
+  "pasteOrbisSyncV1Json": "Paste orbis_sync_v1 JSON",
+  "applyAppearancePlaybackSettings": "Apply appearance & playback settings",
+  "pasteClipboard": "Paste Clipboard",
+  "loadJsonFile": "Load .json File",
+  "parseImport": "Parse & Import",
+  "couldNotLaunchBrowserOpen": "Could not launch browser — open {p0} manually",
+  "@couldNotLaunchBrowserOpen": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "noSavedAdminPasswordYet": "No saved admin password yet — reset it under Advanced below.",
+  "copiedAdminPasswordUsernameAdmin": "Copied admin password (username: admin)",
+  "localOpenlistLan": "Local OpenList (LAN)",
+  "selectOpenlistBinaryOrRelease": "Select OpenList Binary or Release Archive (.tar.gz / .zip)",
+  "importedOpenlistBinaryClickStart": "Imported OpenList binary — click Start Engine to launch.",
+  "localOpenlist5244": "Local OpenList (5244)",
+  "running": "Running",
+  "starting": "Starting…",
+  "downloading": "Downloading…",
+  "extracting": "Extracting…",
+  "stopped": "Stopped",
+  "error": "Error",
+  "notInstalled": "Not Installed",
+  "localCloudAggregationServiceOpenlist": "Local Cloud Aggregation Service (OpenList)",
+  "optionalServiceMount40Cloud": "Optional service: mount 40+ cloud drives locally (not needed for existing remote sites)",
+  "verifyingMd5AndExtractingOpenlist": "Verifying MD5 and extracting OpenList…",
+  "connectingToGithubReleases": "Connecting to GitHub Releases…",
+  "detectedAnExistingOpenlistOn": "Detected an existing OpenList on port 5244. Connect to it directly, or run an isolated instance on port 15244.",
+  "connect5244": "Connect 5244",
+  "localOpenlistStartedConnectedOpen": "Local OpenList started & connected! Open WebUI to mount drives.",
+  "downloadStart": "Download & Start",
+  "importBinary": "Import Binary",
+  "startEngine": "Start Engine",
+  "replaceBinary": "Replace Binary",
+  "openWebuiAdmin": "Open WebUI Admin",
+  "copyAdminPassword": "Copy Admin Password",
+  "browseNow": "Browse Now",
+  "restart": "Restart",
+  "stop": "Stop",
+  "quickGuideSignInTo": "Quick guide: Sign in to WebUI as \"admin\" (copy password above) → add Alibaba, Quark, OneDrive, S3, SMB, etc. under Storages → return to Orbis and refresh.",
+  "localListeningPort": "Local Listening Port",
+  "enterAValidPortBetween": "Enter a valid port between 1024 and 65000",
+  "apply": "Apply",
+  "autoStartWithOrbis": "Auto-start with Orbis",
+  "startsSilentlyOnDesktopLaunch": "Starts silently on desktop launch and exits cleanly when Orbis quits",
+  "allowLanAccessShareTo": "Allow LAN Access (Share to Mobile / TV)",
+  "binds0000": "Binds 0.0.0.0 so Mobile & TV Orbis on the same Wi-Fi can scan & connect",
+  "lanQuickConnectQr": "LAN Quick Connect QR",
+  "scanViaConfigSyncImport": "Scan via Config Sync → Import on Mobile/TV, or enter the LAN URL above.",
+  "includeAdminPasswordInQr": "Include admin password in QR",
+  "copiedLanUrl": "Copied LAN URL: {p0}",
+  "@copiedLanUrl": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "copyLanUrl": "Copy LAN URL",
+  "advancedMirrorUpdateLogsUninstall": "Advanced (Mirror / Update / Logs / Uninstall)",
+  "customGithubMirrorPrefixOptional": "Custom GitHub Mirror Prefix (optional)",
+  "downloadUpdateCore": "Download / Update Core",
+  "importLocalBinary": "Import Local Binary",
+  "adminPasswordResetSyncedTo": "Admin password reset, synced to Keychain, and copied.",
+  "resetAdminPassword": "Reset Admin Password",
+  "recentLogs": "Recent Logs ({p0})",
+  "@recentLogs": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "copiedLogs": "Copied logs",
+  "copy": "Copy",
+  "alsoDeleteOpenlistDataDirectory": "Also delete OpenList data directory (removes mounted storages)",
+  "uninstall": "Uninstall",
+  "noOpenlistServerYetLaunch": "No OpenList server yet? Launch Local Engine →",
+  "authenticationFailedCheckUsernameAnd": "Authentication failed: check username and password.",
+  "endpointReturned404VerifySubpath": "Endpoint returned 404: verify subpath (e.g. /openlist or /dav).",
+  "tlsHandshakeFailedEnableAllow": "TLS handshake failed: enable \"Allow self-signed TLS\" for private certs.",
+  "couldNotReachServerCheck": "Could not reach server: check host, port, and network connectivity.",
+  "pleaseEnterAServerUrl": "Please enter a server URL first.",
+  "serverUrlIsRequired": "Server URL is required",
+  "autoFilledFromHostIf": "Auto-filled from host if blank",
+  "recommendedNativeServerSearchPagination": "Recommended: native server search, pagination, thumbnails & direct stream",
+  "universalCompatibleWithOpenlistDav": "Universal: compatible with OpenList /dav, Synology/QNAP NAS, Nextcloud",
+  "detectedDavPathSwitchTo": "Detected /dav path — switch to WebDAV",
+  "optionalForPublicSites": "Optional for public sites",
+  "showPassword": "Show password",
+  "hidePassword": "Hide password",
+  "advancedRootPath": "Advanced (Root Path)",
+  "startingRootPath": "Starting root path",
+  "removeFromFavorites": "Remove from Favorites",
+  "favoriteFolder": "Favorite folder",
+  "editPath": "Edit path",
+  "actions": "Actions",
+  "passwordRequired": "Password required",
+  "directoryPassword": "Directory password",
+  "unlock": "Unlock",
+  "local": "Local",
+  "localStorage": "Local Storage",
+  "removeFavorite": "Remove favorite",
+  "reEnableHistoryRecordingTo": "Re-enable history recording to track opened files here",
+  "filesYouPreviewOrPlay": "Files you preview or play will appear here automatically",
+  "openEnclosingFolder": "Open enclosing folder",
+  "newFolderName": "New folder name",
+  "moveToDestination": "Move to Destination",
+  "copyToDestination": "Copy to Destination",
+  "target": "Target",
+  "moveHere": "Move Here",
+  "copyHere": "Copy Here",
+  "cloudSites": "Cloud Sites",
+  "localDrives": "Local Drives",
+  "here": "Here",
+  "readOnly": "Read-only",
+  "local2": "Local",
+  "current": "Current",
+  "crossSite": "Cross-Site",
+  "readOnlyDestination": "Read-only destination",
+  "noSameSiteCopyPermission": "No same-site copy permission; pick Local or another writable site",
+  "destinationIsReadOnlyChoose": "Destination is read-only; choose a writable location",
+  "noSubfoldersHereYouCan": "No subfolders here — you can select this folder directly",
+  "confirmPermanentDelete": "Confirm Permanent Delete",
+  "folderAndAllOfIts": "folder and all of its contents",
+  "file": "file",
+  "permanentlyDeleteLocalThisCannot": "Permanently delete local {p0} \"{p1}\"? This cannot be undone.",
+  "@permanentlyDeleteLocalThisCannot": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "permanentlyDeleteThisCannotBe": "Permanently delete {p0} \"{p1}\"? This cannot be undone.",
+  "@permanentlyDeleteThisCannotBe": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "includingFolderS": " (including {p0} folder(s))",
+  "@includingFolderS": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "permanentlyDeleteSelectedItemsThis": "Permanently delete {p0} selected items{p1}? This cannot be undone.",
+  "@permanentlyDeleteSelectedItemsThis": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "noSitesYetAddSite": "No sites yet — Add Site…",
+  "thisDevice": "This Device",
+  "browseLocalDrivesFolders": "Browse local drives & folders",
+  "manageSites": "Manage Sites…",
+  "couldNotOpenSystemShare": "Could not open system share sheet",
+  "shareFile": "Share File",
+  "webdavLinksRequireServerCredentials": "WebDAV links require server credentials and are not anonymous.",
+  "openlistSignedDirectLinkWorks": "OpenList signed direct link — works across devices without login. Share responsibly.",
+  "copiedShareableDirectLink": "Copied shareable direct link",
+  "copyDirectLink": "Copy Direct Link",
+  "shareLink": "Share Link",
+  "shareFile2": "Share File",
+  "folderName": "Folder name",
+  "newName": "New name",
+  "queuedTransferS": "Queued {p0} transfer(s) -> {p1}",
+  "@queuedTransferS": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "copiedItemSTo": "Copied {p0} item(s) to {p1} · {p2}",
+  "@copiedItemSTo": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      },
+      "p2": {
+        "type": "Object"
+      }
+    }
+  },
+  "movedItemSTo": "Moved {p0} item(s) to {p1} · {p2}",
+  "@movedItemSTo": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      },
+      "p2": {
+        "type": "Object"
+      }
+    }
+  },
+  "selectFilesToUpload": "Select Files to Upload",
+  "localFilePath": "Local file path",
+  "queuedFileSForUpload": "Queued {p0} file(s) for upload",
+  "@queuedFileSForUpload": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "unlock2": "Unlock",
+  "cloudSitesLocalLocations": "{p0} cloud sites · {p1} local locations",
+  "@cloudSitesLocalLocations": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "favorites": "{p0} favorites",
+  "@favorites": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "recentItems": "{p0} recent items",
+  "@recentItems": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "pressBackAgainToExit": "Press back again to exit Orbis",
+  "createOrUpload": "Create or Upload",
+  "l10nLibrary": "Library",
+  "selected": "{p0} selected",
+  "@selected": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "pauseHistory": "Pause History",
+  "resumeHistory": "Resume History",
+  "addCloudOfflineDownload": "Add Cloud Offline Download",
+  "clearFinishedTasks": "Clear finished tasks",
+  "sitesLocalStorage": "Sites & Local Storage",
+  "sort": "Sort",
+  "removeFolderFromFavorites": "Remove folder from Favorites",
+  "addFolderToFavorites": "Add folder to Favorites",
+  "loadMore": "Load more",
+  "allFilesAccessRequired": "All Files Access Required",
+  "grantFullLocalStorageAccess": "Grant full local storage access to browse device folders and copy or move files directly with your cloud sites.",
+  "grantAllFilesAccess": "Grant All Files Access",
+  "en": "en",
+  "noServer": "No Server",
+  "search": "Search: {p0}",
+  "@search": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "media": "Media",
+  "media2": "Media",
+  "all": "All",
+  "mediaOnlyFilterOnClick": "Media-only filter on; click to show all",
+  "showingAllFilesClickFor": "Showing all files; click for media only",
+  "clear": "Clear",
+  "search2": "Search",
+  "search3": "Search",
+  "scanToPair": "Scan to pair",
+  "dPadToMoveOk": "D-pad to move  ·  OK to open  ·  BACK to go up",
+  "closeSplitView": "Close Split View",
+  "toggleSplitView": "Toggle Split View",
+  "dragToResizeNameSize": "Drag to resize Name/Size (double-click to reset)",
+  "dragToResizeSizeModified": "Drag to resize Size/Modified (double-click to reset)",
+  "copy2": "Copy",
+  "copyTo": "Copy to…",
+  "cut": "Cut",
+  "copyRight": "Copy Right",
+  "moveTo": "Move to…",
+  "renameF2": "Rename (F2)",
+  "clearSelectionEsc": "Clear selection (Esc)",
+  "speedUnlimited": "Speed: Unlimited",
+  "capS": "Cap: {p0}/s",
+  "@capS": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "loadedOf": "{p0} loaded of {p1}",
+  "@loadedOf": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "items": "{p0} items",
+  "@items": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "selected2": "{p0} selected{p1}",
+  "@selected2": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "swrCache": "SWR cache",
+  "active": "{p0} active",
+  "@active": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "transferSpeedCap": "Transfer Speed Cap",
+  "unlimited": "Unlimited",
+  "customSpeed": "Custom speed…",
+  "pasteHereMove": "Paste Here (Move {p0})",
+  "@pasteHereMove": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "pasteHereCopy": "Paste Here (Copy {p0})",
+  "@pasteHereCopy": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "downloadTo": "Download to…",
+  "shareLinkQr": "Share Link / QR",
+  "addToFavorites": "Add to Favorites",
+  "allLocations": "All Locations",
+  "browseAllConnectedCloudSites": "Browse all connected cloud sites and local drives in one place",
+  "cloudSites2": "Cloud Sites ({p0})",
+  "@cloudSites2": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "noCloudSitesYetConnect": "No cloud sites yet — connect an OpenList/WebDAV server or optionally launch the Local Cloud Aggregation Service for 40+ drives.",
+  "localCloudAggregationService": "Local Cloud Aggregation Service",
+  "localDrives2": "Local Drives ({p0})",
+  "@localDrives2": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "ro": "RO",
+  "favorites2": "Favorites ({p0})",
+  "@favorites2": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "history": "History ({p0})",
+  "@history": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "pauseHistory2": "Pause History",
+  "resumeHistory2": "Resume History",
+  "clearHistory": "Clear History",
+  "rightClickAnyFolderOr": "Right-click any folder or file to star it for quick access",
+  "inspector": "Inspector",
+  "closeInspector": "Close inspector",
+  "selectAnItemToInspect": "Select an item to inspect details.",
+  "l10nType": "Type",
+  "path": "Path",
+  "openFolder": "Open Folder",
+  "shareLink2": "Share Link",
+  "itemsSelected": "{p0} items selected",
+  "@itemsSelected": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "files2": "Files",
+  "folders": "Folders",
+  "totalSize": "Total size",
+  "download2": "Download ({p0})",
+  "@download2": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "delete2": "Delete ({p0})",
+  "@delete2": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "chooseDownloadFolder": "Choose Download Folder",
+  "queuedFileSForDownload": "Queued {p0} file(s) for download",
+  "@queuedFileSForDownload": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "saveFileAs": "Save File As",
+  "saveFileTo": "Save File To",
+  "destinationPath": "Destination path",
+  "queuedDownload": "Queued download: {p0} -> {p1}",
+  "@queuedDownload": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "cutItemSPressCtrl": "Cut {p0} item(s) — press Ctrl+V or paste in destination",
+  "@cutItemSPressCtrl": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "copiedItemSPressCtrl": "Copied {p0} item(s) — press Ctrl+V or paste in destination",
+  "@copiedItemSPressCtrl": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "queuedItemSForTransfer": "Queued {p0} item(s) for transfer",
+  "@queuedItemSForTransfer": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "movedItemSHere": "Moved {p0} item(s) here",
+  "@movedItemSHere": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "copiedItemSHere": "Copied {p0} item(s) here",
+  "@copiedItemSHere": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "queuedFileSForTransfer": "Queued {p0} file(s) for transfer",
+  "@queuedFileSForTransfer": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "movedItemSToRight": "Moved {p0} item(s) to right pane",
+  "@movedItemSToRight": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "copiedItemSToRight": "Copied {p0} item(s) to right pane",
+  "@copiedItemSToRight": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "customTransferSpeedLimit": "Custom Transfer Speed Limit",
+  "limitInMbS0": "Limit in MB/s (0 = unlimited)",
+  "copiedLocalProxyStreamUrl": "Copied local proxy stream URL: {p0}",
+  "@copiedLocalProxyStreamUrl": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "noMediaServersConnectedYet": "No Media Servers Connected Yet",
+  "connectAnOpenlistOrWebdav": "Connect an OpenList or WebDAV site to browse, stream, and transfer files at full speed.",
+  "addFirstSite": "Add First Site",
+  "openSetupWizard": "Open Setup Wizard",
+  "currentFolderOrSiteIs": "Current folder or site is read-only",
+  "cannotPasteClipboardItemsHere": "Cannot paste clipboard items here",
+  "backAltLeft": "Back (Alt+Left)",
+  "forwardAltRight": "Forward (Alt+Right)",
+  "allLocations2": "All Locations",
+  "all2": "All",
+  "addFolderToFavorites2": "Add folder to Favorites",
+  "favorites3": "Favorites",
+  "recentHistory": "Recent History",
+  "filterPageEnterToSearch": "Filter page · Enter to search all",
+  "filterCurrentFolder": "Filter current folder…",
+  "searchEntireServerEnter": "Search entire server (Enter)",
+  "clearSearch": "Clear search",
+  "hideDotfiles": "Hide dotfiles",
+  "showHiddenDotfiles": "Show hidden dotfiles",
+  "cloudOfflineDownload": "Cloud Offline Download",
+  "readOnlyAccount": "Read-only account",
+  "readOnlyAccount2": "Read-only account",
+  "noCloudSitesYet": "No cloud sites yet",
+  "localDrives3": "Local Drives",
+  "addOrRestoreLocalFolders": "Add or restore local folders",
+  "removeFromSidebar": "Remove from sidebar",
+  "unpin": "Unpin",
+  "localEngineRunning": "Local Engine · Running",
+  "localEngineStarting": "Local Engine · Starting…",
+  "localEngineStopped": "Local Engine · Stopped",
+  "stopLocalEngine": "Stop Local Engine",
+  "startLocalEngine": "Start Local Engine",
+  "openWebuiAdmin2": "Open WebUI Admin",
+  "localEngineConsole": "Local Engine Console…",
+  "removeFromSidebar2": "Remove from Sidebar",
+  "pinLocalFolder": "Pin Local Folder…",
+  "restore": "Restore {p0}",
+  "@restore": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "restoreAllDefaults": "Restore All Defaults",
+  "chooseFolderToPin": "Choose folder to pin",
+  "closeSplitView2": "Close Split View",
+  "unselect": "Unselect",
+  "select": "Select",
+  "copyLeft": "Copy Left",
+  "moveLeft": "Move Left",
+  "tapOnAnyFolderOr": "Tap ⋮ on any folder or file to star it here",
+  "reEnableHistoryRecordingFrom": "Re-enable history recording from the top bar",
+  "fullLocalStorageAccessCopy": "Full local storage access · Copy/Move with cloud sites",
+  "tapToGrantFullStorage": "Tap to grant full storage access",
+  "configuredSites": "Configured Sites",
+  "welcomeToOrbis": "Welcome to Orbis",
+  "addYourOpenlistOrWebdav": "Add your OpenList or WebDAV server to start browsing and streaming.",
+  "addYourFirstSite": "Add your first site",
+  "share": "Share",
+  "l10nExternal": "External",
+  "cutItemS": "Cut {p0} item(s)",
+  "@cutItemS": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "copiedItemS": "Copied {p0} item(s)",
+  "@copiedItemS": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "movedItemSHere2": "Moved {p0} item(s) here",
+  "@movedItemSHere2": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "copiedItemSHere2": "Copied {p0} item(s) here",
+  "@copiedItemSHere2": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "paste": "Paste",
+  "active2": "{p0} active · {p1}",
+  "@active2": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "searchMediaLibrary": "Search Media Library",
+  "typeMovieOrAnimeTitle": "Type movie or anime title and press Enter",
+  "clear2": "Clear",
+  "couldNotStartPairingServer": "Could not start pairing server: {p0}",
+  "@couldNotStartPairingServer": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "switchMediaServer": "Switch Media Server",
+  "scanToPairWithPhone": "Scan to Pair with Phone",
+  "msg1ConnectPhoneToThe": "1. Connect phone to the same Wi-Fi\n2. Scan QR or open URL in browser\n3. Enter PIN to push OpenList / WebDAV config",
+  "oneTimePin": "ONE-TIME PIN",
+  "pressBackAgainToExit2": "Press BACK again to exit Orbis",
+  "useScanToPairAbove": "Use \"Scan to pair\" above to add an OpenList / WebDAV site",
+  "loadingFullDirectoryIndex": "Loading full directory index…",
+  "noMediaFilesHereNon": "No media files here ({p0} non-media files hidden)",
+  "@noMediaFilesHereNon": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "noItemsInThisFolder": "No \"{p0}\" items in this folder",
+  "@noItemsInThisFolder": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "thisFolderIsEmpty": "This folder is empty",
+  "scanQrToAddSite": "Scan QR to Add Site",
+  "showAllFiles": "Show All Files",
+  "goUp": "Go Up",
+  "folder2": "FOLDER",
+  "open2": "OPEN",
+  "playView": "PLAY / VIEW",
+  "enterFolderToBrowse": "Enter folder to browse",
+  "continueWatching": "Continue Watching",
+  "stored": "Stored",
+  "deflated": "Deflated",
+  "method": "Method {p0}",
+  "@method": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "noServerSelected": "No server selected",
+  "extractFailed": "Extract failed: {p0}",
+  "@extractFailed": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "extractedImagePreviewUnavailable": "Extracted {p0} (image preview unavailable)",
+  "@extractedImagePreviewUnavailable": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "showingFirst256KbOf": "Showing first 256 KB of {p0}",
+  "@showingFirst256KbOf": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "archiveListView": "Archive list view",
+  "retry": "Retry",
+  "page": "Page {p0}: {p1} ({p2})",
+  "@page": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      },
+      "p2": {
+        "type": "Object"
+      }
+    }
+  },
+  "localArchiveFiles": "Local Archive · {p0} files · {p1}",
+  "@localArchiveFiles": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "onlinePeekFiles": "Online Peek · {p0} files · {p1}",
+  "@onlinePeekFiles": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "comicMode": "Comic Mode",
+  "directoryIndexedUsingOnlyBandwidth": "Directory indexed using only {p0} ({p1}% bandwidth saved — no full download).",
+  "@directoryIndexedUsingOnlyBandwidth": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "peek": "Peek",
+  "extract": "Extract",
+  "chapters": "chapters",
+  "light": "Light",
+  "sepia": "Sepia",
+  "dark": "Dark",
+  "decreaseFontSize": "Decrease font size",
+  "increaseFontSize": "Increase font size",
+  "tableOfContents": "Table of Contents",
+  "streamingEpubIndexViaHttp": "Streaming EPUB index via HTTP Range…",
+  "thisChapterContainsNoReadable": "This chapter contains no readable text.",
+  "previous": "Previous",
+  "chPx": "Ch {p0} / {p1} · {p2}px",
+  "@chPx": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      },
+      "p2": {
+        "type": "Object"
+      }
+    }
+  },
+  "next": "Next",
+  "previousImage": "Previous image",
+  "nextImage": "Next image",
+  "zoomOut": "Zoom out",
+  "fitPage": "Fit page",
+  "zoomIn": "Zoom in",
+  "previousPage": "Previous page",
+  "nextPage": "Next page",
+  "truncatedTo256Kb": "truncated to 256 KB",
+  "switchedToMedia3HwEngine": "Switched to Media3 HW Engine",
+  "switchedToLibmpvSubtitleEngine": "Switched to libmpv Subtitle Engine",
+  "switchedToCompatibleAudio": "Switched to compatible audio: {p0}",
+  "@switchedToCompatibleAudio": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "muted": "Muted",
+  "volume": "Volume",
+  "noSubtitleTracks": "No subtitle tracks",
+  "brightness": "Brightness",
+  "paused": "Paused",
+  "playing": "Playing",
+  "switchingEngineResuming": "Switching engine & resuming…",
+  "seekStepS": "Seek step: {p0}s",
+  "@seekStepS": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "playbackError": "Playback error",
+  "retry2": "Retry",
+  "more": "More",
+  "previousEpisode": "Previous episode",
+  "seekBackS": "Seek back {p0}s",
+  "@seekBackS": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "seekForwardS": "Seek forward {p0}s",
+  "@seekForwardS": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "nextEpisode": "Next episode",
+  "hotSwitchEngineMedia3Libmpv": "Hot-switch engine (Media3 / libmpv, keeps position)",
+  "aspectRatioHwDecodeSeek": "Aspect Ratio / HW Decode / Seek Step",
+  "unmuteM": "Unmute (M)",
+  "muteM": "Mute (M)",
+  "bluRayPgs": "Blu-ray PGS",
+  "dvdVobsub": "DVD VobSub",
+  "assSsa": "ASS/SSA",
+  "offsetRequiresLibmpv": "Offset requires libmpv",
+  "defaultAudioStream": "Default audio stream",
+  "aspectRatio": "Aspect Ratio",
+  "hardwareDecoding": "Hardware Decoding",
+  "hotSwitchEngine": "Hot-Switch Engine",
+  "playbackOptions": "Playback Options",
+  "seekForwardBackStep": "Seek Forward / Back Step",
+  "running2": "Running · {p0}{p1}",
+  "@running2": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "installedStopped": "Installed · Stopped",
+  "notInstalledOnDemand40": "Not installed · On-demand 40+ cloud & protocol engine",
+  "localCloudAggregationService2": "Local Cloud Aggregation Service",
+  "manageLocalService": "Manage Local Service",
+  "mount40CloudDrivesLocally": "Mount 40+ cloud drives locally without a separate NAS (optional if you already use a remote OpenList)",
+  "manage": "Manage",
+  "allowLanAccessMobileTv": "Allow LAN Access (Mobile / TV)",
+  "playerTouchGestures": "Player Touch Gestures",
+  "brightnessVolumeSwipesDoubleTap": "Brightness/volume swipes, double-tap seek & long-press speed",
+  "leftVerticalSwipe": "Left Vertical Swipe",
+  "rightVerticalSwipe": "Right Vertical Swipe",
+  "doubleTapSidesToSeek": "Double-Tap Sides to Seek",
+  "longPressSpeedBoost": "Long-Press Speed Boost",
+  "playbackVideoEngineTuning": "Playback & Video Engine Tuning",
+  "stepUsedBySeekButtons": "Step used by seek buttons, arrow keys, and side double-taps",
+  "msg5Seconds": "5 seconds",
+  "msg10SecondsDefault": "10 seconds (Default)",
+  "msg15Seconds": "15 seconds",
+  "msg30Seconds": "30 seconds",
+  "msg60Seconds": "60 seconds",
+  "customSeconds": "Custom seconds…",
+  "externalPlayerDirectStream": "External Player (Direct Stream)",
+  "autoDetectIinaPotplayerMpv": "Auto-detect (IINA / PotPlayer / mpv / VLC / OS default)",
+  "auto": "Auto",
+  "selectExternalMediaPlayer": "Select External Media Player",
+  "choose": "Choose…",
+  "subtitlesAntiGarble": "Subtitles & Anti-Garble",
+  "system": "System",
+  "systemDefault": "System Default",
+  "msg16FileManager14Player": "16 File Manager · 14 Player shortcuts (click any key to rebind)",
+  "mouseGestures": "Mouse Gestures",
+  "fileManagerShortcuts": "File Manager Shortcuts",
+  "playerShortcuts": "Player Shortcuts",
+  "privacySecurityAbout": "Privacy, Security & About",
+  "crossDeviceConfigSyncImport": "Cross-Device Config Sync (Import / Export)",
+  "exportQrJsonSiteBundle": "Export QR/JSON site bundle (passwords off by default) or import from another device",
+  "runSetupWizardAgain": "Run Setup Wizard Again",
+  "walkThroughThemeSiteSetup": "Walk through theme, site setup, and playback presets",
+  "browsing": "Browsing",
+  "recommendedBalanceOfHwDecode": "Recommended balance of HW decode & subtitles",
+  "bestAssSubtitleCodecCompatibility": "Best ASS subtitle & codec compatibility",
+  "nativeAndroidHwDecodeLow": "Native Android HW decode, low power",
+  "msg5s": "5s",
+  "msg10sDefault": "10s (Default)",
+  "msg15s": "15s",
+  "msg30s": "30s",
+  "msg60s": "60s",
+  "custom": "Custom…",
+  "playerGestures": "Player Gestures",
+  "doubleTapLeftRightThird": "Double-tap left/right third to seek ±{p0}s",
+  "@doubleTapLeftRightThird": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "advancedPlaybackTuning": "Advanced Playback Tuning",
+  "crossDeviceConfigSync2": "Cross-Device Config Sync",
+  "newTab": "New Tab",
+  "closeTab": "Close Tab",
+  "refreshFolder": "Refresh Folder",
+  "focusSearch": "Focus Search",
+  "goToParentFolder": "Go to Parent Folder",
+  "newFolder2": "New Folder",
+  "copySelection": "Copy Selection",
+  "cutSelection": "Cut Selection",
+  "pasteHere": "Paste Here",
+  "deleteSelection": "Delete Selection",
+  "selectAll2": "Select All",
+  "toggleListGridView": "Toggle List / Grid View",
+  "toggleSplitView2": "Toggle Split View",
+  "toggleTransferQueue": "Toggle Transfer Queue",
+  "toggleInspectorPane": "Toggle Inspector Pane",
+  "playPause": "Play / Pause",
+  "toggleFullscreen": "Toggle Fullscreen",
+  "seekBackward": "Seek Backward",
+  "seekForward": "Seek Forward",
+  "volumeUp": "Volume Up",
+  "volumeDown": "Volume Down",
+  "muteUnmute": "Mute / Unmute",
+  "previousEpisode2": "Previous Episode",
+  "nextEpisode2": "Next Episode",
+  "decreaseSpeed": "Decrease Speed",
+  "increaseSpeed": "Increase Speed",
+  "resetSpeed10x": "Reset Speed (1.0x)",
+  "cycleSubtitleTrack": "Cycle Subtitle Track",
+  "cycleAspectRatio": "Cycle Aspect Ratio",
+  "screenBrightness": "Screen Brightness",
+  "mediaVolume": "Media Volume",
+  "disabled": "Disabled",
+  "customSeekStepSeconds": "Custom Seek Step (Seconds)",
+  "seconds1300": "Seconds (1–300)",
+  "auto2": "Auto",
+  "noteIsAlsoAssignedTo": "Note: \"{p0}\" is also assigned to \"{p1}\"",
+  "@noteIsAlsoAssignedTo": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "chooseAppCacheDirectory": "Choose App Cache Directory",
+  "setAppCacheDirectory": "Set App Cache Directory",
+  "localFolderPath": "Local folder path",
+  "change": "Change",
+  "resetToDefault": "Reset to default",
+  "manageCache": "Manage Cache",
+  "appCacheDirectory": "App Cache Directory",
+  "unifiedCacheForExternalApp": "Unified cache for external-app staging, thumbnails & preview temp files: {p0}",
+  "@unifiedCacheForExternalApp": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "stagedFiles": "{p0} staged files",
+  "@stagedFiles": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "dirCaches": "{p0} dir caches",
+  "@dirCaches": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "artworkCache": "artwork cache",
+  "archiveIndexes": "{p0} archive indexes",
+  "@archiveIndexes": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "cleared": "Cleared: {p0}",
+  "@cleared": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "manageAppCache": "Manage App Cache",
+  "chooseCacheTypesToClear": "Choose cache types to clear. Sites, favorites, history & transfers stay safe.",
+  "externalOpenPreviewStaging": "External-Open & Preview Staging",
+  "files3": "{p0} files · {p1}",
+  "@files3": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "directoryListingCache": "Directory Listing Cache",
+  "cachedDirs": "{p0} cached dirs · {p1}",
+  "@cachedDirs": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "imageCoverThumbnailCache": "Image & Cover Thumbnail Cache",
+  "ramImgsCoversDisk": "RAM {p0} imgs ({p1}) · {p2} covers · Disk {p3}",
+  "@ramImgsCoversDisk": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      },
+      "p2": {
+        "type": "Object"
+      },
+      "p3": {
+        "type": "Object"
+      }
+    }
+  },
+  "archiveIndexCache": "Archive & Index Cache",
+  "parsedArchiveCentralDirectories": "{p0} parsed archive central directories",
+  "@parsedArchiveCentralDirectories": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "clearAll": "Clear All",
+  "clearing": "Clearing…",
+  "clearSelected": "Clear Selected",
+  "playback": "Playback",
+  "subtitlesAudio": "Subtitles & Audio",
+  "browsingLook": "Browsing & Look",
+  "pressOkToCycleAuto": "Press OK to cycle: Auto / libmpv / Media3",
+  "switchToSoftwareDecodeIf": "Switch to software decode if a video exhibits artifacts",
+  "pressOkToCycle5s": "Press OK to cycle: 5s / 10s / 15s / 30s / 60s",
+  "l10nOn": "On",
+  "off": "Off",
+  "autoDetectUtf8Gbk": "Auto-detect UTF-8 / GBK / Big5 to prevent garbled text",
+  "fallbackFontForAssSrt": "Fallback font for ASS / SRT Chinese subtitles",
+  "mediaOnlyFilterVideoAudio": "Media-Only Filter (Video / Audio / Photo)",
+  "hidesNfoAssSrtAnd": "Hides .nfo / .ass / .srt and cover sidecar clutter on TV",
+  "showAll": "Show All",
+  "pressOkToCycleSystem": "Press OK to cycle System / Simplified Chinese / English",
+  "darkModeIsRecommendedFor": "Dark mode is recommended for living-room viewing",
+  "selectivelyClearDirectoryArtworkStaging": "Selectively clear directory, artwork, staging & archive caches",
+  "manage2": "Manage",
+  "generateSyncQrOrImport": "Generate sync QR or import site config bundle",
+  "l10nSync": "Sync",
+  "reOpenTheWelcomeGuide": "Re-open the welcome guide & phone QR pairing flow",
+  "launch": "Launch",
+  "enterAtLeastOneDownload": "Enter at least one download URL (one per line).",
+  "noOfflineDownloadToolsAre": "No offline download tools are enabled on this OpenList server.",
+  "submittedCloudOfflineTaskS": "Submitted {p0} cloud offline task(s) via {p1}",
+  "@submittedCloudOfflineTaskS": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "addCloudOfflineDownload2": "Add Cloud Offline Download",
+  "downloadUrlsOnePerLine": "Download URLs (one per line: HTTP / Magnet / ED2K)",
+  "targetCloudDirectory": "Target Cloud Directory",
+  "tool": "Tool",
+  "none": "None",
+  "deletePolicy": "Delete Policy",
+  "deleteOnSucceed": "Delete on succeed",
+  "deleteOnFail": "Delete on fail",
+  "neverDelete": "Never delete",
+  "alwaysDelete": "Always delete",
+  "submitTask": "Submit Task",
+  "pending": "Pending",
+  "running3": "Running",
+  "completed": "Completed",
+  "failed": "Failed",
+  "cancelled": "Cancelled",
+  "sLeft": "{p0}s left",
+  "@sLeft": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "mSLeft": "{p0}m {p1}s left",
+  "@mSLeft": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "hMLeft": "{p0}h {p1}m left",
+  "@hMLeft": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "local3": "Local",
+  "offline": "Offline",
+  "cloudOffline": "Cloud Offline",
+  "noTransfersYet": "No transfers yet",
+  "downloadsUploadsAndCrossSite": "Downloads, uploads, and cross-site copies will appear here",
+  "noOfflineDownloadToolsConfigured": "No offline download tools configured",
+  "accountLacksOfflineDownloadPermission": "Account lacks offline download permission",
+  "noCloudOfflineTasksYet": "No cloud offline tasks yet",
+  "newOfflineTask": "New Offline Task",
+  "canceled": "Canceled",
+  "running4": "Running",
+  "retrying": "Retrying",
+  "remove": "Remove",
+  "couldNotOpen": "Could not open: {p0}",
+  "@couldNotOpen": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "location": "Location: {p0}",
+  "@location": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "pause": "Pause",
+  "resume": "Resume",
+  "moreActions": "More actions",
+  "openWithSystemApp": "Open with System App",
+  "showInFolder": "Show in Folder",
+  "removeRecord": "Remove Record",
+  "appearance": "Appearance",
+  "connectServer": "Connect Server",
+  "ready": "Ready",
+  "highPerformanceOpenlistWebdavMedia": "High-performance OpenList & WebDAV media client",
+  "skipForNow": "Skip for now",
+  "skip": "Skip",
+  "setUpYourAppearanceLanguage": "Set up your appearance, language, and first OpenList / WebDAV site in under a minute.",
+  "nextConnectServer": "Next: Connect Server",
+  "back2": "Back",
+  "connectYourFirstSite": "Connect Your First Site",
+  "later": "Later",
+  "connectContinue": "Connect & Continue",
+  "youReAllSet": "You’re All Set!",
+  "connectedPasswordStoredInOs": "Connected: {p0} (password stored in OS Keychain)",
+  "@connectedPasswordStoredInOs": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "youCanAddOpenlistOr": "You can add OpenList or WebDAV servers anytime.",
+  "auto3": "Auto",
+  "media3ExcelsAt4kHdr": "Media3 excels at 4K HDR hardware decoding; libmpv supports complex ASS subtitle styling.",
+  "balanced": "Balanced",
+  "high": "High",
+  "desktopQuickShortcuts": "Desktop Quick Shortcuts",
+  "ctrlTNewTabCtrl": "Ctrl+T New Tab  ·  Ctrl+F Quick Filter  ·  Space Play/Pause  ·  F Fullscreen",
+  "startUsingOrbis": "Start Using Orbis",
+  "setupWizardStepOf3": "Setup Wizard · Step {p0} of 3",
+  "@setupWizardStepOf3": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "skip2": "Skip",
+  "autoMedia3HwOnTv": "Auto (Media3 HW on TV)",
+  "welcomeToOrbisTv": "Welcome to Orbis TV",
+  "streamDirectlyFromOpenlistWebdav": "Stream directly from OpenList & WebDAV with hardware Media3 4K HDR decoding and instant phone QR pairing.",
+  "nextPairWithPhone": "Next: Pair with Phone  →",
+  "pressOkToCycle": "Press OK to cycle",
+  "autoPrefersMedia3HwDecode": "Auto prefers Media3 HW decode on TV for smooth 4K HDR",
+  "scanWithPhoneToPush": "Scan with Phone to Push Server Config",
+  "msg1ConnectPhoneToThe2": "1. Connect phone to the same Wi-Fi\n2. Scan QR or open the URL below\n3. Enter the PIN & submit — TV advances automatically!",
+  "enterManually": "Enter Manually",
+  "pairLater": "Pair Later",
+  "connectedTo": "Connected to \"{p0}\"",
+  "@connectedTo": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "orbisTvIsReady": "Orbis TV Is Ready",
+  "dPadToBrowseOk": "D-pad to browse · OK to play with hardware decode · BACK to go up (double-back to exit)",
+  "launchMediaLibrary": "Launch Media Library",
+  "localOpenlist": "Local OpenList",
+  "permissionDeniedThisAccountDoes": "Permission denied — this account does not have write access here.",
+  "anItemWithTheSame": "An item with the same name already exists at the destination.",
+  "authenticationFailedOrSessionExpired": "Authentication failed or session expired. Check your site credentials.",
+  "thisFolderIsPasswordProtected": "This folder is password-protected.",
+  "itemNotFoundItMay": "Item not found — it may have been moved or deleted.",
+  "rateLimitedByServerHttp": "Rate limited by server (HTTP 429). Please retry shortly.",
+  "thisOperationIsNotSupported": "This operation is not supported by the active storage backend.",
+  "uploadRejectedFileExceedsServer": "Upload rejected: file exceeds server or proxy size limit (HTTP 413).",
+  "uploadTimedOutAtReverse": "Upload timed out at reverse proxy (HTTP 524).",
+  "webdavServerReturnedHttp500": "WebDAV server returned HTTP 500. If this backend is OpenList, switch to the native OpenList protocol.",
+  "networkConnectionFailedOrTimed": "Network connection failed or timed out. Check your server URL and connectivity.",
+  "operationFailedPleaseRetry": "Operation failed. Please retry.",
+  "couldNotOpenWithA": "Could not open {p0} with a native app",
+  "@couldNotOpenWithA": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "launchingExternalPlayerWithDirect": "Launching external player with direct link (+{p0} companion tracks)…",
+  "@launchingExternalPlayerWithDirect": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "passingDirectStreamLinkTo": "Passing direct stream link to external player…",
+  "couldNotLaunchAnExternal": "Could not launch an external player automatically. Copy the direct link or pick an option below.",
+  "thisStreamRequiresAuthenticationRaw": "This {p0} stream requires authentication; raw URLs typically return 401 in external players.",
+  "@thisStreamRequiresAuthenticationRaw": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "thisStreamRequiresCustomHttp": "This stream requires custom HTTP headers and may return 403 if opened directly.",
+  "largeFileExternalOpen": "Large File External Open",
+  "isNonStreamingFilesMust": "\"{p0}\" is {p1}. Non-streaming files must be downloaded into local cache before opening in a native app. Continue?",
+  "@isNonStreamingFilesMust": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      },
+      "p1": {
+        "type": "Object"
+      }
+    }
+  },
+  "copyLink": "Copy Link",
+  "downloadOpen": "Download & Open",
+  "openInExternalPlayer": "Open in External Player",
+  "onDesktopYouCanStream": "On Desktop you can stream via Orbis local keep-alive proxy (instant playback without downloading; keep Orbis open while watching).",
+  "copyDirectUrl": "Copy Direct URL",
+  "streamViaLocalProxy": "Stream via Local Proxy",
+  "tryDirectAnyway": "Try Direct Anyway",
+  "downloadOpen2": "Download & Open{p0}",
+  "@downloadOpen2": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "couldNotLaunchExternalPlayer": "Could not launch external player",
+  "couldNotLaunchExternalPlayer2": "Could not launch external player",
+  "cachingSeeTransfersWillOpen": "Caching {p0} (see Transfers), will open when ready…",
+  "@cachingSeeTransfersWillOpen": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "couldNotOpenInA": "Could not open {p0} in a native app",
+  "@couldNotOpenInA": {
+    "placeholders": {
+      "p0": {
+        "type": "Object"
+      }
+    }
+  },
+  "playAction": "Play",
+  "seekBackwardSeconds": "Seek backward {seconds} seconds",
+  "@seekBackwardSeconds": {
+    "placeholders": {
+      "seconds": {
+        "type": "Object"
+      }
+    }
+  },
+  "seekForwardSeconds": "Seek forward {seconds} seconds",
+  "@seekForwardSeconds": {
+    "placeholders": {
+      "seconds": {
+        "type": "Object"
+      }
+    }
+  },
+  "resetZoomAction": "Reset zoom",
+  "zoomInAction": "Zoom in",
+  "zoomOutAction": "Zoom out",
+  "downloadImageAction": "Download image",
+  "shareImageAction": "Open / Share externally"
+}

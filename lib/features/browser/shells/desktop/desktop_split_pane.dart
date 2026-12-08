@@ -101,13 +101,14 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
             refresh: refresh,
           );
       if (!mounted) return;
-      final sorted = ref
+      final sorted = await ref
           .read(coreRepositoryProvider)
-          .sortFileEntries(
+          .sortFileEntriesAsync(
             entries: page.entries,
             sortBy: 'name',
             ascending: true,
           );
+      if (!mounted) return;
       setState(() {
         _entries = sorted;
         _path = page.path;
@@ -204,7 +205,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
               ),
               const SizedBox(width: 6),
               IconButton(
-                tooltip: strings.isZh ? '关闭分栏' : 'Close Split View',
+                tooltip: strings.l10n.closeSplitView2,
                 visualDensity: VisualDensity.compact,
                 iconSize: 16,
                 onPressed: widget.onClose,
@@ -231,8 +232,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                 child: BreadcrumbBar(
                   path: _path,
                   rootLabel: _serverId == kLocalServerId
-                      ? (strings.isZh ? '本机存储' : 'Local')
-                      : (strings.isZh ? '根目录' : 'Home'),
+                      ? (strings.l10n.local)
+                      : (strings.l10n.home),
                   compact: true,
                   allowEdit: false,
                   onNavigate: (nextPath) {
@@ -304,8 +305,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                         },
                         trailing: IconButton(
                           tooltip: isSelected
-                              ? (strings.isZh ? '取消勾选' : 'Unselect')
-                              : (strings.isZh ? '勾选用于跨栏传输' : 'Select'),
+                              ? (strings.l10n.unselect)
+                              : (strings.l10n.select),
                           visualDensity: VisualDensity.compact,
                           iconSize: 18,
                           onPressed: () => setState(() {
@@ -338,9 +339,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
             child: Row(
               children: [
                 Text(
-                  strings.isZh
-                      ? '已选 ${_selectedNames.length} 项'
-                      : '${_selectedNames.length} selected',
+                  strings.l10n.selected(_selectedNames.length),
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: scheme.primary,
                     fontWeight: FontWeight.w600,
@@ -363,7 +362,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                         )
                       : null,
                   icon: const Icon(Icons.arrow_back_rounded, size: 15),
-                  label: Text(strings.isZh ? '复制到左栏' : 'Copy Left'),
+                  label: Text(strings.l10n.copyLeft),
                 ),
                 if (canMoveLeft)
                   TextButton.icon(
@@ -383,7 +382,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                           }),
                     ),
                     icon: const Icon(Icons.drive_file_move_outlined, size: 15),
-                    label: Text(strings.isZh ? '移动到左栏' : 'Move Left'),
+                    label: Text(strings.l10n.moveLeft),
                   ),
               ],
             ),

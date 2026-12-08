@@ -139,7 +139,7 @@ class _OrbisDestinationPickerDialogState
 
   String _serverLabel(List<ServerConfig> servers, bool isZh) {
     if (_targetServerId == kLocalServerId) {
-      return isZh ? '本机存储' : 'Local Storage';
+      return AppStrings.l10nFor(isZh).localStorage;
     }
     for (final s in servers) {
       if (s.id == _targetServerId) return s.name;
@@ -245,7 +245,7 @@ class _OrbisDestinationPickerDialogState
       context: context,
       strings: strings,
       title: strings.newFolder,
-      label: strings.isZh ? '新建文件夹名称' : 'New folder name',
+      label: strings.l10n.newFolderName,
     );
     if (name == null || name.isEmpty || !mounted) return;
     final fullPath = _targetPath == '/' ? '/$name' : '$_targetPath/$name';
@@ -332,10 +332,8 @@ class _OrbisDestinationPickerDialogState
                     children: [
                       Text(
                         widget.isMove
-                            ? (strings.isZh ? '移动到目标位置' : 'Move to Destination')
-                            : (strings.isZh
-                                  ? '复制到目标位置'
-                                  : 'Copy to Destination'),
+                            ? (strings.l10n.moveToDestination)
+                            : (strings.l10n.copyToDestination),
                         style: theme.textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
@@ -448,7 +446,7 @@ class _OrbisDestinationPickerDialogState
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
-                            '${strings.isZh ? '将写入' : 'Target'}: $serverName · $_targetPath',
+                            '${strings.l10n.target}: $serverName · $_targetPath',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.labelSmall?.copyWith(
@@ -485,8 +483,8 @@ class _OrbisDestinationPickerDialogState
                   ),
                   label: Text(
                     widget.isMove
-                        ? (strings.isZh ? '移动到此处' : 'Move Here')
-                        : (strings.isZh ? '复制到此处' : 'Copy Here'),
+                        ? (strings.l10n.moveHere)
+                        : (strings.l10n.copyHere),
                   ),
                 ),
               ],
@@ -518,7 +516,7 @@ class _OrbisDestinationPickerDialogState
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
                 child: Text(
-                  strings.isZh ? '云端站点' : 'Cloud Sites',
+                  strings.l10n.cloudSites,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: scheme.primary,
                     fontWeight: FontWeight.w700,
@@ -532,7 +530,7 @@ class _OrbisDestinationPickerDialogState
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
                 child: Text(
-                  strings.isZh ? '本机存储' : 'Local Drives',
+                  strings.l10n.localDrives,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: scheme.primary,
                     fontWeight: FontWeight.w700,
@@ -624,7 +622,7 @@ class _OrbisDestinationPickerDialogState
                                 borderRadius: BorderRadius.circular(4),
                               ),
                               child: Text(
-                                strings.isZh ? '当前' : 'Here',
+                                strings.l10n.here,
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   fontSize: 10.5,
                                   color: scheme.primary,
@@ -638,7 +636,7 @@ class _OrbisDestinationPickerDialogState
                       const SizedBox(height: 1),
                       Text(
                         !perms.canWrite
-                            ? '$proto · ${strings.isZh ? '只读' : 'Read-only'}'
+                            ? '$proto · ${strings.l10n.readOnly}'
                             : proto,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -729,19 +727,19 @@ class _OrbisDestinationPickerDialogState
       OrbisSegmentOption<int>(
         value: 0,
         icon: Icons.storage_rounded,
-        label: strings.isZh ? '本机' : 'Local',
+        label: strings.l10n.local2,
       ),
       if (!isCurrentLocal)
         OrbisSegmentOption<int>(
           value: 1,
           icon: Icons.cloud_outlined,
-          label: strings.isZh ? '当前站' : 'Current',
+          label: strings.l10n.current,
         ),
       if (others.isNotEmpty)
         OrbisSegmentOption<int>(
           value: 2,
           icon: Icons.swap_horiz_rounded,
-          label: strings.isZh ? '跨站' : 'Cross-Site',
+          label: strings.l10n.crossSite,
         ),
     ];
 
@@ -835,7 +833,7 @@ class _OrbisDestinationPickerDialogState
                         ? 'OpenList'
                         : 'WebDAV';
                     return !p.canWrite
-                        ? '$proto · ${strings.isZh ? '只读' : 'Read-only'}'
+                        ? '$proto · ${strings.l10n.readOnly}'
                         : proto;
                   }(),
                   icon: s.serverType == ServerType.openList
@@ -904,9 +902,7 @@ class _OrbisDestinationPickerDialogState
                 IconButton(
                   tooltip: targetPerms.canWrite
                       ? strings.newFolder
-                      : (strings.isZh
-                            ? '目标位置为只读，无法新建'
-                            : 'Read-only destination'),
+                      : (strings.l10n.readOnlyDestination),
                   visualDensity: VisualDensity.compact,
                   iconSize: 18,
                   onPressed: targetPerms.canWrite ? _createSubfolder : null,
@@ -934,12 +930,8 @@ class _OrbisDestinationPickerDialogState
                   Expanded(
                     child: Text(
                       sameSite && !widget.isMove && !targetPerms.canCopy
-                          ? (strings.isZh
-                                ? '当前账号无站内复制权限，请切换到「本机」或其他可写站点'
-                                : 'No same-site copy permission; pick Local or another writable site')
-                          : (strings.isZh
-                                ? '当前目标位置为只读，无法写入；请切换到其他可写位置'
-                                : 'Destination is read-only; choose a writable location'),
+                          ? (strings.l10n.noSameSiteCopyPermission)
+                          : (strings.l10n.destinationIsReadOnlyChoose),
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: scheme.onErrorContainer,
                       ),
@@ -978,7 +970,7 @@ class _OrbisDestinationPickerDialogState
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          strings.isZh ? '当前目录无子文件夹，可直接选定此位置' : 'No subfolders here — you can select this folder directly',
+                          strings.l10n.noSubfoldersHereYouCan,
                           textAlign: TextAlign.center,
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: scheme.onSurfaceVariant,

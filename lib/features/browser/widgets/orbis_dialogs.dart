@@ -125,25 +125,21 @@ Future<bool> confirmDeleteEntries({
 }) async {
   if (entries.isEmpty) return false;
   final dirCount = entries.where((e) => e.isDir).length;
-  final title = strings.isZh ? '确认永久删除' : 'Confirm Permanent Delete';
+  final title = strings.l10n.confirmPermanentDelete;
   final String body;
   if (entries.length == 1) {
     final target = entries.first;
     final kind = target.isDir
-        ? (strings.isZh ? '文件夹及其全部内容' : 'folder and all of its contents')
-        : (strings.isZh ? '文件' : 'file');
-    body = strings.isZh
-        ? '确定要永久删除$kind「${target.name}」吗？${isLocal ? '此操作将直接从本机磁盘删除，无法撤销。' : '此操作将从云端永久移除，无法撤销。'}'
-        : 'Permanently delete $kind "${target.name}"? This cannot be undone.';
+        ? (strings.l10n.folderAndAllOfIts)
+        : (strings.l10n.file);
+    body = isLocal
+        ? (strings.l10n.permanentlyDeleteLocalThisCannot(kind, target.name))
+        : (strings.l10n.permanentlyDeleteThisCannotBe(kind, target.name));
   } else {
     final dirNote = dirCount > 0
-        ? (strings.isZh
-              ? '（含 $dirCount 个文件夹及其内部文件）'
-              : ' (including $dirCount folder(s))')
+        ? (strings.l10n.includingFolderS(dirCount))
         : '';
-    body = strings.isZh
-        ? '确定要永久删除已选中的 ${entries.length} 个项目$dirNote吗？此操作无法撤销。'
-        : 'Permanently delete ${entries.length} selected items$dirNote? This cannot be undone.';
+    body = strings.l10n.permanentlyDeleteSelectedItemsThis(entries.length, dirNote);
   }
 
   final confirmed = await showDialog<bool>(

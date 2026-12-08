@@ -80,9 +80,7 @@ class _MobileLibraryTabState extends ConsumerState<MobileLibraryTab> {
                   servers: servers,
                   padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
                   compactLocalLabel: true,
-                  emptyHint: strings.isZh
-                      ? '点击任意文件或文件夹右侧 ⋮ 即可添加到收藏夹'
-                      : 'Tap ⋮ on any folder or file to star it here',
+                  emptyHint: strings.l10n.tapOnAnyFolderOr,
                   onTapFavorite: (fav) {
                     ref
                         .read(activeServerIdProvider.notifier)
@@ -103,9 +101,7 @@ class _MobileLibraryTabState extends ConsumerState<MobileLibraryTab> {
                   servers: servers,
                   padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
                   compactLocalLabel: true,
-                  pausedSubtitle: strings.isZh
-                      ? '可在右上角重新开启访问历史记录'
-                      : 'Re-enable history recording from the top bar',
+                  pausedSubtitle: strings.l10n.reEnableHistoryRecordingFrom,
                   onTapItem: (item) {
                     ref
                         .read(activeServerIdProvider.notifier)

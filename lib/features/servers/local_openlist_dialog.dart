@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:orbis/core/l10n/app_strings.dart';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -89,9 +90,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
     if (!mounted) return;
     if (!ok) {
       setState(() {
-        _notice = zh
-            ? '无法自动打开浏览器，请手动访问 $uri'
-            : 'Could not launch browser — open $uri manually';
+        _notice = AppStrings.l10nFor(zh).couldNotLaunchBrowserOpen(uri);
       });
     }
   }
@@ -106,9 +105,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
     if (!mounted) return;
     if (pwd == null || pwd.isEmpty) {
       setState(() {
-        _notice = zh
-            ? '尚未记录管理员密码，可在下方高级选项中点击「重置管理员密码」。'
-            : 'No saved admin password yet — reset it under Advanced below.';
+        _notice = AppStrings.l10nFor(zh).noSavedAdminPasswordYet;
       });
       return;
     }
@@ -116,9 +113,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
     if (!mounted) return;
     setState(() {
       _cachedAdminPassword = pwd;
-      _notice = zh
-          ? '已复制管理员密码（用户名：admin）'
-          : 'Copied admin password (username: admin)';
+      _notice = AppStrings.l10nFor(zh).copiedAdminPasswordUsernameAdmin;
     });
   }
 
@@ -132,7 +127,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
       'includePasswords': _qrIncludePassword && pwd.isNotEmpty,
       'servers': <Map<String, Object?>>[
         <String, Object?>{
-          'name': zh ? '本机 OpenList (局域网)' : 'Local OpenList (LAN)',
+          'name': AppStrings.l10nFor(zh).localOpenlistLan,
           'serverType': ServerType.openList.name,
           'baseUrl': status.lanUrl,
           'username': 'admin',
@@ -149,9 +144,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
   Future<void> _pickAndImportBinary() async {
     final zh = ref.read(appStringsProvider).isZh;
     final path = await NativeFileBridge.pickOpenFilePath(
-      title: zh
-          ? '选择 OpenList 可执行文件或官方压缩包 (.tar.gz / .zip)'
-          : 'Select OpenList Binary or Release Archive (.tar.gz / .zip)',
+      title: AppStrings.l10nFor(zh).selectOpenlistBinaryOrRelease,
     );
     if (path == null || !mounted) return;
     final ok = await ref
@@ -160,9 +153,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
     if (!mounted) return;
     if (ok) {
       setState(() {
-        _notice = zh
-            ? '已导入 OpenList 内核，点击「启动本机引擎」即可使用。'
-            : 'Imported OpenList binary — click Start Engine to launch.';
+        _notice = AppStrings.l10nFor(zh).importedOpenlistBinaryClickStart;
       });
     }
   }
@@ -172,7 +163,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
     final now = DateTime.now().millisecondsSinceEpoch;
     final draft = ServerConfig(
       id: '',
-      name: zh ? '本机 OpenList (5244)' : 'Local OpenList (5244)',
+      name: AppStrings.l10nFor(zh).localOpenlist5244,
       serverType: ServerType.openList,
       baseUrl: 'http://127.0.0.1:5244',
       username: 'admin',
@@ -192,37 +183,37 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
   (String, Color, IconData) _phaseBadge(SidecarPhase phase, bool zh) {
     return switch (phase) {
       SidecarPhase.running => (
-        zh ? '运行中' : 'Running',
+        AppStrings.l10nFor(zh).running,
         const Color(0xFF10B981),
         Icons.check_circle_rounded,
       ),
       SidecarPhase.starting => (
-        zh ? '启动中…' : 'Starting…',
+        AppStrings.l10nFor(zh).starting,
         const Color(0xFFF59E0B),
         Icons.hourglass_top_rounded,
       ),
       SidecarPhase.downloading => (
-        zh ? '下载内核中…' : 'Downloading…',
+        AppStrings.l10nFor(zh).downloading,
         AppTheme.seed,
         Icons.downloading_rounded,
       ),
       SidecarPhase.extracting => (
-        zh ? '解压校验中…' : 'Extracting…',
+        AppStrings.l10nFor(zh).extracting,
         AppTheme.accent,
         Icons.unarchive_outlined,
       ),
       SidecarPhase.stopped => (
-        zh ? '已停止' : 'Stopped',
+        AppStrings.l10nFor(zh).stopped,
         Colors.blueGrey,
         Icons.pause_circle_outline_rounded,
       ),
       SidecarPhase.error => (
-        zh ? '异常' : 'Error',
+        AppStrings.l10nFor(zh).error,
         Colors.redAccent,
         Icons.error_outline_rounded,
       ),
       SidecarPhase.notInstalled => (
-        zh ? '未安装' : 'Not Installed',
+        AppStrings.l10nFor(zh).notInstalled,
         Colors.blueGrey,
         Icons.cloud_download_outlined,
       ),
@@ -271,16 +262,14 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  zh
-                      ? '本机聚合引擎（OpenList）'
-                      : 'Local Aggregation Engine (OpenList)',
+                  AppStrings.l10nFor(zh).localCloudAggregationServiceOpenlist,
                   style: const TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
                 Text(
-                  zh ? '按需独立运行，通过官方 WebUI 挂载 40+ 网盘与存储协议' : 'On-demand sidecar — mount 40+ cloud drives & protocols via WebUI',
+                  AppStrings.l10nFor(zh).optionalServiceMount40Cloud,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
@@ -363,14 +352,10 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                       const SizedBox(height: 6),
                       Text(
                         status.phase == SidecarPhase.extracting
-                            ? (zh
-                                  ? '正在校验 MD5 并解压安装 OpenList…'
-                                  : 'Verifying MD5 and extracting OpenList…')
+                            ? (AppStrings.l10nFor(zh).verifyingMd5AndExtractingOpenlist)
                             : status.downloadTotalBytes > 0
                             ? '${formatFileSize(status.downloadDoneBytes)} / ${formatFileSize(status.downloadTotalBytes)} (${((downloadFrac ?? 0) * 100).round()}%)'
-                            : (zh
-                                  ? '正在连接 GitHub Releases…'
-                                  : 'Connecting to GitHub Releases…'),
+                            : (AppStrings.l10nFor(zh).connectingToGithubReleases),
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
@@ -424,16 +409,14 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          zh
-                              ? '检测到本机 5244 端口已有运行中的 OpenList，可直接连接它，或继续启动独立托管实例（15244 端口，互不冲突）。'
-                              : 'Detected an existing OpenList on port 5244. Connect to it directly, or run an isolated instance on port 15244.',
+                          AppStrings.l10nFor(zh).detectedAnExistingOpenlistOn,
                           style: theme.textTheme.bodySmall,
                         ),
                       ),
                       const SizedBox(width: 8),
                       TextButton(
                         onPressed: _connectExisting5244,
-                        child: Text(zh ? '连接 5244' : 'Connect 5244'),
+                        child: Text(AppStrings.l10nFor(zh).connect5244),
                       ),
                     ],
                   ),
@@ -462,20 +445,18 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                 if (mounted) {
                                   setState(() {
                                     _cachedAdminPassword = pwd;
-                                    _notice = zh
-                                        ? '本机 OpenList 已启动并自动连接！请点击「打开 WebUI 管理存储」挂载网盘。'
-                                        : 'Local OpenList started & connected! Open WebUI to mount drives.';
+                                    _notice = AppStrings.l10nFor(zh).localOpenlistStartedConnectedOpen;
                                   });
                                 }
                               }
                             },
                       icon: const Icon(Icons.rocket_launch_rounded, size: 18),
-                      label: Text(zh ? '一键下载并启动' : 'Download & Start'),
+                      label: Text(AppStrings.l10nFor(zh).downloadStart),
                     ),
                     OutlinedButton.icon(
                       onPressed: sidecar.busy ? null : _pickAndImportBinary,
                       icon: const Icon(Icons.folder_open_rounded, size: 18),
-                      label: Text(zh ? '导入本地二进制' : 'Import Binary'),
+                      label: Text(AppStrings.l10nFor(zh).importBinary),
                     ),
                   ] else if (!sidecar.isRunning) ...[
                     FilledButton.icon(
@@ -493,23 +474,23 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                               }
                             },
                       icon: const Icon(Icons.play_arrow_rounded, size: 19),
-                      label: Text(zh ? '启动本机引擎' : 'Start Engine'),
+                      label: Text(AppStrings.l10nFor(zh).startEngine),
                     ),
                     OutlinedButton.icon(
                       onPressed: sidecar.busy ? null : _pickAndImportBinary,
                       icon: const Icon(Icons.upload_file_rounded, size: 17),
-                      label: Text(zh ? '替换本地二进制' : 'Replace Binary'),
+                      label: Text(AppStrings.l10nFor(zh).replaceBinary),
                     ),
                   ] else ...[
                     FilledButton.icon(
                       onPressed: () => _openWebUi(status.localUrl),
                       icon: const Icon(Icons.open_in_browser_rounded, size: 18),
-                      label: Text(zh ? '打开 WebUI 管理存储' : 'Open WebUI Admin'),
+                      label: Text(AppStrings.l10nFor(zh).openWebuiAdmin),
                     ),
                     FilledButton.tonalIcon(
                       onPressed: _copyAdminPassword,
                       icon: const Icon(Icons.key_rounded, size: 17),
-                      label: Text(zh ? '复制管理员密码' : 'Copy Admin Password'),
+                      label: Text(AppStrings.l10nFor(zh).copyAdminPassword),
                     ),
                     OutlinedButton.icon(
                       onPressed: () {
@@ -525,17 +506,17 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                         Navigator.of(context).pop(true);
                       },
                       icon: const Icon(Icons.folder_open_rounded, size: 17),
-                      label: Text(zh ? '立即浏览' : 'Browse Now'),
+                      label: Text(AppStrings.l10nFor(zh).browseNow),
                     ),
                     OutlinedButton.icon(
                       onPressed: sidecar.busy ? null : notifier.restart,
                       icon: const Icon(Icons.refresh_rounded, size: 17),
-                      label: Text(zh ? '重启' : 'Restart'),
+                      label: Text(AppStrings.l10nFor(zh).restart),
                     ),
                     TextButton.icon(
                       onPressed: sidecar.busy ? null : notifier.stop,
                       icon: const Icon(Icons.stop_circle_outlined, size: 17),
-                      label: Text(zh ? '停止' : 'Stop'),
+                      label: Text(AppStrings.l10nFor(zh).stop),
                     ),
                   ],
                 ],
@@ -550,9 +531,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                     borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                   ),
                   child: Text(
-                    zh
-                        ? '使用指引：打开 WebUI 后用账号 admin 登录（密码可点上方按钮一键复制）→ 在「存储」中添加阿里云盘、夸克、115、OneDrive、S3、SMB 等 → 回到 Orbis 刷新目录即可直接浏览与播放。'
-                        : 'Quick guide: Sign in to WebUI as "admin" (copy password above) → add Alibaba, Quark, OneDrive, S3, SMB, etc. under Storages → return to Orbis and refresh.',
+                    AppStrings.l10nFor(zh).quickGuideSignInTo,
                     style: theme.textTheme.bodySmall?.copyWith(height: 1.45),
                   ),
                 ),
@@ -574,7 +553,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        zh ? '本地监听端口' : 'Local Listening Port',
+                        AppStrings.l10nFor(zh).localListeningPort,
                         style: theme.textTheme.bodyMedium?.copyWith(
                           fontWeight: FontWeight.w600,
                         ),
@@ -606,7 +585,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                   parsed < 1024 ||
                                   parsed > 65000) {
                                 setState(() {
-                                  _notice = zh ? '请输入 1024 ~ 65000 之间的端口号' : 'Enter a valid port between 1024 and 65000';
+                                  _notice = AppStrings.l10nFor(zh).enterAValidPortBetween;
                                 });
                                 return;
                               }
@@ -614,7 +593,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                 notifier.updateConfig(preferredPort: parsed),
                               );
                             },
-                      child: Text(zh ? '应用' : 'Apply'),
+                      child: Text(AppStrings.l10nFor(zh).apply),
                     ),
                   ],
                 ),
@@ -622,9 +601,9 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 secondary: const Icon(Icons.power_settings_new_rounded),
-                title: Text(zh ? '随 Orbis 启动自动运行' : 'Auto-start with Orbis'),
+                title: Text(AppStrings.l10nFor(zh).autoStartWithOrbis),
                 subtitle: Text(
-                  zh ? '打开桌面端时在后台静默启动，退出 Orbis 时自动清理进程（开托盘保活则持续在线）' : 'Starts silently on desktop launch and exits cleanly when Orbis quits',
+                  AppStrings.l10nFor(zh).startsSilentlyOnDesktopLaunch,
                 ),
                 value: status.autoStart,
                 onChanged: sidecar.busy
@@ -635,12 +614,10 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                 contentPadding: EdgeInsets.zero,
                 secondary: const Icon(Icons.wifi_tethering_rounded),
                 title: Text(
-                  zh
-                      ? '允许局域网访问（共享给手机 / 电视）'
-                      : 'Allow LAN Access (Share to Mobile / TV)',
+                  AppStrings.l10nFor(zh).allowLanAccessShareTo,
                 ),
                 subtitle: Text(
-                  zh ? '开启后监听 0.0.0.0（系统防火墙可能弹窗询问），同一 Wi-Fi 下手机/电视可扫码直连' : 'Binds 0.0.0.0 so Mobile & TV Orbis on the same Wi-Fi can scan & connect',
+                  AppStrings.l10nFor(zh).binds0000,
                 ),
                 value: status.bindLan,
                 onChanged: sidecar.busy
@@ -673,7 +650,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              zh ? '局域网扫码连入本机聚合库' : 'LAN Quick Connect QR',
+                              AppStrings.l10nFor(zh).lanQuickConnectQr,
                               style: theme.textTheme.titleSmall?.copyWith(
                                 fontWeight: FontWeight.w700,
                               ),
@@ -688,9 +665,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              zh
-                                  ? '手机 / 电视在「跨设备配置同步 → 导入」中扫描此码，或手动输入上方地址即可共享你在电脑上挂载的所有网盘。'
-                                  : 'Scan via Config Sync → Import on Mobile/TV, or enter the LAN URL above.',
+                              AppStrings.l10nFor(zh).scanViaConfigSyncImport,
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: scheme.onSurfaceVariant,
                                 fontSize: 12,
@@ -708,9 +683,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                 ),
                                 Expanded(
                                   child: Text(
-                                    zh
-                                        ? '二维码包含管理员密码（建议在 WebUI 为家人建只读号）'
-                                        : 'Include admin password in QR',
+                                    AppStrings.l10nFor(zh).includeAdminPasswordInQr,
                                     style: theme.textTheme.labelSmall,
                                   ),
                                 ),
@@ -723,14 +696,12 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                 );
                                 if (mounted) {
                                   setState(() {
-                                    _notice = zh
-                                        ? '已复制局域网地址：${status.lanUrl}'
-                                        : 'Copied LAN URL: ${status.lanUrl}';
+                                    _notice = AppStrings.l10nFor(zh).copiedLanUrl(status.lanUrl);
                                   });
                                 }
                               },
                               icon: const Icon(Icons.copy_rounded, size: 15),
-                              label: Text(zh ? '复制局域网地址' : 'Copy LAN URL'),
+                              label: Text(AppStrings.l10nFor(zh).copyLanUrl),
                             ),
                           ],
                         ),
@@ -749,9 +720,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                   tilePadding: EdgeInsets.zero,
                   leading: const Icon(Icons.tune_rounded, size: 19),
                   title: Text(
-                    zh
-                        ? '高级选项（下载镜像 / 更新内核 / 日志 / 卸载）'
-                        : 'Advanced (Mirror / Update / Logs / Uninstall)',
+                    AppStrings.l10nFor(zh).advancedMirrorUpdateLogsUninstall,
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -764,9 +733,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                             controller: _mirrorCtrl,
                             decoration: InputDecoration(
                               isDense: true,
-                              labelText: zh
-                                  ? '自定义 GitHub 下载镜像前缀（可选）'
-                                  : 'Custom GitHub Mirror Prefix (optional)',
+                              labelText: AppStrings.l10nFor(zh).customGithubMirrorPrefixOptional,
                               hintText: 'https://your-mirror.example/',
                             ),
                           ),
@@ -780,7 +747,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                     mirrorPrefix: _mirrorCtrl.text.trim(),
                                   ),
                                 ),
-                          child: Text(zh ? '保存' : 'Save'),
+                          child: Text(AppStrings.l10nFor(zh).save),
                         ),
                       ],
                     ),
@@ -802,13 +769,13 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                             size: 16,
                           ),
                           label: Text(
-                            zh ? '检查并更新 OpenList 内核' : 'Download / Update Core',
+                            AppStrings.l10nFor(zh).downloadUpdateCore,
                           ),
                         ),
                         OutlinedButton.icon(
                           onPressed: sidecar.busy ? null : _pickAndImportBinary,
                           icon: const Icon(Icons.folder_open_rounded, size: 16),
-                          label: Text(zh ? '从本地导入文件' : 'Import Local Binary'),
+                          label: Text(AppStrings.l10nFor(zh).importLocalBinary),
                         ),
                         if (status.installed)
                           OutlinedButton.icon(
@@ -824,9 +791,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                     if (mounted) {
                                       setState(() {
                                         _cachedAdminPassword = pwd;
-                                        _notice = zh
-                                            ? '已重置管理员密码并同步到钥匙串（新密码已复制到剪贴板）'
-                                            : 'Admin password reset, synced to Keychain, and copied.';
+                                        _notice = AppStrings.l10nFor(zh).adminPasswordResetSyncedTo;
                                       });
                                     }
                                   },
@@ -835,7 +800,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                               size: 16,
                             ),
                             label: Text(
-                              zh ? '重置管理员密码' : 'Reset Admin Password',
+                              AppStrings.l10nFor(zh).resetAdminPassword,
                             ),
                           ),
                       ],
@@ -845,9 +810,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                       Row(
                         children: [
                           Text(
-                            zh
-                                ? '最近运行日志 (${status.recentLogs.length})'
-                                : 'Recent Logs (${status.recentLogs.length})',
+                            AppStrings.l10nFor(zh).recentLogs(status.recentLogs.length),
                             style: theme.textTheme.labelMedium?.copyWith(
                               fontWeight: FontWeight.w700,
                             ),
@@ -862,12 +825,12 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                               );
                               if (mounted) {
                                 setState(() {
-                                  _notice = zh ? '已复制运行日志' : 'Copied logs';
+                                  _notice = AppStrings.l10nFor(zh).copiedLogs;
                                 });
                               }
                             },
                             icon: const Icon(Icons.copy_rounded, size: 14),
-                            label: Text(zh ? '复制日志' : 'Copy'),
+                            label: Text(AppStrings.l10nFor(zh).copy),
                           ),
                         ],
                       ),
@@ -906,7 +869,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                           ),
                           Expanded(
                             child: Text(
-                              zh ? '同时删除 OpenList 数据目录（将清除已挂载的网盘配置）' : 'Also delete OpenList data directory (removes mounted storages)',
+                              AppStrings.l10nFor(zh).alsoDeleteOpenlistDataDirectory,
                               style: theme.textTheme.bodySmall,
                             ),
                           ),
@@ -925,7 +888,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                               Icons.delete_outline_rounded,
                               size: 16,
                             ),
-                            label: Text(zh ? '卸载内核' : 'Uninstall'),
+                            label: Text(AppStrings.l10nFor(zh).uninstall),
                           ),
                         ],
                       ),
@@ -940,7 +903,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(sidecar.isRunning),
-          child: Text(zh ? '关闭' : 'Close'),
+          child: Text(AppStrings.l10nFor(zh).close),
         ),
       ],
     );

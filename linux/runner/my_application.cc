@@ -773,7 +773,44 @@ static void window_control_method_call_cb(FlMethodChannel* channel,
     }
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else if (g_strcmp0(method, "setTitleBarAppearance") == 0) {
+    FlValue* args = fl_method_call_get_args(method_call);
+    gboolean is_dark = FALSE;
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+      FlValue* val = fl_value_lookup_string(args, "isDark");
+      if (val != nullptr && fl_value_get_type(val) == FL_VALUE_TYPE_BOOL) {
+        is_dark = fl_value_get_bool(val);
+      }
+    }
+    GtkSettings* settings = gtk_settings_get_default();
+    if (settings != nullptr) {
+      g_object_set(settings, "gtk-application-prefer-dark-theme", is_dark,
+                   nullptr);
+    }
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else if (g_strcmp0(method, "isSecretServiceAvailable") == 0) {
+    // Probe org.freedesktop.secrets on the session D-Bus without invoking libsecret
+    // directly so hosts lacking gnome-keyring/kwallet never crash during site save.
+    gboolean available = FALSE;
+    const gchar* bus_addr = g_getenv("DBUS_SESSION_BUS_ADDRESS");
+    if (bus_addr != nullptr && bus_addr[0] != '\0') {
+      g_autoptr(GError) bus_err = nullptr;
+      g_autoptr(GDBusConnection) conn =
+          g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &bus_err);
+      if (conn != nullptr && bus_err == nullptr) {
+        g_autoptr(GError) call_err = nullptr;
+        g_autoptr(GVariant) res = g_dbus_connection_call_sync(
+            conn, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+            "org.freedesktop.DBus", "NameHasOwner",
+            g_variant_new("(s)", "org.freedesktop.secrets"),
+            G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NONE, 800, nullptr,
+            &call_err);
+        if (res != nullptr && call_err == nullptr) {
+          g_variant_get(res, "(b)", &available);
+        }
+      }
+    }
+    g_autoptr(FlValue) out = fl_value_new_bool(available);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(out));
   } else if (g_strcmp0(method, "pickSaveFile") == 0) {
     FlValue* args = fl_method_call_get_args(method_call);
     const gchar* title = nullptr;

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:orbis/core/l10n/app_strings.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -68,60 +69,77 @@ class OrbisSegmentedPill<T> extends StatelessWidget {
         ? scheme.primary.withValues(alpha: 0.24)
         : Colors.white.withValues(alpha: 0.94);
 
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     Widget buildSegment(OrbisSegmentOption<T> opt) {
       final isSelected = opt.value == selected;
       final fg = isSelected ? scheme.primary : scheme.onSurfaceVariant;
-      final item = GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () {
-          if (!isSelected) onChanged(opt.value);
-        },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic,
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? 10 : 14,
-            vertical: compact ? 6 : 8,
-          ),
-          decoration: BoxDecoration(
-            color: isSelected ? activeFill : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppTheme.radiusMd - 2),
-            border: Border.all(
-              color: isSelected
-                  ? scheme.primary.withValues(alpha: isDark ? 0.36 : 0.18)
-                  : Colors.transparent,
-              width: 1,
-            ),
-            boxShadow: isSelected && !isDark
-                ? <BoxShadow>[
-                    BoxShadow(
-                      color: const Color(0xFF0F172A).withValues(alpha: 0.06),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Row(
-            mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (opt.icon != null) ...[
-                Icon(opt.icon, size: compact ? 14 : 15, color: fg),
-                const SizedBox(width: 5),
-              ],
-              Flexible(
-                child: Text(
-                  opt.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: fg,
-                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                  ),
-                ),
+      final radius = BorderRadius.circular(AppTheme.radiusMd - 2);
+      // Omit redundant `label:` here because the child `Text(opt.label)`
+      // merges its semantic label directly into this button node, preventing
+      // TalkBack / VoiceOver from announcing the segment label twice.
+      final item = Semantics(
+        button: true,
+        selected: isSelected,
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: radius,
+          child: InkWell(
+            borderRadius: radius,
+            onTap: () {
+              if (!isSelected) onChanged(opt.value);
+            },
+            child: AnimatedContainer(
+              duration: reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 160),
+              curve: Curves.easeOutCubic,
+              padding: EdgeInsets.symmetric(
+                horizontal: compact ? 10 : 14,
+                vertical: compact ? 8 : 10,
               ),
-            ],
+              decoration: BoxDecoration(
+                color: isSelected ? activeFill : Colors.transparent,
+                borderRadius: radius,
+                border: Border.all(
+                  color: isSelected
+                      ? scheme.primary.withValues(alpha: isDark ? 0.55 : 0.38)
+                      : Colors.transparent,
+                  width: 1,
+                ),
+                boxShadow: isSelected && !isDark
+                    ? <BoxShadow>[
+                        BoxShadow(
+                          color: const Color(0xFF0F172A).withValues(alpha: 0.06),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Row(
+                mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (opt.icon != null) ...[
+                    Icon(opt.icon, size: compact ? 14 : 15, color: fg),
+                    const SizedBox(width: 5),
+                  ],
+                  Flexible(
+                    child: Text(
+                      opt.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: fg,
+                        fontWeight: isSelected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       );
@@ -349,7 +367,7 @@ class OrbisStorageSelector extends ConsumerWidget {
         .where((s) => s.id == activeServerId)
         .firstOrNull;
     final label = isLocal
-        ? (strings.isZh ? '本机存储' : 'Local Storage')
+        ? (strings.l10n.localStorage)
         : (activeServer?.name ??
               (servers.isEmpty ? strings.addSite : strings.sitesTooltip));
     final leadingIcon = isLocal
@@ -429,7 +447,7 @@ class OrbisStorageSelector extends ConsumerWidget {
                       borderRadius: BorderRadius.circular(AppTheme.radiusSm),
                     ),
                     child: Text(
-                      strings.isZh ? '只读' : 'Read-only',
+                      strings.l10n.readOnly,
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: scheme.onSecondaryContainer,
                         fontWeight: FontWeight.w700,
@@ -465,12 +483,12 @@ class OrbisStorageSelector extends ConsumerWidget {
         : const Offset(14, 62);
 
     final entries = <OrbisMenuEntry>[
-      OrbisMenuHeader(strings.isZh ? '云端站点' : 'Cloud Sites'),
+      OrbisMenuHeader(strings.l10n.cloudSites),
       if (servers.isEmpty)
         OrbisMenuAction(
           OrbisMenuItem(
             id: _addActionId,
-            label: strings.isZh ? '暂无站点，点此添加…' : 'No sites yet — Add Site…',
+            label: strings.l10n.noSitesYetAddSite,
             icon: Icons.add_circle_outline_rounded,
           ),
         )
@@ -488,14 +506,12 @@ class OrbisStorageSelector extends ConsumerWidget {
             ),
           ),
       const OrbisMenuDivider(),
-      OrbisMenuHeader(strings.isZh ? '本机设备' : 'This Device'),
+      OrbisMenuHeader(strings.l10n.thisDevice),
       OrbisMenuAction(
         OrbisMenuItem(
           id: kLocalServerId,
-          label: strings.isZh ? '本机存储' : 'Local Storage',
-          subtitle: strings.isZh
-              ? '浏览本机磁盘与目录'
-              : 'Browse local drives & folders',
+          label: strings.l10n.localStorage,
+          subtitle: strings.l10n.browseLocalDrivesFolders,
           icon: Icons.storage_rounded,
           checked: activeServerId == kLocalServerId,
         ),
@@ -514,7 +530,7 @@ class OrbisStorageSelector extends ConsumerWidget {
           OrbisMenuAction(
             OrbisMenuItem(
               id: _manageActionId,
-              label: strings.isZh ? '管理站点…' : 'Manage Sites…',
+              label: strings.l10n.manageSites,
               icon: Icons.tune_rounded,
             ),
           ),
@@ -542,7 +558,7 @@ class OrbisStorageSelector extends ConsumerWidget {
     final proto = s.serverType == ServerType.openList ? 'OpenList' : 'WebDAV';
     final perms = ref.read(serverPermissionsProvider(s.id)).value;
     if (perms != null && perms.isReadOnly) {
-      return '$proto · ${isZh ? '只读' : 'Read-only'}';
+      return '$proto · ${AppStrings.l10nFor(isZh).readOnly}';
     }
     return proto;
   }

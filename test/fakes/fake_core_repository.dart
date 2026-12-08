@@ -227,6 +227,15 @@ class FakeCoreRepository implements CoreRepository {
     }
   }
 
+  /// Last hydrated folder vault key (for tests).
+  String? folderVaultKey;
+
+  @override
+  Future<void> setFolderVaultKey(String hexKey) async {
+    _guard();
+    folderVaultKey = hexKey;
+  }
+
   @override
   Future<void> clearServerSecret(String serverId) async {
     _guard();
@@ -244,6 +253,23 @@ class FakeCoreRepository implements CoreRepository {
       supportsOfflineDl: false,
     );
   }
+
+  @override
+  Future<List<FileEntry>> sortFileEntriesAsync({
+    required List<FileEntry> entries,
+    required String sortBy,
+    required bool ascending,
+    String? locale,
+  }) async => sortFileEntries(
+    entries: entries,
+    sortBy: sortBy,
+    ascending: ascending,
+    locale: locale,
+  );
+
+  @override
+  Future<List<String>> classifyEntryBucketsAsync(List<String> names) async =>
+      classifyEntryBuckets(names);
 
   @override
   List<FileEntry> sortFileEntries({
@@ -535,6 +561,10 @@ class FakeCoreRepository implements CoreRepository {
     }
   }
 
+  /// Recorded `(dirPath, names)` delete invocations for assertions.
+  final List<({String dirPath, List<String> names})> deleteCalls =
+      <({String dirPath, List<String> names})>[];
+
   @override
   Future<void> deleteItems({
     required String serverId,
@@ -542,6 +572,7 @@ class FakeCoreRepository implements CoreRepository {
     required List<String> names,
   }) async {
     _guard();
+    deleteCalls.add((dirPath: dirPath, names: List<String>.of(names)));
     _tree[dirPath] = <FileEntry>[
       for (final entry in _tree[dirPath] ?? const <FileEntry>[])
         if (!names.contains(entry.name)) entry,
@@ -657,6 +688,12 @@ class FakeCoreRepository implements CoreRepository {
     return Uint8List.fromList(utf8.encode('Extracted content of $entryName'));
   }
 
+  /// Optional paired TV server returned by [takePairedTvServer] in tests.
+  ServerConfig? pendingPairedTvServer;
+
+  /// Counts invocations of [stopTvPairing] for lifecycle assertions.
+  int stopTvPairingCalls = 0;
+
   @override
   Future<PairingSessionInfo> startTvPairing() async {
     _guard();
@@ -665,6 +702,18 @@ class FakeCoreRepository implements CoreRepository {
       pin: '482910',
       port: 53210,
     );
+  }
+
+  @override
+  Future<void> stopTvPairing() async {
+    stopTvPairingCalls += 1;
+  }
+
+  @override
+  Future<ServerConfig?> takePairedTvServer() async {
+    final next = pendingPairedTvServer;
+    pendingPairedTvServer = null;
+    return next;
   }
 
   @override
@@ -1039,6 +1088,19 @@ class FakeCoreRepository implements CoreRepository {
   }) async {
     _guard();
     return _progress['$serverId:$remotePath'];
+  }
+
+  @override
+  Future<List<PlaybackProgress>> listRecentPlaybackProgress({
+    required String serverId,
+    int limit = 12,
+  }) async {
+    _guard();
+    final items = _progress.values
+        .where((p) => p.serverId == serverId && p.positionMs > 0)
+        .toList(growable: false)
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return items.take(limit.clamp(1, 50)).toList(growable: false);
   }
 
   /// Seeded cache stats returned by [getCacheStats] in headless tests.

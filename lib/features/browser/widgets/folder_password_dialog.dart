@@ -60,7 +60,7 @@ class _FolderPasswordDialogState extends State<FolderPasswordDialog> {
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(strings.isZh ? '需要目录访问密码' : 'Password required'),
+            child: Text(strings.l10n.passwordRequired),
           ),
         ],
       ),
@@ -75,8 +75,11 @@ class _FolderPasswordDialogState extends State<FolderPasswordDialog> {
             autofocus: true,
             obscureText: _obscure,
             decoration: InputDecoration(
-              labelText: strings.isZh ? '目录访问密码' : 'Directory password',
+              labelText: strings.l10n.directoryPassword,
               suffixIcon: IconButton(
+                tooltip: _obscure
+                    ? strings.l10n.showPassword
+                    : strings.l10n.hidePassword,
                 onPressed: () => setState(() => _obscure = !_obscure),
                 icon: Icon(
                   _obscure
@@ -97,7 +100,7 @@ class _FolderPasswordDialogState extends State<FolderPasswordDialog> {
         ),
         FilledButton(
           onPressed: _submit,
-          child: Text(strings.isZh ? '解锁进入' : 'Unlock'),
+          child: Text(strings.l10n.unlock),
         ),
       ],
     );

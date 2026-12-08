@@ -8,7 +8,7 @@ import '../models.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `core_or_ffi`, `core`, `detect_lan_ip`, `ffi_async`, `ffi`, `get_or_peek_archive`, `require_id`, `to_ffi`
+// These functions are ignored because they are not marked as `pub`: `core_or_ffi`, `core`, `ffi_async`, `ffi`, `forward_broadcast_to_sink`, `get_or_peek_archive`, `require_id`, `resolve_proxied_url_inner`
 // These functions are ignored because they have generic arguments: `resolve`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ProviderStreamResolver`
 
@@ -36,6 +36,11 @@ Future<void> setServerSecret({
   serverId: serverId,
   password: password,
 );
+
+/// Hydrates the 32-byte (64-hex) OS-Keychain-backed encryption key used to seal
+/// `folder_passwords` rows at rest in SQLite.
+Future<void> setFolderVaultKey({required String hexKey}) =>
+    RustLib.instance.api.crateApiCoreApiSetFolderVaultKey(hexKey: hexKey);
 
 /// Removes a site's password from Rust's in-memory secret vault.
 Future<void> clearServerSecret({required String serverId}) =>
@@ -275,9 +280,23 @@ Future<Uint8List> extractArchiveEntry({
   password: password,
 );
 
-/// Starts an ephemeral LAN QR pairing server for Android TV and persists any paired site.
+/// Starts an ephemeral LAN QR pairing server for Android TV.
+///
+/// When a phone pushes a site configuration, the config is held strictly in RAM
+/// (never written plaintext to SQLite) and the LAN listener shuts down immediately;
+/// Flutter retrieves it via [`take_paired_tv_server`] and persists the password
+/// through the OS Keychain.
 Future<PairingSessionInfo> startTvPairing() =>
     RustLib.instance.api.crateApiCoreApiStartTvPairing();
+
+/// Immediately shuts down any active TV LAN QR pairing HTTP listener and releases its port.
+Future<void> stopTvPairing() =>
+    RustLib.instance.api.crateApiCoreApiStopTvPairing();
+
+/// Atomically retrieves a newly paired TV site held in RAM so Flutter can store its
+/// password in OS Keychain and persist scrubbed metadata to SQLite.
+Future<ServerConfig?> takePairedTvServer() =>
+    RustLib.instance.api.crateApiCoreApiTakePairedTvServer();
 
 /// Queues a download and returns the pending task.
 Future<TransferTask> enqueueDownload({
@@ -336,6 +355,7 @@ Stream<TransferProgressEvent> subscribeTransferProgress() =>
     RustLib.instance.api.crateApiCoreApiSubscribeTransferProgress();
 
 /// Discovers quick-access local folders and mounted drives/volumes on the host OS.
+/// Returns the background-warmed cache from `AppCore` so the Flutter UI thread never blocks.
 List<LocalRootEntry> listLocalRoots() =>
     RustLib.instance.api.crateApiCoreApiListLocalRoots();
 
@@ -363,13 +383,13 @@ Future<List<TransferTask>> transferItems({
   isMove: isMove,
 );
 
-/// Persists the resume position of a file.
+/// Persists the resume position of a file (supports both remote sites and local files).
 Future<void> savePlaybackProgress({required PlaybackProgress progress}) =>
     RustLib.instance.api.crateApiCoreApiSavePlaybackProgress(
       progress: progress,
     );
 
-/// Reads the resume position of a file.
+/// Reads the resume position of a file (supports both remote sites and local files).
 Future<PlaybackProgress?> getPlaybackProgress({
   required String serverId,
   required String remotePath,
@@ -378,8 +398,36 @@ Future<PlaybackProgress?> getPlaybackProgress({
   remotePath: remotePath,
 );
 
-/// Sorts file entries using Windows Explorer-style natural + locale-aware
-/// collation (ICU4X: numeric ordering + Chinese Pinyin / native locale rules).
+/// Lists recently played media files for `server_id` (most recent first) for Continue Watching.
+Future<List<PlaybackProgress>> listRecentPlaybackProgress({
+  required String serverId,
+  required int limit,
+}) => RustLib.instance.api.crateApiCoreApiListRecentPlaybackProgress(
+  serverId: serverId,
+  limit: limit,
+);
+
+/// Sorts file entries off the UI thread using Windows Explorer-style natural +
+/// locale-aware collation (ICU4X: numeric ordering + Chinese Pinyin / native locale rules).
+Future<List<FileEntry>> sortFileEntriesAsync({
+  required List<FileEntry> entries,
+  required String sortBy,
+  required bool ascending,
+  String? locale,
+}) => RustLib.instance.api.crateApiCoreApiSortFileEntriesAsync(
+  entries: entries,
+  sortBy: sortBy,
+  ascending: ascending,
+  locale: locale,
+);
+
+/// Batch-classifies file/folder names off the UI thread into natural A–Z initial
+/// buckets (Latin, Chinese Pinyin via ICU4X, Japanese Kana Romaji) or `#`.
+Future<List<String>> classifyEntryBucketsAsync({required List<String> names}) =>
+    RustLib.instance.api.crateApiCoreApiClassifyEntryBucketsAsync(names: names);
+
+/// Sorts file entries synchronously (kept for small lists and tests; prefer `sort_file_entries_async`
+/// for large directories so Flutter's UI thread never stalls).
 List<FileEntry> sortFileEntries({
   required List<FileEntry> entries,
   required String sortBy,
@@ -392,8 +440,8 @@ List<FileEntry> sortFileEntries({
   locale: locale,
 );
 
-/// Batch-classifies file/folder names into natural A–Z initial buckets
-/// (Latin, Chinese Pinyin via ICU4X, Japanese Kana Romaji) or `#`.
+/// Batch-classifies file/folder names synchronously (kept for small lists and tests; prefer
+/// `classify_entry_buckets_async` on TV/mobile to prevent UI jank).
 List<String> classifyEntryBuckets({required List<String> names}) =>
     RustLib.instance.api.crateApiCoreApiClassifyEntryBuckets(names: names);
 

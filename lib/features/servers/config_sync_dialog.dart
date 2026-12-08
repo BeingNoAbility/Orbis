@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:orbis/core/l10n/app_strings.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -95,7 +96,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
     if (!mounted) return;
     final zh = ref.read(appStringsProvider).isZh;
     setState(() {
-      _exportNotice = zh ? '已复制到剪贴板' : 'Copied JSON bundle to clipboard';
+      _exportNotice = AppStrings.l10nFor(zh).copiedJsonBundleToClipboard;
     });
   }
 
@@ -103,19 +104,19 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
     final zh = ref.read(appStringsProvider).isZh;
     final path = await NativeFileBridge.pickSaveFilePath(
       suggestedName: 'orbis-config-sync.json',
-      title: zh ? '导出 Orbis 配置文件' : 'Export Orbis Configuration',
+      title: AppStrings.l10nFor(zh).exportOrbisConfiguration,
     );
     if (path == null || !mounted) return;
     try {
       await File(path).writeAsString(_exportJson, flush: true);
       if (!mounted) return;
       setState(() {
-        _exportNotice = zh ? '已导出至 $path' : 'Saved to $path';
+        _exportNotice = AppStrings.l10nFor(zh).savedTo(path);
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _exportNotice = zh ? '保存失败：$error' : 'Save failed: $error';
+        _exportNotice = AppStrings.l10nFor(zh).saveFailed(error);
       });
     }
   }
@@ -135,9 +136,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
   Future<void> _loadImportFile() async {
     final zh = ref.read(appStringsProvider).isZh;
     final path = await NativeFileBridge.pickOpenFilePath(
-      title: zh
-          ? '选择 Orbis 同步配置文件 (.json)'
-          : 'Select Orbis Sync Config (.json)',
+      title: AppStrings.l10nFor(zh).selectOrbisSyncConfigJson,
     );
     if (path == null || !mounted) return;
     try {
@@ -145,15 +144,13 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
       if (!mounted) return;
       _importController.text = raw;
       setState(() {
-        _importFeedback = zh
-            ? '已载入文件，请点击下方「解析并导入」'
-            : 'Loaded file — click Import below';
+        _importFeedback = AppStrings.l10nFor(zh).loadedFileClickImportBelow;
         _importIsError = false;
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _importFeedback = zh ? '读取文件失败：$error' : 'Failed to read file: $error';
+        _importFeedback = AppStrings.l10nFor(zh).failedToReadFile(error);
         _importIsError = true;
       });
     }
@@ -180,17 +177,18 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
       );
       if (!mounted) return;
       final parts = <String>[
-        zh ? '新增 ${result.added} 个' : '${result.added} added',
-        zh ? '更新 ${result.updated} 个' : '${result.updated} updated',
+        AppStrings.l10nFor(zh).added(result.added),
+        AppStrings.l10nFor(zh).updated(result.updated),
         if (result.skipped > 0)
-          zh ? '跳过 ${result.skipped} 个无效项' : '${result.skipped} skipped',
+          AppStrings.l10nFor(zh).skipped(result.skipped),
       ];
       setState(() {
         _importing = false;
         _importIsError = false;
-        _importFeedback = zh
-            ? '导入成功：${parts.join('，')}${result.settingsApplied ? '，已同步外观与播放偏好' : ''}'
-            : 'Imported: ${parts.join(', ')}${result.settingsApplied ? ' · preferences applied' : ''}';
+        final summary = parts.join(AppStrings.l10nFor(zh).msgText);
+        _importFeedback = result.settingsApplied
+            ? (AppStrings.l10nFor(zh).importedPreferencesApplied(summary))
+            : (AppStrings.l10nFor(zh).imported(summary));
       });
       unawaited(_rebuildExport());
     } catch (error) {
@@ -198,9 +196,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
       setState(() {
         _importing = false;
         _importIsError = true;
-        _importFeedback = zh
-            ? '导入失败：配置格式无效（$error）'
-            : 'Import failed: invalid bundle ($error)';
+        _importFeedback = AppStrings.l10nFor(zh).importFailedInvalidBundle(error);
       });
     }
   }
@@ -218,7 +214,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              zh ? '跨设备配置同步' : 'Cross-Device Config Sync',
+              AppStrings.l10nFor(zh).crossDeviceConfigSync,
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
             ),
           ),
@@ -236,12 +232,12 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
                   ButtonSegment<int>(
                     value: 0,
                     icon: const Icon(Icons.qr_code_2_rounded, size: 18),
-                    label: Text(zh ? '导出配置' : 'Export'),
+                    label: Text(AppStrings.l10nFor(zh).l10nExport),
                   ),
                   ButtonSegment<int>(
                     value: 1,
                     icon: const Icon(Icons.download_rounded, size: 18),
-                    label: Text(zh ? '导入配置' : 'Import'),
+                    label: Text(AppStrings.l10nFor(zh).l10nImport),
                   ),
                 ],
                 selected: <int>{_tabIndex},
@@ -260,7 +256,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(zh ? '关闭' : 'Close'),
+          child: Text(AppStrings.l10nFor(zh).close),
         ),
       ],
     );
@@ -280,11 +276,11 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
           dense: true,
           contentPadding: EdgeInsets.zero,
           title: Text(
-            zh ? '包含站点密码（默认关闭）' : 'Include site passwords (OFF by default)',
+            AppStrings.l10nFor(zh).includeSitePasswordsOffBy,
             style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
           ),
           subtitle: Text(
-            zh ? '仅在自己完全信任的设备之间导出时开启，切勿截图分享给他人' : 'Enable only between your own trusted devices; never share screenshots',
+            AppStrings.l10nFor(zh).enableOnlyBetweenYourOwn,
             style: const TextStyle(fontSize: 12),
           ),
           value: _includePasswords,
@@ -315,7 +311,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    zh ? '当前导出内容包含明文站点凭据，请用后及时清空剪贴板。' : 'Export bundle currently contains plaintext site passwords.',
+                    AppStrings.l10nFor(zh).exportBundleCurrentlyContainsPlaintext,
                     style: const TextStyle(fontSize: 12),
                   ),
                 ),
@@ -326,7 +322,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
           dense: true,
           contentPadding: EdgeInsets.zero,
           title: Text(
-            zh ? '同时导出外观与播放偏好' : 'Include appearance & playback settings',
+            AppStrings.l10nFor(zh).includeAppearancePlaybackSettings,
             style: const TextStyle(fontSize: 13),
           ),
           value: _includeSettings,
@@ -349,9 +345,9 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                zh
-                    ? '配置体积：$_exportBytes 字节 · ${canQr ? '可扫码快速导入' : '超出 1,800 字节，请复制或保存 JSON'}'
-                    : 'Payload size: $_exportBytes bytes · ${canQr ? 'QR scan ready' : 'Over 1,800 B — use Copy or Save JSON'}',
+                canQr
+                    ? (AppStrings.l10nFor(zh).payloadSizeBytesQrScan(_exportBytes))
+                    : (AppStrings.l10nFor(zh).payloadSizeBytesOver1(_exportBytes)),
                 style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: scheme.onSurfaceVariant),
               ),
@@ -398,7 +394,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
                   ? null
                   : () => unawaited(_copyExport()),
               icon: const Icon(Icons.copy_rounded, size: 16),
-              label: Text(zh ? '复制 JSON' : 'Copy JSON'),
+              label: Text(AppStrings.l10nFor(zh).copyJson),
             ),
             if (_isDesktopFilePickerSupported)
               OutlinedButton.icon(
@@ -406,7 +402,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
                     ? null
                     : () => unawaited(_saveExportFile()),
                 icon: const Icon(Icons.save_alt_rounded, size: 16),
-                label: Text(zh ? '导出到文件' : 'Save .json File'),
+                label: Text(AppStrings.l10nFor(zh).saveJsonFile),
               ),
           ],
         ),
@@ -432,9 +428,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
           maxLines: 7,
           style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
           decoration: InputDecoration(
-            labelText: zh
-                ? '粘贴 orbis_sync_v1 JSON 配置'
-                : 'Paste orbis_sync_v1 JSON',
+            labelText: AppStrings.l10nFor(zh).pasteOrbisSyncV1Json,
             hintText: '{"format":"orbis_sync_v1","version":1,"servers":[...]}',
             border: const OutlineInputBorder(),
             alignLabelWithHint: true,
@@ -445,7 +439,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
           dense: true,
           contentPadding: EdgeInsets.zero,
           title: Text(
-            zh ? '同时应用外观与播放偏好' : 'Apply appearance & playback settings',
+            AppStrings.l10nFor(zh).applyAppearancePlaybackSettings,
             style: const TextStyle(fontSize: 13),
           ),
           value: _applySettings,
@@ -459,13 +453,13 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
             OutlinedButton.icon(
               onPressed: () => unawaited(_pasteClipboard()),
               icon: const Icon(Icons.content_paste_rounded, size: 16),
-              label: Text(zh ? '从剪贴板粘贴' : 'Paste Clipboard'),
+              label: Text(AppStrings.l10nFor(zh).pasteClipboard),
             ),
             if (_isDesktopFilePickerSupported)
               OutlinedButton.icon(
                 onPressed: () => unawaited(_loadImportFile()),
                 icon: const Icon(Icons.folder_open_rounded, size: 16),
-                label: Text(zh ? '载入 .json 文件' : 'Load .json File'),
+                label: Text(AppStrings.l10nFor(zh).loadJsonFile),
               ),
             FilledButton.icon(
               onPressed: _importing ? null : () => unawaited(_runImport()),
@@ -476,7 +470,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.check_circle_outline_rounded, size: 16),
-              label: Text(zh ? '解析并导入' : 'Parse & Import'),
+              label: Text(AppStrings.l10nFor(zh).parseImport),
             ),
           ],
         ),

@@ -127,14 +127,18 @@ class _TestPlayerBackend implements PlayerBackend {
 void main() {
   group('v2.3 Typography & ShortcutMatcher', () {
     test(
-      'AppTheme configures OrbisRounded + OrbisRoundedCJK and readable sizes',
+      'AppTheme configures OrbisRounded + native multi-weight CJK fallback and readable sizes',
       () {
         final light = AppTheme.light();
         final dark = AppTheme.dark();
         expect(light.textTheme.bodyMedium?.fontFamily, 'OrbisRounded');
         expect(
           light.textTheme.bodyMedium?.fontFamilyFallback,
-          contains('OrbisRoundedCJK'),
+          containsAll(<String>['PingFang SC', 'Noto Sans CJK SC']),
+        );
+        expect(
+          light.textTheme.bodyMedium?.fontFamilyFallback,
+          isNot(contains('OrbisRoundedCJK')),
         );
         expect(dark.textTheme.bodyMedium?.fontFamily, 'OrbisRounded');
         expect(

@@ -45,7 +45,6 @@ class MobileShell extends ConsumerStatefulWidget {
 class _MobileShellState extends ConsumerState<MobileShell> {
   int _tabIndex = 0;
   bool _searching = false;
-  bool _gridView = false;
   bool _showServersOverview = false;
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _breadcrumbScrollController = ScrollController();
@@ -138,7 +137,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         SnackBar(
           duration: const Duration(seconds: 2),
           content: Text(
-            strings.isZh ? '再按一次返回退出 Orbis' : 'Press back again to exit Orbis',
+            strings.l10n.pressBackAgainToExit,
           ),
         ),
       );
@@ -201,7 +200,9 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 hasActiveTarget &&
                 !_showServersOverview &&
                 _selectedPaths.isEmpty &&
-                !showPasteBar
+                !showPasteBar &&
+                (perms.canWrite ||
+                    (perms.canOfflineDl && offlineTools.isNotEmpty))
             ? Padding(
                 padding: EdgeInsets.only(
                   bottom: runningTransferCount > 0 ? 56 : 0,
@@ -226,7 +227,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(18),
                     ),
-                    tooltip: strings.isZh ? '新建或上传' : 'Create or Upload',
+                    tooltip: strings.l10n.createOrUpload,
                     onPressed: () => unawaited(
                       showMobileQuickCreateSheet(
                         context: context,
@@ -327,7 +328,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             NavigationDestination(
               icon: const Icon(Icons.star_outline_rounded),
               selectedIcon: const Icon(Icons.star_rounded),
-              label: strings.isZh ? '收藏' : 'Library',
+              label: strings.l10n.l10nLibrary,
             ),
             NavigationDestination(
               icon: Badge(
@@ -364,9 +365,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
           icon: const Icon(Icons.close_rounded),
         ),
         title: Text(
-          strings.isZh
-              ? '已选 ${_selectedPaths.length} 项'
-              : '${_selectedPaths.length} selected',
+          strings.l10n.selected(_selectedPaths.length),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -384,6 +383,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     if (_tabIndex == 0 && _searching) {
       return AppBar(
         leading: IconButton(
+          tooltip: strings.back,
           onPressed: () {
             _searchController.clear();
             ref.read(browserProvider.notifier).clearSearch();
@@ -406,6 +406,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         ),
         actions: [
           IconButton(
+            tooltip: strings.l10n.clearSearch,
             onPressed: () {
               _searchController.clear();
               ref.read(browserProvider.notifier).clearSearch();
@@ -429,8 +430,8 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         tabActions = <Widget>[
           IconButton(
             tooltip: library.historyEnabled
-                ? (strings.isZh ? '暂停历史记录' : 'Pause History')
-                : (strings.isZh ? '恢复历史记录' : 'Resume History'),
+                ? (strings.l10n.pauseHistory)
+                : (strings.l10n.resumeHistory),
             onPressed: () => ref
                 .read(libraryProvider.notifier)
                 .setHistoryEnabled(!library.historyEnabled),
@@ -443,7 +444,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
           ),
           if (library.history.isNotEmpty)
             IconButton(
-              tooltip: strings.isZh ? '清空历史记录' : 'Clear History',
+              tooltip: strings.l10n.clearHistoryTitle,
               onPressed: () =>
                   ref.read(libraryProvider.notifier).clearHistory(),
               icon: const Icon(Icons.delete_sweep_outlined, size: 20),
@@ -470,7 +471,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               offlineTools.isNotEmpty &&
               perms.canOfflineDl)
             IconButton(
-              tooltip: strings.isZh ? '添加云端离线下载' : 'Add Cloud Offline Download',
+              tooltip: strings.l10n.addCloudOfflineDownload,
               onPressed: () => showOfflineDownloadDialog(
                 context: context,
                 ref: ref,
@@ -479,7 +480,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               icon: const Icon(Icons.add_link_rounded, size: 21),
             ),
           IconButton(
-            tooltip: strings.isZh ? '清空已完成记录' : 'Clear finished tasks',
+            tooltip: strings.l10n.clearFinishedTasks,
             onPressed: activeTab == 0
                 ? (hasClearableLocal
                       ? () => ref
@@ -534,7 +535,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
           icon: const Icon(Icons.arrow_back_rounded),
         ),
         title: Text(
-          strings.isZh ? '站点与本机存储' : 'Sites & Local Storage',
+          strings.l10n.sitesLocalStorage,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -567,15 +568,20 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             icon: const Icon(Icons.search_rounded),
           ),
           IconButton(
-            tooltip: _gridView ? strings.switchToList : strings.switchToGrid,
-            onPressed: () => setState(() => _gridView = !_gridView),
+            tooltip: ref.watch(browserGridViewProvider)
+                ? strings.switchToList
+                : strings.switchToGrid,
+            onPressed: () =>
+                ref.read(browserGridViewProvider.notifier).toggle(),
             icon: Icon(
-              _gridView ? Icons.view_list_rounded : Icons.grid_view_rounded,
+              ref.watch(browserGridViewProvider)
+                  ? Icons.view_list_rounded
+                  : Icons.grid_view_rounded,
             ),
           ),
           IconButton(
             key: _sortBtnKey,
-            tooltip: strings.isZh ? '排序方式' : 'Sort',
+            tooltip: strings.l10n.sort,
             onPressed: () => unawaited(
               showMobileSortSheet(
                 context: context,
@@ -676,7 +682,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                             ),
                           ],
                         )
-                      : _gridView
+                      : ref.watch(browserGridViewProvider)
                       ? _buildPosterGrid(context, strings, state)
                       : _buildFileList(context, strings, state),
                 ),
@@ -762,10 +768,8 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               padding: const EdgeInsets.only(right: 6),
               child: IconButton(
                 tooltip: isCurrentDirFav
-                    ? (strings.isZh
-                          ? '取消收藏当前目录'
-                          : 'Remove folder from Favorites')
-                    : (strings.isZh ? '收藏当前目录' : 'Add folder to Favorites'),
+                    ? (strings.l10n.removeFolderFromFavorites)
+                    : (strings.l10n.addFolderToFavorites),
                 visualDensity: VisualDensity.compact,
                 icon: Icon(
                   isCurrentDirFav
@@ -838,7 +842,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                     : TextButton(
                         onPressed: () =>
                             ref.read(browserProvider.notifier).loadMore(),
-                        child: Text(strings.isZh ? '加载更多' : 'Load more'),
+                        child: Text(strings.l10n.loadMore),
                       ),
               ),
             );
@@ -874,6 +878,11 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 },
                 trailing: Builder(
                   builder: (btnCtx) => IconButton(
+                    tooltip: strings.l10n.more,
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
                     icon: const Icon(Icons.more_vert_rounded, size: 20),
                     onPressed: () {
                       Offset? anchor;
@@ -914,15 +923,22 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         }
         return false;
       },
-      child: GridView.builder(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 88),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 2,
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-          childAspectRatio: 0.84,
-        ),
-        itemCount: state.entries.length + (state.hasMore ? 1 : 0),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // Adaptive column count across portrait phones (2), landscape phones (4),
+          // and tablets (3-5), with 2:3-friendly poster card aspect ratio (0.72).
+          final cols = ((constraints.maxWidth - 24 + 10) / (172 + 10))
+              .floor()
+              .clamp(2, 5);
+          return GridView.builder(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 88),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: cols,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: 0.72,
+            ),
+            itemCount: state.entries.length + (state.hasMore ? 1 : 0),
         itemBuilder: (context, index) {
           if (index >= state.entries.length) {
             return Center(
@@ -931,7 +947,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                   : TextButton(
                       onPressed: () =>
                           ref.read(browserProvider.notifier).loadMore(),
-                      child: Text(strings.isZh ? '加载更多' : 'Load more'),
+                      child: Text(strings.l10n.loadMore),
                     ),
             );
           }
@@ -998,6 +1014,8 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 ),
               ),
             ),
+          );
+        },
           );
         },
       ),
@@ -1108,16 +1126,14 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  strings.isZh ? '需要本机全盘文件管理权限' : 'All Files Access Required',
+                  strings.l10n.allFilesAccessRequired,
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  strings.isZh
-                      ? '授权后即可直接浏览本机全部存储目录，并与 OpenList / WebDAV 站点自由双向复制、移动和上传。'
-                      : 'Grant full local storage access to browse device folders and copy or move files directly with your cloud sites.',
+                  strings.l10n.grantFullLocalStorageAccess,
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
@@ -1138,7 +1154,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                   },
                   icon: const Icon(Icons.verified_user_outlined, size: 18),
                   label: Text(
-                    strings.isZh ? '授予全盘文件管理权限' : 'Grant All Files Access',
+                    strings.l10n.grantAllFilesAccess,
                   ),
                 ),
               ],

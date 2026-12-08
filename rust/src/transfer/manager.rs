@@ -79,6 +79,7 @@ impl TransferManager {
 
     /// Builds a manager using shared process-wide HTTP clients (zero duplicate TLS stores).
     pub fn with_clients(db: Arc<Database>, clients: &HttpClients, config: TransferConfig) -> Self {
+        let _ = db.recover_interrupted_transfers(now_ms());
         let (tx, _rx) = broadcast::channel(256);
         let permits = config.max_concurrent_tasks.max(1);
         Self {
@@ -197,6 +198,9 @@ impl TransferManager {
             updated_at: now,
         };
         self.db.upsert_transfer_task(&task)?;
+        if delete_source_on_complete {
+            let _ = self.db.set_transfer_delete_source(&task.id, true);
+        }
         self.spawn_download(runtime, server, provider, task, delete_source_on_complete)
     }
 
@@ -376,13 +380,17 @@ impl TransferManager {
             .db
             .get_transfer_task(task_id)?
             .ok_or_else(|| CoreError::NotFound(format!("transfer task {task_id}")))?;
+        let delete_source = self
+            .db
+            .get_transfer_delete_source(task_id)
+            .unwrap_or(false);
         match task.direction {
             TransferDirection::Download => {
                 task.status = TransferStatus::Pending;
                 task.error_message = None;
                 task.updated_at = now_ms();
                 self.db.upsert_transfer_task(&task)?;
-                self.spawn_download(runtime, server, provider, task, false)
+                self.spawn_download(runtime, server, provider, task, delete_source)
             }
             TransferDirection::Upload => {
                 let meta = std::fs::metadata(&task.local_path).map_err(|e| {
@@ -397,7 +405,7 @@ impl TransferManager {
                 task.error_message = None;
                 task.updated_at = now_ms();
                 self.db.upsert_transfer_task(&task)?;
-                self.spawn_upload(runtime, provider, task, false)
+                self.spawn_upload(runtime, provider, task, delete_source)
             }
             TransferDirection::Relay => Err(CoreError::Unsupported(
                 "re-submit cross-site relay from file browser".to_string(),
@@ -463,6 +471,9 @@ impl TransferManager {
             updated_at: now,
         };
         self.db.upsert_transfer_task(&task)?;
+        if delete_source_on_complete {
+            let _ = self.db.set_transfer_delete_source(&task.id, true);
+        }
         self.spawn_upload(runtime, provider, task, delete_source_on_complete)
     }
 

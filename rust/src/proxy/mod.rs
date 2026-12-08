@@ -24,6 +24,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use bytes::{Bytes, BytesMut};
+use futures_util::StreamExt;
 use tokio::net::TcpListener;
 use tokio::sync::{watch, Mutex as AsyncMutex, RwLock};
 use uuid::Uuid;
@@ -155,6 +156,8 @@ struct ProxySession {
     cache: AsyncMutex<BlockCache>,
     last_block: AtomicU64,
     seek_generation: AtomicU64,
+    /// Broadcasts seek generation advances so in-flight background prefetches abort immediately.
+    seek_watch: watch::Sender<u64>,
 }
 
 impl ProxySession {
@@ -165,6 +168,7 @@ impl ProxySession {
         max_blocks: usize,
         allow_insecure_tls: bool,
     ) -> Self {
+        let (seek_watch, _) = watch::channel(0u64);
         Self {
             kind,
             resolved: RwLock::new((resolved, 1)),
@@ -174,6 +178,7 @@ impl ProxySession {
             cache: AsyncMutex::new(BlockCache::new(max_blocks)),
             last_block: AtomicU64::new(u64::MAX),
             seek_generation: AtomicU64::new(0),
+            seek_watch,
         }
     }
 
@@ -748,13 +753,22 @@ async fn fetch_block(
                 .get(reqwest::header::ETAG)
                 .and_then(|v| v.to_str().ok())
                 .map(|v| v.to_string());
-            let mut bytes = resp
-                .bytes()
-                .await
-                .map_err(|e| format!("failed reading block {block_idx}: {e}"))?;
-            if status == 200 && bytes.len() > want_len {
-                bytes = bytes.slice(0..want_len);
+            // Stream-read at most `want_len` bytes instead of calling `resp.bytes().await`.
+            // If an upstream ignores `Range` and replies `200 OK` on a 40 GB Blu-ray,
+            // unbounded buffering would trigger an immediate OOM kill.
+            let mut stream = resp.bytes_stream();
+            let mut buf = BytesMut::with_capacity(want_len.min(block_size as usize));
+            while let Some(chunk_res) = stream.next().await {
+                let chunk = chunk_res
+                    .map_err(|e| format!("failed reading block {block_idx}: {e}"))?;
+                if buf.len().saturating_add(chunk.len()) >= want_len {
+                    let remaining = want_len.saturating_sub(buf.len());
+                    buf.extend_from_slice(&chunk[..remaining]);
+                    break;
+                }
+                buf.extend_from_slice(&chunk);
             }
+            let bytes = buf.freeze();
             Ok((bytes, ct, etag))
         }
         .await;
@@ -825,11 +839,21 @@ async fn spawn_read_ahead(
     for target_block in to_fetch {
         let st = state.clone();
         let sess = Arc::clone(&session);
+        let mut seek_rx = session.seek_watch.subscribe();
         state.runtime.spawn(async move {
             if sess.seek_generation.load(Ordering::SeqCst) != generation {
                 return;
             }
-            let _ = fetch_block(&st, &sess, target_block, total_len).await;
+            tokio::select! {
+                _ = fetch_block(&st, &sess, target_block, total_len) => {}
+                _ = async {
+                    while seek_rx.changed().await.is_ok() {
+                        if *seek_rx.borrow() != generation {
+                            break;
+                        }
+                    }
+                } => {}
+            }
         });
     }
 }
@@ -1051,7 +1075,9 @@ async fn serve_from_window_cache(
     let is_seek = prev_block != u64::MAX
         && (start_block < prev_block || start_block > prev_block.saturating_add(window));
     let generation = if is_seek {
-        session.seek_generation.fetch_add(1, Ordering::SeqCst) + 1
+        let next = session.seek_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = session.seek_watch.send(next);
+        next
     } else {
         session.seek_generation.load(Ordering::SeqCst)
     };

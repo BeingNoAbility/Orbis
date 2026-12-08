@@ -33,19 +33,55 @@ class PlatformKeychainSecretStore implements SecretStore {
   /// Creates the store.
   PlatformKeychainSecretStore({FlutterSecureStorage? storage})
     : _storage = storage ?? const FlutterSecureStorage(),
-      _nativeAvailable = !_isUnmockedFlutterTest(storage);
+      _nativeAvailable = !_isUnmockedFlutterTest(storage),
+      _linuxProbeDone =
+          storage != null ||
+          _isUnmockedFlutterTest(storage) ||
+          kIsWeb ||
+          !Platform.isLinux;
 
   static const String _keyPrefix = 'orbis.server.';
   static const String _keySuffix = '.password';
   static const Duration _nativeTimeout = Duration(seconds: 4);
+  static const MethodChannel _windowChannel = MethodChannel(
+    'com.orbis.orbis/window_control',
+  );
 
   final FlutterSecureStorage _storage;
   final Map<String, String> _fallback = <String, String>{};
   bool _nativeAvailable;
+  bool _linuxProbeDone;
 
   static bool _isUnmockedFlutterTest(FlutterSecureStorage? customStorage) {
     if (customStorage != null || kIsWeb) return false;
     return Platform.environment.containsKey('FLUTTER_TEST');
+  }
+
+  /// On Linux, verify that D-Bus `org.freedesktop.secrets` is actually owned
+  /// before touching `flutter_secure_storage_linux` (`libsecret`), preventing
+  /// native crashes on lightweight desktops or headless sessions without a keyring.
+  Future<bool> _ensureNativeAvailable() async {
+    if (!_nativeAvailable) return false;
+    if (_linuxProbeDone) return _nativeAvailable;
+    _linuxProbeDone = true;
+    final busAddr = Platform.environment['DBUS_SESSION_BUS_ADDRESS'] ?? '';
+    if (busAddr.trim().isEmpty) {
+      _nativeAvailable = false;
+      return false;
+    }
+    try {
+      final ok = await _windowChannel
+          .invokeMethod<bool>('isSecretServiceAvailable')
+          .timeout(const Duration(seconds: 2));
+      if (ok != true) {
+        _nativeAvailable = false;
+      }
+    } catch (_) {
+      // If the native window channel is unavailable (e.g. unit test), fail safe
+      // rather than crashing inside libsecret.
+      _nativeAvailable = false;
+    }
+    return _nativeAvailable;
   }
 
   static String _keyFor(String serverId) => '$_keyPrefix$serverId$_keySuffix';
@@ -61,7 +97,7 @@ class PlatformKeychainSecretStore implements SecretStore {
   @override
   Future<void> writePassword(String serverId, String password) async {
     _fallback[serverId] = password;
-    if (!_nativeAvailable) return;
+    if (!await _ensureNativeAvailable()) return;
     try {
       await _storage
           .write(key: _keyFor(serverId), value: password)
@@ -77,7 +113,7 @@ class PlatformKeychainSecretStore implements SecretStore {
 
   @override
   Future<String?> readPassword(String serverId) async {
-    if (_nativeAvailable) {
+    if (await _ensureNativeAvailable()) {
       try {
         final value = await _storage
             .read(key: _keyFor(serverId))
@@ -100,7 +136,7 @@ class PlatformKeychainSecretStore implements SecretStore {
   @override
   Future<void> deletePassword(String serverId) async {
     _fallback.remove(serverId);
-    if (!_nativeAvailable) return;
+    if (!await _ensureNativeAvailable()) return;
     try {
       await _storage.delete(key: _keyFor(serverId)).timeout(_nativeTimeout);
     } on MissingPluginException {

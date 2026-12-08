@@ -151,41 +151,41 @@ class CollapsibleSettingsCard extends StatelessWidget {
 Map<String, String> fileManagerShortcutLabels(
   AppStrings strings,
 ) => <String, String>{
-  'newTab': strings.isZh ? '新建标签页' : 'New Tab',
-  'closeTab': strings.isZh ? '关闭标签页' : 'Close Tab',
-  'refresh': strings.isZh ? '刷新目录' : 'Refresh Folder',
-  'focusSearch': strings.isZh ? '聚焦搜索框' : 'Focus Search',
-  'goUp': strings.isZh ? '返回上级目录' : 'Go to Parent Folder',
-  'newFolder': strings.isZh ? '新建文件夹' : 'New Folder',
-  'copy': strings.isZh ? '复制选中项' : 'Copy Selection',
-  'cut': strings.isZh ? '剪切选中项' : 'Cut Selection',
-  'paste': strings.isZh ? '粘贴到当前目录' : 'Paste Here',
-  'rename': strings.isZh ? '重命名' : 'Rename',
-  'delete': strings.isZh ? '删除选中项' : 'Delete Selection',
-  'selectAll': strings.isZh ? '全选当前目录' : 'Select All',
-  'toggleViewMode': strings.isZh ? '切换列表 / 网格视图' : 'Toggle List / Grid View',
-  'toggleSplitView': strings.isZh ? '开启 / 关闭双栏分屏' : 'Toggle Split View',
-  'toggleTransfers': strings.isZh ? '打开 / 收起传输队列' : 'Toggle Transfer Queue',
-  'toggleInspector': strings.isZh ? '打开 / 收起详情侧栏' : 'Toggle Inspector Pane',
+  'newTab': strings.l10n.newTab,
+  'closeTab': strings.l10n.closeTab,
+  'refresh': strings.l10n.refreshFolder,
+  'focusSearch': strings.l10n.focusSearch,
+  'goUp': strings.l10n.goToParentFolder,
+  'newFolder': strings.l10n.newFolder2,
+  'copy': strings.l10n.copySelection,
+  'cut': strings.l10n.cutSelection,
+  'paste': strings.l10n.pasteHere,
+  'rename': strings.l10n.rename,
+  'delete': strings.l10n.deleteSelection,
+  'selectAll': strings.l10n.selectAll2,
+  'toggleViewMode': strings.l10n.toggleListGridView,
+  'toggleSplitView': strings.l10n.toggleSplitView2,
+  'toggleTransfers': strings.l10n.toggleTransferQueue,
+  'toggleInspector': strings.l10n.toggleInspectorPane,
 };
 
 /// Localized labels for customizable Player shortcuts (14 actions).
 Map<String, String> playerShortcutLabels(AppStrings strings) =>
     <String, String>{
-      'playPause': strings.isZh ? '播放 / 暂停' : 'Play / Pause',
-      'fullscreen': strings.isZh ? '切换全屏' : 'Toggle Fullscreen',
-      'seekBack': strings.isZh ? '快退（按设定步进）' : 'Seek Backward',
-      'seekForward': strings.isZh ? '快进（按设定步进）' : 'Seek Forward',
-      'volumeUp': strings.isZh ? '增大音量' : 'Volume Up',
-      'volumeDown': strings.isZh ? '减小音量' : 'Volume Down',
-      'mute': strings.isZh ? '静音 / 取消静音' : 'Mute / Unmute',
-      'prevEpisode': strings.isZh ? '上一集' : 'Previous Episode',
-      'nextEpisode': strings.isZh ? '下一集' : 'Next Episode',
-      'speedDown': strings.isZh ? '降低倍速' : 'Decrease Speed',
-      'speedUp': strings.isZh ? '提高倍速' : 'Increase Speed',
-      'speedReset': strings.isZh ? '恢复 1.0x 原速' : 'Reset Speed (1.0x)',
-      'cycleSubtitle': strings.isZh ? '切换字幕轨道' : 'Cycle Subtitle Track',
-      'cycleFitMode': strings.isZh ? '切换画面比例' : 'Cycle Aspect Ratio',
+      'playPause': strings.l10n.playPause,
+      'fullscreen': strings.l10n.toggleFullscreen,
+      'seekBack': strings.l10n.seekBackward,
+      'seekForward': strings.l10n.seekForward,
+      'volumeUp': strings.l10n.volumeUp,
+      'volumeDown': strings.l10n.volumeDown,
+      'mute': strings.l10n.muteUnmute,
+      'prevEpisode': strings.l10n.previousEpisode2,
+      'nextEpisode': strings.l10n.nextEpisode2,
+      'speedDown': strings.l10n.decreaseSpeed,
+      'speedUp': strings.l10n.increaseSpeed,
+      'speedReset': strings.l10n.resetSpeed10x,
+      'cycleSubtitle': strings.l10n.cycleSubtitleTrack,
+      'cycleFitMode': strings.l10n.cycleAspectRatio,
     };
 
 /// Human-readable label for [PlayerVerticalSwipeAction].
@@ -194,9 +194,9 @@ String verticalSwipeActionLabel(
   AppStrings strings,
 ) => switch (action) {
   PlayerVerticalSwipeAction.brightness =>
-    strings.isZh ? '调节屏幕亮度' : 'Screen Brightness',
-  PlayerVerticalSwipeAction.volume => strings.isZh ? '调节媒体音量' : 'Media Volume',
-  PlayerVerticalSwipeAction.off => strings.isZh ? '关闭手势' : 'Disabled',
+    strings.l10n.screenBrightness,
+  PlayerVerticalSwipeAction.volume => strings.l10n.mediaVolume,
+  PlayerVerticalSwipeAction.off => strings.l10n.disabled,
 };
 
 /// Prompts for a custom player seek step in seconds (`1..300`).
@@ -209,8 +209,8 @@ Future<void> promptCustomSeekSecondsDialog(
   final raw = await showOrbisTextDialog(
     context: context,
     strings: strings,
-    title: strings.isZh ? '自定义快进 / 快退秒数' : 'Custom Seek Step (Seconds)',
-    label: strings.isZh ? '步进秒数（1 ~ 300）' : 'Seconds (1–300)',
+    title: strings.l10n.customSeekStepSeconds,
+    label: strings.l10n.seconds1300,
     initial: '$currentSeconds',
   );
   if (raw == null) return;
@@ -237,7 +237,7 @@ String videoQualityLabel(VideoQualityProfile profile, AppStrings strings) =>
 /// Human-readable label for [HdrToneMapping].
 String hdrToneMappingLabel(HdrToneMapping mapping, AppStrings strings) =>
     switch (mapping) {
-      HdrToneMapping.auto => strings.isZh ? '自动' : 'Auto',
+      HdrToneMapping.auto => strings.l10n.auto2,
       HdrToneMapping.bt2446a => 'BT.2446a',
       HdrToneMapping.hable => 'Hable',
       HdrToneMapping.reinhard => 'Reinhard',
@@ -246,7 +246,7 @@ String hdrToneMappingLabel(HdrToneMapping mapping, AppStrings strings) =>
 /// Human-readable label for [PlayerEnginePreference].
 String playerEngineLabel(PlayerEnginePreference pref, AppStrings strings) =>
     switch (pref) {
-      PlayerEnginePreference.auto => strings.isZh ? '自动' : 'Auto',
+      PlayerEnginePreference.auto => strings.l10n.auto2,
       PlayerEnginePreference.mediaKit => 'libmpv',
       PlayerEnginePreference.media3 => 'Media3',
     };
@@ -356,9 +356,10 @@ Future<void> captureShortcutDialog(
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            strings.isZh
-                ? '提示：「$captured」同时绑定了「${peerLabels[conflict.key]}」'
-                : 'Note: "$captured" is also assigned to "${peerLabels[conflict.key]}"',
+            strings.l10n.noteIsAlsoAssignedTo(
+              captured,
+              peerLabels[conflict.key] ?? conflict.key,
+            ),
           ),
         ),
       );
@@ -485,92 +486,110 @@ class _InlineAccordionSelectorState<T>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ListTile(
-          leading: Icon(widget.icon, size: 22),
-          title: Text(
-            widget.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          subtitle: widget.subtitle == null
-              ? null
-              : Text(
-                  widget.subtitle!,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 150),
-                child: Text(
-                  widget.currentLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: _expanded ? scheme.primary : scheme.onSurfaceVariant,
-                    fontWeight: _expanded ? FontWeight.w600 : FontWeight.w400,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final trailingMaxW = constraints.maxWidth < 460
+            ? (constraints.maxWidth * 0.34).clamp(96.0, 138.0)
+            : 160.0;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(widget.icon, size: 22),
+              title: Text(
+                widget.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: widget.subtitle == null
+                  ? null
+                  : Text(
+                      widget.subtitle!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: trailingMaxW),
+                    child: Text(
+                      widget.currentLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: _expanded
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                        fontWeight: _expanded
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
+                    ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 4),
-              AnimatedRotation(
-                turns: _expanded ? 0.5 : 0.0,
-                duration: const Duration(milliseconds: 160),
-                child: Icon(
-                  Icons.expand_more_rounded,
-                  size: 20,
-                  color: _expanded ? scheme.primary : scheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-          onTap: () => setState(() => _expanded = !_expanded),
-        ),
-        ClipRect(
-          child: AnimatedSize(
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: _expanded
-                ? Container(
-                    margin: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainerHighest.withValues(
-                        alpha: 0.45,
-                      ),
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                      border: Border.all(
-                        color: scheme.outlineVariant.withValues(alpha: 0.35),
-                      ),
+                  const SizedBox(width: 4),
+                  AnimatedRotation(
+                    turns: _expanded ? 0.5 : 0.0,
+                    duration: const Duration(milliseconds: 160),
+                    child: Icon(
+                      Icons.expand_more_rounded,
+                      size: 20,
+                      color: _expanded
+                          ? scheme.primary
+                          : scheme.onSurfaceVariant,
                     ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (var i = 0; i < widget.options.length; i++) ...[
-                          if (i > 0)
-                            Divider(
-                              height: 1,
-                              indent: 14,
-                              endIndent: 14,
-                              color: scheme.outlineVariant.withValues(
-                                alpha: 0.25,
-                              ),
+                  ),
+                ],
+              ),
+              onTap: () => setState(() => _expanded = !_expanded),
+            ),
+            ClipRect(
+              child: AnimatedSize(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: _expanded
+                    ? Container(
+                        margin: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHighest.withValues(
+                            alpha: 0.45,
+                          ),
+                          borderRadius: BorderRadius.circular(
+                            AppTheme.radiusMd,
+                          ),
+                          border: Border.all(
+                            color: scheme.outlineVariant.withValues(
+                              alpha: 0.35,
                             ),
-                          _buildOptionRow(context, widget.options[i]),
-                        ],
-                      ],
-                    ),
-                  )
-                : const SizedBox.shrink(),
-          ),
-        ),
-      ],
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (var i = 0; i < widget.options.length; i++) ...[
+                              if (i > 0)
+                                Divider(
+                                  height: 1,
+                                  indent: 14,
+                                  endIndent: 14,
+                                  color: scheme.outlineVariant.withValues(
+                                    alpha: 0.25,
+                                  ),
+                                ),
+                              _buildOptionRow(context, widget.options[i]),
+                            ],
+                          ],
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -768,69 +787,82 @@ class TempCacheDirSettingsTile extends ConsumerWidget {
     final strings = ref.watch(appStringsProvider);
     final currentPath = NativeFileBridge.effectiveCacheDirPath(tempCacheDir);
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ListTile(
-          leading: const Icon(Icons.folder_special_outlined),
-          title: Text(
-            strings.isZh ? '应用缓存目录' : 'App Cache Directory',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          subtitle: Text(
-            strings.isZh
-                ? '统一存放外部应用打开暂存、图片/封面缩略图与预览临时缓存：$currentPath'
-                : 'Unified cache for external-app staging, thumbnails & preview temp files: $currentPath',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextButton(
-                onPressed: () async {
-                  var picked = await NativeFileBridge.pickDirectoryPath(
-                    title: strings.isZh
-                        ? '选择应用缓存目录'
-                        : 'Choose App Cache Directory',
-                  );
-                  if (picked == null && context.mounted) {
-                    picked = await showOrbisTextDialog(
-                      context: context,
-                      strings: strings,
-                      title: strings.isZh
-                          ? '设置应用缓存目录'
-                          : 'Set App Cache Directory',
-                      label: strings.isZh ? '本地目录路径' : 'Local folder path',
-                      initial: currentPath,
-                    );
-                  }
-                  if (picked != null && picked.trim().isNotEmpty) {
-                    ref
-                        .read(appSettingsProvider.notifier)
-                        .setTempCacheDir(picked);
-                  }
-                },
-                child: Text(strings.isZh ? '更改' : 'Change'),
-              ),
-              if (tempCacheDir.isNotEmpty)
-                IconButton(
-                  tooltip: strings.isZh ? '恢复默认' : 'Reset to default',
-                  icon: const Icon(Icons.restore_rounded, size: 18),
-                  onPressed: () => ref
-                      .read(appSettingsProvider.notifier)
-                      .setTempCacheDir(''),
-                ),
-              FilledButton.tonalIcon(
-                onPressed: () => showGranularCacheManagerDialog(context, ref),
-                icon: const Icon(Icons.cleaning_services_outlined, size: 16),
-                label: Text(strings.isZh ? '清理缓存' : 'Manage Cache'),
-              ),
-            ],
-          ),
+    Future<void> pickCacheDir() async {
+      var picked = await NativeFileBridge.pickDirectoryPath(
+        title: strings.l10n.chooseAppCacheDirectory,
+      );
+      if (picked == null && context.mounted) {
+        picked = await showOrbisTextDialog(
+          context: context,
+          strings: strings,
+          title: strings.l10n.setAppCacheDirectory,
+          label: strings.l10n.localFolderPath,
+          initial: currentPath,
+        );
+      }
+      if (picked != null && picked.trim().isNotEmpty) {
+        ref.read(appSettingsProvider.notifier).setTempCacheDir(picked);
+      }
+    }
+
+    List<Widget> buildActionButtons() => <Widget>[
+      TextButton(
+        onPressed: pickCacheDir,
+        child: Text(strings.l10n.change),
+      ),
+      if (tempCacheDir.isNotEmpty)
+        IconButton(
+          tooltip: strings.l10n.resetToDefault,
+          icon: const Icon(Icons.restore_rounded, size: 18),
+          onPressed: () =>
+              ref.read(appSettingsProvider.notifier).setTempCacheDir(''),
         ),
-      ],
+      FilledButton.tonalIcon(
+        onPressed: () => showGranularCacheManagerDialog(context, ref),
+        icon: const Icon(Icons.cleaning_services_outlined, size: 16),
+        label: Text(strings.l10n.manageCache),
+      ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isCompact = constraints.maxWidth < 520;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.folder_special_outlined),
+              title: Text(
+                strings.l10n.appCacheDirectory,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                strings.l10n.unifiedCacheForExternalApp(currentPath),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: isCompact
+                  ? null
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: buildActionButtons(),
+                    ),
+            ),
+            if (isCompact)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(56, 0, 16, 12),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: buildActionButtons(),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
@@ -928,12 +960,12 @@ class _GranularCacheManagerDialogState
 
     if (clearExternal) {
       final n = await NativeFileBridge.clearExternalOpenCache(customDir);
-      clearedParts.add(strings.isZh ? '暂存文件 $n 项' : '$n staged files');
+      clearedParts.add(strings.l10n.stagedFiles(n));
     }
     if (clearDir) {
       try {
         final n = await repo.clearDirCache();
-        clearedParts.add(strings.isZh ? '目录缓存 $n 条' : '$n dir caches');
+        clearedParts.add(strings.l10n.dirCaches(n));
       } catch (_) {}
     }
     if (clearArtwork) {
@@ -941,12 +973,12 @@ class _GranularCacheManagerDialogState
       PaintingBinding.instance.imageCache.clearLiveImages();
       clearFolderCoverCache();
       await NativeFileBridge.clearThumbnailDiskCache(customDir);
-      clearedParts.add(strings.isZh ? '图片/封面缓存' : 'artwork cache');
+      clearedParts.add(strings.l10n.artworkCache);
     }
     if (clearArchive) {
       try {
         final n = await repo.clearArchiveCache();
-        clearedParts.add(strings.isZh ? '压缩包索引 $n 条' : '$n archive indexes');
+        clearedParts.add(strings.l10n.archiveIndexes(n));
       } catch (_) {}
     }
 
@@ -956,9 +988,7 @@ class _GranularCacheManagerDialogState
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          strings.isZh
-              ? '已清理：${clearedParts.join(' · ')}'
-              : 'Cleared: ${clearedParts.join(' · ')}',
+          strings.l10n.cleared(clearedParts.join(' · ')),
         ),
       ),
     );
@@ -1000,13 +1030,13 @@ class _GranularCacheManagerDialogState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      strings.isZh ? '分类清理应用缓存' : 'Manage App Cache',
+                      strings.l10n.manageAppCache,
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     Text(
-                      strings.isZh ? '按类型选择要清理的缓存，不会删除站点、收藏、历史与传输任务' : 'Choose cache types to clear. Sites, favorites, history & transfers stay safe.',
+                      strings.l10n.chooseCacheTypesToClear,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),
@@ -1015,7 +1045,7 @@ class _GranularCacheManagerDialogState
                 ),
               ),
               IconButton(
-                tooltip: strings.isZh ? '关闭' : 'Close',
+                tooltip: strings.l10n.close,
                 onPressed: () => Navigator.of(context).pop(),
                 icon: const Icon(Icons.close_rounded, size: 18),
               ),
@@ -1030,44 +1060,32 @@ class _GranularCacheManagerDialogState
           else ...[
             _CacheCategoryCheckTile(
               icon: Icons.open_in_new_rounded,
-              title: strings.isZh
-                  ? '外部打开与预览暂存文件'
-                  : 'External-Open & Preview Staging',
-              subtitle: strings.isZh
-                  ? '${_disk.externalFiles} 个文件 · ${formatFileSize(_disk.externalBytes)}'
-                  : '${_disk.externalFiles} files · ${formatFileSize(_disk.externalBytes)}',
+              title: strings.l10n.externalOpenPreviewStaging,
+              subtitle: strings.l10n.files3(_disk.externalFiles, formatFileSize(_disk.externalBytes)),
               value: _selExternal,
               onChanged: (v) => setState(() => _selExternal = v),
             ),
             const SizedBox(height: 6),
             _CacheCategoryCheckTile(
               icon: Icons.folder_copy_outlined,
-              title: strings.isZh ? '目录列表缓存' : 'Directory Listing Cache',
-              subtitle: strings.isZh
-                  ? '${_coreStats.dirCacheEntries} 个已缓存目录 · ${formatFileSize(_coreStats.dirCacheBytes)}'
-                  : '${_coreStats.dirCacheEntries} cached dirs · ${formatFileSize(_coreStats.dirCacheBytes)}',
+              title: strings.l10n.directoryListingCache,
+              subtitle: strings.l10n.cachedDirs(_coreStats.dirCacheEntries, formatFileSize(_coreStats.dirCacheBytes)),
               value: _selDirCache,
               onChanged: (v) => setState(() => _selDirCache = v),
             ),
             const SizedBox(height: 6),
             _CacheCategoryCheckTile(
               icon: Icons.image_outlined,
-              title: strings.isZh
-                  ? '图片与封面缩略图缓存'
-                  : 'Image & Cover Thumbnail Cache',
-              subtitle: strings.isZh
-                  ? '内存 $_ramImages 张 (${formatFileSize(imgCacheBytes)}) · 封面索引 $_ramCovers 条 · 磁盘 ${formatFileSize(_disk.thumbnailBytes)}'
-                  : 'RAM $_ramImages imgs (${formatFileSize(imgCacheBytes)}) · $_ramCovers covers · Disk ${formatFileSize(_disk.thumbnailBytes)}',
+              title: strings.l10n.imageCoverThumbnailCache,
+              subtitle: strings.l10n.ramImgsCoversDisk(_ramImages, formatFileSize(imgCacheBytes), _ramCovers, formatFileSize(_disk.thumbnailBytes)),
               value: _selArtwork,
               onChanged: (v) => setState(() => _selArtwork = v),
             ),
             const SizedBox(height: 6),
             _CacheCategoryCheckTile(
               icon: Icons.archive_outlined,
-              title: strings.isZh ? '压缩包与预读索引缓存' : 'Archive & Index Cache',
-              subtitle: strings.isZh
-                  ? '${_coreStats.archiveCacheEntries} 个已解析压缩包目录索引'
-                  : '${_coreStats.archiveCacheEntries} parsed archive central directories',
+              title: strings.l10n.archiveIndexCache,
+              subtitle: strings.l10n.parsedArchiveCentralDirectories(_coreStats.archiveCacheEntries),
               value: _selArchive,
               onChanged: (v) => setState(() => _selArchive = v),
             ),
@@ -1084,7 +1102,7 @@ class _GranularCacheManagerDialogState
                         clearArtwork: true,
                         clearArchive: true,
                       ),
-                child: Text(strings.isZh ? '全部清理' : 'Clear All'),
+                child: Text(strings.l10n.clearAll),
               ),
               const Spacer(),
               TextButton(
@@ -1103,8 +1121,8 @@ class _GranularCacheManagerDialogState
                       ),
                 child: Text(
                   _clearing
-                      ? (strings.isZh ? '清理中…' : 'Clearing…')
-                      : (strings.isZh ? '清理所选' : 'Clear Selected'),
+                      ? (strings.l10n.clearing)
+                      : (strings.l10n.clearSelected),
                 ),
               ),
             ],

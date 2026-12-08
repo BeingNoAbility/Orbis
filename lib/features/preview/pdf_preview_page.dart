@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/platform/smart_external_opener.dart';
@@ -115,107 +116,176 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
     final strings = ref.watch(appStringsProvider);
     final proxyUrl = _proxyUrl;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.displayName.isEmpty ? widget.remotePath : widget.displayName,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: [
-          ValueListenableBuilder<({int current, int total})>(
-            valueListenable: _pageNotifier,
-            builder: (context, page, _) {
-              if (page.total <= 0) return const SizedBox.shrink();
-              return Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: Text(
-                        '${page.current} / ${page.total}',
-                        style: Theme.of(context).textTheme.labelMedium,
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.of(context).maybePop(),
+        const SingleActivator(LogicalKeyboardKey.equal, control: true): () {
+          if (_controller.isReady) unawaited(_controller.zoomUp());
+        },
+        const SingleActivator(LogicalKeyboardKey.minus, control: true): () {
+          if (_controller.isReady) unawaited(_controller.zoomDown());
+        },
+        const SingleActivator(LogicalKeyboardKey.digit0, control: true): () {
+          if (_controller.isReady) {
+            unawaited(
+              _controller.setZoom(
+                _controller.centerPosition,
+                _controller.minScale,
+              ),
+            );
+          }
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          appBar: AppBar(
+            title: Text(
+              widget.displayName.isEmpty ? widget.remotePath : widget.displayName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            actions: [
+              ValueListenableBuilder<({int current, int total})>(
+                valueListenable: _pageNotifier,
+                builder: (context, page, _) {
+                  if (page.total <= 0) return const SizedBox.shrink();
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (proxyUrl != null) ...[
+                        IconButton(
+                          tooltip: strings.l10n.zoomOut,
+                          onPressed: () {
+                            if (_controller.isReady) {
+                              unawaited(_controller.zoomDown());
+                            }
+                          },
+                          icon: const Icon(Icons.zoom_out_rounded, size: 20),
+                        ),
+                        IconButton(
+                          tooltip: strings.l10n.fitPage,
+                          onPressed: () {
+                            if (_controller.isReady) {
+                              unawaited(
+                                _controller.setZoom(
+                                  _controller.centerPosition,
+                                  _controller.minScale,
+                                ),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.fit_screen_rounded, size: 19),
+                        ),
+                        IconButton(
+                          tooltip: strings.l10n.zoomIn,
+                          onPressed: () {
+                            if (_controller.isReady) {
+                              unawaited(_controller.zoomUp());
+                            }
+                          },
+                          icon: const Icon(Icons.zoom_in_rounded, size: 20),
+                        ),
+                      ],
+                      Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: Text(
+                            '${page.current} / ${page.total}',
+                            style: Theme.of(context).textTheme.labelMedium,
+                          ),
+                        ),
                       ),
+                      if (proxyUrl != null && page.total > 1) ...[
+                        IconButton(
+                          tooltip: strings.l10n.previousPage,
+                          onPressed: page.current > 1
+                              ? () => unawaited(
+                                  _controller.goToPage(
+                                    pageNumber: page.current - 1,
+                                  ),
+                                )
+                              : null,
+                          icon: const Icon(
+                            Icons.chevron_left_rounded,
+                            size: 22,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: strings.l10n.nextPage,
+                          onPressed: page.current < page.total
+                              ? () => unawaited(
+                                  _controller.goToPage(
+                                    pageNumber: page.current + 1,
+                                  ),
+                                )
+                              : null,
+                          icon: const Icon(
+                            Icons.chevron_right_rounded,
+                            size: 22,
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                },
+              ),
+              if (proxyUrl != null)
+                IconButton(
+                  tooltip: strings.openExternalApp,
+                  onPressed: () => unawaited(_openExternally()),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 20),
+                ),
+            ],
+          ),
+          body: AppTheme.micaBackdrop(
+            context,
+            child: _error != null
+                ? _buildErrorView(context, _error!)
+                : (_resolving || proxyUrl == null)
+                ? const Center(child: CircularProgressIndicator())
+                : PdfViewer.uri(
+                    Uri.parse(proxyUrl),
+                    key: ValueKey<String>('$proxyUrl#$_reloadToken'),
+                    controller: _controller,
+                    preferRangeAccess: true,
+                    useProgressiveLoading: true,
+                    params: PdfViewerParams(
+                      onViewerReady: (document, controller) {
+                        if (!mounted) return;
+                        _pageNotifier.value = (
+                          current: controller.pageNumber ?? 1,
+                          total: document.pages.length,
+                        );
+                      },
+                      onPageChanged: (pageNumber) {
+                        if (!mounted || pageNumber == null) return;
+                        final prev = _pageNotifier.value;
+                        if (prev.current != pageNumber) {
+                          _pageNotifier.value = (
+                            current: pageNumber,
+                            total: prev.total,
+                          );
+                        }
+                      },
+                      loadingBannerBuilder:
+                          (context, bytesDownloaded, totalBytes) {
+                            final progress =
+                                (totalBytes != null && totalBytes > 0)
+                                ? (bytesDownloaded / totalBytes).clamp(0.0, 1.0)
+                                : null;
+                            return Center(
+                              child: CircularProgressIndicator(value: progress),
+                            );
+                          },
+                      errorBannerBuilder: (context, error, _, _) {
+                        return _buildErrorView(context, error.toString());
+                      },
                     ),
                   ),
-                  if (proxyUrl != null && page.total > 1) ...[
-                    IconButton(
-                      onPressed: page.current > 1
-                          ? () => unawaited(
-                              _controller.goToPage(
-                                pageNumber: page.current - 1,
-                              ),
-                            )
-                          : null,
-                      icon: const Icon(Icons.chevron_left_rounded, size: 22),
-                    ),
-                    IconButton(
-                      onPressed: page.current < page.total
-                          ? () => unawaited(
-                              _controller.goToPage(
-                                pageNumber: page.current + 1,
-                              ),
-                            )
-                          : null,
-                      icon: const Icon(Icons.chevron_right_rounded, size: 22),
-                    ),
-                  ],
-                ],
-              );
-            },
           ),
-          if (proxyUrl != null)
-            IconButton(
-              tooltip: strings.openExternalApp,
-              onPressed: () => unawaited(_openExternally()),
-              icon: const Icon(Icons.open_in_new_rounded, size: 20),
-            ),
-        ],
-      ),
-      body: AppTheme.micaBackdrop(
-        context,
-        child: _error != null
-            ? _buildErrorView(context, _error!)
-            : (_resolving || proxyUrl == null)
-            ? const Center(child: CircularProgressIndicator())
-            : PdfViewer.uri(
-                Uri.parse(proxyUrl),
-                key: ValueKey<String>('$proxyUrl#$_reloadToken'),
-                controller: _controller,
-                preferRangeAccess: true,
-                useProgressiveLoading: true,
-                params: PdfViewerParams(
-                  onViewerReady: (document, controller) {
-                    if (!mounted) return;
-                    _pageNotifier.value = (
-                      current: controller.pageNumber ?? 1,
-                      total: document.pages.length,
-                    );
-                  },
-                  onPageChanged: (pageNumber) {
-                    if (!mounted || pageNumber == null) return;
-                    final prev = _pageNotifier.value;
-                    if (prev.current != pageNumber) {
-                      _pageNotifier.value = (
-                        current: pageNumber,
-                        total: prev.total,
-                      );
-                    }
-                  },
-                  loadingBannerBuilder: (context, bytesDownloaded, totalBytes) {
-                    final progress = (totalBytes != null && totalBytes > 0)
-                        ? (bytesDownloaded / totalBytes).clamp(0.0, 1.0)
-                        : null;
-                    return Center(
-                      child: CircularProgressIndicator(value: progress),
-                    );
-                  },
-                  errorBannerBuilder: (context, error, _, _) {
-                    return _buildErrorView(context, error.toString());
-                  },
-                ),
-              ),
+        ),
       ),
     );
   }

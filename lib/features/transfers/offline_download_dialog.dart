@@ -86,18 +86,14 @@ class _OfflineDownloadDialogState
         .toList(growable: false);
     if (urls.isEmpty) {
       setState(() {
-        _error = strings.isZh
-            ? '请输入至少一条下载链接（每行一条）。'
-            : 'Enter at least one download URL (one per line).';
+        _error = strings.l10n.enterAtLeastOneDownload;
       });
       return;
     }
     final tool = _selectedTool ?? (tools.isNotEmpty ? tools.first : '');
     if (tool.isEmpty) {
       setState(() {
-        _error = strings.isZh
-            ? '当前 OpenList 服务端未启用可用的离线下载工具。'
-            : 'No offline download tools are enabled on this OpenList server.';
+        _error = strings.l10n.noOfflineDownloadToolsAre;
       });
       return;
     }
@@ -125,9 +121,7 @@ class _OfflineDownloadDialogState
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            strings.isZh
-                ? '已提交 ${created.length} 个云端离线下载任务（工具：$tool）'
-                : 'Submitted ${created.length} cloud offline task(s) via $tool',
+            strings.l10n.submittedCloudOfflineTaskS(created.length, tool),
           ),
         ),
       );
@@ -175,15 +169,14 @@ class _OfflineDownloadDialogState
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  strings.isZh
-                      ? '添加 OpenList 云端离线下载'
-                      : 'Add Cloud Offline Download',
+                  strings.l10n.addCloudOfflineDownload2,
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
               IconButton(
+                tooltip: strings.l10n.close,
                 visualDensity: VisualDensity.compact,
                 onPressed: _submitting
                     ? null
@@ -205,9 +198,7 @@ class _OfflineDownloadDialogState
                     maxLines: 6,
                     autofocus: true,
                     decoration: InputDecoration(
-                      labelText: strings.isZh
-                          ? '下载链接（每行一条，支持 HTTP / Magnet / ED2K）'
-                          : 'Download URLs (one per line: HTTP / Magnet / ED2K)',
+                      labelText: strings.l10n.downloadUrlsOnePerLine,
                       alignLabelWithHint: true,
                     ),
                   ),
@@ -215,9 +206,7 @@ class _OfflineDownloadDialogState
                   TextField(
                     controller: _pathController,
                     decoration: InputDecoration(
-                      labelText: strings.isZh
-                          ? '云端保存目录'
-                          : 'Target Cloud Directory',
+                      labelText: strings.l10n.targetCloudDirectory,
                     ),
                   ),
                   const SizedBox(height: 14),
@@ -228,7 +217,7 @@ class _OfflineDownloadDialogState
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              strings.isZh ? '下载工具' : 'Tool',
+                              strings.l10n.tool,
                               style: theme.textTheme.labelSmall?.copyWith(
                                 color: scheme.onSurfaceVariant,
                                 fontWeight: FontWeight.w600,
@@ -239,7 +228,7 @@ class _OfflineDownloadDialogState
                               expand: true,
                               value: activeTool,
                               labelOverride: activeTool.isEmpty
-                                  ? (strings.isZh ? '无可用工具' : 'None')
+                                  ? (strings.l10n.none)
                                   : activeTool,
                               items: [
                                 for (final t in tools)
@@ -261,7 +250,7 @@ class _OfflineDownloadDialogState
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              strings.isZh ? '缓存清理策略' : 'Delete Policy',
+                              strings.l10n.deletePolicy,
                               style: theme.textTheme.labelSmall?.copyWith(
                                 color: scheme.onSurfaceVariant,
                                 fontWeight: FontWeight.w600,
@@ -274,25 +263,19 @@ class _OfflineDownloadDialogState
                               items: [
                                 OrbisDropdownItem<String>(
                                   value: 'delete_on_upload_succeed',
-                                  label: strings.isZh
-                                      ? '上传成功后删除'
-                                      : 'Delete on succeed',
+                                  label: strings.l10n.deleteOnSucceed,
                                 ),
                                 OrbisDropdownItem<String>(
                                   value: 'delete_on_upload_failed',
-                                  label: strings.isZh
-                                      ? '上传失败时删除'
-                                      : 'Delete on fail',
+                                  label: strings.l10n.deleteOnFail,
                                 ),
                                 OrbisDropdownItem<String>(
                                   value: 'delete_never',
-                                  label: strings.isZh ? '永不删除' : 'Never delete',
+                                  label: strings.l10n.neverDelete,
                                 ),
                                 OrbisDropdownItem<String>(
                                   value: 'delete_always',
-                                  label: strings.isZh
-                                      ? '总是删除'
-                                      : 'Always delete',
+                                  label: strings.l10n.alwaysDelete,
                                 ),
                               ],
                               onChanged: (v) =>
@@ -338,7 +321,7 @@ class _OfflineDownloadDialogState
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.cloud_download_rounded, size: 16),
-                label: Text(strings.isZh ? '提交离线任务' : 'Submit Task'),
+                label: Text(strings.l10n.submitTask),
               ),
             ],
           ),

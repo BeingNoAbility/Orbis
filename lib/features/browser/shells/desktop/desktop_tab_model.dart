@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 
 /// Desktop file browser layout mode.
@@ -108,11 +109,11 @@ class DesktopBrowserTab {
 
   /// Localized display label for the tab strip.
   String displayLabel({required bool isZh}) => switch (section) {
-    DesktopContentSection.hub => isZh ? '全部位置' : 'All Locations',
-    DesktopContentSection.favorites => isZh ? '收藏夹' : 'Favorites',
-    DesktopContentSection.history => isZh ? '最近访问' : 'Recent History',
+    DesktopContentSection.hub => AppStrings.l10nFor(isZh).allLocations,
+    DesktopContentSection.favorites => AppStrings.l10nFor(isZh).favorites3,
+    DesktopContentSection.history => AppStrings.l10nFor(isZh).recentHistory,
     DesktopContentSection.files =>
-      path == '/' || path.isEmpty ? (isZh ? '根目录' : 'Home') : label,
+      path == '/' || path.isEmpty ? (AppStrings.l10nFor(isZh).home) : label,
   };
 
   /// Concise display label derived from [path].

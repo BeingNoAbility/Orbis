@@ -55,7 +55,7 @@ Future<String?> showDesktopEntryContextMenu({
     OrbisMenuAction(
       OrbisMenuItem(
         id: 'remote_copy',
-        label: strings.isZh ? '复制' : 'Copy',
+        label: strings.l10n.copy2,
         icon: Icons.copy_rounded,
         trailingHint: hint('copy') ?? 'Ctrl+C',
       ),
@@ -64,7 +64,7 @@ Future<String?> showDesktopEntryContextMenu({
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'remote_cut',
-          label: strings.isZh ? '剪切' : 'Cut',
+          label: strings.l10n.cut,
           icon: Icons.content_cut_rounded,
           trailingHint: hint('cut') ?? 'Ctrl+X',
         ),
@@ -73,9 +73,9 @@ Future<String?> showDesktopEntryContextMenu({
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'remote_paste',
-          label: strings.isZh
-              ? '粘贴到此（${clip.isCut ? '移动' : '复制'} ${clip.names.length} 项）'
-              : 'Paste Here (${clip.isCut ? 'Move' : 'Copy'} ${clip.names.length})',
+          label: clip.isCut
+              ? (strings.l10n.pasteHereMove(clip.names.length))
+              : (strings.l10n.pasteHereCopy(clip.names.length)),
           icon: Icons.content_paste_rounded,
           trailingHint: hint('paste') ?? 'Ctrl+V',
         ),
@@ -83,7 +83,7 @@ Future<String?> showDesktopEntryContextMenu({
     OrbisMenuAction(
       OrbisMenuItem(
         id: 'remote_copy_to',
-        label: strings.isZh ? '复制到…' : 'Copy to…',
+        label: strings.l10n.copyTo,
         icon: Icons.file_copy_outlined,
       ),
     ),
@@ -91,7 +91,7 @@ Future<String?> showDesktopEntryContextMenu({
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'remote_move',
-          label: strings.isZh ? '移动到…' : 'Move to…',
+          label: strings.l10n.moveTo,
           icon: Icons.drive_file_move_outlined,
         ),
       ),
@@ -100,14 +100,14 @@ Future<String?> showDesktopEntryContextMenu({
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'download',
-          label: strings.isZh ? '下载到…' : 'Download to…',
+          label: strings.l10n.downloadTo,
           icon: Icons.download_outlined,
         ),
       ),
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'share_link',
-          label: strings.isZh ? '分享直链 / 二维码' : 'Share Link / QR',
+          label: strings.l10n.shareLinkQr,
           icon: Icons.share_outlined,
         ),
       ),
@@ -123,8 +123,8 @@ Future<String?> showDesktopEntryContextMenu({
       OrbisMenuItem(
         id: 'pin',
         label: isStarred
-            ? (strings.isZh ? '取消收藏' : 'Remove from Favorites')
-            : (strings.isZh ? '加入收藏夹' : 'Add to Favorites'),
+            ? (strings.l10n.removeFromFavorites)
+            : (strings.l10n.addToFavorites),
         icon: isStarred ? Icons.star_rounded : Icons.star_border_rounded,
       ),
     ),
@@ -201,9 +201,9 @@ Future<String?> showDesktopBlankContextMenu({
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'remote_paste',
-          label: strings.isZh
-              ? '粘贴到此（${clip.isCut ? '移动' : '复制'} ${clip.names.length} 项）'
-              : 'Paste Here (${clip.isCut ? 'Move' : 'Copy'} ${clip.names.length})',
+          label: clip.isCut
+              ? (strings.l10n.pasteHereMove(clip.names.length))
+              : (strings.l10n.pasteHereCopy(clip.names.length)),
           icon: Icons.content_paste_rounded,
           trailingHint: shortcuts['paste'] ?? 'Ctrl+V',
         ),
@@ -229,7 +229,7 @@ Future<String?> showDesktopBlankContextMenu({
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'offline_download',
-          label: strings.isZh ? '添加云端离线下载' : 'Add Cloud Offline Download',
+          label: strings.l10n.addCloudOfflineDownload,
           icon: Icons.cloud_download_outlined,
         ),
       ),

@@ -77,9 +77,7 @@ class ServerFormDialog extends ConsumerWidget {
                     },
                     icon: const Icon(Icons.hub_rounded, size: 17),
                     label: Text(
-                      strings.isZh
-                          ? '没有现成 OpenList 服务？一键启动本机聚合引擎 →'
-                          : 'No OpenList server yet? Launch Local Engine →',
+                      strings.l10n.noOpenlistServerYetLaunch,
                     ),
                   ),
                 ),

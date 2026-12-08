@@ -142,9 +142,9 @@ class DesktopTabStrip extends ConsumerWidget {
           ),
           if (onToggleSplitView != null)
             IconButton(
-              tooltip: strings.isZh
-                  ? (splitViewOpen ? '关闭双栏分屏' : '开启双栏分屏（跨盘搬运）')
-                  : (splitViewOpen ? 'Close Split View' : 'Toggle Split View'),
+              tooltip: splitViewOpen
+                  ? (strings.l10n.closeSplitView)
+                  : (strings.l10n.toggleSplitView),
               visualDensity: VisualDensity.compact,
               iconSize: 16,
               onPressed: onToggleSplitView,
@@ -263,9 +263,7 @@ class DesktopSortHeader extends ConsumerWidget {
         children: [
           Expanded(child: headerCell(strings.colName, SortField.name)),
           _ColumnResizeHandle(
-            tooltip: strings.isZh
-                ? '拖动调整「名称 / 大小」列宽（双击恢复默认）'
-                : 'Drag to resize Name/Size (double-click to reset)',
+            tooltip: strings.l10n.dragToResizeNameSize,
             onDragDelta: onResizeSize,
             onReset: onResetColumnWidths,
           ),
@@ -278,9 +276,7 @@ class DesktopSortHeader extends ConsumerWidget {
             ),
           ),
           _ColumnResizeHandle(
-            tooltip: strings.isZh
-                ? '拖动调整「大小 / 修改时间」列宽（双击恢复默认）'
-                : 'Drag to resize Size/Modified (double-click to reset)',
+            tooltip: strings.l10n.dragToResizeSizeModified,
             onDragDelta: onResizeModified,
             onReset: onResetColumnWidths,
           ),
@@ -372,7 +368,7 @@ class _ColumnResizeHandleState extends State<_ColumnResizeHandle> {
 }
 
 /// Thumbnail grid card for a single file or folder in Desktop Grid mode.
-class DesktopGridFileCard extends StatelessWidget {
+class DesktopGridFileCard extends ConsumerWidget {
   /// Creates the grid card.
   const DesktopGridFileCard({
     required this.entry,
@@ -395,7 +391,7 @@ class DesktopGridFileCard extends StatelessWidget {
   final GestureTapDownCallback onSecondaryTapDown;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return GestureDetector(
@@ -444,7 +440,9 @@ class DesktopGridFileCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        entry.isDir ? 'Folder' : formatFileSize(entry.size),
+                        entry.isDir
+                            ? ref.watch(appStringsProvider).folder
+                            : formatFileSize(entry.size),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.labelSmall?.copyWith(
@@ -492,7 +490,7 @@ class DesktopLoadMoreRow extends ConsumerWidget {
             : TextButton(
                 onPressed: onLoadMore,
                 child: Text(
-                  ref.watch(appStringsProvider).isZh ? '加载更多' : 'Load more',
+                  ref.watch(appStringsProvider).l10n.loadMore,
                 ),
               ),
       ),
@@ -573,9 +571,7 @@ class DesktopSelectionBar extends ConsumerWidget {
       child: Row(
         children: [
           Text(
-            strings.isZh
-                ? '已选 ${selected.length} 项'
-                : '${selected.length} selected',
+            strings.l10n.selected(selected.length),
             style: theme.textTheme.labelMedium?.copyWith(
               fontWeight: FontWeight.w700,
               color: scheme.primary,
@@ -593,25 +589,25 @@ class DesktopSelectionBar extends ConsumerWidget {
                     TextButton.icon(
                       onPressed: onCopy,
                       icon: const Icon(Icons.copy_rounded, size: 15),
-                      label: Text(strings.isZh ? '复制' : 'Copy'),
+                      label: Text(strings.l10n.copy2),
                     ),
                   if (onCopyTo != null)
                     TextButton.icon(
                       onPressed: onCopyTo,
                       icon: const Icon(Icons.file_copy_outlined, size: 15),
-                      label: Text(strings.isZh ? '复制到…' : 'Copy to…'),
+                      label: Text(strings.l10n.copyTo),
                     ),
                   if (onCut != null && canMove)
                     TextButton.icon(
                       onPressed: onCut,
                       icon: const Icon(Icons.content_cut_rounded, size: 15),
-                      label: Text(strings.isZh ? '剪切' : 'Cut'),
+                      label: Text(strings.l10n.cut),
                     ),
                   if (onCopyToSplit != null)
                     TextButton.icon(
                       onPressed: onCopyToSplit,
                       icon: const Icon(Icons.arrow_forward_rounded, size: 15),
-                      label: Text(strings.isZh ? '复制到右栏' : 'Copy Right'),
+                      label: Text(strings.l10n.copyRight),
                     ),
                   if (onMoveTo != null && canMove)
                     TextButton.icon(
@@ -620,7 +616,7 @@ class DesktopSelectionBar extends ConsumerWidget {
                         Icons.drive_file_move_outlined,
                         size: 15,
                       ),
-                      label: Text(strings.isZh ? '移动到…' : 'Move to…'),
+                      label: Text(strings.l10n.moveTo),
                     ),
                   if (onDownload != null && hasFiles)
                     TextButton.icon(
@@ -635,7 +631,7 @@ class DesktopSelectionBar extends ConsumerWidget {
                         Icons.drive_file_rename_outline,
                         size: 15,
                       ),
-                      label: Text(strings.isZh ? '重命名 (F2)' : 'Rename (F2)'),
+                      label: Text(strings.l10n.renameF2),
                     ),
                   if (canDelete)
                     TextButton.icon(
@@ -651,7 +647,7 @@ class DesktopSelectionBar extends ConsumerWidget {
             ),
           ),
           IconButton(
-            tooltip: strings.isZh ? '取消选择 (Esc)' : 'Clear selection (Esc)',
+            tooltip: strings.l10n.clearSelectionEsc,
             visualDensity: VisualDensity.compact,
             onPressed: onClear,
             icon: const Icon(Icons.close, size: 16),
@@ -705,10 +701,8 @@ class DesktopStatusBar extends ConsumerWidget {
     );
     final strings = ref.watch(appStringsProvider);
     final speedLabel = speedLimitBps <= 0
-        ? (strings.isZh ? '限速：不限速' : 'Speed: Unlimited')
-        : (strings.isZh
-              ? '限速：${formatFileSize(speedLimitBps)}/s'
-              : 'Cap: ${formatFileSize(speedLimitBps)}/s');
+        ? (strings.l10n.speedUnlimited)
+        : (strings.l10n.capS(formatFileSize(speedLimitBps)));
 
     return Container(
       height: 32,
@@ -725,13 +719,9 @@ class DesktopStatusBar extends ConsumerWidget {
             )
           else ...[
             Text(
-              strings.isZh
-                  ? (state.total > state.entries.length
-                        ? '已加载 ${state.entries.length} / 共 ${state.total} 项'
-                        : '共 ${state.entries.length} 项')
-                  : (state.total > state.entries.length
-                        ? '${state.entries.length} loaded of ${state.total}'
-                        : '${state.entries.length} items'),
+              state.total > state.entries.length
+                  ? (strings.l10n.loadedOf(state.entries.length, state.total))
+                  : (strings.l10n.items(state.entries.length)),
               style: theme.textTheme.labelSmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
@@ -739,9 +729,7 @@ class DesktopStatusBar extends ConsumerWidget {
             if (selected.isNotEmpty) ...[
               const SizedBox(width: 12),
               Text(
-                strings.isZh
-                    ? '已选 ${selected.length} 项${totalBytes > 0 ? ' (${formatFileSize(totalBytes)})' : ''}'
-                    : '${selected.length} selected${totalBytes > 0 ? ' (${formatFileSize(totalBytes)})' : ''}',
+                strings.l10n.selected2(selected.length, totalBytes > 0 ? ' (${formatFileSize(totalBytes)})' : ''),
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: scheme.primary,
                   fontWeight: FontWeight.w600,
@@ -757,7 +745,7 @@ class DesktopStatusBar extends ConsumerWidget {
                   borderRadius: BorderRadius.circular(AppTheme.radiusSm),
                 ),
                 child: Text(
-                  strings.isZh ? '本地缓存' : 'SWR cache',
+                  strings.l10n.swrCache,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: scheme.primary,
                     fontWeight: FontWeight.w500,
@@ -783,9 +771,7 @@ class DesktopStatusBar extends ConsumerWidget {
                     ),
                     const SizedBox(width: 4),
                     Text(
-                      strings.isZh
-                          ? '$runningCount 个传输中'
-                          : '$runningCount active',
+                      strings.l10n.active(runningCount),
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: AppTheme.accent,
                         fontWeight: FontWeight.w700,
@@ -813,12 +799,12 @@ class DesktopStatusBar extends ConsumerWidget {
                   maxWidth: 220,
                   entries: <OrbisMenuEntry>[
                     OrbisMenuHeader(
-                      strings.isZh ? '全局传输限速' : 'Transfer Speed Cap',
+                      strings.l10n.transferSpeedCap,
                     ),
                     OrbisMenuAction(
                       OrbisMenuItem(
                         id: '0',
-                        label: strings.isZh ? '不限速' : 'Unlimited',
+                        label: strings.l10n.unlimited,
                         checked: speedLimitBps <= 0,
                       ),
                     ),
@@ -854,7 +840,7 @@ class DesktopStatusBar extends ConsumerWidget {
                     OrbisMenuAction(
                       OrbisMenuItem(
                         id: '-1',
-                        label: strings.isZh ? '自定义限速…' : 'Custom speed…',
+                        label: strings.l10n.customSpeed,
                         icon: Icons.tune_rounded,
                       ),
                     ),

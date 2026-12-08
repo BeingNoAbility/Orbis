@@ -89,12 +89,12 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
     final subFont = ref.watch(subtitleFontProvider);
 
     final categories = <(IconData, String)>[
-      (Icons.video_settings_rounded, strings.isZh ? '播放与画质' : 'Playback'),
+      (Icons.video_settings_rounded, strings.l10n.playback),
       (
         Icons.closed_caption_rounded,
-        strings.isZh ? '字幕与音频' : 'Subtitles & Audio',
+        strings.l10n.subtitlesAudio,
       ),
-      (Icons.palette_rounded, strings.isZh ? '浏览与外观' : 'Browsing & Look'),
+      (Icons.palette_rounded, strings.l10n.browsingLook),
     ];
 
     final optionSpecs = <_TvSettingOptionSpec>[
@@ -102,9 +102,7 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         _TvSettingOptionSpec(
           icon: Icons.video_settings_outlined,
           title: strings.playerEngineTitle,
-          subtitle: strings.isZh
-              ? '按确认键切换：自动 / libmpv / Media3（推荐自动或 Media3 硬解）'
-              : 'Press OK to cycle: Auto / libmpv / Media3',
+          subtitle: strings.l10n.pressOkToCycleAuto,
           valueLabel: playerEngineLabel(engine, strings),
           onTap: () {
             const order = PlayerEnginePreference.values;
@@ -115,9 +113,7 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         _TvSettingOptionSpec(
           icon: Icons.memory_outlined,
           title: strings.hwdecModeTitle,
-          subtitle: strings.isZh
-              ? '遇到特定 10bit/HDR 片源花屏时可切为纯软解'
-              : 'Switch to software decode if a video exhibits artifacts',
+          subtitle: strings.l10n.switchToSoftwareDecodeIf,
           valueLabel: hwdecModeLabel(settings.hwdecMode, strings),
           onTap: () {
             const order = HwdecMode.values;
@@ -141,10 +137,8 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         ),
         _TvSettingOptionSpec(
           icon: Icons.fast_forward_rounded,
-          title: strings.isZh ? '快进 / 快退步进秒数' : 'Seek Forward / Back Step',
-          subtitle: strings.isZh
-              ? '按确认键切换：5秒 / 10秒 / 15秒 / 30秒 / 60秒（遥控器左右键与快捷按钮共用）'
-              : 'Press OK to cycle: 5s / 10s / 15s / 30s / 60s',
+          title: strings.l10n.seekForwardBackStep,
+          subtitle: strings.l10n.pressOkToCycle5s,
           valueLabel: '${settings.playerSeekSeconds}s',
           onTap: () {
             const presets = <int>[5, 10, 15, 30, 60];
@@ -160,8 +154,8 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
           title: strings.audioPassthroughTitle,
           subtitle: strings.audioPassthroughSubtitle,
           valueLabel: settings.audioPassthrough
-              ? (strings.isZh ? '已开启' : 'On')
-              : (strings.isZh ? '已关闭' : 'Off'),
+              ? (strings.l10n.l10nOn)
+              : (strings.l10n.off),
           highlighted: settings.audioPassthrough,
           onTap: () =>
               settingsNotifier.setAudioPassthrough(!settings.audioPassthrough),
@@ -169,9 +163,7 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         _TvSettingOptionSpec(
           icon: Icons.closed_caption_outlined,
           title: strings.subtitleEncodingTitle,
-          subtitle: strings.isZh
-              ? '自动识别 UTF-8 / GBK / Big5 字幕防止中文乱码'
-              : 'Auto-detect UTF-8 / GBK / Big5 to prevent garbled text',
+          subtitle: strings.l10n.autoDetectUtf8Gbk,
           valueLabel: subCodepage.label,
           onTap: () {
             const order = SubtitleCodepagePreference.values;
@@ -182,11 +174,9 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         _TvSettingOptionSpec(
           icon: Icons.font_download_outlined,
           title: strings.subtitleFontTitle,
-          subtitle: strings.isZh
-              ? '用于 ASS / SRT 中文字幕缺失字体时的回退渲染'
-              : 'Fallback font for ASS / SRT Chinese subtitles',
+          subtitle: strings.l10n.fallbackFontForAssSrt,
           valueLabel: subFont.isEmpty
-              ? (strings.isZh ? '跟随系统' : 'System')
+              ? (strings.l10n.themeSystem)
               : subFont,
           onTap: () {
             const fonts = <String>[
@@ -203,15 +193,11 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
       if (_selectedCategory == 2) ...[
         _TvSettingOptionSpec(
           icon: Icons.movie_filter_rounded,
-          title: strings.isZh
-              ? '仅显示媒体文件（视频 / 音频 / 图片）'
-              : 'Media-Only Filter (Video / Audio / Photo)',
-          subtitle: strings.isZh
-              ? '开启后自动隐藏 .nfo / .ass / .srt 与海报侧车文件，只保留可浏览的媒体内容'
-              : 'Hides .nfo / .ass / .srt and cover sidecar clutter on TV',
+          title: strings.l10n.mediaOnlyFilterVideoAudio,
+          subtitle: strings.l10n.hidesNfoAssSrtAnd,
           valueLabel: settings.tvMediaOnlyFilter
-              ? (strings.isZh ? '已开启' : 'On')
-              : (strings.isZh ? '显示全部' : 'Show All'),
+              ? (strings.l10n.l10nOn)
+              : (strings.l10n.showAll),
           highlighted: settings.tvMediaOnlyFilter,
           onTap: () => settingsNotifier.setTvMediaOnlyFilter(
             !settings.tvMediaOnlyFilter,
@@ -220,9 +206,7 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         _TvSettingOptionSpec(
           icon: Icons.translate_rounded,
           title: strings.languageLabel,
-          subtitle: strings.isZh
-              ? '按确认键在跟随系统 / 简体中文 / English 间切换'
-              : 'Press OK to cycle System / Simplified Chinese / English',
+          subtitle: strings.l10n.pressOkToCycleSystem,
           valueLabel: switch (settings.languagePreference) {
             AppLanguagePreference.system => strings.languageSystem,
             AppLanguagePreference.zh => '简体中文',
@@ -239,9 +223,7 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         _TvSettingOptionSpec(
           icon: Icons.palette_outlined,
           title: strings.themeModeLabel,
-          subtitle: strings.isZh
-              ? '客厅观影推荐保持深色模式以减少反光'
-              : 'Dark mode is recommended for living-room viewing',
+          subtitle: strings.l10n.darkModeIsRecommendedFor,
           valueLabel: switch (settings.themeMode) {
             ThemeMode.system => strings.themeSystem,
             ThemeMode.light => strings.themeLight,
@@ -256,27 +238,23 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         ),
         _TvSettingOptionSpec(
           icon: Icons.cleaning_services_outlined,
-          title: strings.isZh ? '分类清理应用缓存' : 'Manage App Cache',
-          subtitle: strings.isZh ? '按类型清理目录列表、图片封面、暂存文件与压缩包索引缓存（保留站点配置）' : 'Selectively clear directory, artwork, staging & archive caches',
-          valueLabel: strings.isZh ? '清理缓存' : 'Manage',
+          title: strings.l10n.manageAppCache,
+          subtitle: strings.l10n.selectivelyClearDirectoryArtworkStaging,
+          valueLabel: strings.l10n.manage2,
           onTap: () => showGranularCacheManagerDialog(context, ref),
         ),
         _TvSettingOptionSpec(
           icon: Icons.sync_alt_rounded,
-          title: strings.isZh ? '跨设备配置同步（导入 / 导出）' : 'Cross-Device Config Sync',
-          subtitle: strings.isZh
-              ? '生成同步二维码或导入其他设备的站点配置（默认不含密码）'
-              : 'Generate sync QR or import site config bundle',
-          valueLabel: strings.isZh ? '同步配置' : 'Sync',
+          title: strings.l10n.crossDeviceConfigSync2,
+          subtitle: strings.l10n.generateSyncQrOrImport,
+          valueLabel: strings.l10n.l10nSync,
           onTap: () => showConfigSyncDialog(context),
         ),
         _TvSettingOptionSpec(
           icon: Icons.auto_awesome_outlined,
-          title: strings.isZh ? '重新运行首次启动向导' : 'Run Setup Wizard Again',
-          subtitle: strings.isZh
-              ? '重新打开欢迎引导与手机扫码配对流程'
-              : 'Re-open the welcome guide & phone QR pairing flow',
-          valueLabel: strings.isZh ? '打开向导' : 'Launch',
+          title: strings.l10n.runSetupWizardAgain,
+          subtitle: strings.l10n.reOpenTheWelcomeGuide,
+          valueLabel: strings.l10n.launch,
           onTap: () => context.push('/onboarding'),
         ),
       ],
@@ -344,12 +322,25 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
                           children: [
                             AppTheme.brandLogo(size: 24),
                             const SizedBox(width: 8),
-                            const Text(
-                              'Orbis TV',
+                            const Expanded(
+                              child: Text(
+                                'Orbis TV',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'v3.0.0',
                               style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
+                                color: Colors.white.withValues(alpha: 0.72),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                           ],

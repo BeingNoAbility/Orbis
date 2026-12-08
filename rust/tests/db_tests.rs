@@ -379,3 +379,195 @@ fn folder_password_longest_prefix_match() {
         None
     );
 }
+
+#[test]
+fn folder_password_is_sealed_at_rest_when_vault_key_is_set() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("vault.sqlite3");
+    let db = Database::open(&db_path).unwrap();
+    let key = [0xA5u8; 32];
+    db.set_folder_key(key);
+    db.upsert_server(&sample_server("s1")).unwrap();
+    db.save_folder_password("s1", "/Secret", "ultra-secret-folder-pass", 500)
+        .unwrap();
+
+    // Verify plaintext does not appear in raw SQLite bytes.
+    let raw_bytes = std::fs::read(&db_path).unwrap();
+    let needle = b"ultra-secret-folder-pass";
+    assert!(
+        !raw_bytes.windows(needle.len()).any(|w| w == needle),
+        "folder password must not be stored plaintext in SQLite when vault key is set"
+    );
+
+    // Verify round-trip read with the same key succeeds.
+    assert_eq!(
+        db.get_folder_password("s1", "/Secret").unwrap().as_deref(),
+        Some("ultra-secret-folder-pass")
+    );
+    assert_eq!(
+        db.get_folder_password_for_path("s1", "/Secret/Sub/movie.mkv")
+            .unwrap()
+            .as_deref(),
+        Some("ultra-secret-folder-pass")
+    );
+}
+
+#[test]
+fn local_playback_progress_and_transfer_crash_recovery_work() {
+    use rust_lib_orbis::models::LOCAL_SERVER_ID;
+
+    let db = Database::open_in_memory().unwrap();
+    let local_prog = PlaybackProgress {
+        server_id: LOCAL_SERVER_ID.to_string(),
+        remote_path: "/home/user/movie.mkv".to_string(),
+        position_ms: 95_000,
+        duration_ms: 3_600_000,
+        updated_at: 2_000,
+    };
+    db.save_playback_progress(&local_prog).unwrap();
+    let got = db
+        .get_playback_progress(LOCAL_SERVER_ID, "/home/user/movie.mkv")
+        .unwrap()
+        .expect("local progress must persist");
+    assert_eq!(got.position_ms, 95_000);
+    let recent = db.list_recent_playback_progress(LOCAL_SERVER_ID, 10).unwrap();
+    assert_eq!(recent.len(), 1);
+
+    db.upsert_server(&sample_server("s1")).unwrap();
+    let mut running = sample_task("t-run", "s1");
+    running.status = TransferStatus::Running;
+    db.upsert_transfer_task(&running).unwrap();
+    db.set_transfer_delete_source("t-run", true).unwrap();
+    assert!(db.get_transfer_delete_source("t-run").unwrap());
+
+    let recovered = db.recover_interrupted_transfers(9_999).unwrap();
+    assert_eq!(recovered, 1);
+    assert_eq!(
+        db.get_transfer_task("t-run").unwrap().unwrap().status,
+        TransferStatus::Paused
+    );
+}
+
+#[test]
+fn migrates_legacy_v0_schema_to_current_user_version_with_dedicated_reader() {
+    use rust_lib_orbis::db::CURRENT_SCHEMA_VERSION;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("legacy_v0.sqlite3");
+
+    // Seed a legacy v0 schema (user_version == 0, no local_playback_progress, no delete_source).
+    {
+        let raw = rusqlite::Connection::open(&db_path).unwrap();
+        raw.execute_batch(
+            r#"
+            CREATE TABLE servers (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                server_type TEXT NOT NULL,
+                base_url TEXT NOT NULL,
+                username TEXT NOT NULL DEFAULT '',
+                password TEXT NOT NULL DEFAULT '',
+                root_path TEXT NOT NULL DEFAULT '/',
+                allow_insecure_tls INTEGER NOT NULL DEFAULT 0,
+                max_concurrency INTEGER NOT NULL DEFAULT 4,
+                created_at INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE transfer_tasks (
+                id TEXT PRIMARY KEY,
+                server_id TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                remote_path TEXT NOT NULL,
+                local_path TEXT NOT NULL,
+                file_name TEXT NOT NULL,
+                total_bytes INTEGER NOT NULL DEFAULT 0,
+                transferred_bytes INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'pending',
+                error_message TEXT,
+                etag TEXT,
+                created_at INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0
+            );
+            "#,
+        )
+        .unwrap();
+        raw.execute(
+            "INSERT INTO servers (id, name, server_type, base_url) VALUES ('s-legacy', 'Legacy', 'openlist', 'http://localhost')",
+            [],
+        )
+        .unwrap();
+    }
+
+    let db = Database::open(&db_path).expect("upgrade open");
+    assert_eq!(db.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+    assert!(
+        db.has_dedicated_reader(),
+        "file-backed WAL database must open a dedicated read-only reader connection"
+    );
+    let legacy = db.get_server("s-legacy").unwrap().expect("preserved row");
+    assert_eq!(legacy.name, "Legacy");
+
+    // Verify v2 + v3 migrated objects work cleanly.
+    db.save_playback_progress(&PlaybackProgress {
+        server_id: rust_lib_orbis::models::LOCAL_SERVER_ID.to_string(),
+        remote_path: "/tmp/a.mkv".to_string(),
+        position_ms: 42_000,
+        duration_ms: 100_000,
+        updated_at: 10,
+    })
+    .unwrap();
+    let task = sample_task("t-mig", "s-legacy");
+    db.upsert_transfer_task(&task).unwrap();
+    db.set_transfer_delete_source("t-mig", true).unwrap();
+    assert!(db.get_transfer_delete_source("t-mig").unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wal_read_write_split_handles_concurrent_blocking_stress() {
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("stress.sqlite3")).unwrap());
+    db.upsert_server(&sample_server("s1")).unwrap();
+
+    let mut handles = Vec::new();
+    for w in 0..4 {
+        let db = Arc::clone(&db);
+        handles.push(tokio::spawn(async move {
+            for i in 0..25 {
+                let path = format!("/Movies/w{w}_{i}.mkv");
+                let p = PlaybackProgress {
+                    server_id: "s1".to_string(),
+                    remote_path: path,
+                    position_ms: (i as i64 + 1) * 1000,
+                    duration_ms: 60_000,
+                    updated_at: (w * 100 + i) as i64,
+                };
+                db.run_blocking(move |d| d.save_playback_progress(&p))
+                    .await
+                    .unwrap();
+            }
+        }));
+    }
+    for _ in 0..8 {
+        let db = Arc::clone(&db);
+        handles.push(tokio::spawn(async move {
+            for _ in 0..40 {
+                let _ = db
+                    .run_blocking(|d| d.list_recent_playback_progress("s1", 20))
+                    .await
+                    .unwrap();
+                let _ = db.run_blocking(|d| d.list_servers()).await.unwrap();
+            }
+        }));
+    }
+    for h in handles {
+        h.await.unwrap();
+    }
+
+    let recent = db
+        .run_blocking(|d| d.list_recent_playback_progress("s1", 50))
+        .await
+        .unwrap();
+    assert_eq!(recent.len(), 50);
+}

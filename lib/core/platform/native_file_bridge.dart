@@ -114,9 +114,20 @@ abstract final class NativeFileBridge {
 
   static String _cacheRootPath([String? customCacheDir]) {
     final trimmed = (customCacheDir ?? '').trim();
-    return trimmed.isNotEmpty
-        ? trimmed
-        : p.join(Directory.systemTemp.path, 'orbis_cache');
+    if (trimmed.isNotEmpty) return trimmed;
+    if (!kIsWeb && Platform.isLinux) {
+      // Never default to world-writable `/tmp/orbis_cache` on Linux (symlink risk
+      // + cleared on reboot). Prefer XDG_CACHE_HOME/orbis or $HOME/.cache/orbis.
+      final xdgCache = (Platform.environment['XDG_CACHE_HOME'] ?? '').trim();
+      if (xdgCache.isNotEmpty) {
+        return p.join(xdgCache, 'orbis');
+      }
+      final home = (Platform.environment['HOME'] ?? '').trim();
+      if (home.isNotEmpty) {
+        return p.join(home, '.cache', 'orbis');
+      }
+    }
+    return p.join(Directory.systemTemp.path, 'orbis_cache');
   }
 
   /// Resolves the display path of the unified Orbis cache root without
@@ -134,6 +145,13 @@ abstract final class NativeFileBridge {
     final dir = Directory(_cacheRootPath(customCacheDir));
     if (!dir.existsSync()) {
       dir.createSync(recursive: true);
+      if (!kIsWeb && (Platform.isLinux || Platform.isMacOS)) {
+        try {
+          Process.runSync('chmod', <String>['700', dir.path]);
+        } catch (_) {
+          // Best-effort owner-only permissions on POSIX cache directory.
+        }
+      }
     }
     return dir;
   }
@@ -165,6 +183,20 @@ abstract final class NativeFileBridge {
     return dir;
   }
 
+  /// Deterministic 64-bit FNV-1a hex digest stable across process restarts
+  /// (unlike Dart's per-isolate salted `String.hashCode`).
+  static String _stableHashHex(String input) {
+    var h1 = 0x811c9dc5;
+    var h2 = 0x9e3779b9;
+    for (final unit in input.codeUnits) {
+      h1 ^= unit & 0xff;
+      h1 = (h1 * 0x01000193) & 0xffffffff;
+      h2 ^= (unit >> 8) ^ (unit & 0xff);
+      h2 = ((h2 * 0x85ebca6b) ^ (h1 >> 7)) & 0xffffffff;
+    }
+    return '${h1.toRadixString(16).padLeft(8, '0')}${h2.toRadixString(16).padLeft(8, '0')}';
+  }
+
   /// Returns a deterministic local cache path for staging [entry] for external open.
   static String tempCachePathFor({
     required String serverId,
@@ -173,9 +205,7 @@ abstract final class NativeFileBridge {
     String? customCacheDir,
   }) {
     final safeName = fileName.replaceAll(RegExp(r'[<>:"/\\|?*]'), '_');
-    final hash = (serverId.hashCode ^ remotePath.hashCode)
-        .toUnsigned(32)
-        .toRadixString(16);
+    final hash = _stableHashHex('$serverId\u0000$remotePath');
     final cacheDir = externalOpenCacheDir(customCacheDir);
     return p.join(cacheDir.path, '${hash}_$safeName');
   }
@@ -637,53 +667,75 @@ abstract final class NativeFileBridge {
             return true;
           }
 
+          // Validate URL/path before passing to an external binary to prevent
+          // argument injection (e.g. a crafted `-` prefixed target acting as a flag).
+          final parsedTarget = Uri.tryParse(trimmed);
+          final hasSafeScheme =
+              parsedTarget != null &&
+              const <String>{'http', 'https', 'file'}.contains(
+                parsedTarget.scheme.toLowerCase(),
+              );
+          final isSafeLocalPath =
+              !trimmed.startsWith('-') && File(trimmed).existsSync();
+          if (!hasSafeScheme && !isSafeLocalPath) {
+            return false;
+          }
+
+          String sanitizeCliValue(String raw) =>
+              raw.replaceAll(RegExp(r'[\r\n\x00]'), ' ');
+
           final args = <String>[];
           if (lower.contains('mpv')) {
             if (title != null && title.isNotEmpty) {
-              args.add('--force-media-title=$title');
+              args.add('--force-media-title=${sanitizeCliValue(title)}');
             }
-            if (headers.isNotEmpty) {
-              final joined = headers.entries
-                  .map((e) => '${e.key}: ${e.value}')
-                  .join(',');
-              args.add('--http-header-fields=$joined');
+            for (final entry in headers.entries) {
+              // Use --http-header-fields-append per header instead of comma-joining
+              // so commas inside header values (e.g. User-Agent / Cookie) cannot
+              // split or inject extra headers.
+              args.add(
+                '--http-header-fields-append=${sanitizeCliValue(entry.key)}: ${sanitizeCliValue(entry.value)}',
+              );
             }
             for (final sub in subtitleTracks) {
-              args.add('--sub-file=${sub.uriOrPath}');
+              args.add('--sub-file=${sanitizeCliValue(sub.uriOrPath)}');
             }
             for (final aud in audioTracks) {
-              args.add('--audio-file=${aud.uriOrPath}');
+              args.add('--audio-file=${sanitizeCliValue(aud.uriOrPath)}');
             }
+            args.add('--');
             args.add(trimmed);
           } else if (lower.contains('vlc')) {
             if (title != null && title.isNotEmpty) {
-              args.add('--meta-title=$title');
+              args.add('--meta-title=${sanitizeCliValue(title)}');
             }
             for (final entry in headers.entries) {
               final k = entry.key.toLowerCase();
               if (k == 'referer') {
-                args.add('--http-referrer=${entry.value}');
+                args.add('--http-referrer=${sanitizeCliValue(entry.value)}');
               } else if (k == 'user-agent') {
-                args.add('--http-user-agent=${entry.value}');
+                args.add('--http-user-agent=${sanitizeCliValue(entry.value)}');
               }
             }
             for (final sub in subtitleTracks) {
               args.add(
                 sub.isLocalFile
-                    ? '--sub-file=${sub.uriOrPath}'
-                    : '--input-slave=${sub.uriOrPath}',
+                    ? '--sub-file=${sanitizeCliValue(sub.uriOrPath)}'
+                    : '--input-slave=${sanitizeCliValue(sub.uriOrPath)}',
               );
             }
             for (final aud in audioTracks) {
-              args.add('--input-slave=${aud.uriOrPath}');
+              args.add('--input-slave=${sanitizeCliValue(aud.uriOrPath)}');
             }
+            args.add('--');
             args.add(trimmed);
           } else if (lower.contains('potplayer')) {
             args.add(trimmed);
             if (subtitleTracks.isNotEmpty) {
-              args.add('/sub=${subtitleTracks.first.uriOrPath}');
+              args.add('/sub=${sanitizeCliValue(subtitleTracks.first.uriOrPath)}');
             }
           } else {
+            args.add('--');
             args.add(trimmed);
           }
           await Process.start(player, args, mode: ProcessStartMode.detached);

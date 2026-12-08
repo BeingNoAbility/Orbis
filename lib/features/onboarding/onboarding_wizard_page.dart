@@ -1,24 +1,21 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/core/platform/form_factor.dart';
-import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
-import 'package:orbis/core/providers/local_openlist_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/browser/shells/tv_directory_helpers.dart';
 import 'package:orbis/features/browser/widgets/scannable_qr_code.dart';
 import 'package:orbis/features/preview/player_backend.dart';
-import 'package:orbis/features/servers/local_openlist_dialog.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/features/servers/site_connection_form.dart';
 import 'package:orbis/src/rust/models.dart';
@@ -45,10 +42,10 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
 
   // TV LAN QR pairing session state
   PairingSessionInfo? _tvPairingSession;
+  CoreRepository? _tvPairingRepo;
   String? _tvPairingError;
   bool _startingTvPairing = false;
   Timer? _tvPairingPollTimer;
-  int _initialServerCount = 0;
 
   // Deterministic TV wizard focus graph (zero escape, zero layout jitter).
   final FocusNode _tvSkipNode = FocusNode(debugLabel: 'tv-wiz-skip');
@@ -67,14 +64,11 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
   );
 
   @override
-  void initState() {
-    super.initState();
-    _initialServerCount = ref.read(serverListProvider).value?.length ?? 0;
-  }
-
-  @override
   void dispose() {
     _tvPairingPollTimer?.cancel();
+    if (_tvPairingSession != null) {
+      unawaited(_tvPairingRepo?.stopTvPairing().catchError((_) {}));
+    }
     _tvSkipNode.dispose();
     _tvStep0CtaNode.dispose();
     _tvStep0LangNode.dispose();
@@ -103,6 +97,10 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
 
   void _complete({bool loadRoot = false}) {
     _tvPairingPollTimer?.cancel();
+    if (_tvPairingSession != null) {
+      _tvPairingSession = null;
+      unawaited(ref.read(coreRepositoryProvider).stopTvPairing().catchError((_) {}));
+    }
     ref.read(appSettingsProvider.notifier).setOnboardingCompleted(true);
     if (loadRoot && ref.read(activeServerIdProvider) != null) {
       unawaited(ref.read(browserProvider.notifier).load(path: '/'));
@@ -119,8 +117,13 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
       _tvPairingError = null;
     });
     try {
-      final session = await ref.read(coreRepositoryProvider).startTvPairing();
-      if (!mounted) return;
+      final repo = ref.read(coreRepositoryProvider);
+      final session = await repo.startTvPairing();
+      if (!mounted) {
+        unawaited(repo.stopTvPairing().catchError((_) {}));
+        return;
+      }
+      _tvPairingRepo = repo;
       setState(() {
         _tvPairingSession = session;
         _startingTvPairing = false;
@@ -137,19 +140,16 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
 
   void _startTvPairingPoll() {
     _tvPairingPollTimer?.cancel();
-    _tvPairingPollTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
+    _tvPairingPollTimer = Timer.periodic(const Duration(milliseconds: 900), (_) async {
       if (!mounted || _step != 1) return;
       try {
-        final raw = await ref.read(coreRepositoryProvider).listServers();
+        final paired = await ref.read(coreRepositoryProvider).takePairedTvServer();
+        if (!mounted || paired == null) return;
+        _tvPairingPollTimer?.cancel();
+        final stored = await ref.read(serverListProvider.notifier).save(paired);
         if (!mounted) return;
-        if (raw.length > _initialServerCount) {
-          _tvPairingPollTimer?.cancel();
-          await ref.read(serverListProvider.notifier).reload();
-          if (!mounted) return;
-          final list = ref.read(serverListProvider).value ?? raw;
-          _connectedSite = list.isNotEmpty ? list.last : raw.last;
-          _setTvStep(2);
-        }
+        _connectedSite = stored;
+        _setTvStep(2);
       } catch (_) {
         // Ignore transient poll errors while waiting for phone submission.
       }
@@ -166,11 +166,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
         resolveFormFactor(
           width: size.width,
           isTv:
-              const bool.fromEnvironment('ORBIS_FORCE_TV') ||
-              nativeTv ||
-              (defaultTargetPlatform == TargetPlatform.android &&
-                  size.width >= 1600 &&
-                  size.shortestSide >= 720),
+              const bool.fromEnvironment('ORBIS_FORCE_TV') || nativeTv,
           platform: Theme.of(context).platform,
         );
 
@@ -189,9 +185,9 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final steps = <(IconData, String)>[
-      (Icons.palette_outlined, strings.isZh ? '外观与语言' : 'Appearance'),
-      (Icons.cloud_outlined, strings.isZh ? '连接媒体库' : 'Connect Server'),
-      (Icons.rocket_launch_outlined, strings.isZh ? '准备就绪' : 'Ready'),
+      (Icons.palette_outlined, strings.l10n.appearance),
+      (Icons.cloud_outlined, strings.l10n.connectServer),
+      (Icons.rocket_launch_outlined, strings.l10n.ready),
     ];
 
     return Focus(
@@ -255,7 +251,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                             ),
                             const SizedBox(height: 10),
                             Text(
-                              strings.isZh ? '高性能跨平台 OpenList / WebDAV 媒体库客户端' : 'High-performance OpenList & WebDAV media client',
+                              strings.l10n.highPerformanceOpenlistWebdavMedia,
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: scheme.onSurfaceVariant,
                                 height: 1.45,
@@ -280,7 +276,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                                 size: 17,
                               ),
                               label: Text(
-                                strings.isZh ? '稍后配置，直接跳过' : 'Skip for now',
+                                strings.l10n.skipForNow,
                               ),
                             ),
                           ],
@@ -340,7 +336,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                     const SizedBox(width: 8),
                     TextButton(
                       onPressed: () => _complete(),
-                      child: Text(strings.isZh ? '跳过' : 'Skip'),
+                      child: Text(strings.l10n.skip),
                     ),
                   ],
                 ),
@@ -397,14 +393,14 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
         mainAxisSize: isMobile ? MainAxisSize.min : MainAxisSize.max,
         children: [
           Text(
-            strings.isZh ? '欢迎使用 Orbis' : 'Welcome to Orbis',
+            strings.l10n.welcomeToOrbis,
             style: theme.textTheme.headlineSmall?.copyWith(
               fontWeight: FontWeight.w800,
             ),
           ),
           const SizedBox(height: 6),
           Text(
-            strings.isZh ? '一分钟完成语言、主题与首个 OpenList / WebDAV 媒体库配置。' : 'Set up your appearance, language, and first OpenList / WebDAV site in under a minute.',
+            strings.l10n.setUpYourAppearanceLanguage,
             style: theme.textTheme.bodyMedium?.copyWith(
               color: scheme.onSurfaceVariant,
             ),
@@ -418,18 +414,42 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
           ),
           const SizedBox(height: 8),
           SegmentedButton<AppLanguagePreference>(
+            showSelectedIcon: !isMobile,
+            style: isMobile
+                ? const ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                    padding: WidgetStatePropertyAll(
+                      EdgeInsets.symmetric(horizontal: 6),
+                    ),
+                  )
+                : null,
             segments: <ButtonSegment<AppLanguagePreference>>[
               ButtonSegment<AppLanguagePreference>(
                 value: AppLanguagePreference.system,
-                label: Text(strings.languageSystem),
+                label: Text(
+                  strings.languageSystem,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
               const ButtonSegment<AppLanguagePreference>(
                 value: AppLanguagePreference.zh,
-                label: Text('简体中文'),
+                label: Text(
+                  '简体中文',
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
               const ButtonSegment<AppLanguagePreference>(
                 value: AppLanguagePreference.en,
-                label: Text('English'),
+                label: Text(
+                  'English',
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ],
             selected: <AppLanguagePreference>{settings.languagePreference},
@@ -445,21 +465,51 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
           ),
           const SizedBox(height: 8),
           SegmentedButton<ThemeMode>(
+            showSelectedIcon: !isMobile,
+            style: isMobile
+                ? const ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                    padding: WidgetStatePropertyAll(
+                      EdgeInsets.symmetric(horizontal: 6),
+                    ),
+                  )
+                : null,
             segments: <ButtonSegment<ThemeMode>>[
               ButtonSegment<ThemeMode>(
                 value: ThemeMode.system,
-                icon: const Icon(Icons.brightness_auto_outlined, size: 16),
-                label: Text(strings.themeSystem),
+                icon: isMobile
+                    ? null
+                    : const Icon(Icons.brightness_auto_outlined, size: 16),
+                label: Text(
+                  strings.themeSystem,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
               ButtonSegment<ThemeMode>(
                 value: ThemeMode.light,
-                icon: const Icon(Icons.light_mode_outlined, size: 16),
-                label: Text(strings.themeLight),
+                icon: isMobile
+                    ? null
+                    : const Icon(Icons.light_mode_outlined, size: 16),
+                label: Text(
+                  strings.themeLight,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
               ButtonSegment<ThemeMode>(
                 value: ThemeMode.dark,
-                icon: const Icon(Icons.dark_mode_outlined, size: 16),
-                label: Text(strings.themeDark),
+                icon: isMobile
+                    ? null
+                    : const Icon(Icons.dark_mode_outlined, size: 16),
+                label: Text(
+                  strings.themeDark,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ],
             selected: <ThemeMode>{settings.themeMode},
@@ -473,7 +523,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               FilledButton.icon(
                 onPressed: () => setState(() => _step = 1),
                 icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                label: Text(strings.isZh ? '下一步：连接站点' : 'Next: Connect Server'),
+                label: Text(strings.l10n.nextConnectServer),
               ),
             ],
           ),
@@ -490,7 +540,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
             Row(
               children: [
                 IconButton(
-                  tooltip: strings.isZh ? '上一步' : 'Back',
+                  tooltip: strings.l10n.back2,
                   visualDensity: VisualDensity.compact,
                   onPressed: () => setState(() => _step = 0),
                   icon: const Icon(Icons.arrow_back_rounded, size: 20),
@@ -498,79 +548,36 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
-                    strings.isZh ? '连接你的第一个站点' : 'Connect Your First Site',
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w800,
-                    ),
+                    strings.l10n.connectYourFirstSite,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: (isMobile
+                            ? theme.textTheme.titleMedium
+                            : theme.textTheme.titleLarge)
+                        ?.copyWith(fontWeight: FontWeight.w800),
                   ),
                 ),
-                TextButton(
-                  onPressed: () => setState(() => _step = 2),
-                  child: Text(strings.isZh ? '暂不添加' : 'Later'),
-                ),
+                // On mobile the header bar already offers a prominent "Skip" button,
+                // avoiding duplicate "跳过" + "暂不添加" controls on Step 2.
+                if (!isMobile)
+                  TextButton(
+                    onPressed: () => setState(() => _step = 2),
+                    child: Text(strings.l10n.later),
+                  ),
               ],
             ),
             const SizedBox(height: 10),
             SiteConnectionForm(
               compact: true,
-              saveLabel: strings.isZh ? '连接并继续' : 'Connect & Continue',
+              saveLabel: strings.l10n.connectContinue,
               onSaved: (stored) => setState(() {
                 _connectedSite = stored;
                 _step = 2;
               }),
             ),
-            if (!isMobile &&
-                PlatformCapabilities.resolve(
-                  formFactor: AppFormFactor.desktop,
-                  platform: Theme.of(context).platform,
-                ).supportsLocalOpenListSidecar) ...[
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: scheme.primary.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: scheme.primary.withValues(alpha: 0.24),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.hub_rounded, size: 20, color: scheme.primary),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        strings.isZh
-                            ? '还没有 OpenList 服务？一键启动本机聚合引擎，通过浏览器 WebUI 挂载 40+ 网盘。'
-                            : 'No OpenList server yet? Launch the Local Engine and mount 40+ storages via WebUI.',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    FilledButton.tonal(
-                      onPressed: () async {
-                        final started = await LocalOpenListDialog.show(context);
-                        if (!mounted || started != true) return;
-                        final servers =
-                            ref.read(serverListProvider).value ??
-                            const <ServerConfig>[];
-                        final localSite = servers
-                            .where((s) => s.id == kLocalOpenListServerId)
-                            .firstOrNull;
-                        setState(() {
-                          _connectedSite = localSite;
-                          _step = 2;
-                        });
-                      },
-                      child: Text(strings.isZh ? '一键启用' : 'Launch'),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+            // Local Cloud Aggregation Service (Sidecar) is intentionally kept in
+            // Settings & All Locations Hub rather than onboarding Step 2 so first-run
+            // setup stays focused and jargon-free.
           ],
         ),
       );
@@ -603,19 +610,15 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    strings.isZh ? '一切准备就绪！' : 'You’re All Set!',
+                    strings.l10n.youReAllSet,
                     style: theme.textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
                   ),
                   Text(
                     _connectedSite != null
-                        ? (strings.isZh
-                              ? '已配置站点：${_connectedSite!.name}（密码已由系统密钥库托管）'
-                              : 'Connected: ${_connectedSite!.name} (password stored in OS Keychain)')
-                        : (strings.isZh
-                              ? '随时可在侧栏或顶部“添加站点”配置 OpenList / WebDAV'
-                              : 'You can add OpenList or WebDAV servers anytime.'),
+                        ? (strings.l10n.connectedPasswordStoredInOs(_connectedSite!.name))
+                        : (strings.l10n.youCanAddOpenlistOr),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
@@ -635,18 +638,42 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
           ),
           const SizedBox(height: 8),
           SegmentedButton<PlayerEnginePreference>(
+            showSelectedIcon: !isMobile,
+            style: isMobile
+                ? const ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                    padding: WidgetStatePropertyAll(
+                      EdgeInsets.symmetric(horizontal: 6),
+                    ),
+                  )
+                : null,
             segments: <ButtonSegment<PlayerEnginePreference>>[
               ButtonSegment<PlayerEnginePreference>(
                 value: PlayerEnginePreference.auto,
-                label: Text(strings.isZh ? '自动推荐' : 'Auto'),
+                label: Text(
+                  strings.l10n.auto3,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
               const ButtonSegment<PlayerEnginePreference>(
                 value: PlayerEnginePreference.media3,
-                label: Text('Media3'),
+                label: Text(
+                  'Media3',
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
               const ButtonSegment<PlayerEnginePreference>(
                 value: PlayerEnginePreference.mediaKit,
-                label: Text('libmpv'),
+                label: Text(
+                  'libmpv',
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ],
             selected: <PlayerEnginePreference>{engine},
@@ -656,9 +683,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
           ),
           const SizedBox(height: 8),
           Text(
-            strings.isZh
-                ? 'Media3 具备最佳 4K HDR 硬件解码与低内存占用；libmpv 支持复杂特效 ASS 字幕。'
-                : 'Media3 excels at 4K HDR hardware decoding; libmpv supports complex ASS subtitle styling.',
+            strings.l10n.media3ExcelsAt4kHdr,
             style: theme.textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
             ),
@@ -675,15 +700,15 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
             segments: <ButtonSegment<VideoQualityProfile>>[
               ButtonSegment<VideoQualityProfile>(
                 value: VideoQualityProfile.fast,
-                label: Text(strings.isZh ? '省电流畅' : 'Fast'),
+                label: Text(strings.l10n.qualityFast),
               ),
               ButtonSegment<VideoQualityProfile>(
                 value: VideoQualityProfile.balanced,
-                label: Text(strings.isZh ? '均衡推荐' : 'Balanced'),
+                label: Text(strings.l10n.balanced),
               ),
               ButtonSegment<VideoQualityProfile>(
                 value: VideoQualityProfile.high,
-                label: Text(strings.isZh ? '高清锐化' : 'High'),
+                label: Text(strings.l10n.high),
               ),
             ],
             selected: <VideoQualityProfile>{settings.videoQualityProfile},
@@ -701,16 +726,14 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  strings.isZh ? '桌面效率快捷键' : 'Desktop Quick Shortcuts',
+                  strings.l10n.desktopQuickShortcuts,
                   style: theme.textTheme.labelMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  strings.isZh
-                      ? 'Ctrl+T 新建标签页  ·  Ctrl+F 当前目录秒搜  ·  Space 播/停  ·  F 全屏'
-                      : 'Ctrl+T New Tab  ·  Ctrl+F Quick Filter  ·  Space Play/Pause  ·  F Fullscreen',
+                  strings.l10n.ctrlTNewTabCtrl,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
@@ -726,12 +749,12 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
             TextButton.icon(
               onPressed: () => setState(() => _step = 1),
               icon: const Icon(Icons.arrow_back_rounded, size: 17),
-              label: Text(strings.isZh ? '上一步' : 'Back'),
+              label: Text(strings.l10n.back2),
             ),
             FilledButton.icon(
               onPressed: () => _complete(loadRoot: _connectedSite != null),
               icon: const Icon(Icons.play_arrow_rounded, size: 19),
-              label: Text(strings.isZh ? '开始使用 Orbis' : 'Start Using Orbis'),
+              label: Text(strings.l10n.startUsingOrbis),
             ),
           ],
         ),
@@ -798,9 +821,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                             ),
                           ),
                           child: Text(
-                            strings.isZh
-                                ? '首次启动向导 · 第 ${_step + 1} / 3 步'
-                                : 'Setup Wizard · Step ${_step + 1} of 3',
+                            strings.l10n.setupWizardStepOf3(_step + 1),
                             style: const TextStyle(
                               color: AppTheme.focusRing,
                               fontSize: 13,
@@ -811,7 +832,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                         const Spacer(),
                         _TvWizardButton(
                           focusNode: _tvSkipNode,
-                          label: strings.isZh ? '跳过向导' : 'Skip',
+                          label: strings.l10n.skip2,
                           clampUp: true,
                           clampLeft: true,
                           clampRight: true,
@@ -853,7 +874,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
     final engineLabel = switch (engine) {
       PlayerEnginePreference.auto =>
-        strings.isZh ? '自动（TV 优先 Media3 硬解）' : 'Auto (Media3 HW on TV)',
+        strings.l10n.autoMedia3HwOnTv,
       PlayerEnginePreference.media3 => 'Media3 (ExoPlayer HW)',
       PlayerEnginePreference.mediaKit => 'libmpv (ASS 特效字幕)',
     };
@@ -872,7 +893,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                strings.isZh ? '欢迎来到客厅大屏影院' : 'Welcome to Orbis TV',
+                strings.l10n.welcomeToOrbisTv,
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 34,
@@ -882,9 +903,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               ),
               const SizedBox(height: 14),
               Text(
-                strings.isZh
-                    ? '直连你的 OpenList 与 WebDAV 影音库，内置硬件级 Media3 4K HDR 解码与手机扫码配对，无需用遥控器艰难敲网址。'
-                    : 'Stream directly from OpenList & WebDAV with hardware Media3 4K HDR decoding and instant phone QR pairing.',
+                strings.l10n.streamDirectlyFromOpenlistWebdav,
                 style: const TextStyle(
                   color: Colors.white70,
                   fontSize: 16,
@@ -894,9 +913,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               const SizedBox(height: 28),
               _TvWizardButton(
                 focusNode: _tvStep0CtaNode,
-                label: strings.isZh
-                    ? '开始扫码连接媒体库  →'
-                    : 'Next: Pair with Phone  →',
+                label: strings.l10n.nextPairWithPhone,
                 primary: true,
                 autofocus: true,
                 icon: Icons.qr_code_scanner_rounded,
@@ -922,7 +939,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                 focusNode: _tvStep0LangNode,
                 icon: Icons.translate_rounded,
                 title: strings.languageLabel,
-                subtitle: strings.isZh ? '按确认键切换界面语言' : 'Press OK to cycle',
+                subtitle: strings.l10n.pressOkToCycle,
                 value: langLabel,
                 clampRight: true,
                 onMoveUp: () => _tvSkipNode.requestFocus(),
@@ -941,9 +958,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                 focusNode: _tvStep0EngineNode,
                 icon: Icons.video_settings_rounded,
                 title: strings.playerEngineTitle,
-                subtitle: strings.isZh
-                    ? '自动模式将在电视上优先启用 Media3 硬解，避免 4K 10bit 花屏'
-                    : 'Auto prefers Media3 HW decode on TV for smooth 4K HDR',
+                subtitle: strings.l10n.autoPrefersMedia3HwDecode,
                 value: engineLabel,
                 clampRight: true,
                 clampDown: true,
@@ -1009,9 +1024,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  strings.isZh
-                      ? '手机扫码一键推送 OpenList / WebDAV 站点'
-                      : 'Scan with Phone to Push Server Config',
+                  strings.l10n.scanWithPhoneToPush,
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 23,
@@ -1029,9 +1042,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                   )
                 else ...[
                   Text(
-                    strings.isZh
-                        ? '1. 手机与电视连接同一 Wi-Fi\n2. 微信/系统相机扫描左侧二维码，或浏览器输入下方地址\n3. 输入一次性配对码并提交，电视将自动检测并跳转！'
-                        : '1. Connect phone to the same Wi-Fi\n2. Scan QR or open the URL below\n3. Enter the PIN & submit — TV advances automatically!',
+                    strings.l10n.msg1ConnectPhoneToThe2,
                     style: const TextStyle(
                       color: Colors.white70,
                       fontSize: 14,
@@ -1073,7 +1084,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                   children: [
                     _TvWizardButton(
                       focusNode: _tvStep1BackNode,
-                      label: strings.isZh ? '上一步' : 'Back',
+                      label: strings.l10n.back2,
                       clampLeft: true,
                       clampDown: true,
                       onMoveUp: () => _tvSkipNode.requestFocus(),
@@ -1082,7 +1093,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                     ),
                     _TvWizardButton(
                       focusNode: _tvStep1ManualNode,
-                      label: strings.isZh ? '改用遥控器手动输入' : 'Enter Manually',
+                      label: strings.l10n.enterManually,
                       autofocus: true,
                       icon: Icons.keyboard_outlined,
                       clampDown: true,
@@ -1099,7 +1110,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                     ),
                     _TvWizardButton(
                       focusNode: _tvStep1LaterNode,
-                      label: strings.isZh ? '稍后再配对' : 'Pair Later',
+                      label: strings.l10n.pairLater,
                       clampRight: true,
                       clampDown: true,
                       onMoveUp: () => _tvSkipNode.requestFocus(),
@@ -1140,10 +1151,8 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               const SizedBox(height: 14),
               Text(
                 _connectedSite != null
-                    ? (strings.isZh
-                          ? '已连接「${_connectedSite!.name}」'
-                          : 'Connected to "${_connectedSite!.name}"')
-                    : (strings.isZh ? 'Orbis TV 已准备就绪' : 'Orbis TV Is Ready'),
+                    ? (strings.l10n.connectedTo(_connectedSite!.name))
+                    : (strings.l10n.orbisTvIsReady),
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                   color: Colors.white,
@@ -1153,14 +1162,14 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               ),
               const SizedBox(height: 10),
               Text(
-                strings.isZh ? '方向键浏览海报墙 · 确认键即刻硬解播放 · 返回键回到上级目录（根目录双击退出）' : 'D-pad to browse · OK to play with hardware decode · BACK to go up (double-back to exit)',
+                strings.l10n.dPadToBrowseOk,
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.white70, fontSize: 15),
               ),
               const SizedBox(height: 26),
               _TvWizardButton(
                 focusNode: _tvStep2LaunchNode,
-                label: strings.isZh ? '立即进入大屏媒体库' : 'Launch Media Library',
+                label: strings.l10n.launchMediaLibrary,
                 primary: true,
                 autofocus: true,
                 icon: Icons.play_arrow_rounded,

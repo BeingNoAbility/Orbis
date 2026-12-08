@@ -83,6 +83,7 @@ class EntryArtwork extends ConsumerStatefulWidget {
     this.iconSize = 44,
     this.darkFallback = false,
     this.focused = false,
+    this.fallbackCoverPath,
     super.key,
   });
 
@@ -100,6 +101,10 @@ class EntryArtwork extends ConsumerStatefulWidget {
 
   /// Highlights the fallback icon/gradient when focused on TV.
   final bool focused;
+
+  /// Optional sibling cover image path (e.g. `poster.jpg` in a single-movie
+  /// folder) used when [entry] itself does not carry a thumbnail URL.
+  final String? fallbackCoverPath;
 
   @override
   ConsumerState<EntryArtwork> createState() => _EntryArtworkState();
@@ -130,23 +135,32 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.entry.path != widget.entry.path ||
         oldWidget.entry.thumbUrl != widget.entry.thumbUrl ||
-        oldWidget.entry.isDir != widget.entry.isDir) {
+        oldWidget.entry.isDir != widget.entry.isDir ||
+        oldWidget.fallbackCoverPath != widget.fallbackCoverPath) {
       _deferTimer?.cancel();
       _resolvedUrl = null;
       _scheduleResolve();
     }
   }
 
+  bool get _allowDirectThumbUrl {
+    final active = ref.read(activeServerProvider);
+    // Self-signed HTTPS sites must route thumbnails via the Rust loopback proxy
+    // so `allowInsecureTls` is respected instead of failing Dart's HttpClient TLS check.
+    return active == null || !active.allowInsecureTls;
+  }
+
   void _scheduleResolve() {
     final thumb = widget.entry.thumbUrl;
-    if (thumb != null && thumb.isNotEmpty) {
+    if (thumb != null && thumb.isNotEmpty && _allowDirectThumbUrl) {
       _resolvedUrl = thumb;
       return;
     }
     final serverId = ref.read(activeServerIdProvider);
     if (serverId == null) return;
-    final key =
-        '$serverId:${widget.entry.isDir ? 'dir' : 'img'}:${widget.entry.path}';
+    final key = widget.fallbackCoverPath != null && !widget.entry.isDir
+        ? '$serverId:img:${widget.fallbackCoverPath}'
+        : '$serverId:${widget.entry.isDir ? 'dir' : 'img'}:${widget.entry.path}';
     if (_artworkUrlCache.containsKey(key)) {
       _resolvedUrl = _cacheGet(key);
       return;
@@ -172,7 +186,7 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
 
   void _resolveIfNeeded() {
     final thumb = widget.entry.thumbUrl;
-    if (thumb != null && thumb.isNotEmpty) {
+    if (thumb != null && thumb.isNotEmpty && _allowDirectThumbUrl) {
       _resolvedUrl = thumb;
       return;
     }
@@ -219,10 +233,16 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
       return;
     }
 
-    // Inline image preview in Thumbnail Grid (guarded by user's gridInlinePreview toggle).
+    // Sibling poster inheritance (e.g. TV single-movie folder showing poster.jpg
+    // on the video card) or inline image preview in Thumbnail Grid.
+    final fallbackCover = widget.fallbackCoverPath;
     final inlinePreview = ref.read(appSettingsProvider).gridInlinePreview;
-    if (inlinePreview && widget.entry.fileType == FileType.image) {
-      final key = '$serverId:img:$expectedPath';
+    final resolvePath = fallbackCover ??
+        ((inlinePreview && widget.entry.fileType == FileType.image)
+            ? expectedPath
+            : null);
+    if (resolvePath != null) {
+      final key = '$serverId:img:$resolvePath';
       if (_artworkUrlCache.containsKey(key)) {
         _resolvedUrl = _cacheGet(key);
         return;
@@ -234,7 +254,7 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
               if (!mounted || widget.entry.path != expectedPath) return null;
               return repo.resolvePassthroughUrl(
                 serverId: serverId,
-                path: expectedPath,
+                path: resolvePath,
               );
             })
             .then((url) {
@@ -268,9 +288,17 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
     final inlinePreview = ref.watch(
       appSettingsProvider.select((s) => s.gridInlinePreview),
     );
+    final allowDirectThumb =
+        ref.watch(
+          activeServerProvider.select((s) => !(s?.allowInsecureTls ?? false)),
+        );
     final url =
-        widget.entry.thumbUrl ??
-        ((widget.entry.isDir || inlinePreview) ? _resolvedUrl : null);
+        (allowDirectThumb ? widget.entry.thumbUrl : null) ??
+        ((widget.entry.isDir ||
+                inlinePreview ||
+                widget.fallbackCoverPath != null)
+            ? _resolvedUrl
+            : null);
 
     if (url != null && url.isNotEmpty) {
       return ClipRRect(
@@ -281,7 +309,17 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
           alignment: const Alignment(0, -0.25),
           cacheWidth: 360,
           filterQuality: FilterQuality.low,
-          errorBuilder: (_, _, _) => _buildFallback(context),
+          errorBuilder: (_, _, _) {
+            // Evict potentially expired/evicted loopback proxy URLs so future
+            // mounts re-resolve fresh artwork cleanly.
+            final serverId = ref.read(activeServerIdProvider);
+            if (serverId != null) {
+              final key =
+                  '$serverId:${widget.entry.isDir ? 'dir' : 'img'}:${widget.entry.path}';
+              _artworkUrlCache.remove(key);
+            }
+            return _buildFallback(context);
+          },
         ),
       );
     }

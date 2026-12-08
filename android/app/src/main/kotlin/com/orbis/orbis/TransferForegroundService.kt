@@ -47,6 +47,13 @@ class TransferForegroundService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Android 15/16 enforces a 6-hour rolling quota on `dataSync` foreground services.
+        // Gracefully stop the service before the OS throws RemoteServiceException.
+        serviceRunning = false
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         serviceRunning = false
         super.onDestroy()
@@ -99,16 +106,19 @@ class TransferForegroundService : Service() {
                 Notification.Builder(context)
             }
 
+            val isZh = context.resources.configuration.locales.let { locales ->
+                !locales.isEmpty && locales[0].language.equals("zh", ignoreCase = true)
+            }
             val subtitle = if (progress in 0..100) {
-                "$activeCount active · $progress%"
+                if (isZh) "正在传输 $activeCount 项 · $progress%" else "$activeCount active · $progress%"
             } else {
-                "$activeCount active transfer(s)"
+                if (isZh) "正在进行 $activeCount 项传输" else "$activeCount active transfer(s)"
             }
 
             builder
                 .setContentTitle(title)
                 .setContentText(subtitle)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_orbis_transfer)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(contentIntent)

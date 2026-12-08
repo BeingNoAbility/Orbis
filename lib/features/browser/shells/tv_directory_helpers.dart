@@ -1,4 +1,5 @@
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/core/l10n/app_strings.dart';
 
 /// Quick-filter / jump buckets displayed in the TV large-directory index strip.
 ///
@@ -120,7 +121,7 @@ String localizedTvPairingUrl(String rawUrl, {required bool isZh}) {
   final uri = Uri.tryParse(rawUrl);
   if (uri == null || !uri.hasScheme) return rawUrl;
   final params = Map<String, String>.from(uri.queryParameters);
-  params['lang'] = isZh ? 'zh' : 'en';
+  params['lang'] = AppStrings.l10nFor(isZh).en;
   return uri.replace(queryParameters: params).toString();
 }
 

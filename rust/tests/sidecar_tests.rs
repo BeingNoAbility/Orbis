@@ -381,6 +381,56 @@ async fn sidecar_full_lifecycle_install_md5_start_lan_reset_stop_and_import() {
     assert!(!Path::new(&uninstalled.data_dir).exists());
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn sidecar_install_fails_closed_when_checksum_is_missing() {
+    let root = tempfile::tempdir().unwrap();
+    let asset = release_asset_name(std::env::consts::OS, std::env::consts::ARCH).unwrap();
+    let archive_bytes = build_tar_gz_bytes("openlist", b"#!/bin/sh\necho v4.2.10\n");
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/releases/latest"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "tag_name": "v4.2.10",
+            "assets": [
+                {"name": asset, "browser_download_url": format!("{}/dl/{asset}", server.uri())},
+                {"name": "md5.txt", "browser_download_url": format!("{}/dl/md5.txt", server.uri())}
+            ]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/dl/md5.txt"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/dl/{asset}")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(archive_bytes))
+        .mount(&server)
+        .await;
+
+    let mgr = SidecarManager::with_release_endpoints(
+        root.path().to_path_buf(),
+        reqwest::Client::new(),
+        server.uri(),
+        format!("{}/dl", server.uri()),
+    );
+    let err = mgr
+        .install(None)
+        .await
+        .expect_err("missing checksum must fail closed");
+    assert!(
+        err.to_string().to_lowercase().contains("checksum"),
+        "expected checksum error, got: {err}"
+    );
+    assert!(
+        !mgr.status().await.installed,
+        "binary must not be extracted when checksum verification fails"
+    );
+}
+
 #[tokio::test]
 #[ignore = "live GitHub Releases download + real OpenList binary E2E smoke test"]
 async fn live_official_openlist_sidecar_e2e() {

@@ -112,6 +112,7 @@ fn build_test_zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
         let name_bytes = name.as_bytes();
         let comp_len = payload.len() as u32;
         let uncomp_len = data.len() as u32;
+        let crc = crc32fast::hash(data);
 
         // Local file header
         out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
@@ -120,7 +121,7 @@ fn build_test_zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
         out.extend_from_slice(&method.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes()); // time
         out.extend_from_slice(&0u16.to_le_bytes()); // date
-        out.extend_from_slice(&0u32.to_le_bytes()); // crc32 (unused by peeker)
+        out.extend_from_slice(&crc.to_le_bytes()); // real IEEE 802.3 CRC-32
         out.extend_from_slice(&comp_len.to_le_bytes());
         out.extend_from_slice(&uncomp_len.to_le_bytes());
         out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
@@ -136,7 +137,7 @@ fn build_test_zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
         cd.extend_from_slice(&method.to_le_bytes());
         cd.extend_from_slice(&0u16.to_le_bytes()); // time
         cd.extend_from_slice(&0u16.to_le_bytes()); // date
-        cd.extend_from_slice(&0u32.to_le_bytes()); // crc32
+        cd.extend_from_slice(&crc.to_le_bytes()); // crc32
         cd.extend_from_slice(&comp_len.to_le_bytes());
         cd.extend_from_slice(&uncomp_len.to_le_bytes());
         cd.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
@@ -306,6 +307,7 @@ async fn zip_extract_enforces_64mib_decompression_cap() {
         compression_method: 8,
         local_header_offset: 0,
         is_dir: false,
+        crc32: 0,
     };
     let stream = ResolvedStream {
         url: "http://127.0.0.1:1/unused.zip".to_string(),
@@ -321,5 +323,115 @@ async fn zip_extract_enforces_64mib_decompression_cap() {
     assert!(
         err.to_string().contains("64 MiB"),
         "expected 64 MiB limit message, got: {err}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pairing_server_shutdown_releases_tcp_port_immediately() {
+    let runtime = tokio::runtime::Handle::current();
+    let server = PairingServer::start(&runtime, "127.0.0.1:0").await.unwrap();
+    let url = server.pairing_url("127.0.0.1");
+    let client = reqwest::Client::new();
+
+    assert_eq!(client.get(&url).send().await.unwrap().status().as_u16(), 200);
+    server.shutdown();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        client.get(&url).send().await.is_err(),
+        "pairing port must refuse connections immediately after shutdown()"
+    );
+}
+
+#[test]
+fn zip_decodes_gbk_shift_jis_and_zip64_extra_field() {
+    use rust_lib_orbis::archive::{decode_zip_filename, parse_central_directory};
+
+    // 1. Legacy non-UTF8 GBK Chinese filename
+    let (gbk_bytes, _, _) = encoding_rs::GB18030.encode("漫画/第一话.jpg");
+    assert_eq!(decode_zip_filename(&gbk_bytes, 0), "漫画/第一话.jpg");
+
+    // 2. Legacy non-UTF8 Shift-JIS Japanese filename
+    let (sjis_bytes, _, _) = encoding_rs::SHIFT_JIS.encode("アニメ/テスト.txt");
+    assert_eq!(decode_zip_filename(&sjis_bytes, 0), "アニメ/テスト.txt");
+
+    // 3. Synthetic Central Directory entry using ZIP64 (0x0001) extra field for >4 GiB values
+    let name = b"big_4k_movie.mkv";
+    let uncomp64: u64 = 6_000_000_000; // ~5.6 GiB
+    let comp64: u64 = 5_500_000_000;
+    let offset64: u64 = 4_500_000_000;
+    let mut extra = Vec::new();
+    extra.extend_from_slice(&0x0001u16.to_le_bytes()); // ZIP64 tag
+    extra.extend_from_slice(&24u16.to_le_bytes()); // 3 x u64
+    extra.extend_from_slice(&uncomp64.to_le_bytes());
+    extra.extend_from_slice(&comp64.to_le_bytes());
+    extra.extend_from_slice(&offset64.to_le_bytes());
+
+    let mut cd = Vec::new();
+    cd.extend_from_slice(&0x0201_4b50u32.to_le_bytes()); // CD signature
+    cd.extend_from_slice(&45u16.to_le_bytes()); // version made by
+    cd.extend_from_slice(&45u16.to_le_bytes()); // version needed
+    cd.extend_from_slice(&0x0800u16.to_le_bytes()); // UTF-8 flag
+    cd.extend_from_slice(&0u16.to_le_bytes()); // STORE
+    cd.extend_from_slice(&0u16.to_le_bytes()); // mod time
+    cd.extend_from_slice(&0u16.to_le_bytes()); // mod date
+    cd.extend_from_slice(&0xDEAD_BEEFu32.to_le_bytes()); // crc32
+    cd.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes()); // comp sentinel
+    cd.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes()); // uncomp sentinel
+    cd.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    cd.extend_from_slice(&(extra.len() as u16).to_le_bytes());
+    cd.extend_from_slice(&0u16.to_le_bytes()); // comment len
+    cd.extend_from_slice(&0u16.to_le_bytes()); // disk start
+    cd.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+    cd.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+    cd.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes()); // offset sentinel
+    cd.extend_from_slice(name);
+    cd.extend_from_slice(&extra);
+
+    let entries = parse_central_directory(&cd).expect("parse zip64 cd");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "big_4k_movie.mkv");
+    assert_eq!(entries[0].uncompressed_size, uncomp64 as i64);
+    assert_eq!(entries[0].compressed_size, comp64 as i64);
+    assert_eq!(entries[0].local_header_offset, offset64 as i64);
+    assert_eq!(entries[0].crc32, 0xDEAD_BEEF);
+}
+
+#[tokio::test]
+async fn zip_extract_rejects_corrupted_crc32() {
+    let payload = b"integrity-checked-payload".to_vec();
+    let mut archive = build_test_zip(&[("check.txt", &payload[..], false)]);
+    // Corrupt one payload byte inside the local file data without updating header CRC-32.
+    let needle = b"integrity-checked-payload";
+    let pos = archive
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .expect("payload bytes");
+    archive[pos] ^= 0xFF;
+
+    let server = MockServer::start().await;
+    let bytes_served = Arc::new(AtomicUsize::new(0));
+    Mock::given(path("/corrupt.zip"))
+        .respond_with(ZipRangeResponder {
+            archive: archive.clone(),
+            bytes_served,
+        })
+        .mount(&server)
+        .await;
+
+    let stream = ResolvedStream {
+        url: format!("{}/corrupt.zip", server.uri()),
+        headers: vec![],
+        content_length: Some(archive.len() as i64),
+        accept_ranges: true,
+        expires_at: None,
+    };
+    let client = reqwest::Client::new();
+    let entries = peek_zip_entries(&client, &stream).await.unwrap();
+    let err = extract_zip_entry(&client, &stream, &entries[0])
+        .await
+        .expect_err("corrupted byte must fail CRC-32 verification");
+    assert!(
+        err.to_string().contains("CRC-32"),
+        "expected CRC-32 error message, got: {err}"
     );
 }

@@ -1,0 +1,465 @@
+part of '../desktop_shell.dart';
+
+/// Tab lifecycle, selection state, navigation history, column resizing, and context menus.
+extension _DesktopShellTabs on _DesktopShellState {
+  void _resizeDesktopColumns({double? sizeDelta, double? modifiedDelta}) {
+    final settings = ref.read(appSettingsProvider);
+    final current = _dragColWidths.value;
+    var sizeW = current.size ?? settings.desktopSizeColWidth;
+    var modW = current.modified ?? settings.desktopModifiedColWidth;
+    if (sizeDelta != null) {
+      // Dragging the Name | Size handle left widens Size; right widens Name.
+      sizeW = (sizeW - sizeDelta).clamp(72.0, 220.0);
+    }
+    if (modifiedDelta != null) {
+      // Dragging the Size | Modified handle left widens Modified; right widens Size.
+      modW = (modW - modifiedDelta).clamp(116.0, 280.0);
+    }
+    _dragColWidths.value = (size: sizeW, modified: modW);
+    _colPersistTimer?.cancel();
+    _colPersistTimer = Timer(const Duration(milliseconds: 220), () {
+      if (!mounted) return;
+      ref
+          .read(appSettingsProvider.notifier)
+          .setDesktopColumnWidths(sizeWidth: sizeW, modifiedWidth: modW);
+    });
+  }
+
+  void _resetDesktopColumns() {
+    _colPersistTimer?.cancel();
+    _dragColWidths.value = (size: 108, modified: 172);
+    ref
+        .read(appSettingsProvider.notifier)
+        .setDesktopColumnWidths(sizeWidth: 108, modifiedWidth: 172);
+  }
+
+  void _toggleTransferDrawer() {
+    final opening = !ref.read(transferDrawerProvider);
+    ref.read(transferDrawerProvider.notifier).setOpen(opening);
+    if (opening && MediaQuery.sizeOf(context).width < 1480) {
+      _updateState(() => _inspectorOpen = false);
+    }
+  }
+
+  void _captureActiveTabState() {
+    final tab = _activeTab;
+    if (tab.section != DesktopContentSection.files) return;
+    final currentState = ref.read(browserProvider);
+    tab.path = currentState.path;
+    tab.serverId = ref.read(activeServerIdProvider);
+    if (!currentState.isLoading) {
+      tab.snapshot = currentState;
+    }
+    tab.searchText = _search.text;
+    if (_scrollController.hasClients) {
+      tab.scrollOffset = _scrollController.offset;
+    }
+  }
+
+  void _restoreActiveTabState() {
+    final target = _activeTab;
+    _lastPath = target.path;
+    _search.text = target.searchText;
+    if (target.section != DesktopContentSection.files) return;
+
+    final currentServerId = ref.read(activeServerIdProvider);
+    if (target.serverId != null && target.serverId != currentServerId) {
+      ref.read(browserProvider.notifier).suppressNextServerAutoLoad();
+      ref.read(activeServerIdProvider.notifier).select(target.serverId!);
+    }
+
+    final savedSnapshot = target.snapshot;
+    if (savedSnapshot != null && savedSnapshot.path == target.path) {
+      ref.read(browserProvider.notifier).restoreSnapshot(savedSnapshot);
+      final savedOffset = target.scrollOffset;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scrollController.hasClients) return;
+        final max = _scrollController.position.maxScrollExtent;
+        _scrollController.jumpTo(savedOffset.clamp(0.0, max));
+      });
+    } else {
+      ref.read(browserProvider.notifier).navigateTo(target.path);
+    }
+  }
+
+  void _syncActiveTab(BrowserState state) {
+    final active = _activeTab;
+    if (active.section != DesktopContentSection.files) return;
+    active.path = state.path;
+    active.serverId = ref.read(activeServerIdProvider);
+    if (!state.isLoading) {
+      active.snapshot = state;
+    }
+  }
+
+  void _openNewTab() {
+    _captureActiveTabState();
+    final currentServerId =
+        _activeTab.serverId ?? ref.read(activeServerIdProvider);
+    _updateState(() {
+      _tabs.add(
+        DesktopBrowserTab(
+          id: _nextTabId++,
+          serverId: currentServerId,
+          path: '/',
+        ),
+      );
+      _activeTabIndex = _tabs.length - 1;
+      _search.clear();
+      _lastPath = '/';
+    });
+    ref.read(browserProvider.notifier).navigateTo('/');
+  }
+
+  void _switchTab(int index) {
+    if (index < 0 || index >= _tabs.length || index == _activeTabIndex) return;
+    _captureActiveTabState();
+    _updateState(() => _activeTabIndex = index);
+    _restoreActiveTabState();
+  }
+
+  void _closeTab(int index) {
+    if (_tabs.length <= 1 || index < 0 || index >= _tabs.length) return;
+    final wasActive = index == _activeTabIndex;
+    if (!wasActive) {
+      _captureActiveTabState();
+    }
+    _updateState(() {
+      _tabs.removeAt(index);
+      if (_activeTabIndex >= _tabs.length) {
+        _activeTabIndex = _tabs.length - 1;
+      } else if (index < _activeTabIndex) {
+        _activeTabIndex -= 1;
+      }
+    });
+    if (wasActive) {
+      _restoreActiveTabState();
+    }
+  }
+
+  void _syncSelectionForState(BrowserState state) {
+    if (state.path != _lastPath) {
+      _lastPath = state.path;
+      _activeTab.selectedPaths.clear();
+      _activeTab.lastAnchorIndex = null;
+      return;
+    }
+    if (_activeTab.selectedPaths.isEmpty) return;
+    final valid = state.entries.map((e) => e.path).toSet();
+    _activeTab.selectedPaths.removeWhere((p) => !valid.contains(p));
+  }
+
+  List<FileEntry> _selectedEntries(BrowserState state) {
+    if (_selectedPaths.isEmpty) return const <FileEntry>[];
+    return state.entries
+        .where((entry) => _selectedPaths.contains(entry.path))
+        .toList();
+  }
+
+  void _handleRowTap(BrowserState state, int index, FileEntry entry) {
+    final keys = HardwareKeyboard.instance.logicalKeysPressed;
+    final ctrlOrMeta =
+        keys.contains(LogicalKeyboardKey.controlLeft) ||
+        keys.contains(LogicalKeyboardKey.controlRight) ||
+        keys.contains(LogicalKeyboardKey.metaLeft) ||
+        keys.contains(LogicalKeyboardKey.metaRight);
+    final shift =
+        keys.contains(LogicalKeyboardKey.shiftLeft) ||
+        keys.contains(LogicalKeyboardKey.shiftRight);
+
+    if (shift && _activeTab.lastAnchorIndex != null) {
+      final anchor = _activeTab.lastAnchorIndex!;
+      final start = anchor < index ? anchor : index;
+      final end = anchor > index ? anchor : index;
+      _updateState(() {
+        for (var i = start; i <= end && i < state.entries.length; i++) {
+          _selectedPaths.add(state.entries[i].path);
+        }
+      });
+      return;
+    }
+
+    if (ctrlOrMeta) {
+      _updateState(() {
+        if (!_selectedPaths.add(entry.path)) {
+          _selectedPaths.remove(entry.path);
+        }
+        _activeTab.lastAnchorIndex = index;
+      });
+      return;
+    }
+
+    final now = DateTime.now();
+    final isDoubleClick =
+        _lastTappedPath == entry.path &&
+        _lastTapAt != null &&
+        now.difference(_lastTapAt!).inMilliseconds <= 380;
+    if (isDoubleClick) {
+      _lastTappedPath = null;
+      _lastTapAt = null;
+      _open(entry);
+      return;
+    }
+    _lastTappedPath = entry.path;
+    _lastTapAt = now;
+    _updateState(() {
+      _selectedPaths
+        ..clear()
+        ..add(entry.path);
+      _activeTab.lastAnchorIndex = index;
+    });
+  }
+
+  void _selectAll(BrowserState state) {
+    if (state.entries.isEmpty) return;
+    _updateState(() {
+      _selectedPaths
+        ..clear()
+        ..addAll(state.entries.map((e) => e.path));
+      _activeTab.lastAnchorIndex = 0;
+    });
+  }
+
+  void _clearSelection() {
+    if (_selectedPaths.isEmpty) return;
+    _updateState(() {
+      _selectedPaths.clear();
+      _activeTab.lastAnchorIndex = null;
+    });
+  }
+
+  void _syncNavHistory(BrowserState state) {
+    final tab = _activeTab;
+    final current = tab.section == DesktopContentSection.files
+        ? DesktopNavEntry(
+            section: DesktopContentSection.files,
+            serverId: ref.read(activeServerIdProvider),
+            path: state.path,
+          )
+        : DesktopNavEntry(section: tab.section);
+    final tracked = tab.trackedNavEntry;
+    if (tracked == null) {
+      tab.trackedNavEntry = current;
+      return;
+    }
+    if (current != tracked) {
+      tab.navBackStack.add(tracked);
+      if (tab.navBackStack.length > 40) tab.navBackStack.removeAt(0);
+      tab.navForwardStack.clear();
+      tab.trackedNavEntry = current;
+    }
+  }
+
+  void _applyNavEntry(DesktopNavEntry target, {required bool recordHistory}) {
+    final tab = _activeTab;
+    final current =
+        tab.trackedNavEntry ??
+        (tab.section == DesktopContentSection.files
+            ? DesktopNavEntry(
+                section: DesktopContentSection.files,
+                serverId: ref.read(activeServerIdProvider),
+                path: ref.read(browserProvider).path,
+              )
+            : DesktopNavEntry(section: tab.section));
+    if (target == current) return;
+
+    if (recordHistory) {
+      tab.navBackStack.add(current);
+      if (tab.navBackStack.length > 40) tab.navBackStack.removeAt(0);
+      tab.navForwardStack.clear();
+    }
+    tab.trackedNavEntry = target;
+    _clearFilterState();
+
+    _updateState(() {
+      tab.section = target.section;
+      tab.selectedPaths.clear();
+      tab.lastAnchorIndex = null;
+      if (target.section == DesktopContentSection.files) {
+        tab.path = target.path;
+        if (target.serverId != null) {
+          tab.serverId = target.serverId;
+        }
+      }
+    });
+
+    if (target.section == DesktopContentSection.files) {
+      final currentSid = ref.read(activeServerIdProvider);
+      final targetSid = target.serverId ?? currentSid;
+      final serverChanged = targetSid != null && targetSid != currentSid;
+      if (serverChanged) {
+        ref.read(activeServerIdProvider.notifier).select(targetSid);
+      }
+      final currentPath = ref.read(browserProvider).path;
+      if (serverChanged || currentPath != target.path) {
+        unawaited(ref.read(browserProvider.notifier).navigateTo(target.path));
+      }
+    }
+  }
+
+  void _openSection(DesktopContentSection next) {
+    if (next == DesktopContentSection.files) {
+      final sid = _activeTab.serverId ?? ref.read(activeServerIdProvider);
+      final path = _activeTab.path.isNotEmpty ? _activeTab.path : '/';
+      _applyNavEntry(
+        DesktopNavEntry(
+          section: DesktopContentSection.files,
+          serverId: sid,
+          path: path,
+        ),
+        recordHistory: true,
+      );
+      return;
+    }
+    _applyNavEntry(DesktopNavEntry(section: next), recordHistory: true);
+  }
+
+  void _openLocation(String serverId, String path) {
+    _applyNavEntry(
+      DesktopNavEntry(
+        section: DesktopContentSection.files,
+        serverId: serverId,
+        path: path,
+      ),
+      recordHistory: true,
+    );
+  }
+
+  void _clearFilterState() {
+    if (_search.text.isNotEmpty || _activeTab.localFilter.isNotEmpty) {
+      _search.clear();
+      _updateState(() {
+        _activeTab.localFilter = '';
+        _activeTab.searchText = '';
+      });
+    }
+    if (ref.read(browserProvider).isSearching) {
+      ref.read(browserProvider.notifier).clearSearch();
+    }
+  }
+
+  void _navigateBack() {
+    final tab = _activeTab;
+    if (tab.navBackStack.isEmpty) {
+      if (tab.section != DesktopContentSection.files) {
+        _openSection(DesktopContentSection.files);
+      } else {
+        _clearFilterState();
+        final state = ref.read(browserProvider);
+        if (!state.isAtRoot) {
+          ref.read(browserProvider.notifier).goUp();
+        }
+      }
+      return;
+    }
+    final current =
+        tab.trackedNavEntry ??
+        (tab.section == DesktopContentSection.files
+            ? DesktopNavEntry(
+                section: DesktopContentSection.files,
+                serverId: ref.read(activeServerIdProvider),
+                path: ref.read(browserProvider).path,
+              )
+            : DesktopNavEntry(section: tab.section));
+    final prev = tab.navBackStack.removeLast();
+    tab.navForwardStack.add(current);
+    _applyNavEntry(prev, recordHistory: false);
+  }
+
+  void _navigateForward() {
+    final tab = _activeTab;
+    if (tab.navForwardStack.isEmpty) return;
+    final current =
+        tab.trackedNavEntry ??
+        (tab.section == DesktopContentSection.files
+            ? DesktopNavEntry(
+                section: DesktopContentSection.files,
+                serverId: ref.read(activeServerIdProvider),
+                path: ref.read(browserProvider).path,
+              )
+            : DesktopNavEntry(section: tab.section));
+    final next = tab.navForwardStack.removeLast();
+    tab.navBackStack.add(current);
+    _applyNavEntry(next, recordHistory: false);
+  }
+
+  Future<void> _showContextMenu(
+    BuildContext context,
+    Offset globalPosition,
+    FileEntry entry,
+  ) async {
+    _lastEntryMenuAt = DateTime.now();
+    final action = await showDesktopEntryContextMenu(
+      context: context,
+      ref: ref,
+      globalPosition: globalPosition,
+      entry: entry,
+    );
+    if (!context.mounted || action == null) return;
+    if (action == 'open') {
+      _open(entry);
+    } else if (action == 'pin') {
+      final serverId = ref.read(activeServerIdProvider);
+      if (serverId != null) {
+        ref
+            .read(libraryProvider.notifier)
+            .toggleFavorite(serverId: serverId, entry: entry);
+      }
+    } else if (action == 'inspect') {
+      _updateState(() {
+        _selectedPaths
+          ..clear()
+          ..add(entry.path);
+        _inspectorOpen = true;
+      });
+    } else {
+      await _handleAction(context, ref, entry, action);
+    }
+  }
+
+  Future<void> _showBlankContextMenu(
+    BuildContext context,
+    Offset globalPosition,
+  ) async {
+    final last = _lastEntryMenuAt;
+    if (last != null && DateTime.now().difference(last).inMilliseconds < 250) {
+      return;
+    }
+    final settings = ref.read(appSettingsProvider);
+    final supportsOfflineDl = ref.read(activeOfflineToolsProvider).isNotEmpty;
+    final action = await showDesktopBlankContextMenu(
+      context: context,
+      ref: ref,
+      globalPosition: globalPosition,
+      viewMode: _viewMode,
+      supportsOfflineDl: supportsOfflineDl,
+    );
+    if (!context.mounted || action == null) return;
+    final state = ref.read(browserProvider);
+    switch (action) {
+      case 'refresh':
+        await ref.read(browserProvider.notifier).refresh();
+      case 'remote_paste':
+        await _pasteRemoteClipboard(context);
+      case 'new_folder':
+        await _promptNewFolder(context, ref);
+      case 'upload':
+        await _promptUpload(context, ref, state.path);
+      case 'offline_download':
+        await showOfflineDownloadDialog(
+          context: context,
+          ref: ref,
+          targetPath: state.path,
+        );
+      case 'toggle_view':
+        _toggleViewMode();
+      case 'toggle_grid_preview':
+        ref
+            .read(appSettingsProvider.notifier)
+            .setGridInlinePreview(!settings.gridInlinePreview);
+      case 'select_all':
+        _selectAll(state);
+    }
+  }
+
+}

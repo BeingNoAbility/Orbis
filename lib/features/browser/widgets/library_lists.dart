@@ -15,8 +15,8 @@ String resolveLibrarySiteLabel(
   bool compactLocal = false,
 }) {
   if (serverId == kLocalServerId) {
-    if (compactLocal) return isZh ? '本机存储' : 'Local';
-    return isZh ? '本机存储' : 'Local Storage';
+    if (compactLocal) return AppStrings.l10nFor(isZh).local;
+    return AppStrings.l10nFor(isZh).localStorage;
   }
   for (final s in servers) {
     if (s.id == serverId) return s.name;
@@ -131,7 +131,7 @@ class SharedFavoritesList extends ConsumerWidget {
           subtitle: fav.path,
           onTap: () => onTapFavorite(fav),
           trailing: IconButton(
-            tooltip: strings.isZh ? '取消收藏' : 'Remove favorite',
+            tooltip: strings.l10n.removeFavorite,
             icon: const Icon(
               Icons.star_rounded,
               size: 20,
@@ -189,17 +189,13 @@ class SharedHistoryList extends StatelessWidget {
           title: strings.historyPausedLabel,
           subtitle:
               pausedSubtitle ??
-              (strings.isZh
-                  ? '重新开启历史记录后，浏览与播放过的文件将出现在这里'
-                  : 'Re-enable history recording to track opened files here'),
+              (strings.l10n.reEnableHistoryRecordingTo),
         );
       }
       return LibraryEmptyState(
         icon: Icons.history_rounded,
         title: strings.noRecentFiles,
-        subtitle: strings.isZh
-            ? '最近打开播放或预览的文件将自动出现在这里'
-            : 'Files you preview or play will appear here automatically',
+        subtitle: strings.l10n.filesYouPreviewOrPlay,
       );
     }
     return ListView.separated(
@@ -238,7 +234,7 @@ class SharedHistoryList extends StatelessWidget {
               ],
               if (onOpenEnclosingFolder != null)
                 IconButton(
-                  tooltip: strings.isZh ? '打开所在文件夹' : 'Open enclosing folder',
+                  tooltip: strings.l10n.openEnclosingFolder,
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.folder_open_rounded, size: 17),
                   onPressed: () =>

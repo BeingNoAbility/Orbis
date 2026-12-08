@@ -288,7 +288,7 @@ class FileListTile extends StatelessWidget {
     if (onMorePressed != null) {
       return Builder(
         builder: (btnCtx) => IconButton(
-          tooltip: effectiveStrings.isZh ? '更多操作' : 'Actions',
+          tooltip: effectiveStrings.l10n.actions,
           visualDensity: VisualDensity.compact,
           iconSize: 18,
           onPressed: () {

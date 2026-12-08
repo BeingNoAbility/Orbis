@@ -107,6 +107,11 @@ struct MeData {
     role: i32,
     #[serde(default)]
     permission: i64,
+    /// Server-side account mount scope (e.g. `/分享`); `/api/fs/search` returns
+    /// global `parent` paths prefixed with this scope even though `/api/fs/get`
+    /// and `/api/fs/list` expect paths relative to it.
+    #[serde(default)]
+    base_path: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -165,6 +170,8 @@ pub struct OpenListProvider {
     token: RwLock<TokenState>,
     /// Cached `/api/me` effective account permissions.
     cached_permissions: RwLock<Option<AccountPermissions>>,
+    /// Cached `/api/me` server-side `base_path` (normalized; empty string for `/`).
+    cached_base_path: RwLock<Option<String>>,
     /// Singleflight mutex coalescing concurrent login / 401 refresh calls.
     auth_refresh_lock: Mutex<()>,
 }
@@ -206,6 +213,7 @@ impl OpenListProvider {
             http,
             token: RwLock::new(TokenState::default()),
             cached_permissions: RwLock::new(None),
+            cached_base_path: RwLock::new(None),
             auth_refresh_lock: Mutex::new(()),
         })
     }
@@ -420,6 +428,56 @@ impl OpenListProvider {
         .await
     }
 
+    /// Normalizes a server-side `base_path` from `/api/me` into a prefix suitable
+    /// for boundary-safe stripping (`""` for root `/`, otherwise `"/scope"`).
+    fn normalize_server_base_path(raw: &str) -> String {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        let normalized = normalize_virtual_path(trimmed);
+        if normalized == "/" {
+            String::new()
+        } else {
+            normalized
+        }
+    }
+
+    /// Strips a directory prefix only on an exact path-segment boundary so
+    /// `/share` never corrupts `/share2/foo`.
+    fn strip_prefix_boundary(path: &str, prefix: &str) -> String {
+        if prefix.is_empty() {
+            return path.to_string();
+        }
+        if path == prefix {
+            return "/".to_string();
+        }
+        match path.strip_prefix(prefix) {
+            Some(rest) if rest.starts_with('/') => rest.to_string(),
+            _ => path.to_string(),
+        }
+    }
+
+    /// Fetches and caches `/api/me` account permissions + server-side `base_path`.
+    async fn fetch_and_cache_me(&self) -> CoreResult<(AccountPermissions, String)> {
+        let me = self.get_json::<MeData>("/api/me").await?;
+        let resolved = AccountPermissions::from_openlist_mask(me.role, me.permission);
+        let base_path = Self::normalize_server_base_path(&me.base_path);
+        *self.cached_permissions.write().await = Some(resolved.clone());
+        *self.cached_base_path.write().await = Some(base_path.clone());
+        Ok((resolved, base_path))
+    }
+
+    async fn user_base_path(&self) -> String {
+        if let Some(cached) = self.cached_base_path.read().await.clone() {
+            return cached;
+        }
+        match self.fetch_and_cache_me().await {
+            Ok((_, base_path)) => base_path,
+            Err(_) => String::new(),
+        }
+    }
+
     fn root_prefix(&self) -> &str {
         &self.root_prefix
     }
@@ -610,12 +668,8 @@ impl StorageProvider for OpenListProvider {
         if let Some(cached) = self.cached_permissions.read().await.clone() {
             return Ok(cached);
         }
-        match self.get_json::<MeData>("/api/me").await {
-            Ok(me) => {
-                let resolved = AccountPermissions::from_openlist_mask(me.role, me.permission);
-                *self.cached_permissions.write().await = Some(resolved.clone());
-                Ok(resolved)
-            }
+        match self.fetch_and_cache_me().await {
+            Ok((resolved, _)) => Ok(resolved),
             // Do NOT cache transient/pre-hydration failures as full write permissions;
             // subsequent calls after secret hydration or reconnect will probe cleanly.
             Err(_) => Ok(AccountPermissions::full_no_offline()),
@@ -807,11 +861,18 @@ impl StorageProvider for OpenListProvider {
             "password": "",
         });
         let data: FsSearchData = self.post("/api/fs/search", body, parent).await?;
+        // OpenList `/api/fs/search` returns `item.parent` prefixed with the account's
+        // server-side `base_path` (e.g. `/分享/电影/1917`), whereas `/api/fs/get` and
+        // `/api/fs/list` expect paths relative to `base_path`. Strip `user_base_path`
+        // before applying client `root_prefix` stripping so search hits never 404.
+        let user_base = self.user_base_path().await;
         let items = data.content.unwrap_or_default();
         let entries: Vec<FileEntry> = items
             .iter()
             .map(|item| {
-                let parent_virtual = self.virtual_path(&item.parent);
+                let normalized_parent = normalize_virtual_path(&item.parent);
+                let scoped_parent = Self::strip_prefix_boundary(&normalized_parent, &user_base);
+                let parent_virtual = self.virtual_path(&scoped_parent);
                 let path = join_virtual_path(&parent_virtual, &item.name);
                 FileEntry {
                     name: item.name.clone(),

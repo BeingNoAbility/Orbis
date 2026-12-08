@@ -157,6 +157,14 @@ impl AccountPermissions {
 
     /// Parses a WebDAV `OPTIONS` `Allow` header (e.g. `OPTIONS, GET, HEAD, PROPFIND, PUT, MKCOL, MOVE, COPY, DELETE`).
     ///
+    /// Note: Go `golang.org/x/net/webdav` (used by OpenList `/dav`) emits a static
+    /// `Allow: OPTIONS, LOCK, DELETE, PROPPATCH, COPY, MOVE, UNLOCK, PROPFIND` header
+    /// that omits `PUT` and `MKCOL` even for read-write accounts. We therefore treat
+    /// any server advertising WebDAV mutating methods (`DELETE`, `MOVE`, `COPY`,
+    /// `PROPPATCH`, `LOCK`, `PUT`, `MKCOL`) as write-capable instead of locking out
+    /// uploads/mkdir, and only mark `read_only()` when `Allow` exclusively lists
+    /// read-only verbs (`OPTIONS`, `GET`, `HEAD`, `PROPFIND`).
+    ///
     /// Returns `None` if the header contains no HTTP method tokens so callers can
     /// fall back to [`Self::full_no_offline`] on servers that omit `Allow`.
     pub fn from_webdav_allow(allow_header: &str) -> Option<Self> {
@@ -169,12 +177,20 @@ impl AccountPermissions {
             return None;
         }
         let has = |m: &str| methods.iter().any(|token| token == m);
-        let can_write = has("PUT") || has("MKCOL");
-        let can_move = has("MOVE");
+        let has_put_or_mkcol = has("PUT") || has("MKCOL");
+        let has_other_mutation =
+            has("DELETE") || has("MOVE") || has("COPY") || has("PROPPATCH") || has("LOCK");
+        if !has_put_or_mkcol && !has_other_mutation {
+            return Some(Self::read_only());
+        }
+        // When a server advertises WebDAV mutations without PUT/MKCOL (e.g. Go
+        // x/net/webdav), keep `can_write = true` so uploads/mkdir remain usable;
+        // actual account-level denials are surfaced via HTTP 403 -> PermissionDenied.
+        let can_write = has_put_or_mkcol || has_other_mutation;
+        let can_move = has("MOVE") || has_put_or_mkcol;
         let can_rename = can_move;
-        let can_copy = has("COPY");
-        let can_delete = has("DELETE");
-        let is_read_only = !(can_write || can_rename || can_move || can_copy || can_delete);
+        let can_copy = has("COPY") || has_put_or_mkcol;
+        let can_delete = has("DELETE") || has_put_or_mkcol;
         Some(Self {
             can_write,
             can_rename,
@@ -182,7 +198,7 @@ impl AccountPermissions {
             can_copy,
             can_delete,
             can_offline_dl: false,
-            is_read_only,
+            is_read_only: false,
         })
     }
 

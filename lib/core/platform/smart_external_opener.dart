@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:orbis/core/l10n/app_strings.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -83,9 +84,7 @@ abstract final class SmartExternalOpener {
         );
         if (!ok && context.mounted) {
           notify(
-            zh
-                ? '无法调用系统默认应用打开 ${entry.name}'
-                : 'Could not open ${entry.name} with a native app',
+            AppStrings.l10nFor(zh).couldNotOpenWithA(entry.name),
           );
         }
         return;
@@ -118,12 +117,8 @@ abstract final class SmartExternalOpener {
               companions.subtitles.length + companions.audios.length;
           notify(
             attachCount > 0
-                ? (zh
-                      ? '正在透传直链唤起外部播放器（已附带 ${companions.subtitles.length} 条字幕${companions.audios.isNotEmpty ? '、${companions.audios.length} 条外挂音轨' : ''}）…'
-                      : 'Launching external player with direct link (+$attachCount companion tracks)…')
-                : (zh
-                      ? '正在透传直链唤起外部播放器…'
-                      : 'Passing direct stream link to external player…'),
+                ? (AppStrings.l10nFor(zh).launchingExternalPlayerWithDirect(attachCount))
+                : (AppStrings.l10nFor(zh).passingDirectStreamLinkTo),
           );
           final ok = await NativeFileBridge.openExternalMediaUrl(
             target.url,
@@ -145,7 +140,7 @@ abstract final class SmartExternalOpener {
               openTransferDrawerOnDownload: openTransferDrawerOnDownload,
               notify: notify,
               companions: companions,
-              reason: zh ? '未能直接唤起外部播放器，你可以复制直链手动打开，或选择其他方式。' : 'Could not launch an external player automatically. Copy the direct link or pick an option below.',
+              reason: AppStrings.l10nFor(zh).couldNotLaunchAnExternal,
             );
           }
           return;
@@ -176,12 +171,8 @@ abstract final class SmartExternalOpener {
           notify: notify,
           companions: companions,
           reason: target.requiresAuth
-              ? (zh
-                    ? '该 ${target.providerLabel} 资源需要账号鉴权，直接传裸链接给外部播放器通常会返回 401。'
-                    : 'This ${target.providerLabel} stream requires authentication; raw URLs typically return 401 in external players.')
-              : (zh
-                    ? '该资源需要防盗链请求头，直接打开可能返回 403。'
-                    : 'This stream requires custom HTTP headers and may return 403 if opened directly.'),
+              ? (AppStrings.l10nFor(zh).thisStreamRequiresAuthenticationRaw(target.providerLabel))
+              : (AppStrings.l10nFor(zh).thisStreamRequiresCustomHttp),
         );
         return;
       }
@@ -201,7 +192,7 @@ abstract final class SmartExternalOpener {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    zh ? '大文件外部打开确认' : 'Large File External Open',
+                    AppStrings.l10nFor(zh).largeFileExternalOpen,
                     style: const TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w700,
@@ -211,9 +202,7 @@ abstract final class SmartExternalOpener {
               ],
             ),
             content: Text(
-              zh
-                  ? '「${entry.name}」体积较大（${formatFileSize(effectiveBytes)}）。非音视频文件需要完整下载到本地缓存后才能交由系统软件打开，是否继续？'
-                  : '"${entry.name}" is ${formatFileSize(effectiveBytes)}. Non-streaming files must be downloaded into local cache before opening in a native app. Continue?',
+              AppStrings.l10nFor(zh).isNonStreamingFilesMust(entry.name, formatFileSize(effectiveBytes)),
             ),
             actions: [
               TextButton(
@@ -223,11 +212,11 @@ abstract final class SmartExternalOpener {
               if (target.url.startsWith('http'))
                 OutlinedButton(
                   onPressed: () => Navigator.of(ctx).pop('copy'),
-                  child: Text(zh ? '复制直链' : 'Copy Link'),
+                  child: Text(AppStrings.l10nFor(zh).copyLink),
                 ),
               FilledButton(
                 onPressed: () => Navigator.of(ctx).pop('download'),
-                child: Text(zh ? '下载并打开' : 'Download & Open'),
+                child: Text(AppStrings.l10nFor(zh).downloadOpen),
               ),
             ],
           ),
@@ -491,7 +480,7 @@ abstract final class SmartExternalOpener {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                zh ? '使用外部播放器打开' : 'Open in External Player',
+                AppStrings.l10nFor(zh).openInExternalPlayer,
                 style: const TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w700,
@@ -516,9 +505,7 @@ abstract final class SmartExternalOpener {
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
-                    zh
-                        ? '桌面端支持通过 Orbis 本机保活代理实时串流（无需下载完整文件，播放期间保持 Orbis 运行即可）。'
-                        : 'On Desktop you can stream via Orbis local keep-alive proxy (instant playback without downloading; keep Orbis open while watching).',
+                    AppStrings.l10nFor(zh).onDesktopYouCanStream,
                     style: const TextStyle(fontSize: 12.5),
                   ),
                 ),
@@ -533,21 +520,21 @@ abstract final class SmartExternalOpener {
           ),
           OutlinedButton(
             onPressed: () => Navigator.of(ctx).pop('copy'),
-            child: Text(zh ? '复制原始链接' : 'Copy Direct URL'),
+            child: Text(AppStrings.l10nFor(zh).copyDirectUrl),
           ),
           if (canUseDesktopProxy)
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop('proxy'),
-              child: Text(zh ? '本机代理串流播放' : 'Stream via Local Proxy'),
+              child: Text(AppStrings.l10nFor(zh).streamViaLocalProxy),
             ),
           if (!canUseDesktopProxy)
             OutlinedButton(
               onPressed: () => Navigator.of(ctx).pop('direct_anyway'),
-              child: Text(zh ? '仍尝试直链打开' : 'Try Direct Anyway'),
+              child: Text(AppStrings.l10nFor(zh).tryDirectAnyway),
             ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop('download'),
-            child: Text(zh ? '下载到本地后打开$sizeText' : 'Download & Open$sizeText'),
+            child: Text(AppStrings.l10nFor(zh).downloadOpen2(sizeText)),
           ),
         ],
       ),
@@ -570,7 +557,7 @@ abstract final class SmartExternalOpener {
       );
       if (!ok) {
         notify(
-          zh ? '无法唤起外部播放器，请检查播放器路径设置' : 'Could not launch external player',
+          AppStrings.l10nFor(zh).couldNotLaunchExternalPlayer,
         );
       }
       return;
@@ -586,7 +573,7 @@ abstract final class SmartExternalOpener {
         audioTracks: companions.audios,
       );
       if (!ok) {
-        notify(zh ? '无法唤起外部播放器' : 'Could not launch external player');
+        notify(AppStrings.l10nFor(zh).couldNotLaunchExternalPlayer2);
       }
       return;
     }
@@ -617,9 +604,7 @@ abstract final class SmartExternalOpener {
       ref.read(transferDrawerProvider.notifier).setOpen(true);
     }
     notify(
-      zh
-          ? '正在缓存 ${entry.name}（详见传输队列），完成后自动打开…'
-          : 'Caching ${entry.name} (see Transfers), will open when ready…',
+      AppStrings.l10nFor(zh).cachingSeeTransfersWillOpen(entry.name),
     );
     final localPath = await NativeFileBridge.cacheViaTransferQueue(
       ref: ref,
@@ -632,9 +617,7 @@ abstract final class SmartExternalOpener {
     );
     if (!ok && context.mounted) {
       notify(
-        zh
-            ? '无法调用系统默认应用打开 ${entry.name}'
-            : 'Could not open ${entry.name} in a native app',
+        AppStrings.l10nFor(zh).couldNotOpenInA(entry.name),
       );
     }
   }

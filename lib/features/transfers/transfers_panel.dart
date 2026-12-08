@@ -17,14 +17,14 @@ import 'package:orbis/src/rust/models.dart';
 
 /// Human-readable localized label of a transfer status.
 String transferStatusLabel(TransferStatus status, {AppStrings? strings}) {
-  final isZh = strings?.isZh ?? false;
+  final l10n = (strings ?? const AppStrings(AppLanguage.en)).l10n;
   return switch (status) {
-    TransferStatus.pending => isZh ? '等待中' : 'Pending',
-    TransferStatus.running => isZh ? '传输中' : 'Running',
-    TransferStatus.paused => isZh ? '已暂停' : 'Paused',
-    TransferStatus.completed => isZh ? '已完成' : 'Completed',
-    TransferStatus.failed => isZh ? '失败' : 'Failed',
-    TransferStatus.cancelled => isZh ? '已取消' : 'Cancelled',
+    TransferStatus.pending => l10n.pending,
+    TransferStatus.running => l10n.running3,
+    TransferStatus.paused => l10n.paused,
+    TransferStatus.completed => l10n.completed,
+    TransferStatus.failed => l10n.failed,
+    TransferStatus.cancelled => l10n.cancelled,
   };
 }
 
@@ -32,15 +32,15 @@ String transferStatusLabel(TransferStatus status, {AppStrings? strings}) {
 String formatTransferEta(int remainingBytes, int speedBps, {bool isZh = true}) {
   if (remainingBytes <= 0 || speedBps <= 0) return '';
   final secs = (remainingBytes / speedBps).ceil();
-  if (secs < 60) return isZh ? '剩余 $secs秒' : '${secs}s left';
+  if (secs < 60) return AppStrings.l10nFor(isZh).sLeft(secs);
   final mins = secs ~/ 60;
   final remS = secs % 60;
   if (mins < 60) {
-    return isZh ? '剩余 $mins分$remS秒' : '${mins}m ${remS}s left';
+    return AppStrings.l10nFor(isZh).mSLeft(mins, remS);
   }
   final hrs = mins ~/ 60;
   final remM = mins % 60;
-  return isZh ? '剩余 $hrs小时$remM分' : '${hrs}h ${remM}m left';
+  return AppStrings.l10nFor(isZh).hMLeft(hrs, remM);
 }
 
 /// Colour of the status badge.
@@ -116,9 +116,7 @@ class TransfersPanel extends ConsumerWidget {
                     offlineTools.isNotEmpty &&
                     perms.canOfflineDl)
                   IconButton(
-                    tooltip: strings.isZh
-                        ? '添加云端离线下载'
-                        : 'Add Cloud Offline Download',
+                    tooltip: strings.l10n.addCloudOfflineDownload,
                     visualDensity: VisualDensity.compact,
                     onPressed: () => showOfflineDownloadDialog(
                       context: context,
@@ -128,7 +126,7 @@ class TransfersPanel extends ConsumerWidget {
                     icon: const Icon(Icons.add_link_rounded, size: 18),
                   ),
                 IconButton(
-                  tooltip: strings.isZh ? '清空已完成记录' : 'Clear finished tasks',
+                  tooltip: strings.l10n.clearFinishedTasks,
                   visualDensity: VisualDensity.compact,
                   onPressed: activeTab == 0
                       ? (hasClearableLocal
@@ -169,15 +167,15 @@ class TransfersPanel extends ConsumerWidget {
                   value: 0,
                   icon: Icons.swap_vert_rounded,
                   label: localCount > 0
-                      ? '${strings.isZh ? '本地传输' : 'Local'} ($localCount)'
-                      : (strings.isZh ? '本地传输' : 'Local'),
+                      ? '${strings.l10n.local3} ($localCount)'
+                      : (strings.l10n.local3),
                 ),
                 OrbisSegmentOption<int>(
                   value: 1,
                   icon: Icons.cloud_download_outlined,
                   label: offlineCount > 0
-                      ? '${strings.isZh ? '云端离线' : 'Offline'} ($offlineCount)'
-                      : (strings.isZh ? '云端离线' : 'Cloud Offline'),
+                      ? '${strings.l10n.offline} ($offlineCount)'
+                      : (strings.l10n.cloudOffline),
                 ),
               ],
               onChanged: (tab) =>
@@ -228,14 +226,14 @@ class TransfersPanel extends ConsumerWidget {
                               ),
                               const SizedBox(height: 12),
                               Text(
-                                strings.isZh ? '暂无传输任务' : 'No transfers yet',
+                                strings.l10n.noTransfersYet,
                                 style: theme.textTheme.titleSmall?.copyWith(
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                strings.isZh ? '下载、上传或跨站复制的任务会在此实时显示进度与速率' : 'Downloads, uploads, and cross-site copies will appear here',
+                                strings.l10n.downloadsUploadsAndCrossSite,
                                 textAlign: TextAlign.center,
                                 style: theme.textTheme.bodySmall?.copyWith(
                                   color: scheme.onSurfaceVariant,
@@ -315,16 +313,10 @@ class _OfflineTasksList extends ConsumerWidget {
                   const SizedBox(height: 12),
                   Text(
                     !hasTools
-                        ? (strings.isZh
-                              ? '当前 OpenList 未配置离线下载工具'
-                              : 'No offline download tools configured')
+                        ? (strings.l10n.noOfflineDownloadToolsConfigured)
                         : !canOfflineDl
-                        ? (strings.isZh
-                              ? '当前账号无离线下载权限'
-                              : 'Account lacks offline download permission')
-                        : (strings.isZh
-                              ? '暂无云端离线下载任务'
-                              : 'No cloud offline tasks yet'),
+                        ? (strings.l10n.accountLacksOfflineDownloadPermission)
+                        : (strings.l10n.noCloudOfflineTasksYet),
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
@@ -339,7 +331,7 @@ class _OfflineTasksList extends ConsumerWidget {
                         targetPath: ref.read(browserProvider).path,
                       ),
                       icon: const Icon(Icons.add_link_rounded, size: 16),
-                      label: Text(strings.isZh ? '新建离线任务' : 'New Offline Task'),
+                      label: Text(strings.l10n.newOfflineTask),
                     ),
                   ],
                 ],
@@ -365,21 +357,21 @@ class _OfflineTaskTile extends ConsumerWidget {
 
   String _stateLabel(AppStrings strings) {
     if (isOfflineTaskSucceeded(task.state)) {
-      return strings.isZh ? '已完成' : 'Completed';
+      return strings.l10n.completed;
     }
     if (isOfflineTaskFailed(task.state)) {
-      return strings.isZh ? '失败' : 'Failed';
+      return strings.l10n.failed;
     }
     if (task.state == 4) {
-      return strings.isZh ? '已取消' : 'Canceled';
+      return strings.l10n.canceled;
     }
     if (task.state == 1) {
-      return strings.isZh ? '下载中' : 'Running';
+      return strings.l10n.running4;
     }
     if (task.state == 8 || task.state == 9) {
-      return strings.isZh ? '重试中' : 'Retrying';
+      return strings.l10n.retrying;
     }
-    return strings.isZh ? '等待中' : 'Pending';
+    return strings.l10n.pending;
   }
 
   Color _stateColor(ColorScheme scheme) {
@@ -509,14 +501,14 @@ class _OfflineTaskTile extends ConsumerWidget {
                 ),
               if (failed)
                 _CompactCardAction(
-                  tooltip: strings.isZh ? '重试' : 'Retry',
+                  tooltip: strings.l10n.retry,
                   icon: Icons.refresh_rounded,
                   onPressed: () =>
                       ref.read(offlineTasksProvider.notifier).retry(task.id),
                 ),
               if (!active)
                 _CompactCardAction(
-                  tooltip: strings.isZh ? '删除记录' : 'Remove',
+                  tooltip: strings.l10n.remove,
                   icon: Icons.delete_outline_rounded,
                   color: scheme.error,
                   onPressed: () =>
@@ -560,9 +552,7 @@ class _TransferTile extends ConsumerWidget {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                strings.isZh
-                    ? '无法调用系统应用打开：${task.localPath}'
-                    : 'Could not open: ${task.localPath}',
+                strings.l10n.couldNotOpen(task.localPath),
               ),
             ),
           );
@@ -573,9 +563,7 @@ class _TransferTile extends ConsumerWidget {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                strings.isZh
-                    ? '文件位置：${task.localPath}'
-                    : 'Location: ${task.localPath}',
+                strings.l10n.location(task.localPath),
               ),
             ),
           );
@@ -726,7 +714,7 @@ class _TransferTile extends ConsumerWidget {
               const SizedBox(width: 4),
               if (canPause)
                 _CompactCardAction(
-                  tooltip: strings.isZh ? '暂停' : 'Pause',
+                  tooltip: strings.l10n.pause,
                   icon: Icons.pause_rounded,
                   onPressed: () =>
                       ref.read(transferListProvider.notifier).pause(task.id),
@@ -734,8 +722,8 @@ class _TransferTile extends ConsumerWidget {
               if (canResume)
                 _CompactCardAction(
                   tooltip: task.status == TransferStatus.failed
-                      ? (strings.isZh ? '重试' : 'Retry')
-                      : (strings.isZh ? '继续' : 'Resume'),
+                      ? (strings.l10n.retry)
+                      : (strings.l10n.resume),
                   icon: task.status == TransferStatus.failed
                       ? Icons.refresh_rounded
                       : Icons.play_arrow_rounded,
@@ -751,7 +739,7 @@ class _TransferTile extends ConsumerWidget {
                 ),
               Builder(
                 builder: (btnCtx) => _CompactCardAction(
-                  tooltip: strings.isZh ? '更多操作' : 'More actions',
+                  tooltip: strings.l10n.moreActions,
                   icon: Icons.more_horiz_rounded,
                   onPressed: () async {
                     final box = btnCtx.findRenderObject() as RenderBox?;
@@ -771,9 +759,7 @@ class _TransferTile extends ConsumerWidget {
                           OrbisMenuAction(
                             OrbisMenuItem(
                               id: 'open_file',
-                              label: strings.isZh
-                                  ? '系统直接打开'
-                                  : 'Open with System App',
+                              label: strings.l10n.openWithSystemApp,
                               icon: Icons.open_in_new_rounded,
                             ),
                           ),
@@ -781,7 +767,7 @@ class _TransferTile extends ConsumerWidget {
                           OrbisMenuAction(
                             OrbisMenuItem(
                               id: 'reveal_folder',
-                              label: strings.isZh ? '打开所在位置' : 'Show in Folder',
+                              label: strings.l10n.showInFolder,
                               icon: Icons.folder_open_rounded,
                             ),
                           ),
@@ -789,7 +775,7 @@ class _TransferTile extends ConsumerWidget {
                         OrbisMenuAction(
                           OrbisMenuItem(
                             id: 'remove',
-                            label: strings.isZh ? '删除记录' : 'Remove Record',
+                            label: strings.l10n.removeRecord,
                             icon: Icons.delete_outline_rounded,
                             destructive: true,
                           ),

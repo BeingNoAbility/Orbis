@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/core/platform/android_platform_bridge.dart';
@@ -12,10 +14,37 @@ const String kLocalServerId = '__local__';
 /// All configured sites, with passwords transparently migrated to OS Keychain
 /// (`SecretStore`) and hydrated into Rust's in-memory secret map (`setServerSecret`).
 class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
+  static const String _folderVaultKeySlot = '__folder_vault_key__';
+
+  Future<void> _hydrateFolderVaultKey({
+    required CoreRepository repository,
+    required SecretStore secretStore,
+  }) async {
+    try {
+      var hexKey = await secretStore.readPassword(_folderVaultKeySlot);
+      if (hexKey == null || hexKey.length != 64) {
+        final rng = Random.secure();
+        final buf = StringBuffer();
+        for (var i = 0; i < 32; i++) {
+          buf.write(rng.nextInt(256).toRadixString(16).padLeft(2, '0'));
+        }
+        hexKey = buf.toString();
+        await secretStore.writePassword(_folderVaultKeySlot, hexKey);
+      }
+      await repository.setFolderVaultKey(hexKey);
+    } catch (_) {
+      // Non-fatal: DB falls back to reading existing rows if key hydration fails.
+    }
+  }
+
   @override
   Future<List<ServerConfig>> build() async {
     final repository = ref.read(coreRepositoryProvider);
     final secretStore = ref.read(secretStoreProvider);
+    await _hydrateFolderVaultKey(
+      repository: repository,
+      secretStore: secretStore,
+    );
     final rawServers = await repository.listServers();
     final servers = await _hydrateAndMigrate(
       rawServers,
@@ -236,7 +265,19 @@ final activeServerProvider = Provider<ServerConfig?>((ref) {
   return null;
 });
 
-/// Default permissive account permissions assumed until `/api/me` resolves.
+/// Conservative read-only placeholder used while `/api/me` or WebDAV permissions
+/// are still loading so read-only sites never flash enabled Upload/Delete buttons.
+const AccountPermissions loadingReadOnlyPermissions = AccountPermissions(
+  canWrite: false,
+  canRename: false,
+  canMove: false,
+  canCopy: false,
+  canDelete: false,
+  canOfflineDl: false,
+  isReadOnly: true,
+);
+
+/// Default permissive account permissions for local storage or explicit fallback.
 const AccountPermissions defaultAccountPermissions = AccountPermissions(
   canWrite: true,
   canRename: true,
@@ -311,8 +352,9 @@ final activeServerPermissionsProvider = Provider<AccountPermissions>((ref) {
   if (activeId == null || activeId == kLocalServerId) {
     return defaultAccountPermissions;
   }
-  return ref.watch(serverPermissionsProvider(activeId)).value ??
-      defaultAccountPermissions;
+  final asyncPerms = ref.watch(serverPermissionsProvider(activeId));
+  // Fail-closed while loading so read-only sites never flicker write buttons.
+  return asyncPerms.value ?? loadingReadOnlyPermissions;
 });
 
 /// True when the user is currently browsing host local storage (`__local__`).

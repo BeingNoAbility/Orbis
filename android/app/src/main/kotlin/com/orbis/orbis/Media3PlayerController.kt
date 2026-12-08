@@ -4,7 +4,10 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
@@ -29,6 +32,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -92,6 +96,7 @@ class Media3PlayerController(
     private var videoWidth: Int = 0
     private var videoHeight: Int = 0
     private var lastTracks: Tracks = Tracks.EMPTY
+    private var lastBitmapCues: List<Cue> = emptyList()
     private var tickerRunning: Boolean = false
     private var hdrModeActive: Boolean = false
 
@@ -163,6 +168,7 @@ class Media3PlayerController(
         activeSurfaceContainer = container
         activeSurfaceView = surfaceView
         container.updateVideoMetrics(videoWidth, videoHeight, fitMode)
+        container.updateBitmapCues(lastBitmapCues)
         val player = exoPlayer
         if (player != null) {
             player.setVideoSurfaceView(surfaceView)
@@ -632,6 +638,9 @@ class Media3PlayerController(
             }
 
             override fun onCues(cueGroup: CueGroup) {
+                val bitmapCues = cueGroup.cues.filter { it.bitmap != null }
+                lastBitmapCues = bitmapCues
+                activeSurfaceContainer?.updateBitmapCues(bitmapCues)
                 val text = cueGroup.cues
                     .mapNotNull { it.text?.toString()?.trim() }
                     .filter { it.isNotEmpty() }
@@ -707,6 +716,8 @@ class Media3PlayerController(
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
             player.trackSelectionParameters = builder.build()
+            lastBitmapCues = emptyList()
+            activeSurfaceContainer?.updateBitmapCues(emptyList())
             emitEvent(mapOf("type" to "subtitleCue", "text" to ""))
             return
         }
@@ -797,6 +808,8 @@ class Media3PlayerController(
         stopTicker()
         setWindowHdrMode(false)
         activeSurfaceView?.let { exoPlayer?.clearVideoSurfaceView(it) }
+        activeSurfaceContainer?.updateBitmapCues(emptyList())
+        lastBitmapCues = emptyList()
         activeSurfaceView = null
         activeSurfaceContainer = null
         exoPlayer?.setVideoSurface(null)
@@ -830,11 +843,90 @@ class Media3PlayerController(
 }
 
 /**
+ * Lightweight native Canvas overlay that renders Blu-ray PGS and DVD VobSub
+ * graphical bitmap cues (`Cue.bitmap`) directly above the hardware `SurfaceView`
+ * with strict viewport clamping so subtitles never clip off-screen on 1080p TVs.
+ */
+internal class BitmapSubtitleOverlayView(context: Context) : View(context) {
+    private var cues: List<Cue> = emptyList()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val dstRect = Rect()
+
+    init {
+        setWillNotDraw(false)
+        isClickable = false
+        isFocusable = false
+    }
+
+    fun setBitmapCues(next: List<Cue>) {
+        if (cues.isEmpty() && next.isEmpty()) return
+        cues = next
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (cues.isEmpty() || width <= 0 || height <= 0) return
+        val parentW = width.toFloat()
+        val parentH = height.toFloat()
+        val safeMargin = (parentH * 0.02f).roundToInt()
+
+        for (cue in cues) {
+            val bmp = cue.bitmap ?: continue
+            if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) continue
+
+            val drawW = if (cue.size != Cue.DIMEN_UNSET && cue.size > 0f) {
+                (parentW * cue.size).roundToInt()
+            } else {
+                (bmp.width * (parentW / 1920f)).roundToInt()
+            }.coerceIn(1, width)
+
+            val drawH = if (cue.bitmapHeight != Cue.DIMEN_UNSET && cue.bitmapHeight > 0f) {
+                (parentH * cue.bitmapHeight).roundToInt()
+            } else {
+                (drawW * (bmp.height.toFloat() / bmp.width.toFloat())).roundToInt()
+            }.coerceIn(1, height)
+
+            val rawX = if (cue.position != Cue.DIMEN_UNSET) {
+                (parentW * cue.position).roundToInt()
+            } else {
+                (width - drawW) / 2
+            }
+            val anchoredLeft = when (cue.positionAnchor) {
+                Cue.ANCHOR_TYPE_END -> rawX - drawW
+                Cue.ANCHOR_TYPE_MIDDLE -> rawX - drawW / 2
+                else -> rawX
+            }
+
+            val rawY = if (cue.line != Cue.DIMEN_UNSET && cue.lineType == Cue.LINE_TYPE_FRACTION) {
+                (parentH * cue.line).roundToInt()
+            } else {
+                (parentH * 0.90f).roundToInt() - drawH
+            }
+            val anchoredTop = when (cue.lineAnchor) {
+                Cue.ANCHOR_TYPE_END -> rawY - drawH
+                Cue.ANCHOR_TYPE_MIDDLE -> rawY - drawH / 2
+                else -> rawY
+            }
+
+            val maxLeft = (width - drawW).coerceAtLeast(0)
+            val maxTop = (height - drawH - safeMargin).coerceAtLeast(0)
+            val left = anchoredLeft.coerceIn(0, maxLeft)
+            val top = anchoredTop.coerceIn(0, maxTop)
+            dstRect.set(left, top, left + drawW, top + drawH)
+            canvas.drawBitmap(bmp, null, dstRect, paint)
+        }
+    }
+}
+
+/**
  * Aspect-ratio-aware `FrameLayout` holding a hardware `SurfaceView` for true
- * 10-bit HWC HDR video passthrough without Flutter texture-copy washout.
+ * 10-bit HWC HDR video passthrough without Flutter texture-copy washout, plus a
+ * sibling [BitmapSubtitleOverlayView] for PGS/VobSub graphical subtitles.
  */
 internal class AspectSurfaceContainer(context: Context) : FrameLayout(context) {
     val surfaceView: SurfaceView = SurfaceView(context)
+    val bitmapSubtitleOverlay: BitmapSubtitleOverlayView = BitmapSubtitleOverlayView(context)
     private var videoW: Int = 0
     private var videoH: Int = 0
     private var fitMode: String = "contain"
@@ -850,6 +942,18 @@ internal class AspectSurfaceContainer(context: Context) : FrameLayout(context) {
                 Gravity.CENTER,
             ),
         )
+        addView(
+            bitmapSubtitleOverlay,
+            LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER,
+            ),
+        )
+    }
+
+    fun updateBitmapCues(cues: List<Cue>) {
+        bitmapSubtitleOverlay.setBitmapCues(cues)
     }
 
     fun updateVideoMetrics(width: Int, height: Int, mode: String) {

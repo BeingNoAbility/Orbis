@@ -92,7 +92,7 @@ class MobileSettingsView extends ConsumerWidget {
 
         // 2. Browsing
         SettingsGroupCard(
-          title: strings.isZh ? '浏览体验' : 'Browsing',
+          title: strings.l10n.browsing,
           children: [
             SwitchListTile(
               secondary: const Icon(Icons.photo_library_outlined),
@@ -129,23 +129,17 @@ class MobileSettingsView extends ConsumerWidget {
                   (
                     PlayerEnginePreference.auto,
                     playerEngineLabel(PlayerEnginePreference.auto, strings),
-                    strings.isZh
-                        ? '优先推荐，兼顾硬件解码与字幕效果'
-                        : 'Recommended balance of HW decode & subtitles',
+                    strings.l10n.recommendedBalanceOfHwDecode,
                   ),
                   (
                     PlayerEnginePreference.mediaKit,
                     'libmpv',
-                    strings.isZh
-                        ? '特效 ASS 字幕与全格式支持最强'
-                        : 'Best ASS subtitle & codec compatibility',
+                    strings.l10n.bestAssSubtitleCodecCompatibility,
                   ),
                   (
                     PlayerEnginePreference.media3,
                     'Media3',
-                    strings.isZh
-                        ? 'Android 原生硬解，省电低发热'
-                        : 'Native Android HW decode, low power',
+                    strings.l10n.nativeAndroidHwDecodeLow,
                   ),
                 ],
                 onSelected: (v) =>
@@ -155,16 +149,16 @@ class MobileSettingsView extends ConsumerWidget {
             ],
             InlineAccordionSelector<int>(
               icon: Icons.fast_forward_rounded,
-              title: strings.isZh ? '快进 / 快退步进秒数' : 'Seek Forward / Back Step',
+              title: strings.l10n.seekForwardBackStep,
               currentLabel: '${settings.playerSeekSeconds}s',
               selectedValue: settings.playerSeekSeconds,
               options: <(int, String, String?)>[
-                (5, strings.isZh ? '5 秒' : '5s', null),
-                (10, strings.isZh ? '10 秒（默认）' : '10s (Default)', null),
-                (15, strings.isZh ? '15 秒' : '15s', null),
-                (30, strings.isZh ? '30 秒' : '30s', null),
-                (60, strings.isZh ? '60 秒' : '60s', null),
-                (-1, strings.isZh ? '自定义秒数…' : 'Custom…', null),
+                (5, strings.l10n.msg5s, null),
+                (10, strings.l10n.msg10sDefault, null),
+                (15, strings.l10n.msg15s, null),
+                (30, strings.l10n.msg30s, null),
+                (60, strings.l10n.msg60s, null),
+                (-1, strings.l10n.custom, null),
               ],
               onSelected: (v) {
                 if (v < 0) {
@@ -207,14 +201,14 @@ class MobileSettingsView extends ConsumerWidget {
               icon: Icons.font_download_outlined,
               title: strings.subtitleFontTitle,
               currentLabel: subFont.isEmpty
-                  ? (strings.isZh ? '跟随系统' : 'System')
+                  ? (strings.l10n.themeSystem)
                   : subFont,
               selectedValue: subFont,
               options: <(String, String, String?)>[
                 ('Noto Sans CJK SC', 'Noto Sans CJK SC', null),
                 ('Source Han Sans SC', 'Source Han Sans SC', null),
                 ('PingFang SC', 'PingFang SC', null),
-                ('', strings.isZh ? '跟随系统字体' : 'System Default', null),
+                ('', strings.l10n.systemDefault, null),
               ],
               onSelected: (v) =>
                   ref.read(subtitleFontProvider.notifier).select(v),
@@ -225,11 +219,11 @@ class MobileSettingsView extends ConsumerWidget {
 
         // 3.5 Player Touch Gestures
         SettingsGroupCard(
-          title: strings.isZh ? '播放器手势' : 'Player Gestures',
+          title: strings.l10n.playerGestures,
           children: [
             InlineAccordionSelector<PlayerVerticalSwipeAction>(
               icon: Icons.brightness_6_outlined,
-              title: strings.isZh ? '左侧上下滑动' : 'Left Vertical Swipe',
+              title: strings.l10n.leftVerticalSwipe,
               currentLabel: verticalSwipeActionLabel(
                 settings.playerLeftSwipeAction,
                 strings,
@@ -243,7 +237,7 @@ class MobileSettingsView extends ConsumerWidget {
             const Divider(height: 1),
             InlineAccordionSelector<PlayerVerticalSwipeAction>(
               icon: Icons.volume_up_outlined,
-              title: strings.isZh ? '右侧上下滑动' : 'Right Vertical Swipe',
+              title: strings.l10n.rightVerticalSwipe,
               currentLabel: verticalSwipeActionLabel(
                 settings.playerRightSwipeAction,
                 strings,
@@ -258,14 +252,12 @@ class MobileSettingsView extends ConsumerWidget {
             SwitchListTile(
               secondary: const Icon(Icons.touch_app_outlined),
               title: Text(
-                strings.isZh ? '左右两侧双击快退 / 快进' : 'Double-Tap Sides to Seek',
+                strings.l10n.doubleTapSidesToSeek,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
               subtitle: Text(
-                strings.isZh
-                    ? '双击画面左/右 1/3 跳转 ±${settings.playerSeekSeconds}秒，中间双击暂停/播放'
-                    : 'Double-tap left/right third to seek ±${settings.playerSeekSeconds}s',
+                strings.l10n.doubleTapLeftRightThird(settings.playerSeekSeconds),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -275,7 +267,7 @@ class MobileSettingsView extends ConsumerWidget {
             const Divider(height: 1),
             InlineAccordionSelector<double>(
               icon: Icons.speed_rounded,
-              title: strings.isZh ? '长按画面倍速' : 'Long-Press Speed Boost',
+              title: strings.l10n.longPressSpeedBoost,
               currentLabel: '${settings.playerLongPressRate}x',
               selectedValue: settings.playerLongPressRate,
               options: const <(double, String, String?)>[
@@ -293,7 +285,7 @@ class MobileSettingsView extends ConsumerWidget {
         // 4. Collapsible Advanced Playback & Audio
         CollapsibleSettingsCard(
           icon: Icons.tune_rounded,
-          title: strings.isZh ? '高级播放与音频调优' : 'Advanced Playback Tuning',
+          title: strings.l10n.advancedPlaybackTuning,
           subtitle:
               '${videoQualityLabel(settings.videoQualityProfile, strings)} · HDR ${hdrToneMappingLabel(settings.hdrToneMapping, strings)} · ${settings.playerBufferMb} MB',
           children: buildCommonPlaybackTuningTiles(
@@ -358,7 +350,7 @@ class MobileSettingsView extends ConsumerWidget {
             ListTile(
               leading: const Icon(Icons.sync_alt_rounded),
               title: Text(
-                strings.isZh ? '跨设备配置同步（导入 / 导出）' : 'Cross-Device Config Sync',
+                strings.l10n.crossDeviceConfigSync2,
               ),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => showConfigSyncDialog(context),
@@ -367,7 +359,7 @@ class MobileSettingsView extends ConsumerWidget {
             ListTile(
               leading: const Icon(Icons.auto_awesome_outlined),
               title: Text(
-                strings.isZh ? '重新运行首次启动向导' : 'Run Setup Wizard Again',
+                strings.l10n.runSetupWizardAgain,
               ),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => context.push('/onboarding'),

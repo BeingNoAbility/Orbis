@@ -24,7 +24,7 @@ class AdaptiveBrowserPage extends ConsumerStatefulWidget {
 }
 
 class _AdaptiveBrowserPageState extends ConsumerState<AdaptiveBrowserPage> {
-  bool _wizardInProgress = false;
+  bool _wizardActive = false;
 
   /// Opens the preview route matching [entry]'s [FileType] and records history
   /// when history recording is enabled.
@@ -69,28 +69,34 @@ class _AdaptiveBrowserPageState extends ConsumerState<AdaptiveBrowserPage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(appSettingsProvider.select((s) => s.onboardingCompleted), (
+      prev,
+      next,
+    ) {
+      if (next && _wizardActive && mounted) {
+        setState(() => _wizardActive = false);
+      }
+    });
+
     final override = ref.watch(formFactorOverrideProvider);
     final nativeTv = ref.watch(nativeAndroidTvProvider);
     final onboardingCompleted = ref.watch(
       appSettingsProvider.select((s) => s.onboardingCompleted),
     );
     final width = MediaQuery.sizeOf(context).width;
+    // Rely on native Android Leanback / TV detection (`nativeTv`) or explicit
+    // `ORBIS_FORCE_TV` instead of a viewport-width heuristic that misclassifies
+    // high-resolution Android tablets and DeX desktops as TVs.
     final formFactor =
         override ??
         resolveFormFactor(
           width: width,
-          isTv:
-              const bool.fromEnvironment('ORBIS_FORCE_TV') ||
-              nativeTv ||
-              (defaultTargetPlatform == TargetPlatform.android &&
-                  _looksLikeTv(context)),
+          isTv: const bool.fromEnvironment('ORBIS_FORCE_TV') || nativeTv,
           platform: defaultTargetPlatform,
         );
 
-    if (onboardingCompleted) {
-      _wizardInProgress = false;
-    } else {
-      if (_wizardInProgress) {
+    if (!onboardingCompleted) {
+      if (_wizardActive) {
         return const OnboardingWizardPage();
       }
       final serversAsync = ref.watch(serverListProvider);
@@ -104,7 +110,13 @@ class _AdaptiveBrowserPageState extends ConsumerState<AdaptiveBrowserPage> {
       }
       final servers = serversAsync.value ?? const <ServerConfig>[];
       if (servers.isEmpty) {
-        _wizardInProgress = true;
+        if (!_wizardActive) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && !_wizardActive) {
+              setState(() => _wizardActive = true);
+            }
+          });
+        }
         return const OnboardingWizardPage();
       }
       // Legacy upgrade: users who already have saved servers bypass the wizard silently.
@@ -126,12 +138,5 @@ class _AdaptiveBrowserPageState extends ConsumerState<AdaptiveBrowserPage> {
         onOpenEntry: (entry) => openEntry(context, ref, entry),
       ),
     };
-  }
-
-  /// Heuristic used only when the platform is Android: TVs report a very wide
-  /// viewport and no touch, so a width above 1600 logical pixels is a TV.
-  static bool _looksLikeTv(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    return size.width >= 1600 && size.shortestSide >= 720;
   }
 }

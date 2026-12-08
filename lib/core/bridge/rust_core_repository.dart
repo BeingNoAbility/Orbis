@@ -39,6 +39,10 @@ class RustCoreRepository implements CoreRepository {
   }) => rust.setServerSecret(serverId: serverId, password: password);
 
   @override
+  Future<void> setFolderVaultKey(String hexKey) =>
+      rust.setFolderVaultKey(hexKey: hexKey);
+
+  @override
   Future<void> clearServerSecret(String serverId) =>
       rust.clearServerSecret(serverId: serverId);
 
@@ -124,6 +128,23 @@ class RustCoreRepository implements CoreRepository {
     names: names,
     isMove: isMove,
   );
+
+  @override
+  Future<List<FileEntry>> sortFileEntriesAsync({
+    required List<FileEntry> entries,
+    required String sortBy,
+    required bool ascending,
+    String? locale,
+  }) => rust.sortFileEntriesAsync(
+    entries: entries,
+    sortBy: sortBy,
+    ascending: ascending,
+    locale: locale,
+  );
+
+  @override
+  Future<List<String>> classifyEntryBucketsAsync(List<String> names) =>
+      rust.classifyEntryBucketsAsync(names: names);
 
   @override
   List<FileEntry> sortFileEntries({
@@ -292,6 +313,12 @@ class RustCoreRepository implements CoreRepository {
   Future<PairingSessionInfo> startTvPairing() => rust.startTvPairing();
 
   @override
+  Future<void> stopTvPairing() => rust.stopTvPairing();
+
+  @override
+  Future<ServerConfig?> takePairedTvServer() => rust.takePairedTvServer();
+
+  @override
   Future<TransferTask> enqueueDownload({
     required String serverId,
     required String remotePath,
@@ -362,6 +389,12 @@ class RustCoreRepository implements CoreRepository {
     required String serverId,
     required String remotePath,
   }) => rust.getPlaybackProgress(serverId: serverId, remotePath: remotePath);
+
+  @override
+  Future<List<PlaybackProgress>> listRecentPlaybackProgress({
+    required String serverId,
+    int limit = 12,
+  }) => rust.listRecentPlaybackProgress(serverId: serverId, limit: limit);
 
   @override
   Future<CacheStats> getCacheStats() => rust.getCacheStats();

@@ -1934,3 +1934,60 @@ async fn transfer_manager_enforces_global_max_concurrent_tasks_cap() {
         peak.load(Ordering::SeqCst)
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn proxy_caps_streaming_read_when_upstream_ignores_range_with_200_ok() {
+    use axum::{body::Body, routing::get, Router};
+    use futures_util::stream;
+    use tokio::net::TcpListener;
+
+    // Simulate a rogue/non-range upstream that responds 200 OK with an infinite stream
+    // when asked for `Range: bytes=0-...`. Without streaming truncation, `resp.bytes().await`
+    // would OOM or hang forever.
+    let app = Router::new().route(
+        "/huge.mkv",
+        get(|| async {
+            let chunk = bytes::Bytes::from(vec![0x5Au8; 64 * 1024]);
+            let infinite = stream::repeat_with(move || Ok::<_, std::io::Error>(chunk.clone()));
+            axum::response::Response::builder()
+                .status(200)
+                .header("Content-Type", "video/x-matroska")
+                .body(Body::from_stream(infinite))
+                .unwrap()
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let proxy = LocalProxyServer::start(&tokio::runtime::Handle::current())
+        .await
+        .unwrap();
+    let url = proxy
+        .register_stream(ResolvedStream {
+            url: format!("http://{addr}/huge.mkv"),
+            headers: vec![],
+            content_length: Some(100 * 1024 * 1024),
+            accept_ranges: true,
+            expires_at: None,
+        })
+        .await;
+
+    let resp = tokio::time::timeout(
+        Duration::from_secs(5),
+        http_client()
+            .get(&url)
+            .header("Range", "bytes=0-1023")
+            .send(),
+    )
+    .await
+    .expect("proxy must not hang buffering infinite 200 OK stream")
+    .unwrap();
+    assert_eq!(resp.status().as_u16(), 206);
+    let body = resp.bytes().await.unwrap();
+    assert_eq!(body.len(), 1024);
+    assert!(body.iter().all(|&b| b == 0x5A));
+    server_task.abort();
+}

@@ -114,14 +114,14 @@ class DesktopInspectorPane extends ConsumerWidget {
           child: Row(
             children: [
               Text(
-                strings.isZh ? '详情' : 'Inspector',
+                strings.l10n.inspector,
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w600,
                 ),
               ),
               const Spacer(),
               IconButton(
-                tooltip: strings.isZh ? '关闭详情面板' : 'Close inspector',
+                tooltip: strings.l10n.closeInspector,
                 visualDensity: VisualDensity.compact,
                 onPressed: onClose,
                 icon: const Icon(Icons.close, size: 16),
@@ -138,9 +138,7 @@ class DesktopInspectorPane extends ConsumerWidget {
                   child: Padding(
                     padding: const EdgeInsets.all(20),
                     child: Text(
-                      strings.isZh
-                          ? '选择文件或文件夹以查看详细信息。'
-                          : 'Select an item to inspect details.',
+                      strings.l10n.selectAnItemToInspect,
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
@@ -151,12 +149,20 @@ class DesktopInspectorPane extends ConsumerWidget {
               : ListView(
                   padding: const EdgeInsets.all(14),
                   children: [
-                    SizedBox(
-                      height: 126,
-                      child: EntryArtwork(
-                        entry: item,
-                        borderRadius: 12,
-                        iconSize: 52,
+                    Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          maxHeight: 240,
+                          maxWidth: 180,
+                        ),
+                        child: AspectRatio(
+                          aspectRatio: 0.72,
+                          child: EntryArtwork(
+                            entry: item,
+                            borderRadius: 12,
+                            iconSize: 52,
+                          ),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -168,21 +174,20 @@ class DesktopInspectorPane extends ConsumerWidget {
                     ),
                     const SizedBox(height: 10),
                     _MetaRow(
-                      label: strings.isZh ? '类型' : 'Type',
+                      label: strings.l10n.l10nType,
                       value: _localizedFileType(item.fileType, strings),
                     ),
-                    _MetaRow(
-                      label: strings.colSize,
-                      value: item.isDir
-                          ? strings.folder
-                          : formatFileSize(item.size),
-                    ),
+                    if (!item.isDir)
+                      _MetaRow(
+                        label: strings.colSize,
+                        value: formatFileSize(item.size),
+                      ),
                     _MetaRow(
                       label: strings.colModified,
                       value: formatModifiedAt(item.modifiedAt),
                     ),
                     _MetaRow(
-                      label: strings.isZh ? '路径' : 'Path',
+                      label: strings.l10n.path,
                       value: item.path,
                     ),
                     if (item.etag != null)
@@ -196,7 +201,7 @@ class DesktopInspectorPane extends ConsumerWidget {
                       ),
                       label: Text(
                         item.isDir
-                            ? (strings.isZh ? '打开文件夹' : 'Open Folder')
+                            ? (strings.l10n.openFolder)
                             : strings.preview,
                       ),
                     ),
@@ -213,10 +218,8 @@ class DesktopInspectorPane extends ConsumerWidget {
                         ),
                         label: Text(
                           isFavorite
-                              ? (strings.isZh
-                                    ? '取消收藏'
-                                    : 'Remove from Favorites')
-                              : (strings.isZh ? '加入收藏夹' : 'Add to Favorites'),
+                              ? (strings.l10n.removeFromFavorites)
+                              : (strings.l10n.addToFavorites),
                         ),
                       ),
                     ],
@@ -233,7 +236,7 @@ class DesktopInspectorPane extends ConsumerWidget {
                       OutlinedButton.icon(
                         onPressed: onShare,
                         icon: const Icon(Icons.share_outlined, size: 16),
-                        label: Text(strings.isZh ? '分享直链' : 'Share Link'),
+                        label: Text(strings.l10n.shareLink2),
                       ),
                     ],
                     if (canRename || canDelete) ...[
@@ -293,9 +296,7 @@ class DesktopInspectorPane extends ConsumerWidget {
                 Icon(Icons.checklist_rounded, size: 36, color: scheme.primary),
                 const SizedBox(height: 6),
                 Text(
-                  strings.isZh
-                      ? '已选 ${selectedEntries.length} 项'
-                      : '${selectedEntries.length} items selected',
+                  strings.l10n.itemsSelected(selectedEntries.length),
                   style: theme.textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.w700,
                     color: scheme.primary,
@@ -306,10 +307,10 @@ class DesktopInspectorPane extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 12),
-        _MetaRow(label: strings.isZh ? '文件数' : 'Files', value: '$fileCount'),
-        _MetaRow(label: strings.isZh ? '文件夹' : 'Folders', value: '$dirCount'),
+        _MetaRow(label: strings.l10n.files2, value: '$fileCount'),
+        _MetaRow(label: strings.l10n.folders, value: '$dirCount'),
         _MetaRow(
-          label: strings.isZh ? '总大小' : 'Total size',
+          label: strings.l10n.totalSize,
           value: formatFileSize(totalBytes),
         ),
         const SizedBox(height: 16),
@@ -318,7 +319,7 @@ class DesktopInspectorPane extends ConsumerWidget {
             onPressed: onBatchDownload,
             icon: const Icon(Icons.download_outlined, size: 16),
             label: Text(
-              strings.isZh ? '批量下载 ($fileCount)' : 'Download ($fileCount)',
+              strings.l10n.download2(fileCount),
             ),
           ),
         if (canDelete && onBatchDelete != null) ...[
@@ -328,9 +329,7 @@ class DesktopInspectorPane extends ConsumerWidget {
             onPressed: onBatchDelete,
             icon: const Icon(Icons.delete_outline, size: 16),
             label: Text(
-              strings.isZh
-                  ? '批量删除 (${selectedEntries.length})'
-                  : 'Delete (${selectedEntries.length})',
+              strings.l10n.delete2(selectedEntries.length),
             ),
           ),
         ],

@@ -94,7 +94,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              strings.isZh ? '无法拉起系统分享面板' : 'Could not open system share sheet',
+              strings.l10n.couldNotOpenSystemShare,
             ),
           ),
         );
@@ -130,7 +130,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  strings.isZh ? '分享文件' : 'Share File',
+                  strings.l10n.shareFile,
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
@@ -216,12 +216,8 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
                           Expanded(
                             child: Text(
                               _info!.requiresAuth
-                                  ? (strings.isZh
-                                        ? 'WebDAV 链接访问需要账号密码认证，请勿直接外发给未授权他人。'
-                                        : 'WebDAV links require server credentials and are not anonymous.')
-                                  : (strings.isZh
-                                        ? 'OpenList 带签名免登录直链，可在其他设备浏览器或下载器直接打开（请妥善控制传播范围）。'
-                                        : 'OpenList signed direct link — works across devices without login. Share responsibly.'),
+                                  ? (strings.l10n.webdavLinksRequireServerCredentials)
+                                  : (strings.l10n.openlistSignedDirectLinkWorks),
                               style: theme.textTheme.labelSmall?.copyWith(
                                 color: _info!.requiresAuth
                                     ? scheme.onErrorContainer
@@ -240,13 +236,11 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
                         FilledButton.icon(
                           onPressed: () => _copy(
                             _info!.url,
-                            strings.isZh
-                                ? '已复制分享直链'
-                                : 'Copied shareable direct link',
+                            strings.l10n.copiedShareableDirectLink,
                           ),
                           icon: const Icon(Icons.copy_rounded, size: 16),
                           label: Text(
-                            strings.isZh ? '复制分享直链' : 'Copy Direct Link',
+                            strings.l10n.copyDirectLink,
                           ),
                         ),
                         if (isAndroid)
@@ -256,7 +250,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
                               subject: widget.entry.name,
                             ),
                             icon: const Icon(Icons.share_rounded, size: 16),
-                            label: Text(strings.isZh ? '系统分享链接' : 'Share Link'),
+                            label: Text(strings.l10n.shareLink),
                           ),
                         if (isAndroid)
                           OutlinedButton.icon(
@@ -274,7 +268,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
                                     size: 16,
                                   ),
                             label: Text(
-                              strings.isZh ? '下载并分享文件' : 'Share File',
+                              strings.l10n.shareFile2,
                             ),
                           ),
                       ],
@@ -286,7 +280,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(strings.isZh ? '关闭' : 'Close'),
+          child: Text(strings.l10n.close),
         ),
       ],
     );

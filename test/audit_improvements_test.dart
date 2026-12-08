@@ -15,6 +15,7 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/security/secret_store.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dart';
 import 'package:orbis/features/browser/shells/desktop_shell.dart';
 import 'package:orbis/features/browser/shells/tv_directory_helpers.dart';
@@ -1109,12 +1110,12 @@ void main() {
         await tester.tap(find.text('OpenAudio'));
         await tester.pumpAndSettle();
 
-        final tiles = tester
-            .widgetList<ListTile>(find.byType(ListTile))
+        final surfaces = tester
+            .widgetList<TvFocusableSurface>(find.byType(TvFocusableSurface))
             .toList();
-        expect(tiles.length, 2);
-        expect(tiles[0].autofocus, isFalse);
-        expect(tiles[1].autofocus, isTrue);
+        expect(surfaces.length, 2);
+        expect(surfaces[0].autofocus, isFalse);
+        expect(surfaces[1].autofocus, isTrue);
       },
     );
   });

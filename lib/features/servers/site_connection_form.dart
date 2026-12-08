@@ -158,30 +158,22 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
     if (lower.contains('401') ||
         lower.contains('unauthorized') ||
         lower.contains('auth')) {
-      return strings.isZh
-          ? '认证失败：用户名或密码不正确（请检查大小写与特殊字符）'
-          : 'Authentication failed: check username and password.';
+      return strings.l10n.authenticationFailedCheckUsernameAnd;
     }
     if (lower.contains('404') || lower.contains('not_found')) {
-      return strings.isZh
-          ? '地址返回 404：请确认反向代理子路径（如 /openlist 或 /dav）是否完整'
-          : 'Endpoint returned 404: verify subpath (e.g. /openlist or /dav).';
+      return strings.l10n.endpointReturned404VerifySubpath;
     }
     if (lower.contains('certificate') ||
         lower.contains('tls') ||
         lower.contains('ssl') ||
         lower.contains('handshake')) {
-      return strings.isZh
-          ? 'HTTPS 证书校验未通过：若是局域网自签名证书，请开启下方“允许自签名 HTTPS 证书”'
-          : 'TLS handshake failed: enable "Allow self-signed TLS" for private certs.';
+      return strings.l10n.tlsHandshakeFailedEnableAllow;
     }
     if (lower.contains('timed out') ||
         lower.contains('timeout') ||
         lower.contains('connection refused') ||
         lower.contains('dns')) {
-      return strings.isZh
-          ? '无法连接到服务器：请检查地址、端口及网络连通性'
-          : 'Could not reach server: check host, port, and network connectivity.';
+      return strings.l10n.couldNotReachServerCheck;
     }
     return raw;
   }
@@ -191,9 +183,7 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
     if (_baseUrl.text.trim().isEmpty) {
       setState(() {
         _testSucceeded = false;
-        _testMessage = strings.isZh
-            ? '请先填写服务器地址（URL）'
-            : 'Please enter a server URL first.';
+        _testMessage = strings.l10n.pleaseEnterAServerUrl;
       });
       return;
     }
@@ -245,9 +235,7 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
     if (_baseUrl.text.trim().isEmpty) {
       setState(() {
         _testSucceeded = false;
-        _testMessage = strings.isZh
-            ? '请填写服务器地址（URL）'
-            : 'Server URL is required';
+        _testMessage = strings.l10n.serverUrlIsRequired;
       });
       return;
     }
@@ -292,9 +280,7 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
             isDense: widget.compact,
             contentPadding: fieldPadding,
             labelText: strings.displayName,
-            hintText: strings.isZh
-                ? '留空将自动使用服务器域名'
-                : 'Auto-filled from host if blank',
+            hintText: strings.l10n.autoFilledFromHostIf,
             prefixIcon: const Icon(Icons.label_outline_rounded, size: 19),
           ),
         ),
@@ -322,12 +308,8 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
         const SizedBox(height: 6),
         Text(
           _type == ServerType.openList
-              ? (strings.isZh
-                    ? '推荐：原生支持服务端搜索、目录分页、缩略图与高速直链'
-                    : 'Recommended: native server search, pagination, thumbnails & direct stream')
-              : (strings.isZh
-                    ? '通用协议：兼容 OpenList /dav、群晖/威联通 NAS、Nextcloud 等'
-                    : 'Universal: compatible with OpenList /dav, Synology/QNAP NAS, Nextcloud'),
+              ? (strings.l10n.recommendedNativeServerSearchPagination)
+              : (strings.l10n.universalCompatibleWithOpenlistDav),
           style: theme.textTheme.bodySmall?.copyWith(
             color: scheme.onSurfaceVariant,
           ),
@@ -360,9 +342,7 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
                 color: scheme.primary,
               ),
               label: Text(
-                strings.isZh
-                    ? '检测到 /dav 路径，点击切换为 WebDAV 协议'
-                    : 'Detected /dav path — switch to WebDAV',
+                strings.l10n.detectedDavPathSwitchTo,
                 style: theme.textTheme.labelMedium,
               ),
               onPressed: () => setState(() => _type = ServerType.webDav),
@@ -378,7 +358,7 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
             isDense: widget.compact,
             contentPadding: fieldPadding,
             labelText: strings.username,
-            hintText: strings.isZh ? '公开只读站点可留空' : 'Optional for public sites',
+            hintText: strings.l10n.optionalForPublicSites,
             prefixIcon: const Icon(Icons.person_outline_rounded, size: 19),
           ),
         ),
@@ -397,8 +377,8 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
             prefixIcon: const Icon(Icons.lock_outline_rounded, size: 19),
             suffixIcon: IconButton(
               tooltip: _obscurePassword
-                  ? (strings.isZh ? '显示密码' : 'Show password')
-                  : (strings.isZh ? '隐藏密码' : 'Hide password'),
+                  ? (strings.l10n.showPassword)
+                  : (strings.l10n.hidePassword),
               icon: Icon(
                 _obscurePassword
                     ? Icons.visibility_outlined
@@ -436,7 +416,7 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
               size: 18,
             ),
             label: Text(
-              strings.isZh ? '高级选项（挂载根路径）' : 'Advanced (Root Path)',
+              strings.l10n.advancedRootPath,
               style: theme.textTheme.labelMedium,
             ),
           ),
@@ -446,7 +426,7 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
           TextField(
             controller: _rootPath,
             decoration: InputDecoration(
-              labelText: strings.isZh ? '默认起始路径' : 'Starting root path',
+              labelText: strings.l10n.startingRootPath,
               hintText: '/',
               prefixIcon: const Icon(Icons.folder_open_outlined, size: 19),
             ),

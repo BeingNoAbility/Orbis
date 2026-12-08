@@ -7,7 +7,9 @@
 //! stay declared here verbatim.
 
 pub mod api;
+pub(crate) mod api_domain;
 pub mod archive;
+pub mod crypto;
 pub mod db;
 pub mod error;
 pub mod models;

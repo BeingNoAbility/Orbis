@@ -41,14 +41,10 @@ class DesktopSettingsView extends ConsumerWidget {
     final sidecarSummary = sidecarStatus == null
         ? ''
         : sidecarStatus.phase == SidecarPhase.running
-        ? (strings.isZh
-              ? '运行中 · ${sidecarStatus.localUrl}${sidecarStatus.installedVersion.isNotEmpty ? ' · ${sidecarStatus.installedVersion}' : ''}'
-              : 'Running · ${sidecarStatus.localUrl}${sidecarStatus.installedVersion.isNotEmpty ? ' · ${sidecarStatus.installedVersion}' : ''}')
+        ? (strings.l10n.running2(sidecarStatus.localUrl, sidecarStatus.installedVersion.isNotEmpty ? ' · ${sidecarStatus.installedVersion}' : ''))
         : sidecarStatus.installed
-        ? (strings.isZh ? '已安装 · 已停止' : 'Installed · Stopped')
-        : (strings.isZh
-              ? '未安装 · 按需启用支持 40+ 网盘与存储协议'
-              : 'Not installed · On-demand 40+ cloud & protocol engine');
+        ? (strings.l10n.installedStopped)
+        : (strings.l10n.notInstalledOnDemand40);
 
     return Center(
       child: ConstrainedBox(
@@ -166,30 +162,26 @@ class DesktopSettingsView extends ConsumerWidget {
             ),
             const SizedBox(height: 12),
 
-            // 2.5 Collapsible: Desktop Local OpenList Sidecar Engine (Desktop OS ONLY)
+            // 2.5 Collapsible: Desktop Local OpenList Aggregation Service (Desktop OS ONLY)
             if (capabilities.supportsLocalOpenListSidecar &&
                 sidecarStatus != null) ...[
               CollapsibleSettingsCard(
                 icon: Icons.hub_rounded,
-                title: strings.isZh
-                    ? '本机聚合引擎（OpenList Sidecar）'
-                    : 'Local Aggregation Engine (OpenList)',
+                title: strings.l10n.localCloudAggregationService2,
                 subtitle: sidecarSummary,
                 children: [
                   const Divider(height: 1),
                   ListTile(
                     leading: const Icon(Icons.tune_rounded),
                     title: Text(
-                      strings.isZh ? '打开本机引擎控制台' : 'Open Local Engine Console',
+                      strings.l10n.manageLocalService,
                     ),
                     subtitle: Text(
-                      strings.isZh
-                          ? '一键下载 / 启停 / 打开 WebUI 挂载网盘 / 局域网扫码共享给手机与电视'
-                          : 'Download, start/stop, launch WebUI & LAN QR sharing',
+                      strings.l10n.mount40CloudDrivesLocally,
                     ),
                     trailing: FilledButton.tonal(
                       onPressed: () => LocalOpenListDialog.show(context),
-                      child: Text(strings.isZh ? '管理引擎' : 'Manage'),
+                      child: Text(strings.l10n.manage),
                     ),
                     onTap: () => LocalOpenListDialog.show(context),
                   ),
@@ -197,20 +189,20 @@ class DesktopSettingsView extends ConsumerWidget {
                   SwitchListTile(
                     secondary: const Icon(Icons.power_settings_new_rounded),
                     title: Text(
-                      strings.isZh ? '随 Orbis 启动自动运行' : 'Auto-start with Orbis',
+                      strings.l10n.autoStartWithOrbis,
                     ),
-                    value: sidecarStatus.autoStart,
-                    onChanged: (v) => ref
-                        .read(localOpenListProvider.notifier)
-                        .updateConfig(autoStart: v),
+                    value: sidecarStatus.installed && sidecarStatus.autoStart,
+                    onChanged: sidecarStatus.installed
+                        ? (v) => ref
+                              .read(localOpenListProvider.notifier)
+                              .updateConfig(autoStart: v)
+                        : null,
                   ),
                   const Divider(height: 1),
                   SwitchListTile(
                     secondary: const Icon(Icons.wifi_tethering_rounded),
                     title: Text(
-                      strings.isZh
-                          ? '允许局域网访问（共享给手机 / 电视）'
-                          : 'Allow LAN Access (Mobile / TV)',
+                      strings.l10n.allowLanAccessMobileTv,
                     ),
                     value: sidecarStatus.bindLan,
                     onChanged: (v) => ref
@@ -222,35 +214,99 @@ class DesktopSettingsView extends ConsumerWidget {
               const SizedBox(height: 12),
             ],
 
+            // 3.5 Touch Player Gestures (always visible on Android/iOS tablets even
+            // when rendered in wide landscape layout >= 1080dp).
+            if (capabilities.isTouchPrimary) ...[
+              CollapsibleSettingsCard(
+                icon: Icons.touch_app_outlined,
+                title: strings.l10n.playerTouchGestures,
+                subtitle: strings.l10n.brightnessVolumeSwipesDoubleTap,
+                children: [
+                  const Divider(height: 1),
+                  InlineAccordionSelector<PlayerVerticalSwipeAction>(
+                    icon: Icons.brightness_6_outlined,
+                    title: strings.l10n.leftVerticalSwipe,
+                    currentLabel: verticalSwipeActionLabel(
+                      settings.playerLeftSwipeAction,
+                      strings,
+                    ),
+                    selectedValue: settings.playerLeftSwipeAction,
+                    options: PlayerVerticalSwipeAction.values
+                        .map(
+                          (a) => (a, verticalSwipeActionLabel(a, strings), null),
+                        )
+                        .toList(growable: false),
+                    onSelected: settingsNotifier.setPlayerLeftSwipeAction,
+                  ),
+                  const Divider(height: 1),
+                  InlineAccordionSelector<PlayerVerticalSwipeAction>(
+                    icon: Icons.volume_up_outlined,
+                    title: strings.l10n.rightVerticalSwipe,
+                    currentLabel: verticalSwipeActionLabel(
+                      settings.playerRightSwipeAction,
+                      strings,
+                    ),
+                    selectedValue: settings.playerRightSwipeAction,
+                    options: PlayerVerticalSwipeAction.values
+                        .map(
+                          (a) => (a, verticalSwipeActionLabel(a, strings), null),
+                        )
+                        .toList(growable: false),
+                    onSelected: settingsNotifier.setPlayerRightSwipeAction,
+                  ),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.touch_app_outlined),
+                    title: Text(
+                      strings.l10n.doubleTapSidesToSeek,
+                    ),
+                    value: settings.playerDoubleTapSidesSeek,
+                    onChanged: settingsNotifier.setPlayerDoubleTapSidesSeek,
+                  ),
+                  const Divider(height: 1),
+                  InlineAccordionSelector<double>(
+                    icon: Icons.speed_rounded,
+                    title: strings.l10n.longPressSpeedBoost,
+                    currentLabel: '${settings.playerLongPressRate}x',
+                    selectedValue: settings.playerLongPressRate,
+                    options: const <(double, String, String?)>[
+                      (1.5, '1.5x', null),
+                      (2.0, '2.0x', null),
+                      (2.5, '2.5x', null),
+                      (3.0, '3.0x', null),
+                    ],
+                    onSelected: settingsNotifier.setPlayerLongPressRate,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
+
             // 3. Collapsible: Playback & Video/Audio Engine Tuning (NO Media3 on Desktop)
             CollapsibleSettingsCard(
               icon: Icons.video_settings_outlined,
-              title: strings.isZh
-                  ? '播放与画质高级调优'
-                  : 'Playback & Video Engine Tuning',
+              title: strings.l10n.playbackVideoEngineTuning,
               subtitle:
                   'libmpv · ${hwdecModeLabel(settings.hwdecMode, strings)} · ${videoQualityLabel(settings.videoQualityProfile, strings)} · ${settings.playerBufferMb} MB',
               children: [
                 const Divider(height: 1),
                 InlineAccordionSelector<int>(
                   icon: Icons.fast_forward_rounded,
-                  title: strings.isZh
-                      ? '快进 / 快退步进秒数'
-                      : 'Seek Forward / Back Step',
-                  subtitle: strings.isZh ? '播放器快进/快退按钮、方向键与两侧双击共用的跳转时长' : 'Step used by seek buttons, arrow keys, and side double-taps',
+                  title: strings.l10n.seekForwardBackStep,
+                  subtitle: strings.l10n.stepUsedBySeekButtons,
                   currentLabel: '${settings.playerSeekSeconds}s',
                   selectedValue: settings.playerSeekSeconds,
                   options: <(int, String, String?)>[
-                    (5, strings.isZh ? '5 秒' : '5 seconds', null),
+                    (5, strings.l10n.msg5Seconds, null),
                     (
                       10,
-                      strings.isZh ? '10 秒（默认）' : '10 seconds (Default)',
+                      strings.l10n.msg10SecondsDefault,
                       null,
                     ),
-                    (15, strings.isZh ? '15 秒' : '15 seconds', null),
-                    (30, strings.isZh ? '30 秒' : '30 seconds', null),
-                    (60, strings.isZh ? '60 秒' : '60 seconds', null),
-                    (-1, strings.isZh ? '自定义秒数…' : 'Custom seconds…', null),
+                    (15, strings.l10n.msg15Seconds, null),
+                    (30, strings.l10n.msg30Seconds, null),
+                    (60, strings.l10n.msg60Seconds, null),
+                    (-1, strings.l10n.customSeconds, null),
                   ],
                   onSelected: (v) {
                     if (v < 0) {
@@ -291,15 +347,11 @@ class DesktopSettingsView extends ConsumerWidget {
                 ListTile(
                   leading: const Icon(Icons.open_in_new_rounded),
                   title: Text(
-                    strings.isZh
-                        ? '外部播放器（直链透传）'
-                        : 'External Player (Direct Stream)',
+                    strings.l10n.externalPlayerDirectStream,
                   ),
                   subtitle: Text(
                     settings.externalPlayerPath.trim().isEmpty
-                        ? (strings.isZh
-                              ? '自动探测（IINA / PotPlayer / mpv / VLC / 系统默认）'
-                              : 'Auto-detect (IINA / PotPlayer / mpv / VLC / OS default)')
+                        ? (strings.l10n.autoDetectIinaPotplayerMpv)
                         : settings.externalPlayerPath.trim(),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -311,21 +363,19 @@ class DesktopSettingsView extends ConsumerWidget {
                         TextButton(
                           onPressed: () =>
                               settingsNotifier.setExternalPlayerPath(''),
-                          child: Text(strings.isZh ? '恢复自动' : 'Auto'),
+                          child: Text(strings.l10n.auto),
                         ),
                       OutlinedButton(
                         onPressed: () async {
                           final picked =
                               await NativeFileBridge.pickOpenFilePath(
-                                title: strings.isZh
-                                    ? '选择外部播放器可执行文件'
-                                    : 'Select External Media Player',
+                                title: strings.l10n.selectExternalMediaPlayer,
                               );
                           if (picked != null && picked.isNotEmpty) {
                             settingsNotifier.setExternalPlayerPath(picked);
                           }
                         },
-                        child: Text(strings.isZh ? '选择…' : 'Choose…'),
+                        child: Text(strings.l10n.choose),
                       ),
                     ],
                   ),
@@ -359,9 +409,9 @@ class DesktopSettingsView extends ConsumerWidget {
             // 4. Collapsible: Subtitle Rendering & Anti-Garble
             CollapsibleSettingsCard(
               icon: Icons.subtitles_outlined,
-              title: strings.isZh ? '字幕渲染与防乱码' : 'Subtitles & Anti-Garble',
+              title: strings.l10n.subtitlesAntiGarble,
               subtitle:
-                  '${subCodepage.label} · ${subFont.isEmpty ? (strings.isZh ? '系统字体' : 'System') : subFont}',
+                  '${subCodepage.label} · ${subFont.isEmpty ? (strings.l10n.system) : subFont}',
               children: [
                 const Divider(height: 1),
                 InlineAccordionSelector<SubtitleCodepagePreference>(
@@ -382,13 +432,13 @@ class DesktopSettingsView extends ConsumerWidget {
                   title: strings.subtitleFontTitle,
                   subtitle: strings.subtitleFontSubtitle,
                   currentLabel: subFont.isEmpty
-                      ? (strings.isZh ? '跟随系统字体' : 'System Default')
+                      ? (strings.l10n.systemDefault)
                       : subFont,
                   selectedValue: subFont,
                   options: <(String, String, String?)>[
                     ('Noto Sans CJK SC', 'Noto Sans CJK SC', null),
                     ('Source Han Sans SC', 'Source Han Sans SC', null),
-                    ('', strings.isZh ? '跟随系统字体' : 'System Default', null),
+                    ('', strings.l10n.systemDefault, null),
                   ],
                   onSelected: (v) =>
                       ref.read(subtitleFontProvider.notifier).select(v),
@@ -438,12 +488,12 @@ class DesktopSettingsView extends ConsumerWidget {
               CollapsibleSettingsCard(
                 icon: Icons.keyboard_outlined,
                 title: strings.shortcutsSection,
-                subtitle: strings.isZh ? '文件管理 16 项 · 播放器 14 项（点击按键可自定义录制）' : '16 File Manager · 14 Player shortcuts (click any key to rebind)',
+                subtitle: strings.l10n.msg16FileManager14Player,
                 children: [
                   const Divider(height: 1),
                   ListTile(
                     leading: const Icon(Icons.mouse_outlined),
-                    title: Text(strings.isZh ? '鼠标手势与侧键' : 'Mouse Gestures'),
+                    title: Text(strings.l10n.mouseGestures),
                     subtitle: Text(strings.mouseShortcutsSummary),
                   ),
                   const Divider(height: 1),
@@ -452,7 +502,7 @@ class DesktopSettingsView extends ConsumerWidget {
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        strings.isZh ? '文件管理快捷键' : 'File Manager Shortcuts',
+                        strings.l10n.fileManagerShortcuts,
                         style: Theme.of(context).textTheme.labelMedium
                             ?.copyWith(
                               color: Theme.of(context).colorScheme.primary,
@@ -498,7 +548,7 @@ class DesktopSettingsView extends ConsumerWidget {
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        strings.isZh ? '播放器快捷键' : 'Player Shortcuts',
+                        strings.l10n.playerShortcuts,
                         style: Theme.of(context).textTheme.labelMedium
                             ?.copyWith(
                               color: Theme.of(context).colorScheme.primary,
@@ -552,7 +602,7 @@ class DesktopSettingsView extends ConsumerWidget {
             // 6. Collapsible: Privacy, Security & About
             CollapsibleSettingsCard(
               icon: Icons.shield_outlined,
-              title: strings.isZh ? '隐私、安全与关于' : 'Privacy, Security & About',
+              title: strings.l10n.privacySecurityAbout,
               subtitle: 'Orbis · ${secretStore.backendLabel}',
               children: [
                 const Divider(height: 1),
@@ -594,12 +644,10 @@ class DesktopSettingsView extends ConsumerWidget {
                 ListTile(
                   leading: const Icon(Icons.sync_alt_rounded),
                   title: Text(
-                    strings.isZh
-                        ? '跨设备配置同步（导入 / 导出）'
-                        : 'Cross-Device Config Sync (Import / Export)',
+                    strings.l10n.crossDeviceConfigSyncImport,
                   ),
                   subtitle: Text(
-                    strings.isZh ? '生成同步二维码或导出/导入 JSON 站点配置（默认不含密码）' : 'Export QR/JSON site bundle (passwords off by default) or import from another device',
+                    strings.l10n.exportQrJsonSiteBundle,
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => showConfigSyncDialog(context),
@@ -608,10 +656,10 @@ class DesktopSettingsView extends ConsumerWidget {
                 ListTile(
                   leading: const Icon(Icons.auto_awesome_outlined),
                   title: Text(
-                    strings.isZh ? '重新运行首次启动向导' : 'Run Setup Wizard Again',
+                    strings.l10n.runSetupWizardAgain,
                   ),
                   subtitle: Text(
-                    strings.isZh ? '快速引导配置外观、站点连接与默认播放策略' : 'Walk through theme, site setup, and playback presets',
+                    strings.l10n.walkThroughThemeSiteSetup,
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => context.push('/onboarding'),

@@ -394,7 +394,7 @@ const PAIRING_HTML: &str = r#"<!DOCTYPE html>
       <h1 id="t-title">配对媒体站点到 Orbis TV</h1>
       <button type="button" class="lang-btn" id="lang-btn">EN</button>
     </div>
-    <p class="sub" id="t-sub">输入电视屏幕上显示的 6 位配对码与站点信息，一键安全推送到电视端。</p>
+    <p class="sub" id="t-sub">输入电视屏幕上显示的 6 位配对码与站点信息，通过受信任的家庭局域网推送到电视端。</p>
     <form id="f">
       <label><span id="t-pin">6 位配对码</span>
         <input name="pin" inputmode="numeric" autocomplete="one-time-code" required maxlength="6" placeholder="例如：123456" />
@@ -436,7 +436,7 @@ const PAIRING_HTML: &str = r#"<!DOCTYPE html>
       zh: {
         docTitle: 'Orbis TV 扫码配对',
         title: '配对媒体站点到 Orbis TV',
-        sub: '输入电视屏幕上显示的 6 位配对码与站点信息，一键安全推送到电视端。',
+        sub: '输入电视屏幕上显示的 6 位配对码与站点信息，通过受信任的家庭局域网推送到电视端。',
         toggle: 'EN',
         pin: '6 位配对码', pinPh: '例如：123456',
         name: '站点名称', namePh: '例如：家庭 NAS',
@@ -451,7 +451,7 @@ const PAIRING_HTML: &str = r#"<!DOCTYPE html>
       en: {
         docTitle: 'Orbis TV Pairing',
         title: 'Pair Server with Orbis TV',
-        sub: 'Enter the 6-digit PIN shown on your TV and your media server details to push them over LAN.',
+        sub: 'Enter the 6-digit PIN shown on your TV and your media server details to push them over your trusted local LAN (HTTP).',
         toggle: '中文',
         pin: '6-Digit PIN', pinPh: 'e.g. 123456',
         name: 'Site Name', namePh: 'Home NAS',

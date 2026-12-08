@@ -3,9 +3,28 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:path/path.dart' as p;
 
 /// How the file list is ordered.
 enum SortField { name, size, modifiedAt }
+
+/// Shared list/grid view mode preserved across Mobile <-> Desktop layout
+/// breakpoint transitions (e.g. tablet rotation across 1080dp).
+class BrowserGridViewNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  /// Sets whether thumbnail/poster grid view is active.
+  void setGrid(bool isGrid) => state = isGrid;
+
+  /// Toggles between list/details and thumbnail/poster grid view.
+  void toggle() => state = !state;
+}
+
+/// Shared list/grid view preference across adaptive shells.
+final browserGridViewProvider = NotifierProvider<BrowserGridViewNotifier, bool>(
+  BrowserGridViewNotifier.new,
+);
 
 /// Optional user override for locale-aware natural sorting (e.g. `zh-u-co-pinyin`,
 /// `zh-u-co-stroke`, `ja-JP`, `en-US`). `null` automatically follows system locale.
@@ -188,20 +207,53 @@ class BrowserState {
 class BrowserNotifier extends Notifier<BrowserState> {
   static const int _pageSize = 200;
   int _loadGeneration = 0;
+  bool _suppressNextServerReload = false;
+
+  /// Suppresses the automatic root reload for the next `activeServerIdProvider`
+  /// change when a caller (e.g. desktop tab switch) is restoring a cached snapshot.
+  void suppressNextServerAutoLoad() {
+    _suppressNextServerReload = true;
+  }
 
   @override
   BrowserState build() {
-    // Auto-load the root directory when the initial saved site hydrates on
-    // cold boot (`null -> serverId`), so TV/Mobile/Desktop never land on an
-    // empty "No server selected" view after ServerListNotifier finishes.
+    // Auto-load the root directory whenever the active site hydrates (`null -> id`)
+    // or switches (`siteA -> siteB`, e.g. after adding/deleting a site) so stale
+    // entries from the previous site never linger beneath a new site's breadcrumb.
     ref.listen<String?>(activeServerIdProvider, (previous, next) {
-      if (previous == null && next != null) {
-        Future<void>.microtask(() {
-          if (ref.mounted && ref.read(activeServerIdProvider) == next) {
-            load(path: '/');
-          }
-        });
+      if (previous == next) return;
+      if (_suppressNextServerReload) {
+        _suppressNextServerReload = false;
+        return;
       }
+      if (next == null) {
+        _loadGeneration++;
+        state = const BrowserState();
+        return;
+      }
+      // Clear stale previous-site entries immediately if switching from another site.
+      if (previous != null) {
+        state = state.copyWith(
+          path: '/',
+          entries: const <FileEntry>[],
+          isLoading: true,
+          isSearching: false,
+          searchKeyword: '',
+          clearError: true,
+          requiresPassword: false,
+        );
+      }
+      final genAtSwitch = _loadGeneration;
+      Future<void>.microtask(() {
+        // Only auto-load root if the caller did not already initiate an explicit
+        // target-path navigation (e.g. local root `/home/demo` or typed history Back)
+        // synchronously right after switching `activeServerIdProvider`.
+        if (ref.mounted &&
+            _loadGeneration == genAtSwitch &&
+            ref.read(activeServerIdProvider) == next) {
+          load(path: '/');
+        }
+      });
     });
     ref.listen<AsyncValue<DirUpdatedEvent>>(dirUpdatesStreamProvider, (
       previous,
@@ -248,8 +300,16 @@ class BrowserNotifier extends Notifier<BrowserState> {
           state.isSearching) {
         return;
       }
+      final sorted = await _sortedAsync(page.entries);
+      if (!ref.mounted ||
+          gen != _loadGeneration ||
+          _serverId != serverId ||
+          state.path != targetPath ||
+          state.isSearching) {
+        return;
+      }
       state = state.copyWith(
-        entries: _sorted(page.entries),
+        entries: sorted,
         page: page.page,
         total: page.total,
         hasMore: page.hasMore,
@@ -303,9 +363,11 @@ class BrowserNotifier extends Notifier<BrowserState> {
       if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
         return;
       }
+      final sorted = await _sortedAsync(page.entries);
+      if (!ref.mounted || gen != _loadGeneration) return;
       state = state.copyWith(
         path: page.path,
-        entries: _sorted(page.entries),
+        entries: sorted,
         page: page.page,
         total: page.total,
         hasMore: page.hasMore,
@@ -367,8 +429,10 @@ class BrowserNotifier extends Notifier<BrowserState> {
         for (final e in page.entries)
           if (existingPaths.add(e.path)) e,
       ];
+      final sorted = await _sortedAsync(merged);
+      if (!ref.mounted || gen != _loadGeneration) return;
       state = state.copyWith(
-        entries: _sorted(merged),
+        entries: sorted,
         page: page.page,
         total: page.total,
         hasMore: page.hasMore,
@@ -422,8 +486,10 @@ class BrowserNotifier extends Notifier<BrowserState> {
       final effectiveTotal = full.total > merged.length
           ? full.total
           : merged.length;
+      final sorted = await _sortedAsync(merged);
+      if (!ref.mounted || gen != _loadGeneration) return;
       state = state.copyWith(
-        entries: _sorted(merged),
+        entries: sorted,
         page: full.page,
         total: effectiveTotal,
         hasMore: full.hasMore && merged.length < effectiveTotal,
@@ -478,11 +544,20 @@ class BrowserNotifier extends Notifier<BrowserState> {
   /// Sorts by [field], flipping the direction when it is already active.
   void sortBy(SortField field) {
     final ascending = state.sortField == field ? !state.ascending : true;
-    state = state.copyWith(
-      sortField: field,
-      ascending: ascending,
-      entries: _sorted(state.entries, field: field, ascending: ascending),
-    );
+    final gen = _loadGeneration;
+    state = state.copyWith(sortField: field, ascending: ascending);
+    final entriesSnapshot = state.entries;
+    _sortedAsync(entriesSnapshot, field: field, ascending: ascending).then((
+      sorted,
+    ) {
+      if (!ref.mounted ||
+          gen != _loadGeneration ||
+          state.sortField != field ||
+          state.ascending != ascending) {
+        return;
+      }
+      state = state.copyWith(entries: sorted);
+    });
   }
 
   /// Runs a server-side search under the current directory.
@@ -506,8 +581,10 @@ class BrowserNotifier extends Notifier<BrowserState> {
         perPage: _pageSize,
       );
       if (!ref.mounted || gen != _loadGeneration) return;
+      final sorted = await _sortedAsync(page.entries);
+      if (!ref.mounted || gen != _loadGeneration) return;
       state = state.copyWith(
-        entries: _sorted(page.entries),
+        entries: sorted,
         page: page.page,
         total: page.total,
         hasMore: page.hasMore,
@@ -689,17 +766,30 @@ class BrowserNotifier extends Notifier<BrowserState> {
     return true;
   }
 
-  /// Deletes entries from the current directory.
+  /// Deletes entries using each entry's actual parent directory so search-mode
+  /// results from nested folders never target the wrong file in `state.path`.
   Future<bool> delete(List<FileEntry> entries) async {
     final serverId = _serverId;
     if (serverId == null || entries.isEmpty) return false;
     final repository = ref.read(coreRepositoryProvider);
+    final grouped = <String, List<String>>{};
+    for (final entry in entries) {
+      final rawParent = entry.path.isNotEmpty
+          ? p.posix.dirname(entry.path)
+          : state.path;
+      final parentDir = (rawParent.isEmpty || rawParent == '.')
+          ? '/'
+          : rawParent;
+      grouped.putIfAbsent(parentDir, () => <String>[]).add(entry.name);
+    }
     try {
-      await repository.deleteItems(
-        serverId: serverId,
-        dirPath: state.path,
-        names: entries.map((entry) => entry.name).toList(growable: false),
-      );
+      for (final group in grouped.entries) {
+        await repository.deleteItems(
+          serverId: serverId,
+          dirPath: group.key,
+          names: group.value,
+        );
+      }
       await refresh();
       return true;
     } catch (error) {
@@ -720,11 +810,12 @@ class BrowserNotifier extends Notifier<BrowserState> {
     state = state.copyWith(clearError: true);
   }
 
-  List<FileEntry> _sorted(
+  Future<List<FileEntry>> _sortedAsync(
     List<FileEntry> entries, {
     SortField? field,
     bool? ascending,
-  }) {
+  }) async {
+    if (entries.length <= 1) return entries;
     final sortField = field ?? state.sortField;
     final asc = ascending ?? state.ascending;
     final sortKey = switch (sortField) {
@@ -735,7 +826,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
     final locale = ref.read(sortLocaleProvider);
     return ref
         .read(coreRepositoryProvider)
-        .sortFileEntries(
+        .sortFileEntriesAsync(
           entries: entries,
           sortBy: sortKey,
           ascending: asc,
@@ -774,7 +865,7 @@ final activeDirectoryPermissionsProvider = Provider<AccountPermissions>((ref) {
         defaultAccountPermissions;
   }
   return ref.watch(serverPermissionsProvider(activeId)).value ??
-      defaultAccountPermissions;
+      loadingReadOnlyPermissions;
 });
 
 /// True if pasting [clip] into [activeServerId] is allowed under [activePerms].

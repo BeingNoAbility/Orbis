@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -90,31 +91,47 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: AppBar(
-        title: Text(
-          widget.displayName.isEmpty ? widget.remotePath : widget.displayName,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: [
-          if (_truncated)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 12),
-              child: Center(child: Text('truncated to 256 KB')),
+    final strings = ref.watch(appStringsProvider);
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.of(context).maybePop(),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          extendBodyBehindAppBar: true,
+          appBar: AppBar(
+            title: Text(
+              widget.displayName.isEmpty
+                  ? widget.remotePath
+                  : widget.displayName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-        ],
-      ),
-      body: AppTheme.micaBackdrop(
-        context,
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(AppTheme.gutter),
-            child: AppTheme.frostedPanel(
-              context,
-              borderRadius: AppTheme.radiusLg,
-              child: _buildBody(context),
+            actions: [
+              if (_truncated)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Center(
+                    child: Text(
+                      strings.l10n.truncatedTo256Kb,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          body: AppTheme.micaBackdrop(
+            context,
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(AppTheme.gutter),
+                child: AppTheme.frostedPanel(
+                  context,
+                  borderRadius: AppTheme.radiusLg,
+                  child: _buildBody(context),
+                ),
+              ),
             ),
           ),
         ),

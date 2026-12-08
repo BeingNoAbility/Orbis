@@ -121,6 +121,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OfflineDownloadTask> dco_decode_list_offline_download_task(dynamic raw);
 
   @protected
+  List<PlaybackProgress> dco_decode_list_playback_progress(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
@@ -155,6 +158,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlaybackProgress? dco_decode_opt_box_autoadd_playback_progress(dynamic raw);
+
+  @protected
+  ServerConfig? dco_decode_opt_box_autoadd_server_config(dynamic raw);
 
   @protected
   PairingSessionInfo dco_decode_pairing_session_info(dynamic raw);
@@ -307,6 +313,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PlaybackProgress> sse_decode_list_playback_progress(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
@@ -353,6 +364,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlaybackProgress? sse_decode_opt_box_autoadd_playback_progress(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ServerConfig? sse_decode_opt_box_autoadd_server_config(
     SseDeserializer deserializer,
   );
 
@@ -535,6 +551,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_playback_progress(
+    List<PlaybackProgress> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -594,6 +616,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_playback_progress(
     PlaybackProgress? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_server_config(
+    ServerConfig? self,
     SseSerializer serializer,
   );
 

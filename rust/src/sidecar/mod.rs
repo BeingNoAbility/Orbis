@@ -74,8 +74,17 @@ pub fn apply_mirror_prefix(raw_url: &str, mirror_prefix: &str) -> String {
 
 /// Parses OpenList's `md5.txt` format (`<32-hex>  ./<filename>`) for `asset_name`.
 pub fn parse_md5_for_asset(md5_txt: &str, asset_name: &str) -> Option<String> {
+    parse_hex_checksum_for_asset(md5_txt, asset_name, 32)
+}
+
+/// Parses standard `sha256.txt` / `checksums.txt` (`<64-hex>  ./<filename>`) for `asset_name`.
+pub fn parse_sha256_for_asset(sha256_txt: &str, asset_name: &str) -> Option<String> {
+    parse_hex_checksum_for_asset(sha256_txt, asset_name, 64)
+}
+
+fn parse_hex_checksum_for_asset(txt: &str, asset_name: &str, hex_len: usize) -> Option<String> {
     let target = asset_name.trim().to_ascii_lowercase();
-    for line in md5_txt.lines() {
+    for line in txt.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -83,7 +92,7 @@ pub fn parse_md5_for_asset(md5_txt: &str, asset_name: &str) -> Option<String> {
         let mut parts = trimmed.split_whitespace();
         let hash = parts.next()?;
         let raw_file = match parts.next() {
-            Some(f) => f,
+            Some(f) => f.trim_start_matches('*'),
             None => continue,
         };
         let basename = raw_file
@@ -91,11 +100,20 @@ pub fn parse_md5_for_asset(md5_txt: &str, asset_name: &str) -> Option<String> {
             .next()
             .unwrap_or(raw_file)
             .to_ascii_lowercase();
-        if basename == target && hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if basename == target
+            && hash.len() == hex_len
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
             return Some(hash.to_ascii_lowercase());
         }
     }
     None
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+enum ExpectedChecksum {
+    Sha256(String),
+    Md5(String),
 }
 
 /// Generates a 20-character high-entropy alphanumeric admin password safe for
@@ -966,33 +984,76 @@ mod desktop_impl {
                 .join(" | ")
         }
 
+        async fn fetch_checksum_from_url(
+            &self,
+            url: &str,
+            asset_name: &str,
+            is_sha256: bool,
+        ) -> Option<ExpectedChecksum> {
+            let resp = self
+                .http
+                .get(url)
+                .timeout(Duration::from_secs(15))
+                .send()
+                .await
+                .ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            let txt = resp.text().await.ok()?;
+            if is_sha256 {
+                parse_sha256_for_asset(&txt, asset_name).map(ExpectedChecksum::Sha256)
+            } else {
+                parse_md5_for_asset(&txt, asset_name).map(ExpectedChecksum::Md5)
+            }
+        }
+
         async fn download_and_extract_locked(
             &self,
             asset_name: &str,
             mirror: &str,
         ) -> CoreResult<String> {
-            let (tag_opt, raw_asset_url, raw_md5_url) = self.resolve_release_urls(asset_name).await;
+            let (tag_opt, raw_asset_url, raw_sha256_url, raw_md5_url) =
+                self.resolve_release_urls(asset_name).await;
             let download_url = apply_mirror_prefix(&raw_asset_url, mirror);
-            let md5_url = apply_mirror_prefix(&raw_md5_url, mirror);
 
             std::fs::create_dir_all(&self.root_dir)
                 .map_err(|e| CoreError::Io(format!("failed creating sidecar dir: {e}")))?;
 
-            // Best-effort fetch md5.txt from the same release before/alongside archive download.
-            let expected_md5 = match self
-                .http
-                .get(&md5_url)
-                .timeout(Duration::from_secs(20))
-                .send()
-                .await
-            {
-                Ok(resp) if resp.status().is_success() => resp
-                    .text()
-                    .await
-                    .ok()
-                    .and_then(|txt| parse_md5_for_asset(&txt, asset_name)),
-                _ => None,
-            };
+            // Fail-closed integrity check:
+            // 1. Prefer SHA-256 when published by the release, otherwise MD5 (OpenList's
+            //    standard `md5.txt`).
+            // 2. Always attempt the direct official checksum URL first so a third-party
+            //    download mirror cannot forge both archive and checksum; only fall back
+            //    to the mirrored checksum URL when direct access fails and a mirror is
+            //    explicitly configured.
+            // 3. Refuse to download or execute any binary if no verified checksum exists.
+            let mut expected_checksum: Option<ExpectedChecksum> = None;
+            if let Some(ref raw_sha) = raw_sha256_url {
+                expected_checksum = self.fetch_checksum_from_url(raw_sha, asset_name, true).await;
+                if expected_checksum.is_none() && !mirror.trim().is_empty() {
+                    let mirrored_sha = apply_mirror_prefix(raw_sha, mirror);
+                    expected_checksum = self
+                        .fetch_checksum_from_url(&mirrored_sha, asset_name, true)
+                        .await;
+                }
+            }
+            if expected_checksum.is_none() {
+                expected_checksum = self
+                    .fetch_checksum_from_url(&raw_md5_url, asset_name, false)
+                    .await;
+                if expected_checksum.is_none() && !mirror.trim().is_empty() {
+                    let mirrored_md5 = apply_mirror_prefix(&raw_md5_url, mirror);
+                    expected_checksum = self
+                        .fetch_checksum_from_url(&mirrored_md5, asset_name, false)
+                        .await;
+                }
+            }
+            let expected_checksum = expected_checksum.ok_or_else(|| {
+                CoreError::Io(format!(
+                    "refusing to install OpenList ({asset_name}): failed to fetch verified release checksum"
+                ))
+            })?;
 
             let resp = self
                 .http
@@ -1016,7 +1077,8 @@ mod desktop_impl {
                 .await
                 .map_err(|e| CoreError::Io(format!("failed creating archive temp file: {e}")))?;
 
-            let mut hasher = Md5::new();
+            let mut md5_hasher = Md5::new();
+            let mut sha256_hasher = crate::crypto::Sha256::new();
             let mut done: i64 = 0;
             let mut last_emit = Instant::now();
             let mut stream = resp.bytes_stream();
@@ -1024,7 +1086,10 @@ mod desktop_impl {
                 let chunk = chunk_res.map_err(|e| {
                     CoreError::Network(format!("stream error downloading OpenList: {e}"))
                 })?;
-                hasher.update(&chunk);
+                match expected_checksum {
+                    ExpectedChecksum::Sha256(_) => sha256_hasher.update(&chunk),
+                    ExpectedChecksum::Md5(_) => md5_hasher.update(&chunk),
+                }
                 file.write_all(&chunk)
                     .await
                     .map_err(|e| CoreError::Io(format!("failed writing archive chunk: {e}")))?;
@@ -1043,13 +1108,24 @@ mod desktop_impl {
                 .map_err(|e| CoreError::Io(format!("failed flushing archive: {e}")))?;
             drop(file);
 
-            if let Some(expected) = expected_md5 {
-                let actual = format!("{:x}", hasher.finalize());
-                if actual != expected {
-                    let _ = std::fs::remove_file(&archive_path);
-                    return Err(CoreError::Io(format!(
-                        "OpenList checksum mismatch (expected {expected}, got {actual})"
-                    )));
+            match expected_checksum {
+                ExpectedChecksum::Sha256(expected) => {
+                    let actual = sha256_hasher.finalize_hex();
+                    if actual != expected {
+                        let _ = std::fs::remove_file(&archive_path);
+                        return Err(CoreError::Io(format!(
+                            "OpenList SHA-256 checksum mismatch (expected {expected}, got {actual})"
+                        )));
+                    }
+                }
+                ExpectedChecksum::Md5(expected) => {
+                    let actual = format!("{:x}", md5_hasher.finalize());
+                    if actual != expected {
+                        let _ = std::fs::remove_file(&archive_path);
+                        return Err(CoreError::Io(format!(
+                            "OpenList checksum mismatch (expected {expected}, got {actual})"
+                        )));
+                    }
                 }
             }
 
@@ -1087,7 +1163,10 @@ mod desktop_impl {
             Ok(version)
         }
 
-        async fn resolve_release_urls(&self, asset_name: &str) -> (Option<String>, String, String) {
+        async fn resolve_release_urls(
+            &self,
+            asset_name: &str,
+        ) -> (Option<String>, String, Option<String>, String) {
             let api_url = format!(
                 "{}/releases/latest",
                 self.release_api_base.trim_end_matches('/')
@@ -1107,6 +1186,7 @@ mod desktop_impl {
                             .and_then(|v| v.as_str())
                             .map(|s| s.to_string());
                         let mut asset_url: Option<String> = None;
+                        let mut sha256_url: Option<String> = None;
                         let mut md5_url: Option<String> = None;
                         if let Some(assets) = json.get("assets").and_then(|v| v.as_array()) {
                             for a in assets {
@@ -1117,6 +1197,12 @@ mod desktop_impl {
                                     .unwrap_or("");
                                 if name == asset_name && !dl.is_empty() {
                                     asset_url = Some(dl.to_string());
+                                } else if matches!(
+                                    name.to_ascii_lowercase().as_str(),
+                                    "sha256.txt" | "sha256sums.txt" | "checksums.txt"
+                                ) && !dl.is_empty()
+                                {
+                                    sha256_url = Some(dl.to_string());
                                 } else if name == "md5.txt" && !dl.is_empty() {
                                     md5_url = Some(dl.to_string());
                                 }
@@ -1127,6 +1213,7 @@ mod desktop_impl {
                             return (
                                 tag,
                                 a_url,
+                                sha256_url,
                                 md5_url.unwrap_or_else(|| format!("{base}/md5.txt")),
                             );
                         }
@@ -1138,6 +1225,7 @@ mod desktop_impl {
             (
                 None,
                 format!("{base}/{asset_name}"),
+                None,
                 format!("{base}/md5.txt"),
             )
         }
@@ -1411,10 +1499,14 @@ mod desktop_impl {
         let out_txt = String::from_utf8_lossy(&out.stdout);
         let combined = format!("{err_txt} {out_txt}");
         if !out.status.success() || combined.contains("failed get admin user") {
+            let sanitized = if password.is_empty() {
+                combined.trim().to_string()
+            } else {
+                combined.replace(password, "***").trim().to_string()
+            };
             return Err(CoreError::Io(format!(
-                "openlist admin set failed ({}): {}",
+                "openlist admin set failed ({}): {sanitized}",
                 out.status,
-                combined.trim()
             )));
         }
         Ok(())

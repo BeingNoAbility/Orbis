@@ -86,7 +86,7 @@ Future<void> showMobileQuickCreateSheet({
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'offline_download',
-          label: strings.isZh ? '云端离线下载' : 'Cloud Offline Download',
+          label: strings.l10n.cloudOfflineDownload,
           icon: Icons.cloud_download_outlined,
         ),
       ),
@@ -173,12 +173,12 @@ Future<void> showMobileEntryActionSheet({
         OrbisQuickTile(
           id: 'share',
           icon: Icons.share_outlined,
-          label: strings.isZh ? '分享' : 'Share',
+          label: strings.l10n.share,
         ),
       OrbisQuickTile(
         id: 'external',
         icon: Icons.open_in_new_rounded,
-        label: strings.isZh ? '外部打开' : 'External',
+        label: strings.l10n.l10nExternal,
       ),
     ],
   ];
@@ -187,25 +187,25 @@ Future<void> showMobileEntryActionSheet({
     if (serverId != null) ...[
       OrbisMenuItem(
         id: 'copy',
-        label: strings.isZh ? '复制' : 'Copy',
+        label: strings.l10n.copy2,
         icon: Icons.copy_rounded,
       ),
       if (perms.canMove)
         OrbisMenuItem(
           id: 'cut',
-          label: strings.isZh ? '剪切' : 'Cut',
+          label: strings.l10n.cut,
           icon: Icons.content_cut_rounded,
         ),
       if (onCopyTo != null)
         OrbisMenuItem(
           id: 'copy_to',
-          label: strings.isZh ? '复制到…' : 'Copy to…',
+          label: strings.l10n.copyTo,
           icon: Icons.file_copy_outlined,
         ),
       if (perms.canMove)
         OrbisMenuItem(
           id: 'move',
-          label: strings.isZh ? '移动到…' : 'Move to…',
+          label: strings.l10n.moveTo,
           icon: Icons.drive_file_move_outlined,
         ),
       if (perms.canRename)
@@ -324,7 +324,7 @@ class MobileSelectionBar extends ConsumerWidget {
         child: Row(
           children: [
             IconButton(
-              tooltip: strings.isZh ? '复制' : 'Copy',
+              tooltip: strings.l10n.copy2,
               onPressed: () {
                 final sid = ref.read(activeServerIdProvider);
                 if (sid != null && selected.isNotEmpty) {
@@ -343,7 +343,7 @@ class MobileSelectionBar extends ConsumerWidget {
             ),
             if (perms.canMove)
               IconButton(
-                tooltip: strings.isZh ? '剪切' : 'Cut',
+                tooltip: strings.l10n.cut,
                 onPressed: () {
                   final sid = ref.read(activeServerIdProvider);
                   if (sid != null && selected.isNotEmpty) {
@@ -432,9 +432,9 @@ class MobileRemotePasteBar extends ConsumerWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              strings.isZh
-                  ? '已${clip.isCut ? '剪切' : '复制'} ${clip.names.length} 项'
-                  : '${clip.isCut ? 'Cut' : 'Copied'} ${clip.names.length} item(s)',
+              clip.isCut
+                  ? (strings.l10n.cutItemS(clip.names.length))
+                  : (strings.l10n.copiedItemS(clip.names.length)),
               style: Theme.of(context).textTheme.labelLarge?.copyWith(
                 color: scheme.onPrimaryContainer,
                 fontWeight: FontWeight.w600,
@@ -459,16 +459,16 @@ class MobileRemotePasteBar extends ConsumerWidget {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(
-                      strings.isZh
-                          ? '已${clip.isCut ? '移动' : '复制'} ${clip.names.length} 项到此目录'
-                          : '${clip.isCut ? 'Moved' : 'Copied'} ${clip.names.length} item(s) here',
+                      clip.isCut
+                          ? (strings.l10n.movedItemSHere2(clip.names.length))
+                          : (strings.l10n.copiedItemSHere2(clip.names.length)),
                     ),
                   ),
                 );
               }
             },
             icon: const Icon(Icons.content_paste_rounded, size: 16),
-            label: Text(strings.isZh ? '粘贴' : 'Paste'),
+            label: Text(strings.l10n.paste),
           ),
         ],
       ),
@@ -516,9 +516,7 @@ class MobileMiniTransferPill extends ConsumerWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    strings.isZh
-                        ? '正在传输 ${tasks.length} 项 · ${first.fileName}'
-                        : '${tasks.length} active · ${first.fileName}',
+                    strings.l10n.active2(tasks.length, first.fileName),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.labelMedium?.copyWith(

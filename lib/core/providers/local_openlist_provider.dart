@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:orbis/core/l10n/app_strings.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -402,7 +403,7 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
       id: kLocalOpenListServerId,
       name: existing?.name.isNotEmpty == true
           ? existing!.name
-          : (zh ? '本机 OpenList' : 'Local OpenList'),
+          : (AppStrings.l10nFor(zh).localOpenlist),
       serverType: ServerType.openList,
       baseUrl: snap.localUrl,
       username: existing?.username.isNotEmpty == true

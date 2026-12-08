@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:orbis/core/l10n/app_strings.dart';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:isolate';
@@ -462,8 +463,8 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                           ),
                           Text(
                             book.author.isNotEmpty
-                                ? '${book.author} · ${book.chapters.length} ${zh ? '章' : 'chapters'}'
-                                : '${book.chapters.length} ${zh ? '章' : 'chapters'}',
+                                ? '${book.author} · ${book.chapters.length} ${AppStrings.l10nFor(zh).chapters}'
+                                : '${book.chapters.length} ${AppStrings.l10nFor(zh).chapters}',
                             style: TextStyle(
                               color: palette.muted,
                               fontSize: 12,
@@ -473,6 +474,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                       ),
                     ),
                     IconButton(
+                      tooltip: ref.read(appStringsProvider).l10n.close,
                       onPressed: () => Navigator.of(sheetCtx).pop(),
                       icon: Icon(Icons.close_rounded, color: palette.muted),
                     ),
@@ -547,9 +549,9 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
         : '';
 
     final themeName = switch (palette) {
-      EpubReaderTheme.light => strings.isZh ? '纯白' : 'Light',
-      EpubReaderTheme.sepia => strings.isZh ? '羊皮纸' : 'Sepia',
-      EpubReaderTheme.dark => strings.isZh ? '夜间' : 'Dark',
+      EpubReaderTheme.light => strings.l10n.light,
+      EpubReaderTheme.sepia => strings.l10n.sepia,
+      EpubReaderTheme.dark => strings.l10n.dark,
     };
 
     return CallbackShortcuts(
@@ -593,14 +595,14 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
             ),
             actions: [
               IconButton(
-                tooltip: strings.isZh ? '缩小字号' : 'Decrease font size',
+                tooltip: strings.l10n.decreaseFontSize,
                 onPressed: _fontSize > 15.0
                     ? () => _adjustFontSize(-1.5)
                     : null,
                 icon: const Icon(Icons.text_decrease_rounded, size: 20),
               ),
               IconButton(
-                tooltip: strings.isZh ? '增大字号' : 'Increase font size',
+                tooltip: strings.l10n.increaseFontSize,
                 onPressed: _fontSize < 26.0 ? () => _adjustFontSize(1.5) : null,
                 icon: const Icon(Icons.text_increase_rounded, size: 20),
               ),
@@ -620,7 +622,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
               ),
               if (book != null)
                 IconButton(
-                  tooltip: strings.isZh ? '章节目录' : 'Table of Contents',
+                  tooltip: strings.l10n.tableOfContents,
                   onPressed: () => unawaited(_showTocSheet(context, palette)),
                   icon: const Icon(Icons.menu_book_rounded, size: 20),
                 ),
@@ -644,9 +646,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
             const CircularProgressIndicator(),
             const SizedBox(height: 14),
             Text(
-              zh
-                  ? '正在通过 HTTP Range 流式解析 EPUB 目录…'
-                  : 'Streaming EPUB index via HTTP Range…',
+              AppStrings.l10nFor(zh).streamingEpubIndexViaHttp,
               style: TextStyle(color: palette.muted, fontSize: 13),
             ),
           ],
@@ -678,7 +678,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                   unawaited(_loadBook());
                 },
                 icon: const Icon(Icons.refresh_rounded, size: 18),
-                label: Text(zh ? '重试' : 'Retry'),
+                label: Text(AppStrings.l10nFor(zh).retry),
               ),
             ],
           ),
@@ -694,7 +694,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
     if (blocks.isEmpty) {
       return Center(
         child: Text(
-          zh ? '本章节暂无文本内容' : 'This chapter contains no readable text.',
+          AppStrings.l10nFor(zh).thisChapterContainsNoReadable,
           style: TextStyle(color: palette.muted),
         ),
       );
@@ -805,7 +805,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                   TextButton.icon(
                     onPressed: hasPrev ? _goPrevChapter : null,
                     icon: const Icon(Icons.chevron_left_rounded, size: 20),
-                    label: Text(zh ? '上一章' : 'Previous'),
+                    label: Text(AppStrings.l10nFor(zh).previous),
                   ),
                   Expanded(
                     child: InkWell(
@@ -814,9 +814,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 6),
                         child: Text(
-                          zh
-                              ? '第 ${_chapterIndex + 1} / $total 章 · ${_fontSize.round()}px'
-                              : 'Ch ${_chapterIndex + 1} / $total · ${_fontSize.round()}px',
+                          AppStrings.l10nFor(zh).chPx(_chapterIndex + 1, total, _fontSize.round()),
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             color: palette.muted,
@@ -830,7 +828,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                   TextButton.icon(
                     onPressed: hasNext ? _goNextChapter : null,
                     icon: const Icon(Icons.chevron_right_rounded, size: 20),
-                    label: Text(zh ? '下一章' : 'Next'),
+                    label: Text(AppStrings.l10nFor(zh).next),
                   ),
                 ],
               ),

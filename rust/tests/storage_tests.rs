@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use rust_lib_orbis::error::CoreError;
 use rust_lib_orbis::models::{
-    Capabilities, FileType, ResolvedStream, ServerConfig, ServerType, TransferDirection,
-    TransferStatus, TransferTask,
+    AccountPermissions, Capabilities, FileType, ResolvedStream, ServerConfig, ServerType,
+    TransferDirection, TransferStatus, TransferTask,
 };
 use rust_lib_orbis::storage::openlist::OpenListProvider;
 use rust_lib_orbis::storage::provider::StorageProvider;
@@ -1353,4 +1353,126 @@ async fn webdav_batch_delete_and_move_execute_all_items() {
     )
     .await
     .expect("batch move");
+}
+
+#[tokio::test]
+async fn webdav_go_static_allow_keeps_write_enabled_and_403_maps_to_permission_denied() {
+    let server = MockServer::start().await;
+    // Go golang.org/x/net/webdav (OpenList /dav) static OPTIONS Allow omits PUT/MKCOL.
+    Mock::given(method("OPTIONS"))
+        .respond_with(ResponseTemplate::new(200).insert_header(
+            "Allow",
+            "OPTIONS, LOCK, DELETE, PROPPATCH, COPY, MOVE, UNLOCK, PROPFIND",
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("MKCOL"))
+        .respond_with(ResponseTemplate::new(403).set_body_string("Forbidden"))
+        .mount(&server)
+        .await;
+
+    let d = dav(&server.uri());
+    let perms = d.permissions().await.expect("permissions");
+    assert!(perms.can_write, "Go x/net/webdav static Allow must not disable can_write");
+    assert!(!perms.is_read_only);
+
+    let err = d.mkdir("/denied").await.expect_err("403 must fail");
+    assert!(
+        matches!(err, CoreError::PermissionDenied(_)),
+        "WebDAV 403 should map to PermissionDenied, got {err:?}"
+    );
+
+    // Pure read-only Allow header still resolves to read_only().
+    let ro = AccountPermissions::from_webdav_allow("OPTIONS, GET, HEAD, PROPFIND").unwrap();
+    assert!(ro.is_read_only && !ro.can_write && !ro.can_delete);
+}
+
+#[tokio::test]
+async fn openlist_search_strips_server_account_base_path_so_hits_resolve() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/auth/login"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200,
+            "message": "success",
+            "data": { "token": "scoped-jwt" }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/me"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200,
+            "message": "success",
+            "data": {
+                "role": 0,
+                "permission": 256,
+                "base_path": "/share"
+            }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/fs/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200,
+            "message": "success",
+            "data": {
+                "content": [
+                    { "parent": "/share/Movies/1917", "name": "1917.mkv", "is_dir": false, "size": 1024 },
+                    { "parent": "/share", "name": "root.txt", "is_dir": false, "size": 12 },
+                    { "parent": "/share2/Other", "name": "keep.txt", "is_dir": false, "size": 5 }
+                ],
+                "total": 3
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    let p = provider(&server.uri());
+    let page = p.search("/", "1917", 1, 50).await.expect("search");
+    assert_eq!(page.entries.len(), 3);
+    assert_eq!(page.entries[0].path, "/Movies/1917/1917.mkv");
+    assert_eq!(page.entries[1].path, "/root.txt");
+    // Boundary safety: `/share2` must NOT be corrupted by `/share` prefix.
+    assert_eq!(page.entries[2].path, "/share2/Other/keep.txt");
+}
+
+#[tokio::test]
+async fn webdav_honors_root_path_unescapes_xml_and_preserves_hash_in_href() {
+    let server = MockServer::start().await;
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/dav/sub/</D:href>
+    <D:propstat>
+      <D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/sub/Fast%20%26%20Furious%20%231.mkv</D:href>
+    <D:propstat>
+      <D:prop>
+        <D:displayname>Fast &amp; Furious #1.mkv</D:displayname>
+        <D:getcontentlength>4096</D:getcontentlength>
+      </D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>"#;
+
+    Mock::given(method("PROPFIND"))
+        .and(path("/dav/sub/"))
+        .respond_with(ResponseTemplate::new(207).set_body_string(xml))
+        .mount(&server)
+        .await;
+
+    let mut cfg = webdav_config(&format!("{}/dav", server.uri()));
+    cfg.root_path = "/sub".to_string();
+    let p = WebDavProvider::new(cfg).expect("webdav with root_path");
+    let page = p.list_dir("/", 1, 50, false, None).await.expect("list_dir");
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].name, "Fast & Furious #1.mkv");
+    assert_eq!(page.entries[0].path, "/Fast & Furious #1.mkv");
 }

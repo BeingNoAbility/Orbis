@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'package:orbis/core/l10n/app_strings.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -248,24 +251,29 @@ class PlayerCenterTransportOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppStrings.l10nFor(
+      Localizations.maybeLocaleOf(context)?.languageCode == 'zh',
+    );
     return Center(
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (playlistLength > 1) ...[
             _CenterCircleButton(
-              size: 44,
+              size: 48,
+              semanticLabel: l10n.previousEpisode,
               onTap: hasPrevEpisode ? onPrevEpisode : null,
               child: Icon(
                 Icons.skip_previous_rounded,
                 size: 24,
-                color: hasPrevEpisode ? Colors.white : Colors.white30,
+                color: hasPrevEpisode ? Colors.white : Colors.white54,
               ),
             ),
             const SizedBox(width: 14),
           ],
           _CenterCircleButton(
             size: 54,
+            semanticLabel: l10n.seekBackwardSeconds(seekSeconds),
             onTap: onSeekBackward,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -287,6 +295,7 @@ class PlayerCenterTransportOverlay extends StatelessWidget {
           _CenterCircleButton(
             size: 66,
             primary: true,
+            semanticLabel: playing ? l10n.pause : l10n.playAction,
             onTap: onTogglePlayPause,
             child: Icon(
               playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
@@ -297,6 +306,7 @@ class PlayerCenterTransportOverlay extends StatelessWidget {
           const SizedBox(width: 22),
           _CenterCircleButton(
             size: 54,
+            semanticLabel: l10n.seekForwardSeconds(seekSeconds),
             onTap: onSeekForward,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -321,12 +331,13 @@ class PlayerCenterTransportOverlay extends StatelessWidget {
           if (playlistLength > 1) ...[
             const SizedBox(width: 14),
             _CenterCircleButton(
-              size: 44,
+              size: 48,
+              semanticLabel: l10n.nextEpisode,
               onTap: hasNextEpisode ? onNextEpisode : null,
               child: Icon(
                 Icons.skip_next_rounded,
                 size: 24,
-                color: hasNextEpisode ? Colors.white : Colors.white30,
+                color: hasNextEpisode ? Colors.white : Colors.white54,
               ),
             ),
           ],
@@ -339,37 +350,48 @@ class PlayerCenterTransportOverlay extends StatelessWidget {
 class _CenterCircleButton extends StatelessWidget {
   const _CenterCircleButton({
     required this.size,
+    required this.semanticLabel,
     required this.child,
     this.primary = false,
     this.onTap,
   });
 
   final double size;
+  final String semanticLabel;
   final Widget child;
   final bool primary;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: primary
-          ? AppTheme.seed.withValues(alpha: 0.88)
-          : const Color(0xAA0C1322),
-      shape: CircleBorder(
-        side: BorderSide(
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      label: semanticLabel,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: semanticLabel,
+        child: Material(
           color: primary
-              ? Colors.white.withValues(alpha: 0.35)
-              : Colors.white.withValues(alpha: 0.2),
-          width: 1.2,
-        ),
-      ),
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
-        child: SizedBox(
-          width: size,
-          height: size,
-          child: Center(child: child),
+              ? AppTheme.seed.withValues(alpha: 0.90)
+              : const Color(0xBB0C1322),
+          shape: CircleBorder(
+            side: BorderSide(
+              color: primary
+                  ? Colors.white.withValues(alpha: 0.45)
+                  : Colors.white.withValues(alpha: 0.28),
+              width: 1.2,
+            ),
+          ),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onTap,
+            child: SizedBox(
+              width: size,
+              height: size,
+              child: Center(child: child),
+            ),
+          ),
         ),
       ),
     );
@@ -609,7 +631,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                 PlayerDockPill(
                   focusNode: _nodeForKey('more'),
                   icon: Icons.tune_rounded,
-                  label: strings.isZh ? '更多' : 'More',
+                  label: strings.l10n.more,
                   compact: true,
                   onTap: widget.onOpenMore,
                   onFocusActivity: () => onDockFocused('more'),
@@ -675,7 +697,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                     ),
                     borderColor: Colors.transparent,
                     focusedBorderColor: AppTheme.focusRing,
-                    tooltip: strings.isZh ? '上一集' : 'Previous episode',
+                    tooltip: strings.l10n.previousEpisode,
                     onFocusChange: (f) {
                       if (f) onDockFocused('prev');
                     },
@@ -703,9 +725,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                     icon: Icons.replay_rounded,
                     label: '-${widget.seekSeconds}s',
                     compact: tightWide,
-                    tooltip: strings.isZh
-                        ? '快退 ${widget.seekSeconds} 秒'
-                        : 'Seek back ${widget.seekSeconds}s',
+                    tooltip: strings.l10n.seekBackS(widget.seekSeconds),
                     onTap: widget.onSeekBackward!,
                     onFocusActivity: () => onDockFocused('seekBack'),
                     onDirectionalKey: (e) => dockKeyHandler('seekBack', e),
@@ -729,9 +749,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                     icon: Icons.forward_rounded,
                     label: '+${widget.seekSeconds}s',
                     compact: tightWide,
-                    tooltip: strings.isZh
-                        ? '快进 ${widget.seekSeconds} 秒'
-                        : 'Seek forward ${widget.seekSeconds}s',
+                    tooltip: strings.l10n.seekForwardS(widget.seekSeconds),
                     onTap: widget.onSeekForward!,
                     onFocusActivity: () => onDockFocused('seekForward'),
                     onDirectionalKey: (e) => dockKeyHandler('seekForward', e),
@@ -754,7 +772,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                     ),
                     borderColor: Colors.transparent,
                     focusedBorderColor: AppTheme.focusRing,
-                    tooltip: strings.isZh ? '下一集' : 'Next episode',
+                    tooltip: strings.l10n.nextEpisode,
                     onFocusChange: (f) {
                       if (f) onDockFocused('next');
                     },
@@ -773,6 +791,17 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                             : Colors.white,
                       ),
                     ),
+                  ),
+                ],
+                if (!widget.isTv && !tightWide) ...[
+                  SizedBox(width: pillGap + 2),
+                  _DesktopVolumeControl(
+                    volume: widget.status.volume,
+                    isZh: strings.isZh,
+                    onChanged: (next) {
+                      widget.onUserActivity?.call();
+                      unawaited(widget.backend.setVolume(next));
+                    },
                   ),
                 ],
               ];
@@ -829,9 +858,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                         : widget.activeEngineLabel!,
                     compact: tightWide,
                     active: widget.activeEngineLabel == 'Media3',
-                    tooltip: strings.isZh
-                        ? '热切播放引擎（Media3 / libmpv，保留当前进度）'
-                        : 'Hot-switch engine (Media3 / libmpv, keeps position)',
+                    tooltip: strings.l10n.hotSwitchEngineMedia3Libmpv,
                     onTap: widget.switchingEngine
                         ? () {}
                         : widget.onHotSwitchEngine!,
@@ -841,11 +868,9 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                 PlayerDockPill(
                   focusNode: _nodeForKey('more'),
                   icon: Icons.tune_rounded,
-                  label: tightWide ? '' : (strings.isZh ? '更多' : 'More'),
+                  label: tightWide ? '' : (strings.l10n.more),
                   compact: tightWide,
-                  tooltip: strings.isZh
-                      ? '画幅比例 / 硬件解码 / 快进秒数'
-                      : 'Aspect Ratio / HW Decode / Seek Step',
+                  tooltip: strings.l10n.aspectRatioHwDecodeSeek,
                   onTap: widget.onOpenMore,
                   onFocusActivity: () => onDockFocused('more'),
                   onDirectionalKey: (e) => dockKeyHandler('more', e),
@@ -1178,16 +1203,21 @@ class _PlayerPlayPauseButtonState extends State<_PlayerPlayPauseButton> {
         return KeyEventResult.ignored;
       },
       child: Material(
-        color: _focused ? AppTheme.seed : AppTheme.seed.withValues(alpha: 0.86),
+        // Visually separate resting brand fill from high-contrast D-pad focus
+        // (white border + bright highlight) so TV users always know where focus is.
+        color: _focused
+            ? const Color(0xFF1D9BF0)
+            : AppTheme.seed.withValues(alpha: 0.72),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTheme.radiusMd),
           side: BorderSide(
             color: _focused
-                ? AppTheme.focusRing
-                : Colors.white.withValues(alpha: 0.24),
-            width: 2,
+                ? Colors.white
+                : Colors.white.withValues(alpha: 0.18),
+            width: _focused ? 2.6 : 1.2,
           ),
         ),
+        elevation: _focused ? 4 : 0,
         child: InkWell(
           canRequestFocus: false,
           borderRadius: BorderRadius.circular(AppTheme.radiusMd),
@@ -1264,10 +1294,12 @@ class _PlayerDockPillState extends State<PlayerDockPill> {
         return KeyEventResult.ignored;
       },
       child: Material(
+        // Distinct focus vs active styling: active pills use a soft brand tint,
+        // while D-pad focused pills show an unmistakable bright white border & lift.
         color: _focused
-            ? AppTheme.focusRing.withValues(alpha: 0.30)
+            ? Colors.white.withValues(alpha: 0.22)
             : widget.active
-            ? AppTheme.focusRing.withValues(alpha: 0.22)
+            ? AppTheme.seed.withValues(alpha: 0.26)
             : Colors.white.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(AppTheme.radiusMd),
         child: InkWell(
@@ -1284,17 +1316,17 @@ class _PlayerDockPillState extends State<PlayerDockPill> {
               borderRadius: BorderRadius.circular(AppTheme.radiusMd),
               border: Border.all(
                 color: _focused
-                    ? AppTheme.focusRing
+                    ? Colors.white
                     : widget.active
-                    ? AppTheme.focusRing.withValues(alpha: 0.55)
+                    ? AppTheme.focusRing.withValues(alpha: 0.50)
                     : Colors.white.withValues(alpha: 0.14),
-                width: 1.8,
+                width: _focused ? 2.4 : 1.4,
               ),
               boxShadow: _focused
                   ? <BoxShadow>[
                       BoxShadow(
-                        color: AppTheme.focusRing.withValues(alpha: 0.35),
-                        blurRadius: 10,
+                        color: AppTheme.focusRing.withValues(alpha: 0.55),
+                        blurRadius: 12,
                       ),
                     ]
                   : null,
@@ -1305,7 +1337,11 @@ class _PlayerDockPillState extends State<PlayerDockPill> {
                 Icon(
                   widget.icon,
                   size: widget.compact ? 14 : 16,
-                  color: highlighted ? AppTheme.focusRing : Colors.white70,
+                  color: _focused
+                      ? Colors.white
+                      : highlighted
+                      ? AppTheme.focusRing
+                      : Colors.white70,
                 ),
                 if (widget.label.isNotEmpty) ...[
                   SizedBox(width: widget.compact ? 2.5 : 5),
@@ -1412,6 +1448,76 @@ class PlayerSeekPreviewBar extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Compact desktop volume mute button + inline horizontal slider for [PlayerBottomDock].
+class _DesktopVolumeControl extends StatefulWidget {
+  const _DesktopVolumeControl({
+    required this.volume,
+    required this.isZh,
+    required this.onChanged,
+  });
+
+  final double volume;
+  final bool isZh;
+  final ValueChanged<double> onChanged;
+
+  @override
+  State<_DesktopVolumeControl> createState() => _DesktopVolumeControlState();
+}
+
+class _DesktopVolumeControlState extends State<_DesktopVolumeControl> {
+  double _lastNonZero = 100.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final vol = widget.volume.clamp(0.0, 100.0);
+    if (vol > 1.0) {
+      _lastNonZero = vol;
+    }
+    final muted = vol < 0.5;
+    final icon = muted
+        ? Icons.volume_off_rounded
+        : (vol < 50 ? Icons.volume_down_rounded : Icons.volume_up_rounded);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: muted
+              ? (AppStrings.l10nFor(widget.isZh).unmuteM)
+              : (AppStrings.l10nFor(widget.isZh).muteM),
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+          onPressed: () => widget.onChanged(muted ? _lastNonZero : 0.0),
+          icon: Icon(icon, size: 18, color: Colors.white),
+        ),
+        SizedBox(
+          width: 78,
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 3,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5.5),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 11),
+              activeTrackColor: AppTheme.focusRing,
+              inactiveTrackColor: Colors.white.withValues(alpha: 0.22),
+              thumbColor: Colors.white,
+            ),
+            child: Semantics(
+              label: AppStrings.l10nFor(widget.isZh).volume,
+              value: '${vol.round()}%',
+              child: Slider(
+                value: vol,
+                min: 0,
+                max: 100,
+                onChanged: widget.onChanged,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

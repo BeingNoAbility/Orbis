@@ -26,6 +26,9 @@ abstract interface class CoreRepository {
     required String password,
   });
 
+  /// Hydrates the 64-hex (32-byte) OS-Keychain encryption key for folder passwords.
+  Future<void> setFolderVaultKey(String hexKey);
+
   /// Removes a site's password from Rust's in-memory secret vault.
   Future<void> clearServerSecret(String serverId);
 
@@ -93,6 +96,19 @@ abstract interface class CoreRepository {
     required List<String> names,
     required bool isMove,
   });
+
+  /// Sorts entries off the UI thread using Windows Explorer-style natural +
+  /// locale-aware rules (ICU4X numeric ordering + Chinese Pinyin / native collation).
+  Future<List<FileEntry>> sortFileEntriesAsync({
+    required List<FileEntry> entries,
+    required String sortBy,
+    required bool ascending,
+    String? locale,
+  });
+
+  /// Batch-classifies entry names off the UI thread into natural `'A'`..`'Z'`
+  /// (Latin, Pinyin, Japanese Kana Romaji) or `'#'` buckets via Rust ICU4X.
+  Future<List<String>> classifyEntryBucketsAsync(List<String> names);
 
   /// Sorts entries using Windows Explorer-style natural + locale-aware rules
   /// (ICU4X numeric ordering + Chinese Pinyin / native locale collation).
@@ -205,6 +221,13 @@ abstract interface class CoreRepository {
   /// Starts an ephemeral LAN QR pairing server for Android TV.
   Future<PairingSessionInfo> startTvPairing();
 
+  /// Immediately shuts down any active TV LAN QR pairing HTTP listener.
+  Future<void> stopTvPairing();
+
+  /// Atomically takes a newly paired TV site from Rust RAM so Flutter can store
+  /// its password in the OS Keychain.
+  Future<ServerConfig?> takePairedTvServer();
+
   /// Queues a download.
   Future<TransferTask> enqueueDownload({
     required String serverId,
@@ -250,6 +273,12 @@ abstract interface class CoreRepository {
   Future<PlaybackProgress?> getPlaybackProgress({
     required String serverId,
     required String remotePath,
+  });
+
+  /// Lists recently played items for Continue Watching surfaces.
+  Future<List<PlaybackProgress>> listRecentPlaybackProgress({
+    required String serverId,
+    int limit = 12,
   });
 
   /// Returns SQLite directory cache and in-memory archive cache statistics.

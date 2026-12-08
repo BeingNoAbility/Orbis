@@ -333,7 +333,9 @@ class _TvFocusableSurfaceState extends State<TvFocusableSurface> {
           borderRadius: radius,
           onTap: widget.enabled ? widget.onPressed : null,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 110),
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 110),
             width: widget.width,
             height: widget.height,
             padding: widget.padding,

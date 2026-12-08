@@ -1,4 +1,5 @@
 import 'dart:ui';
+import 'package:orbis/core/l10n/app_strings.dart';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -220,6 +221,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isZh = Localizations.maybeLocaleOf(context)?.languageCode == 'zh';
     if (_editing && widget.allowEdit) {
       return KeyboardListener(
         focusNode: _escapeKeyNode,
@@ -239,7 +241,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
               prefixIcon: const Icon(Icons.folder_open, size: 16),
               contentPadding: const EdgeInsets.symmetric(vertical: 4),
               suffixIcon: IconButton(
-                tooltip: 'Cancel',
+                tooltip: AppStrings.l10nFor(isZh).cancel,
                 iconSize: 16,
                 onPressed: () => setState(() => _editing = false),
                 icon: const Icon(Icons.close),
@@ -338,18 +340,20 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
     final barContent = LayoutBuilder(
       builder: (context, constraints) {
         final showFavBtn =
-            widget.onToggleFavorite != null && constraints.maxWidth >= 140;
-        final showEditBtn = widget.allowEdit && constraints.maxWidth >= 104;
+            widget.onToggleFavorite != null && constraints.maxWidth >= 200;
+        final showEditBtn = widget.allowEdit && constraints.maxWidth >= 156;
         final showRefreshBtn =
-            widget.onRefresh != null && constraints.maxWidth >= 76;
+            widget.onRefresh != null && constraints.maxWidth >= 112;
         final starred = widget.isFavorite ?? false;
         return Row(
           children: [
             Expanded(
-              child: Tooltip(
-                message: widget.path,
-                waitDuration: const Duration(milliseconds: 500),
-                child: scrollStrip,
+              child: ClipRect(
+                child: Tooltip(
+                  message: widget.path,
+                  waitDuration: const Duration(milliseconds: 500),
+                  child: scrollStrip,
+                ),
               ),
             ),
             if (showFavBtn)
@@ -362,27 +366,29 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
                 ),
                 tooltip:
                     widget.favoriteTooltip ??
-                    (starred ? 'Remove from Favorites' : 'Favorite folder'),
+                    (starred
+                        ? (AppStrings.l10nFor(isZh).removeFromFavorites)
+                        : (AppStrings.l10nFor(isZh).favoriteFolder)),
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                 visualDensity: VisualDensity.compact,
               ),
             if (showEditBtn)
               IconButton(
                 onPressed: _startEditing,
                 icon: const Icon(Icons.edit_outlined, size: 15),
-                tooltip: 'Edit path',
+                tooltip: AppStrings.l10nFor(isZh).editPath,
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                 visualDensity: VisualDensity.compact,
               ),
             if (showRefreshBtn)
               IconButton(
                 onPressed: widget.onRefresh,
                 icon: const Icon(Icons.refresh, size: 17),
-                tooltip: 'Refresh',
+                tooltip: AppStrings.l10nFor(isZh).refresh,
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                 visualDensity: VisualDensity.compact,
               ),
           ],
