@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ffi' show Abi;
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
@@ -32,17 +33,21 @@ class MediaKitBackend implements PlayerBackend {
         bufferSize: engineConfig.bufferMb * 1024 * 1024,
       ),
     );
-    _controller = VideoController(_player);
-    _status = PlaybackStatus(
-      hardwareDecode: engineConfig.hwdecMode != HwdecMode.disabled,
-    );
-    unawaited(
-      _configureEngine(
-        codepage: subtitleCodepage,
-        fontFamily: subtitleFont,
-        config: engineConfig,
+    final enableHw = engineConfig.hwdecMode != HwdecMode.disabled;
+    _controller = VideoController(
+      _player,
+      configuration: VideoControllerConfiguration(
+        enableHardwareAcceleration: enableHw,
+        hwdec: enableHw ? engineConfig.hwdecMode.mpvValue : 'no',
       ),
     );
+    _status = PlaybackStatus(hardwareDecode: enableHw);
+    _configReady = _configureEngine(
+      codepage: subtitleCodepage,
+      fontFamily: subtitleFont,
+      config: engineConfig,
+    );
+    unawaited(_configReady);
     _subscriptions.addAll(<StreamSubscription<dynamic>>[
       _player.stream.playing.listen((playing) {
         _emit(
@@ -176,6 +181,7 @@ class MediaKitBackend implements PlayerBackend {
 
   late final Player _player;
   late final VideoController _controller;
+  late final Future<void> _configReady;
   PlayerEngineConfig _engineConfig;
   DateTime _lastPositionEmitAt = DateTime.fromMillisecondsSinceEpoch(0);
   final List<StreamSubscription<dynamic>> _subscriptions =
@@ -263,6 +269,7 @@ class MediaKitBackend implements PlayerBackend {
       ),
     );
     try {
+      await _configReady;
       await _player.open(Media(url, start: effectiveStart), play: autoPlay);
       // Do NOT prematurely synthesize PlaybackState.playing here: libmpv opens
       // asynchronously, and emitting a fake playing state before demuxer headers
@@ -457,14 +464,23 @@ class MediaKitBackend implements PlayerBackend {
     }
 
     // 1. Hardware decode mode (`auto-safe` / `auto-copy` / `no`).
-    // Keep `auto-safe` (zero-copy `mediacodec` SurfaceTexture) on Android:
-    // forcing `mediacodec-copy` CPU readback on MStar/MediaTek 4K 10-bit HEVC
-    // SoCs triggers `MS_OMX_HEVCDEC Error Code: 0 0 1 0`, green corrupted
-    // output, and 90%+ `MS_OMX_OutputBu` spin that causes UI-thread ANRs on
-    // engine switch teardown. Users who need copy-back can still pick `autoCopy`.
+    // On Android `vo=gpu`, `auto-safe` resolves to `mediacodec-copy` CPU readback.
+    // On 32-bit Android TVs (e.g. MStar/MediaTek `armeabi-v7a`), `OMX.MS.HEVC.Decoder`
+    // rejects 10-bit HEVC in `mediacodec-copy` byte-buffer mode (`Error Code: 0 0 2 0`),
+    // producing a green/corrupted frame and spinning `MS_OMX_OutputBu` at 92% CPU until
+    // UI-thread ANR on engine teardown. Exclude `hevc` from `hwdec-codecs` on 32-bit
+    // Android under `autoSafe` so H.264/VP9 stay hardware-accelerated while 10-bit HEVC
+    // decodes cleanly via multi-threaded FFmpeg software decode with zero green screen
+    // and instant engine-switch teardown.
     await safeSet('hwdec', config.hwdecMode.mpvValue);
     if (Platform.isAndroid) {
       await safeSet('framedrop', 'vo');
+      if (config.hwdecMode == HwdecMode.autoSafe &&
+          Abi.current() == Abi.androidArm) {
+        await safeSet('hwdec-codecs', 'h264,mpeg4,mpeg2video,vp8,vp9');
+        await safeSet('vd-lavc-threads', '4');
+        await safeSet('vd-lavc-skiploopfilter', 'nonref');
+      }
     }
 
     // 2. Scaling & debanding preset (100% compatible with `vo=libmpv`).

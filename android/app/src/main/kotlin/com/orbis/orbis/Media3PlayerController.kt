@@ -18,6 +18,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -45,6 +46,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
+import io.flutter.embedding.android.FlutterImageView
+import io.flutter.embedding.android.FlutterSurfaceView
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -100,6 +103,9 @@ class Media3PlayerController(
     private var lastBitmapCues: List<Cue> = emptyList()
     private var tickerRunning: Boolean = false
     private var hdrModeActive: Boolean = false
+    private var keepScreenOnActive: Boolean = false
+    private var hiddenFlutterSurfaceRef: WeakReference<FlutterSurfaceView>? = null
+    private var hideFlutterSurfaceRetries: Int = 0
 
     // Double-lock resume guards so repeated HW/SW toggles or mid-buffer rebuilds
     // NEVER regress playback position back to 00:00.
@@ -168,21 +174,30 @@ class Media3PlayerController(
     internal fun attachSurfaceContainer(container: AspectSurfaceContainer, surfaceView: SurfaceView) {
         activeSurfaceContainer = container
         activeSurfaceView = surfaceView
+        surfaceView.keepScreenOn = keepScreenOnActive
         container.updateVideoMetrics(videoWidth, videoHeight, fitMode)
         container.updateBitmapCues(lastBitmapCues)
         val player = exoPlayer
         if (player != null) {
             player.setVideoSurfaceView(surfaceView)
         }
+        setFlutterSurfaceHidden(true)
     }
 
-    internal fun detachSurfaceContainer(container: AspectSurfaceContainer, surfaceView: SurfaceView) {
+    internal fun detachSurfaceContainer(
+        container: AspectSurfaceContainer,
+        surfaceView: SurfaceView,
+        restoringFlutterSurface: Boolean = false,
+    ) {
         if (activeSurfaceView === surfaceView) {
             exoPlayer?.clearVideoSurfaceView(surfaceView)
             activeSurfaceView = null
         }
         if (activeSurfaceContainer === container) {
             activeSurfaceContainer = null
+        }
+        if (restoringFlutterSurface) {
+            setFlutterSurfaceHidden(false)
         }
         // Only bind fallback GPU texture when native SurfaceView mode is unsupported.
         // Never silently re-attach decoding to a hidden SurfaceProducer on backgrounding.
@@ -191,6 +206,96 @@ class Media3PlayerController(
                 exoPlayer?.setVideoSurface(producer.surface)
             }
         }
+    }
+
+    private fun updateKeepScreenOn(keepOn: Boolean) {
+        if (keepOn == keepScreenOnActive) return
+        keepScreenOnActive = keepOn
+        val act = activityRef.get()
+        mainHandler.post {
+            activeSurfaceView?.keepScreenOn = keepOn
+            val win = act?.window ?: return@post
+            if (keepOn) {
+                win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
+    private fun findFlutterSurfaceView(root: View?): FlutterSurfaceView? {
+        if (root is FlutterSurfaceView) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findFlutterSurfaceView(root.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun hasFlutterImageView(root: View?): Boolean {
+        if (root is FlutterImageView) return true
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                if (hasFlutterImageView(root.getChildAt(i))) return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Breaks the Android TV HWC2 `Client(Z=0) -> Device(Z=1) -> Client(Z=2)`
+     * black-screen sandwich on letterboxed 4K HDR videos (e.g. 2.39:1 `1917`).
+     *
+     * During Hybrid Composition, Flutter moves UI drawing to `FlutterImageView`
+     * (`Z=2`) and pauses `FlutterSurfaceView` (`Z=0`), but leaves the paused
+     * `FlutterSurfaceView` visible with a stale opaque RGBA buffer. When a
+     * letterboxed `DEVICE` video layer exposes top/bottom bars, MStar/TCL HWC2
+     * merges `Z=0` + `Z=2` into a single top `ClientTarget` framebuffer that
+     * blacks out the video until an Activity pause/resume destroys `Z=0`'s
+     * buffer. Hiding the paused `FlutterSurfaceView` once `FlutterImageView` is
+     * mounted immediately removes the stale buffer, and restoring `View.VISIBLE`
+     * on PlatformView disposal / release seamlessly resumes normal UI rendering.
+     */
+    internal fun setFlutterSurfaceHidden(hidden: Boolean) {
+        val act = activityRef.get() ?: return
+        if (!hidden) {
+            hideFlutterSurfaceRetries = 0
+            val restore = Runnable {
+                val fsv = hiddenFlutterSurfaceRef?.get()
+                    ?: findFlutterSurfaceView(act.window?.decorView)
+                hiddenFlutterSurfaceRef = null
+                if (fsv != null && fsv.visibility != View.VISIBLE) {
+                    fsv.visibility = View.VISIBLE
+                }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                restore.run()
+            } else {
+                mainHandler.post(restore)
+            }
+            return
+        }
+        hideFlutterSurfaceRetries = 0
+        fun attemptHide() {
+            if (activeSurfaceView == null) return
+            val decor = act.window?.decorView ?: return
+            if (!hasFlutterImageView(decor)) {
+                if (hideFlutterSurfaceRetries < 12) {
+                    hideFlutterSurfaceRetries += 1
+                    mainHandler.postDelayed({ attemptHide() }, 40L)
+                }
+                return
+            }
+            val fsv = hiddenFlutterSurfaceRef?.get()
+                ?: findFlutterSurfaceView(decor)
+                ?: return
+            hiddenFlutterSurfaceRef = WeakReference(fsv)
+            if (fsv.visibility == View.VISIBLE) {
+                fsv.visibility = View.INVISIBLE
+            }
+        }
+        mainHandler.post { attemptHide() }
     }
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
@@ -227,10 +332,12 @@ class Media3PlayerController(
             }
             "play" -> {
                 exoPlayer?.play()
+                updateKeepScreenOn(true)
                 result.success(null)
             }
             "pause" -> {
                 exoPlayer?.pause()
+                updateKeepScreenOn(false)
                 result.success(null)
             }
             "seek" -> {
@@ -582,7 +689,10 @@ class Media3PlayerController(
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
-                    Player.STATE_BUFFERING -> emitState("opening")
+                    Player.STATE_BUFFERING -> {
+                        updateKeepScreenOn(player.playWhenReady)
+                        emitState("opening")
+                    }
                     Player.STATE_READY -> {
                         if (awaitingResumeReady) {
                             val target = pendingResumePositionMs
@@ -595,23 +705,27 @@ class Media3PlayerController(
                                 lastKnownGoodPositionMs = actual
                             }
                         }
+                        updateKeepScreenOn(player.isPlaying || player.playWhenReady)
                         emitPositionSnapshot(player, force = true)
                         emitState(if (player.isPlaying) "playing" else "paused")
                         if (player.isPlaying) startTicker() else stopTicker()
                     }
                     Player.STATE_ENDED -> {
                         stopTicker()
+                        updateKeepScreenOn(false)
                         emitPositionSnapshot(player, force = true)
                         emitState("completed")
                     }
                     Player.STATE_IDLE -> {
                         stopTicker()
+                        updateKeepScreenOn(false)
                         emitState("idle")
                     }
                 }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                updateKeepScreenOn(isPlaying)
                 if (isPlaying) {
                     startTicker()
                 } else {
@@ -654,6 +768,7 @@ class Media3PlayerController(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                updateKeepScreenOn(false)
                 val detail = error.message ?: error.errorCodeName
                 emitEvent(
                     mapOf(
@@ -811,6 +926,8 @@ class Media3PlayerController(
 
     private fun releaseInternal() {
         stopTicker()
+        updateKeepScreenOn(false)
+        setFlutterSurfaceHidden(false)
         setWindowHdrMode(false)
         activeSurfaceView?.let { exoPlayer?.clearVideoSurfaceView(it) }
         activeSurfaceContainer?.updateBitmapCues(emptyList())
@@ -1037,6 +1154,10 @@ internal class Media3SurfacePlatformView(
 
     override fun dispose() {
         container.surfaceView.holder.removeCallback(holderCallback)
-        controller.detachSurfaceContainer(container, container.surfaceView)
+        controller.detachSurfaceContainer(
+            container,
+            container.surfaceView,
+            restoringFlutterSurface = true,
+        )
     }
 }
