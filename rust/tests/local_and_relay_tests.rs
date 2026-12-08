@@ -327,6 +327,7 @@ async fn local_path_permissions_detects_writable_and_read_only_directories() {
         restore.set_mode(0o755);
     }
     #[cfg(not(unix))]
+    #[allow(clippy::permissions_set_readonly_false)]
     {
         restore.set_readonly(false);
     }

@@ -1,15 +1,22 @@
+#[cfg(unix)]
 use std::io::Write;
+#[cfg(unix)]
 use std::path::Path;
 
+#[cfg(unix)]
 use flate2::write::GzEncoder;
+#[cfg(unix)]
 use flate2::Compression;
+#[cfg(unix)]
 use md5::{Digest, Md5};
 use rust_lib_orbis::models::{infer_mime_type, LocalOpenListConfigPatch, SidecarPhase};
 use rust_lib_orbis::sidecar::{
     apply_mirror_prefix, extract_version_from_output, find_available_port, generate_admin_password,
     parse_md5_for_asset, patch_openlist_config, release_asset_name, SidecarManager,
 };
+#[cfg(unix)]
 use wiremock::matchers::{method, path};
+#[cfg(unix)]
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[test]
