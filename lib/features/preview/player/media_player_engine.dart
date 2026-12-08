@@ -79,9 +79,52 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
 
   void _syncBackendStatus(PlaybackStatus status) {
     _statusNotifier.value = status;
+    final prevStage = _stageStatusNotifier.value;
     final nextStage = _PlayerStageSnapshot.fromStatus(status);
-    if (_stageStatusNotifier.value != nextStage) {
+    if (prevStage != nextStage) {
       _stageStatusNotifier.value = nextStage;
+      final errorChanged = prevStage.isError != nextStage.isError;
+      final warningChanged = prevStage.warning != nextStage.warning;
+      if (warningChanged && nextStage.warning == null) {
+        _dismissedWarningCode = null;
+        _lastFocusedWarningCode = null;
+      }
+      if (errorChanged && !nextStage.isError) {
+        _hasErrorFocused = false;
+      }
+      if ((errorChanged || warningChanged) && mounted) {
+        _updateState(() {});
+        final isTv =
+            const bool.fromEnvironment('ORBIS_FORCE_TV') ||
+            ref.read(nativeAndroidTvProvider);
+        if (nextStage.isError && !_hasErrorFocused) {
+          _hasErrorFocused = true;
+          _autoHideTimer?.cancel();
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted &&
+                _stageStatusNotifier.value.isError &&
+                _errorPrimaryFocus.context != null) {
+              _errorPrimaryFocus.requestFocus();
+            }
+          });
+        } else if (isTv &&
+            !nextStage.isError &&
+            nextStage.warning != null &&
+            nextStage.warning!.suggestExternal &&
+            nextStage.warning!.code != _dismissedWarningCode &&
+            nextStage.warning!.code != _lastFocusedWarningCode &&
+            !_sheetOpen) {
+          _lastFocusedWarningCode = nextStage.warning!.code;
+          _autoHideTimer?.cancel();
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted &&
+                !_sheetOpen &&
+                _anomalyExternalFocus.context != null) {
+              _anomalyExternalFocus.requestFocus();
+            }
+          });
+        }
+      }
     }
   }
 
@@ -407,6 +450,9 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
       _loading = true;
       _error = null;
       _activeSidecarPath = null;
+      _dismissedWarningCode = null;
+      _lastFocusedWarningCode = null;
+      _hasErrorFocused = false;
       _lastSavedPositionMs = -1;
       _lastKnownGoodPosition = Duration.zero;
       _pendingEngineResumePos = null;

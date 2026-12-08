@@ -42,21 +42,135 @@ abstract final class SmartExternalOpener {
   static Map<String, String> _headersMap(List<HeaderPair> headers) =>
       <String, String>{for (final h in headers) h.name: h.value};
 
+  static String _formatProgressClock(int ms) {
+    final totalSec = (ms ~/ 1000).clamp(0, 359999);
+    final h = totalSec ~/ 3600;
+    final m = (totalSec % 3600) ~/ 60;
+    final s = totalSec % 60;
+    final mm = m.toString().padLeft(2, '0');
+    final ss = s.toString().padLeft(2, '0');
+    return h > 0 ? '$h:$mm:$ss' : '$mm:$ss';
+  }
+
+  static Future<({Duration? startPosition, int fallbackDurationMs})>
+  _resolveSavedResume({
+    required WidgetRef ref,
+    required String serverId,
+    required FileEntry entry,
+    Duration? initialPosition,
+    Duration? knownDuration,
+  }) async {
+    var startPos =
+        (initialPosition != null && initialPosition > Duration.zero)
+        ? initialPosition
+        : null;
+    var durMs =
+        (knownDuration != null && knownDuration > Duration.zero)
+        ? knownDuration.inMilliseconds
+        : 0;
+    if (startPos == null || durMs <= 0) {
+      try {
+        final saved = await ref
+            .read(coreRepositoryProvider)
+            .getPlaybackProgress(serverId: serverId, remotePath: entry.path)
+            .timeout(const Duration(milliseconds: 800));
+        if (saved != null) {
+          if (startPos == null && saved.positionMs > 5000) {
+            startPos = Duration(milliseconds: saved.positionMs);
+          }
+          if (durMs <= 0 && saved.durationMs > 0) {
+            durMs = saved.durationMs;
+          }
+        }
+      } catch (_) {
+        // Best-effort lookup must never delay or fail external playback launch.
+      }
+    }
+    return (startPosition: startPos, fallbackDurationMs: durMs);
+  }
+
+  static Future<ExternalMediaLaunchResult> _handleExternalProgressReturn({
+    required WidgetRef ref,
+    required String serverId,
+    required FileEntry entry,
+    required ExternalMediaLaunchResult result,
+    required bool syncEnabled,
+    required int fallbackDurationMs,
+    required bool zh,
+    required ValueChanged<String> notify,
+  }) async {
+    if (!syncEnabled || !result.launched || !result.hasReturnedProgress) {
+      return result;
+    }
+    final effectiveDurationMs =
+        (result.durationMs != null && result.durationMs! > 0)
+        ? result.durationMs!
+        : fallbackDurationMs;
+    int? targetPosMs;
+    if (result.isCompleted) {
+      if (effectiveDurationMs > 0) {
+        targetPosMs = effectiveDurationMs;
+      } else if (result.positionMs != null && result.positionMs! > 0) {
+        targetPosMs = result.positionMs!;
+      }
+    } else if (result.positionMs != null && result.positionMs! > 0) {
+      targetPosMs = result.positionMs!;
+    }
+    if (targetPosMs == null || targetPosMs <= 0) {
+      return result;
+    }
+    try {
+      await ref
+          .read(coreRepositoryProvider)
+          .savePlaybackProgress(
+            PlaybackProgress(
+              serverId: serverId,
+              remotePath: entry.path,
+              positionMs: targetPosMs,
+              durationMs: effectiveDurationMs,
+              updatedAt: DateTime.now().millisecondsSinceEpoch,
+            ),
+          );
+      ref.read(playbackProgressRevisionProvider.notifier).bump();
+      notify(
+        result.isCompleted
+            ? AppStrings.l10nFor(zh).syncedExternalCompleted
+            : AppStrings.l10nFor(
+                zh,
+              ).syncedExternalProgress(_formatProgressClock(targetPosMs)),
+      );
+      return ExternalMediaLaunchResult(
+        launched: result.launched,
+        positionMs: targetPosMs,
+        durationMs: effectiveDurationMs > 0 ? effectiveDurationMs : null,
+        endBy: result.endBy,
+      );
+    } catch (_) {
+      return result;
+    }
+  }
+
   /// Opens [entry] in an external player or native system app using the
-  /// optimal zero-wait strategy.
-  static Future<void> open({
+  /// optimal zero-wait strategy. For streaming/local media on Android, passes
+  /// current/saved playback progress and (when enabled) persists the returned
+  /// resume position back to SQLite.
+  static Future<ExternalMediaLaunchResult> open({
     required BuildContext context,
     required WidgetRef ref,
     required String serverId,
     required FileEntry entry,
     String? password,
     bool openTransferDrawerOnDownload = false,
+    Duration? initialPosition,
+    Duration? knownDuration,
     ValueChanged<String>? onStatusMessage,
   }) async {
     final strings = ref.read(appStringsProvider);
     final zh = strings.isZh;
     final repo = ref.read(coreRepositoryProvider);
-    final customPlayer = ref.read(appSettingsProvider).externalPlayerPath;
+    final appSettings = ref.read(appSettingsProvider);
+    final customPlayer = appSettings.externalPlayerPath;
+    final syncProgress = appSettings.externalPlayerSyncProgress;
 
     void notify(String msg) {
       if (onStatusMessage != null) {
@@ -74,10 +188,46 @@ abstract final class SmartExternalOpener {
         path: entry.path,
         password: password,
       );
-      if (!context.mounted) return;
+      if (!context.mounted) {
+        return const ExternalMediaLaunchResult(launched: false);
+      }
+
+      final isMedia = _isStreamingMedia(entry, target);
 
       // 1. Local file -> direct OS open (zero download).
       if (target.isLocal) {
+        if (isMedia) {
+          final resume = await _resolveSavedResume(
+            ref: ref,
+            serverId: serverId,
+            entry: entry,
+            initialPosition: initialPosition,
+            knownDuration: knownDuration,
+          );
+          if (!context.mounted) {
+            return const ExternalMediaLaunchResult(launched: false);
+          }
+          final launchResult = await NativeFileBridge.openLocalFileForResult(
+            target.url,
+            mimeType: target.mimeType,
+            startPosition: resume.startPosition,
+            expectResult: syncProgress,
+          );
+          if (!launchResult.launched && context.mounted) {
+            notify(AppStrings.l10nFor(zh).couldNotOpenWithA(entry.name));
+            return launchResult;
+          }
+          return await _handleExternalProgressReturn(
+            ref: ref,
+            serverId: serverId,
+            entry: entry,
+            result: launchResult,
+            syncEnabled: syncProgress,
+            fallbackDurationMs: resume.fallbackDurationMs,
+            zh: zh,
+            notify: notify,
+          );
+        }
         final ok = await NativeFileBridge.openWithNativeApp(
           target.url,
           mimeType: target.mimeType,
@@ -87,11 +237,21 @@ abstract final class SmartExternalOpener {
             AppStrings.l10nFor(zh).couldNotOpenWithA(entry.name),
           );
         }
-        return;
+        return ExternalMediaLaunchResult(launched: ok);
       }
 
       // 2. Video / Audio -> direct upstream URL passthrough first (zero download!).
-      if (_isStreamingMedia(entry, target)) {
+      if (isMedia) {
+        final resume = await _resolveSavedResume(
+          ref: ref,
+          serverId: serverId,
+          entry: entry,
+          initialPosition: initialPosition,
+          knownDuration: knownDuration,
+        );
+        if (!context.mounted) {
+          return const ExternalMediaLaunchResult(launched: false);
+        }
         final headers = _headersMap(target.headers);
         final canDirectWithHeaders =
             !target.requiresAuth &&
@@ -112,7 +272,9 @@ abstract final class SmartExternalOpener {
                   password: password,
                 )
               : const _ResolvedCompanions();
-          if (!context.mounted) return;
+          if (!context.mounted) {
+            return const ExternalMediaLaunchResult(launched: false);
+          }
           final attachCount =
               companions.subtitles.length + companions.audios.length;
           notify(
@@ -120,17 +282,20 @@ abstract final class SmartExternalOpener {
                 ? (AppStrings.l10nFor(zh).launchingExternalPlayerWithDirect(attachCount))
                 : (AppStrings.l10nFor(zh).passingDirectStreamLinkTo),
           );
-          final ok = await NativeFileBridge.openExternalMediaUrl(
-            target.url,
-            mimeType: target.mimeType,
-            title: entry.name,
-            headers: headers,
-            customPlayerPath: customPlayer,
-            subtitleTracks: companions.subtitles,
-            audioTracks: companions.audios,
-          );
-          if (!ok && context.mounted) {
-            await _showStreamFallbackDialog(
+          final launchResult =
+              await NativeFileBridge.openExternalMediaUrlForResult(
+                target.url,
+                mimeType: target.mimeType,
+                title: entry.name,
+                headers: headers,
+                customPlayerPath: customPlayer,
+                subtitleTracks: companions.subtitles,
+                audioTracks: companions.audios,
+                startPosition: resume.startPosition,
+                expectResult: syncProgress,
+              );
+          if (!launchResult.launched && context.mounted) {
+            return await _showStreamFallbackDialog(
               context: context,
               ref: ref,
               serverId: serverId,
@@ -140,10 +305,22 @@ abstract final class SmartExternalOpener {
               openTransferDrawerOnDownload: openTransferDrawerOnDownload,
               notify: notify,
               companions: companions,
+              startPosition: resume.startPosition,
+              fallbackDurationMs: resume.fallbackDurationMs,
+              syncProgress: syncProgress,
               reason: AppStrings.l10nFor(zh).couldNotLaunchAnExternal,
             );
           }
-          return;
+          return await _handleExternalProgressReturn(
+            ref: ref,
+            serverId: serverId,
+            entry: entry,
+            result: launchResult,
+            syncEnabled: syncProgress,
+            fallbackDurationMs: resume.fallbackDurationMs,
+            zh: zh,
+            notify: notify,
+          );
         }
 
         // Auth-required WebDAV or unsupported header target: NEVER silently
@@ -159,8 +336,10 @@ abstract final class SmartExternalOpener {
                 password: password,
               )
             : const _ResolvedCompanions();
-        if (!context.mounted) return;
-        await _showStreamFallbackDialog(
+        if (!context.mounted) {
+          return const ExternalMediaLaunchResult(launched: false);
+        }
+        return await _showStreamFallbackDialog(
           context: context,
           ref: ref,
           serverId: serverId,
@@ -170,11 +349,13 @@ abstract final class SmartExternalOpener {
           openTransferDrawerOnDownload: openTransferDrawerOnDownload,
           notify: notify,
           companions: companions,
+          startPosition: resume.startPosition,
+          fallbackDurationMs: resume.fallbackDurationMs,
+          syncProgress: syncProgress,
           reason: target.requiresAuth
               ? (AppStrings.l10nFor(zh).thisStreamRequiresAuthenticationRaw(target.providerLabel))
               : (AppStrings.l10nFor(zh).thisStreamRequiresCustomHttp),
         );
-        return;
       }
 
       // 3. Non-streaming documents: confirm before downloading large files (> 50 MiB).
@@ -222,16 +403,16 @@ abstract final class SmartExternalOpener {
           ),
         );
         if (!context.mounted || decision == null || decision == 'cancel') {
-          return;
+          return const ExternalMediaLaunchResult(launched: false);
         }
         if (decision == 'copy') {
           await Clipboard.setData(ClipboardData(text: target.url));
           notify(strings.linkCopied);
-          return;
+          return const ExternalMediaLaunchResult(launched: false);
         }
       }
 
-      await _downloadAndOpenLocal(
+      final ok = await _downloadAndOpenLocal(
         context: context,
         ref: ref,
         serverId: serverId,
@@ -240,10 +421,12 @@ abstract final class SmartExternalOpener {
         openTransferDrawerOnDownload: openTransferDrawerOnDownload,
         notify: notify,
       );
+      return ExternalMediaLaunchResult(launched: ok);
     } catch (error) {
       if (context.mounted) {
         notify(error.toString());
       }
+      return const ExternalMediaLaunchResult(launched: false);
     }
   }
 
@@ -446,7 +629,7 @@ abstract final class SmartExternalOpener {
     }
   }
 
-  static Future<void> _showStreamFallbackDialog({
+  static Future<ExternalMediaLaunchResult> _showStreamFallbackDialog({
     required BuildContext context,
     required WidgetRef ref,
     required String serverId,
@@ -457,6 +640,9 @@ abstract final class SmartExternalOpener {
     required ValueChanged<String> notify,
     required String reason,
     _ResolvedCompanions companions = const _ResolvedCompanions(),
+    Duration? startPosition,
+    int fallbackDurationMs = 0,
+    bool syncProgress = true,
   }) async {
     final strings = ref.read(appStringsProvider);
     final zh = strings.isZh;
@@ -540,45 +726,73 @@ abstract final class SmartExternalOpener {
       ),
     );
 
-    if (!context.mounted || action == null || action == 'cancel') return;
+    if (!context.mounted || action == null || action == 'cancel') {
+      return const ExternalMediaLaunchResult(launched: false);
+    }
     if (action == 'copy') {
       await Clipboard.setData(ClipboardData(text: target.url));
       notify(strings.linkCopied);
-      return;
+      return const ExternalMediaLaunchResult(launched: false);
     }
     if (action == 'proxy' && target.fallbackProxyUrl != null) {
-      final ok = await NativeFileBridge.openExternalMediaUrl(
-        target.fallbackProxyUrl!,
-        mimeType: target.mimeType,
-        title: entry.name,
-        customPlayerPath: customPlayer,
-        subtitleTracks: companions.subtitles,
-        audioTracks: companions.audios,
-      );
-      if (!ok) {
+      final launchResult =
+          await NativeFileBridge.openExternalMediaUrlForResult(
+            target.fallbackProxyUrl!,
+            mimeType: target.mimeType,
+            title: entry.name,
+            customPlayerPath: customPlayer,
+            subtitleTracks: companions.subtitles,
+            audioTracks: companions.audios,
+            startPosition: startPosition,
+            expectResult: syncProgress,
+          );
+      if (!launchResult.launched) {
         notify(
           AppStrings.l10nFor(zh).couldNotLaunchExternalPlayer,
         );
+        return launchResult;
       }
-      return;
+      return _handleExternalProgressReturn(
+        ref: ref,
+        serverId: serverId,
+        entry: entry,
+        result: launchResult,
+        syncEnabled: syncProgress,
+        fallbackDurationMs: fallbackDurationMs,
+        zh: zh,
+        notify: notify,
+      );
     }
     if (action == 'direct_anyway') {
-      final ok = await NativeFileBridge.openExternalMediaUrl(
-        target.url,
-        mimeType: target.mimeType,
-        title: entry.name,
-        headers: _headersMap(target.headers),
-        customPlayerPath: customPlayer,
-        subtitleTracks: companions.subtitles,
-        audioTracks: companions.audios,
-      );
-      if (!ok) {
+      final launchResult =
+          await NativeFileBridge.openExternalMediaUrlForResult(
+            target.url,
+            mimeType: target.mimeType,
+            title: entry.name,
+            headers: _headersMap(target.headers),
+            customPlayerPath: customPlayer,
+            subtitleTracks: companions.subtitles,
+            audioTracks: companions.audios,
+            startPosition: startPosition,
+            expectResult: syncProgress,
+          );
+      if (!launchResult.launched) {
         notify(AppStrings.l10nFor(zh).couldNotLaunchExternalPlayer2);
+        return launchResult;
       }
-      return;
+      return _handleExternalProgressReturn(
+        ref: ref,
+        serverId: serverId,
+        entry: entry,
+        result: launchResult,
+        syncEnabled: syncProgress,
+        fallbackDurationMs: fallbackDurationMs,
+        zh: zh,
+        notify: notify,
+      );
     }
     if (action == 'download') {
-      await _downloadAndOpenLocal(
+      final ok = await _downloadAndOpenLocal(
         context: context,
         ref: ref,
         serverId: serverId,
@@ -587,10 +801,12 @@ abstract final class SmartExternalOpener {
         openTransferDrawerOnDownload: openTransferDrawerOnDownload,
         notify: notify,
       );
+      return ExternalMediaLaunchResult(launched: ok);
     }
+    return const ExternalMediaLaunchResult(launched: false);
   }
 
-  static Future<void> _downloadAndOpenLocal({
+  static Future<bool> _downloadAndOpenLocal({
     required BuildContext context,
     required WidgetRef ref,
     required String serverId,
@@ -620,6 +836,7 @@ abstract final class SmartExternalOpener {
         AppStrings.l10nFor(zh).couldNotOpenInA(entry.name),
       );
     }
+    return ok;
   }
 }
 

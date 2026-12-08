@@ -87,13 +87,16 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
       );
     }
 
+    final stageIsError = _stageStatusNotifier.value.isError;
     final hudActive = _controlsVisible && !_sheetOpen;
+    final topBarActive = (hudActive || stageIsError) && !_sheetOpen;
+    final dockActive = hudActive && !stageIsError;
 
     return LayoutBuilder(
       builder: (context, stageConstraints) {
         final stageWidth = stageConstraints.maxWidth;
         final stageHeight = stageConstraints.maxHeight;
-        final showCenterTransport = !isTv && stageWidth < 640;
+        final showCenterTransport = !isTv && !stageIsError && stageWidth < 640;
 
         return MouseRegion(
           onHover: (_) => _revealControls(),
@@ -330,19 +333,19 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                   ),
                 ),
               AnimatedOpacity(
-                opacity: _controlsVisible ? 1 : 0,
+                opacity: topBarActive ? 1 : 0,
                 duration: MediaQuery.disableAnimationsOf(context)
                     ? Duration.zero
                     : const Duration(milliseconds: 220),
                 child: ExcludeSemantics(
-                  excluding: !hudActive,
+                  excluding: !topBarActive,
                   child: ExcludeFocus(
-                    excluding: !hudActive,
+                    excluding: !topBarActive,
                     child: IgnorePointer(
-                      ignoring: !hudActive,
+                      ignoring: !topBarActive,
                       child: _VisibilityGatedStatusBuilder(
                         listenable: _statusNotifier,
-                        active: hudActive,
+                        active: topBarActive,
                         builder: (context, status) =>
                             _buildTopBar(status, isTv: isTv),
                       ),
@@ -350,23 +353,40 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                   ),
                 ),
               ),
-              AnimatedOpacity(
-                opacity: _controlsVisible ? 1 : 0,
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 220),
-                child: ExcludeSemantics(
-                  excluding: !hudActive,
-                  child: ExcludeFocus(
-                    excluding: !hudActive,
-                    child: IgnorePointer(
-                      ignoring: !hudActive,
-                      child: Align(
-                      alignment: Alignment.bottomCenter,
-                      child: _VisibilityGatedStatusBuilder(
-                        listenable: _statusNotifier,
-                        active: hudActive,
-                        builder: (context, status) => PlayerBottomDock(
+              ValueListenableBuilder<_PlayerStageSnapshot>(
+                valueListenable: _stageStatusNotifier,
+                builder: (context, stageStatus, _) {
+                  final warning = stageStatus.warning;
+                  if (stageStatus.isError ||
+                      warning == null ||
+                      warning.code == _dismissedWarningCode) {
+                    return const SizedBox.shrink();
+                  }
+                  return _buildAnomalyBanner(
+                    context,
+                    warning: warning,
+                    isTv: isTv,
+                  );
+                },
+              ),
+              if (!stageIsError)
+                AnimatedOpacity(
+                  opacity: _controlsVisible ? 1 : 0,
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 220),
+                  child: ExcludeSemantics(
+                    excluding: !dockActive,
+                    child: ExcludeFocus(
+                      excluding: !dockActive,
+                      child: IgnorePointer(
+                        ignoring: !dockActive,
+                        child: Align(
+                          alignment: Alignment.bottomCenter,
+                          child: _VisibilityGatedStatusBuilder(
+                            listenable: _statusNotifier,
+                            active: dockActive,
+                            builder: (context, status) => PlayerBottomDock(
                           backend: backend,
                           status: status,
                           isAudio: _isAudio,
@@ -534,6 +554,154 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
     );
   }
 
+  String _anomalyMessageFor(PlaybackWarning warning, AppStrings strings) {
+    final l10n = strings.l10n;
+    final codec = warning.codec;
+    return switch (warning.code) {
+      PlaybackWarningCode.videoUnsupported => codec != null
+          ? l10n.anomalyVideoUnsupportedCodec(codec)
+          : l10n.anomalyVideoUnsupported,
+      PlaybackWarningCode.audioUnsupported => codec != null
+          ? l10n.anomalyAudioUnsupportedCodec(codec)
+          : l10n.anomalyAudioUnsupported,
+      PlaybackWarningCode.videoNoFirstFrame => l10n.anomalyVideoNoFirstFrame,
+      PlaybackWarningCode.decoderFallback => warning.message,
+      PlaybackWarningCode.generic =>
+        warning.message.trim().isNotEmpty
+            ? warning.message
+            : l10n.anomalyGenericHint,
+    };
+  }
+
+  Widget _buildAnomalyBanner(
+    BuildContext context, {
+    required PlaybackWarning warning,
+    required bool isTv,
+  }) {
+    final strings = ref.watch(appStringsProvider);
+    final message = _anomalyMessageFor(warning, strings);
+    final showExternal = warning.suggestExternal && _serverId != null;
+    final actions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (showExternal) ...[
+          FilledButton.icon(
+            focusNode: _anomalyExternalFocus,
+            style: FilledButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            ),
+            onPressed: () => unawaited(_openExternally()),
+            icon: const Icon(Icons.open_in_new_rounded, size: 16),
+            label: Text(strings.openExternalApp),
+          ),
+          const SizedBox(width: 6),
+        ],
+        TextButton(
+          focusNode: _anomalyDismissFocus,
+          style: TextButton.styleFrom(
+            foregroundColor: Colors.white70,
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          ),
+          onPressed: _dismissAnomalyBanner,
+          child: Text(strings.l10n.dismissAction),
+        ),
+      ],
+    );
+
+    return Positioned(
+      top: isTv ? 76 : 66,
+      left: 16,
+      right: 16,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = !isTv && constraints.maxWidth < 520;
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 700),
+              child: Semantics(
+                container: true,
+                liveRegion: true,
+                child: AppTheme.cinemaGlass(
+                  enableBlur: !isTv,
+                  borderRadius: 14,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  child: compact
+                      ? Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Padding(
+                                  padding: EdgeInsets.only(top: 1),
+                                  child: Icon(
+                                    Icons.warning_amber_rounded,
+                                    color: Color(0xFFFBBF24),
+                                    size: 20,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    message,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: actions,
+                            ),
+                          ],
+                        )
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.warning_amber_rounded,
+                              color: Color(0xFFFBBF24),
+                              size: 20,
+                            ),
+                            const SizedBox(width: 10),
+                            Flexible(
+                              child: Text(
+                                message,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            actions,
+                          ],
+                        ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildStage(
     BuildContext context,
     PlayerBackend backend,
@@ -541,43 +709,109 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
   ) {
     if (stageStatus.isError) {
       final strings = ref.watch(appStringsProvider);
+      final l10n = strings.l10n;
+      final preferExternal =
+          stageStatus.errorCategory == PlaybackErrorCategory.formatUnsupported;
+      final isNetwork =
+          stageStatus.errorCategory == PlaybackErrorCategory.networkOrIo;
+      final headline = preferExternal
+          ? l10n.playbackErrorFormatTitle
+          : isNetwork
+          ? l10n.playbackErrorNetworkTitle
+          : l10n.playbackError;
+      final hint = preferExternal
+          ? l10n.playbackErrorFormatHint
+          : isNetwork
+          ? l10n.playbackErrorNetworkHint
+          : null;
+      final detail = stageStatus.errorMessage?.trim();
+
+      final externalBtn = preferExternal
+          ? FilledButton.icon(
+              focusNode: _errorPrimaryFocus,
+              autofocus: true,
+              onPressed: () => unawaited(_openExternally()),
+              icon: const Icon(Icons.open_in_new_rounded, size: 18),
+              label: Text(strings.openExternalApp),
+            )
+          : OutlinedButton.icon(
+              onPressed: () => unawaited(_openExternally()),
+              icon: const Icon(Icons.open_in_new_rounded, size: 18),
+              label: Text(strings.openExternalApp),
+            );
+      final retryBtn = preferExternal
+          ? OutlinedButton.icon(
+              onPressed: () => unawaited(_prepare()),
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: Text(l10n.retry2),
+            )
+          : FilledButton.icon(
+              focusNode: _errorPrimaryFocus,
+              autofocus: true,
+              onPressed: () => unawaited(_prepare()),
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: Text(l10n.retry2),
+            );
+
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
+            constraints: const BoxConstraints(maxWidth: 540),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(
-                  Icons.error_outline_rounded,
-                  color: Colors.white70,
-                  size: 40,
+                Icon(
+                  preferExternal
+                      ? Icons.video_settings_rounded
+                      : Icons.error_outline_rounded,
+                  color: preferExternal
+                      ? const Color(0xFFFBBF24)
+                      : Colors.white70,
+                  size: 42,
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  stageStatus.errorMessage ??
-                      (strings.l10n.playbackError),
-                  style: const TextStyle(color: Colors.white),
+                  headline,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
                   textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 16),
+                if (hint != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    hint,
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 13.5,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+                if (detail != null && detail.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    detail,
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.48),
+                      fontSize: 11.5,
+                    ),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+                const SizedBox(height: 18),
                 Wrap(
-                  spacing: 10,
+                  spacing: 12,
                   runSpacing: 8,
                   alignment: WrapAlignment.center,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: () => unawaited(_prepare()),
-                      icon: const Icon(Icons.refresh_rounded, size: 18),
-                      label: Text(strings.l10n.retry2),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () => unawaited(_openExternally()),
-                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                      label: Text(strings.openExternalApp),
-                    ),
-                  ],
+                  children: preferExternal
+                      ? <Widget>[externalBtn, retryBtn]
+                      : <Widget>[retryBtn, externalBtn],
                 ),
               ],
             ),

@@ -306,19 +306,39 @@ class MobileSettingsView extends ConsumerWidget {
           subtitle: isMedia3Only
               ? 'Media3 · HDR ${androidHdrToneMappingLabel(settings.hdrToneMapping, strings)} · ${settings.playerBufferMb} MB'
               : '${videoQualityLabel(settings.videoQualityProfile, strings)} · HDR ${hdrToneMappingLabel(settings.hdrToneMapping, strings)} · ${settings.playerBufferMb} MB',
-          children: buildCommonPlaybackTuningTiles(
-            context: context,
-            ref: ref,
-            strings: strings,
-            settings: settings,
-            settingsNotifier: settingsNotifier,
-            showSubtitles: isMedia3Only,
-            isMedia3Only: isMedia3Only,
-            includeAudioPassthrough: isMedia3Only,
-            includeAssOverride: !isMedia3Only,
-            includeCustomMpv: !isMedia3Only,
-            bufferChoices: const <int>[32, 64, 128, 256],
-          ),
+          children: [
+            ...buildCommonPlaybackTuningTiles(
+              context: context,
+              ref: ref,
+              strings: strings,
+              settings: settings,
+              settingsNotifier: settingsNotifier,
+              showSubtitles: isMedia3Only,
+              isMedia3Only: isMedia3Only,
+              includeAudioPassthrough: isMedia3Only,
+              includeAssOverride: !isMedia3Only,
+              includeCustomMpv: !isMedia3Only,
+              bufferChoices: const <int>[32, 64, 128, 256],
+            ),
+            if (isMedia3Only) ...[
+              const Divider(height: 1),
+              SwitchListTile(
+                secondary: const Icon(Icons.open_in_new_rounded),
+                title: Text(
+                  strings.l10n.externalPlayerSyncProgressTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  strings.l10n.externalPlayerSyncProgressSubtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                value: settings.externalPlayerSyncProgress,
+                onChanged: settingsNotifier.setExternalPlayerSyncProgress,
+              ),
+            ],
+          ],
         ),
         const SizedBox(height: 12),
 

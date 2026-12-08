@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -130,6 +131,99 @@ class Media3PlayerController(
     private var lastEmittedPosMs: Long = -1L
     private var lastEmittedDurMs: Long = -1L
 
+    // Playback anomaly guards (silent unsupported tracks + first-frame black-screen watchdog).
+    private var renderedFirstFrame: Boolean = false
+    private var hasSelectedVideoTrack: Boolean = false
+    private var firstFrameWatchdogStartWallMs: Long = -1L
+    private var firstFrameWatchdogStartPosMs: Long = -1L
+    private val emittedWarningCodes: MutableSet<String> = mutableSetOf()
+
+    private fun resetAnomalyGuards() {
+        renderedFirstFrame = false
+        hasSelectedVideoTrack = false
+        firstFrameWatchdogStartWallMs = -1L
+        firstFrameWatchdogStartPosMs = -1L
+        emittedWarningCodes.clear()
+    }
+
+    private fun emitPlaybackWarning(code: String, codec: String?, message: String) {
+        if (!emittedWarningCodes.add(code)) return
+        emitEvent(
+            mapOf(
+                "type" to "warning",
+                "code" to code,
+                "codec" to codec,
+                "message" to message,
+            ),
+        )
+    }
+
+    private fun clearPlaybackWarning(code: String) {
+        if (emittedWarningCodes.remove(code)) {
+            emitEvent(
+                mapOf(
+                    "type" to "clearWarning",
+                    "code" to code,
+                ),
+            )
+        }
+    }
+
+    private fun checkFirstFrameWatchdog(player: ExoPlayer) {
+        if (renderedFirstFrame || !hasSelectedVideoTrack) {
+            firstFrameWatchdogStartWallMs = -1L
+            firstFrameWatchdogStartPosMs = -1L
+            return
+        }
+        if (player.playbackState != Player.STATE_READY || !player.isPlaying) {
+            // Reset while buffering or paused so slow networks never trigger false alarms.
+            firstFrameWatchdogStartWallMs = -1L
+            firstFrameWatchdogStartPosMs = -1L
+            return
+        }
+        val nowWall = SystemClock.elapsedRealtime()
+        val curPos = player.currentPosition.coerceAtLeast(0L)
+        if (firstFrameWatchdogStartWallMs < 0L) {
+            firstFrameWatchdogStartWallMs = nowWall
+            firstFrameWatchdogStartPosMs = curPos
+            return
+        }
+        val elapsedWall = nowWall - firstFrameWatchdogStartWallMs
+        val posDelta = (curPos - firstFrameWatchdogStartPosMs).coerceAtLeast(0L)
+        if (elapsedWall >= 4_500L && (posDelta >= 1_500L || elapsedWall >= 6_000L)) {
+            emitPlaybackWarning(
+                code = "video_no_first_frame",
+                codec = null,
+                message = "Video playback is running without rendering a first frame",
+            )
+        }
+    }
+
+    private fun isFormatOrDecoderError(error: PlaybackException): Boolean {
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+            PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+            PlaybackException.ERROR_CODE_DRM_SCHEME_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DRM_PROVISIONING_FAILED,
+            PlaybackException.ERROR_CODE_DRM_CONTENT_ERROR,
+            PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED,
+            PlaybackException.ERROR_CODE_DRM_DISALLOWED_OPERATION,
+            PlaybackException.ERROR_CODE_DRM_SYSTEM_ERROR,
+            PlaybackException.ERROR_CODE_DRM_DEVICE_REVOKED,
+            PlaybackException.ERROR_CODE_DRM_LICENSE_EXPIRED -> true
+            else -> false
+        }
+    }
+
     private fun emitPositionSnapshot(player: ExoPlayer, force: Boolean = false) {
         val rawPosMs = player.currentPosition.coerceAtLeast(0L)
         val isReady = player.playbackState == Player.STATE_READY
@@ -164,6 +258,7 @@ class Media3PlayerController(
                 return
             }
             emitPositionSnapshot(player)
+            checkFirstFrameWatchdog(player)
             if (tickerRunning && player.isPlaying) {
                 mainHandler.postDelayed(this, 250L)
             } else {
@@ -599,6 +694,7 @@ class Media3PlayerController(
         lastEmittedDurMs = -1L
         videoWidth = 0
         videoHeight = 0
+        resetAnomalyGuards()
         return rebuildPlayer(url, autoPlay, startPositionMs, useFfmpegDemuxer = false)
     }
 
@@ -612,6 +708,7 @@ class Media3PlayerController(
         exoPlayer?.release()
         exoPlayer = null
         lastTracks = Tracks.EMPTY
+        resetAnomalyGuards()
 
         // Lazily allocate SurfaceProducer ONLY when native SurfaceView mode is unsupported,
         // avoiding an unused 4K GPU texture allocation during every SurfaceView playback.
@@ -866,7 +963,12 @@ class Media3PlayerController(
                     Player.STATE_IDLE -> {
                         stopTicker()
                         updateKeepScreenOn(false)
-                        emitState("idle")
+                        // ExoPlayer ALWAYS transitions to STATE_IDLE right after
+                        // onPlayerError(error). Never emit "idle" when a fatal
+                        // error is present, or Dart would wipe out the error UI.
+                        if (player.playerError == null) {
+                            emitState("idle")
+                        }
                     }
                 }
             }
@@ -884,20 +986,82 @@ class Media3PlayerController(
                 }
             }
 
+            override fun onRenderedFirstFrame() {
+                renderedFirstFrame = true
+                firstFrameWatchdogStartWallMs = -1L
+                firstFrameWatchdogStartPosMs = -1L
+                clearPlaybackWarning("video_no_first_frame")
+                clearPlaybackWarning("video_unsupported")
+            }
+
             override fun onTracksChanged(tracks: Tracks) {
                 lastTracks = tracks
                 var streamIsHdr = false
+                var hasVideoGroup = false
+                var anyVideoSelected = false
+                var anyVideoSupported = false
+                var firstVideoCodec: String? = null
+                var hasAudioGroup = false
+                var anyAudioSelected = false
+                var anyAudioSupported = false
+                var firstAudioCodec: String? = null
                 for (group in tracks.groups) {
-                    if (group.type == C.TRACK_TYPE_VIDEO) {
-                        for (i in 0 until group.length) {
-                            if (group.isTrackSelected(i) &&
-                                ColorInfo.isTransferHdr(group.getTrackFormat(i).colorInfo)
-                            ) {
-                                streamIsHdr = true
-                                break
+                    when (group.type) {
+                        C.TRACK_TYPE_VIDEO -> {
+                            if (group.length > 0) hasVideoGroup = true
+                            for (i in 0 until group.length) {
+                                val fmt = group.getTrackFormat(i)
+                                if (firstVideoCodec == null) {
+                                    firstVideoCodec = fmt.codecs ?: fmt.sampleMimeType
+                                }
+                                if (group.isTrackSupported(i, /* allowExceedsCapabilities= */ false)) {
+                                    anyVideoSupported = true
+                                }
+                                if (group.isTrackSelected(i)) {
+                                    anyVideoSelected = true
+                                    if (ColorInfo.isTransferHdr(fmt.colorInfo)) {
+                                        streamIsHdr = true
+                                    }
+                                }
+                            }
+                        }
+                        C.TRACK_TYPE_AUDIO -> {
+                            if (group.length > 0) hasAudioGroup = true
+                            for (i in 0 until group.length) {
+                                val fmt = group.getTrackFormat(i)
+                                if (firstAudioCodec == null) {
+                                    firstAudioCodec = fmt.codecs ?: fmt.sampleMimeType
+                                }
+                                if (group.isTrackSupported(i, /* allowExceedsCapabilities= */ false)) {
+                                    anyAudioSupported = true
+                                }
+                                if (group.isTrackSelected(i)) {
+                                    anyAudioSelected = true
+                                }
                             }
                         }
                     }
+                }
+                hasSelectedVideoTrack = anyVideoSelected
+                if (anyVideoSelected) {
+                    clearPlaybackWarning("video_unsupported")
+                } else if (hasVideoGroup && !anyVideoSupported) {
+                    emitPlaybackWarning(
+                        code = "video_unsupported",
+                        codec = firstVideoCodec,
+                        message = "Video codec (${firstVideoCodec ?: "unknown"}) is not supported by built-in decoder",
+                    )
+                }
+                val audioDisabledByUser =
+                    player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_AUDIO)
+                if (anyAudioSelected || audioDisabledByUser) {
+                    clearPlaybackWarning("audio_unsupported")
+                } else if (hasAudioGroup && !anyAudioSupported) {
+                    emitPlaybackWarning(
+                        code = "audio_unsupported",
+                        codec = firstAudioCodec,
+                        message = "Audio codec (${firstAudioCodec ?: "unknown"}) is not supported by built-in decoder",
+                    )
                 }
                 setWindowHdrMode(streamIsHdr && hdrToneMappingMode != "force")
 
@@ -967,6 +1131,8 @@ class Media3PlayerController(
                             emitEvent(
                                 mapOf(
                                     "type" to "error",
+                                    "errorCode" to error.errorCodeName,
+                                    "suggestExternal" to isFormatOrDecoderError(error),
                                     "message" to "Media3 (${error.errorCodeName}): ${fallbackErr.message ?: error.message}",
                                 ),
                             )
@@ -975,10 +1141,13 @@ class Media3PlayerController(
                     return
                 }
                 updateKeepScreenOn(false)
+                setFlutterSurfaceHidden(false)
                 val detail = error.message ?: error.errorCodeName
                 emitEvent(
                     mapOf(
                         "type" to "error",
+                        "errorCode" to error.errorCodeName,
+                        "suggestExternal" to isFormatOrDecoderError(error),
                         "message" to "Media3 (${error.errorCodeName}): $detail",
                     ),
                 )
@@ -1185,6 +1354,7 @@ class Media3PlayerController(
         awaitingResumeReady = false
         lastEmittedPosMs = -1L
         lastEmittedDurMs = -1L
+        resetAnomalyGuards()
         surfaceProducer?.setCallback(null)
         surfaceProducer?.release()
         surfaceProducer = null

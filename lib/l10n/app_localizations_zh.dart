@@ -2712,4 +2712,57 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get pressOkToCycleSubtitlePos =>
       '按确认键切换字幕垂直位置（85% / 90% / 95% / 100%）';
+
+  @override
+  String get externalPlayerSyncProgressTitle => '外部播放器进度回传';
+
+  @override
+  String get externalPlayerSyncProgressSubtitle =>
+      '退出外部播放器（MX / Nova / mpv / VLC 等）后自动同步续播进度';
+
+  @override
+  String syncedExternalProgress(Object time) {
+    return '已同步外部播放进度 $time';
+  }
+
+  @override
+  String get syncedExternalCompleted => '已同步外部播放完成状态';
+
+  @override
+  String get playbackErrorFormatTitle => '当前格式或编码不受内置播放器支持';
+
+  @override
+  String get playbackErrorFormatHint =>
+      '建议改用外部播放器（如 Kodi / Nova / MX / mpv / VLC）直接打开。';
+
+  @override
+  String get playbackErrorNetworkTitle => '媒体加载中断或网络连接异常';
+
+  @override
+  String get playbackErrorNetworkHint => '请检查网络或服务连接后重试，也可尝试使用外部播放器打开。';
+
+  @override
+  String get anomalyVideoUnsupported => '视频编码不受内置解码器支持，画面可能黑屏';
+
+  @override
+  String anomalyVideoUnsupportedCodec(Object codec) {
+    return '视频编码（$codec）不受内置解码器支持，画面可能黑屏';
+  }
+
+  @override
+  String get anomalyAudioUnsupported => '音频编码不受内置解码器支持，可能无声';
+
+  @override
+  String anomalyAudioUnsupportedCodec(Object codec) {
+    return '音频编码（$codec）不受内置解码器支持，可能无声';
+  }
+
+  @override
+  String get anomalyVideoNoFirstFrame => '已开始播放但长时间无画面，疑似解码异常';
+
+  @override
+  String get anomalyGenericHint => '检测到播放异常，建议转外部播放器观看';
+
+  @override
+  String get dismissAction => '忽略';
 }

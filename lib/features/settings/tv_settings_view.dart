@@ -135,6 +135,18 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
             settingsNotifier.setPlayerSeekSeconds(next);
           },
         ),
+        _TvSettingOptionSpec(
+          icon: Icons.open_in_new_rounded,
+          title: strings.l10n.externalPlayerSyncProgressTitle,
+          subtitle: strings.l10n.externalPlayerSyncProgressSubtitle,
+          valueLabel: settings.externalPlayerSyncProgress
+              ? (strings.l10n.l10nOn)
+              : (strings.l10n.off),
+          highlighted: settings.externalPlayerSyncProgress,
+          onTap: () => settingsNotifier.setExternalPlayerSyncProgress(
+            !settings.externalPlayerSyncProgress,
+          ),
+        ),
       ],
       if (_selectedCategory == 1) ...[
         _TvSettingOptionSpec(

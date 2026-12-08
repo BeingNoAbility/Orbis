@@ -144,6 +144,12 @@ class Media3Backend implements PlayerBackend {
           _ => null,
         };
         if (nextState != null) {
+          // ExoPlayer emits STATE_IDLE immediately after a fatal PlaybackException;
+          // never let a trailing idle transition erase an active error screen.
+          if (nextState == PlaybackState.idle &&
+              _status.state == PlaybackState.error) {
+            break;
+          }
           _emit(_status.copyWith(state: nextState, clearError: true));
         }
       case 'tracks':
@@ -163,10 +169,60 @@ class Media3Backend implements PlayerBackend {
         );
       case 'subtitleCue':
         _subtitleCue.value = (raw['text'] as String?) ?? '';
+      case 'warning':
+        final rawCode = (raw['code'] as String?) ?? '';
+        final code = switch (rawCode) {
+          'video_unsupported' => PlaybackWarningCode.videoUnsupported,
+          'audio_unsupported' => PlaybackWarningCode.audioUnsupported,
+          'video_no_first_frame' => PlaybackWarningCode.videoNoFirstFrame,
+          'decoder_fallback' => PlaybackWarningCode.decoderFallback,
+          _ => PlaybackWarningCode.generic,
+        };
+        final codec = PlayerErrorClassifier.formatCodecDisplayName(
+          raw['codec'] as String?,
+        );
+        final message = (raw['message'] as String?) ?? 'Playback anomaly';
+        _emit(
+          _status.copyWith(
+            warningMessage: message,
+            warning: PlaybackWarning(
+              code: code,
+              codec: codec,
+              message: message,
+              suggestExternal: code != PlaybackWarningCode.decoderFallback,
+            ),
+          ),
+        );
+      case 'clearWarning':
+        final rawCode = raw['code'] as String?;
+        final current = _status.warning;
+        if (current != null) {
+          final matches = rawCode == null ||
+              (rawCode == 'video_unsupported' &&
+                  current.code == PlaybackWarningCode.videoUnsupported) ||
+              (rawCode == 'audio_unsupported' &&
+                  current.code == PlaybackWarningCode.audioUnsupported) ||
+              (rawCode == 'video_no_first_frame' &&
+                  current.code == PlaybackWarningCode.videoNoFirstFrame);
+          if (matches) {
+            _emit(_status.copyWith(clearWarning: true));
+          }
+        }
       case 'error':
         final message = (raw['message'] as String?) ?? 'Media3 playback error';
+        final errorCode = raw['errorCode'] as String?;
+        final suggestExternal = raw['suggestExternal'] as bool?;
+        final category = PlayerErrorClassifier.classifyError(
+          message,
+          errorCode: errorCode,
+          suggestExternal: suggestExternal,
+        );
         _emit(
-          _status.copyWith(state: PlaybackState.error, errorMessage: message),
+          _status.copyWith(
+            state: PlaybackState.error,
+            errorMessage: message,
+            errorCategory: category,
+          ),
         );
     }
   }

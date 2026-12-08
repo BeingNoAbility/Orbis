@@ -33,6 +33,7 @@ class MainActivity : FlutterActivity() {
         private const val REQ_PICK_FILES = 4101
         private const val REQ_ALL_FILES_ACCESS = 4102
         private const val REQ_LEGACY_STORAGE = 4103
+        private const val REQ_EXTERNAL_PLAYER = 4104
         private const val STALE_UPLOAD_MAX_AGE_MS = 12L * 60L * 60L * 1000L
     }
 
@@ -42,6 +43,7 @@ class MainActivity : FlutterActivity() {
     private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingStoragePermResult: MethodChannel.Result? = null
+    private var pendingExternalPlayResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -173,12 +175,54 @@ class MainActivity : FlutterActivity() {
                     val headers = call.argument<Map<String, String>>("headers")
                     @Suppress("UNCHECKED_CAST")
                     val subtitles = call.argument<List<Map<String, Any?>>>("subtitles")
-                    result.success(launchExternalUrl(url, mimeType, title, headers, subtitles))
+                    val startPositionMs = (call.argument<Number>("startPositionMs")?.toLong() ?: 0L)
+                        .coerceAtLeast(0L)
+                    result.success(
+                        launchExternalUrl(url, mimeType, title, headers, subtitles, startPositionMs),
+                    )
+                }
+                "openExternalUrlForResult" -> {
+                    val url = call.argument<String>("url") ?: ""
+                    val mimeType = call.argument<String>("mimeType") ?: "video/*"
+                    val title = call.argument<String>("title")
+                    @Suppress("UNCHECKED_CAST")
+                    val headers = call.argument<Map<String, String>>("headers")
+                    @Suppress("UNCHECKED_CAST")
+                    val subtitles = call.argument<List<Map<String, Any?>>>("subtitles")
+                    val startPositionMs = (call.argument<Number>("startPositionMs")?.toLong() ?: 0L)
+                        .coerceAtLeast(0L)
+                    val expectResult = call.argument<Boolean>("expectResult") ?: true
+                    launchExternalUrlForResult(
+                        url = url,
+                        mimeType = mimeType,
+                        title = title,
+                        headers = headers,
+                        subtitles = subtitles,
+                        startPositionMs = startPositionMs,
+                        expectResult = expectResult,
+                        result = result,
+                    )
                 }
                 "openLocalFile" -> {
                     val path = call.argument<String>("path") ?: ""
                     val mimeType = call.argument<String>("mimeType")
-                    result.success(launchOpenLocalFile(path, mimeType))
+                    val startPositionMs = (call.argument<Number>("startPositionMs")?.toLong() ?: 0L)
+                        .coerceAtLeast(0L)
+                    result.success(launchOpenLocalFile(path, mimeType, startPositionMs))
+                }
+                "openLocalFileForResult" -> {
+                    val path = call.argument<String>("path") ?: ""
+                    val mimeType = call.argument<String>("mimeType")
+                    val startPositionMs = (call.argument<Number>("startPositionMs")?.toLong() ?: 0L)
+                        .coerceAtLeast(0L)
+                    val expectResult = call.argument<Boolean>("expectResult") ?: true
+                    launchOpenLocalFileForResult(
+                        localPath = path,
+                        explicitMime = mimeType,
+                        startPositionMs = startPositionMs,
+                        expectResult = expectResult,
+                        result = result,
+                    )
                 }
                 "cleanupStagedUploads" -> {
                     @Suppress("UNCHECKED_CAST")
@@ -310,67 +354,102 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun buildExternalUrlIntent(
+        url: String,
+        mimeType: String,
+        title: String?,
+        headers: Map<String, String>?,
+        subtitles: List<Map<String, Any?>>? = null,
+        startPositionMs: Long = 0L,
+        expectResult: Boolean = false,
+    ): Intent {
+        return Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse(url), mimeType.ifBlank { "*/*" })
+            // Never set FLAG_ACTIVITY_NEW_TASK when expecting ActivityResult back,
+            // otherwise Android delivers RESULT_CANCELED immediately before the player opens.
+            if (!expectResult) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (!title.isNullOrBlank()) {
+                putExtra("title", title)
+                putExtra(Intent.EXTRA_TITLE, title)
+            }
+            if (startPositionMs > 0L) {
+                val posInt = startPositionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                // MX Player / Nova / mpv-android / mpvKt / JustPlayer / VimU standard resume extra.
+                putExtra("position", posInt)
+                // VLC Android hint to honor resume position.
+                putExtra("from_start", false)
+            }
+            if (expectResult) {
+                putExtra("return_result", true)
+            }
+            if (!headers.isNullOrEmpty()) {
+                // Standard MX Player / Nova / Kodi / VLC compatible header array `[k1, v1, k2, v2]`.
+                val flat = ArrayList<String>(headers.size * 2)
+                headers.forEach { (k, v) ->
+                    flat.add(k)
+                    flat.add(v)
+                }
+                putExtra("headers", flat.toTypedArray())
+                headers.entries.firstOrNull { it.key.equals("user-agent", ignoreCase = true) }?.let {
+                    putExtra("user_agent", it.value)
+                }
+            }
+            if (!subtitles.isNullOrEmpty()) {
+                val subUris = ArrayList<Uri>(subtitles.size)
+                val subTitles = ArrayList<String>(subtitles.size)
+                var hasLocalGrant = false
+                for (sub in subtitles) {
+                    val raw = (sub["uri"] as? String)?.trim().orEmpty()
+                    if (raw.isEmpty()) continue
+                    val subTitle = (sub["title"] as? String)?.trim().orEmpty()
+                    val isLocal = sub["isLocalFile"] as? Boolean ?: false
+                    val uri = if (isLocal) {
+                        val f = File(raw)
+                        if (!f.exists() || !f.isFile) continue
+                        hasLocalGrant = true
+                        FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", f)
+                    } else {
+                        Uri.parse(raw)
+                    }
+                    subUris.add(uri)
+                    subTitles.add(subTitle.ifEmpty { "Subtitle ${subUris.size}" })
+                }
+                if (subUris.isNotEmpty()) {
+                    if (hasLocalGrant) {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    // MX Player / Nova Video Player / JustPlayer / mpv-android standard extras.
+                    putExtra("subs", subUris.toTypedArray())
+                    putExtra("subs.name", subTitles.toTypedArray())
+                    putExtra("subs.enable", arrayOf(subUris.first()))
+                    // VLC Android compatible primary external subtitle extra.
+                    putExtra("subtitles_location", subUris.first().toString())
+                }
+            }
+        }
+    }
+
     private fun launchExternalUrl(
         url: String,
         mimeType: String,
         title: String?,
         headers: Map<String, String>?,
         subtitles: List<Map<String, Any?>>? = null,
+        startPositionMs: Long = 0L,
     ): Boolean {
         if (url.isBlank()) return false
         return try {
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(Uri.parse(url), mimeType.ifBlank { "*/*" })
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (!title.isNullOrBlank()) {
-                    putExtra("title", title)
-                    putExtra(Intent.EXTRA_TITLE, title)
-                }
-                if (!headers.isNullOrEmpty()) {
-                    // Standard MX Player / Nova / Kodi / VLC compatible header array `[k1, v1, k2, v2]`.
-                    val flat = ArrayList<String>(headers.size * 2)
-                    headers.forEach { (k, v) ->
-                        flat.add(k)
-                        flat.add(v)
-                    }
-                    putExtra("headers", flat.toTypedArray())
-                    headers.entries.firstOrNull { it.key.equals("user-agent", ignoreCase = true) }?.let {
-                        putExtra("user_agent", it.value)
-                    }
-                }
-                if (!subtitles.isNullOrEmpty()) {
-                    val subUris = ArrayList<Uri>(subtitles.size)
-                    val subTitles = ArrayList<String>(subtitles.size)
-                    var hasLocalGrant = false
-                    for (sub in subtitles) {
-                        val raw = (sub["uri"] as? String)?.trim().orEmpty()
-                        if (raw.isEmpty()) continue
-                        val subTitle = (sub["title"] as? String)?.trim().orEmpty()
-                        val isLocal = sub["isLocalFile"] as? Boolean ?: false
-                        val uri = if (isLocal) {
-                            val f = File(raw)
-                            if (!f.exists() || !f.isFile) continue
-                            hasLocalGrant = true
-                            FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", f)
-                        } else {
-                            Uri.parse(raw)
-                        }
-                        subUris.add(uri)
-                        subTitles.add(subTitle.ifEmpty { "Subtitle ${subUris.size}" })
-                    }
-                    if (subUris.isNotEmpty()) {
-                        if (hasLocalGrant) {
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        // MX Player / Nova Video Player / JustPlayer / mpv-android standard extras.
-                        putExtra("subs", subUris.toTypedArray())
-                        putExtra("subs.name", subTitles.toTypedArray())
-                        putExtra("subs.enable", arrayOf(subUris.first()))
-                        // VLC Android compatible primary external subtitle extra.
-                        putExtra("subtitles_location", subUris.first().toString())
-                    }
-                }
-            }
+            val intent = buildExternalUrlIntent(
+                url = url,
+                mimeType = mimeType,
+                title = title,
+                headers = headers,
+                subtitles = subtitles,
+                startPositionMs = startPositionMs,
+                expectResult = false,
+            )
             val chooserTitle = title?.takeIf { it.isNotBlank() } ?: "Orbis"
             startActivity(Intent.createChooser(intent, chooserTitle))
             true
@@ -379,7 +458,56 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun launchOpenLocalFile(localPath: String, explicitMime: String?): Boolean {
+    private fun launchExternalUrlForResult(
+        url: String,
+        mimeType: String,
+        title: String?,
+        headers: Map<String, String>?,
+        subtitles: List<Map<String, Any?>>? = null,
+        startPositionMs: Long = 0L,
+        expectResult: Boolean = true,
+        result: MethodChannel.Result,
+    ) {
+        if (url.isBlank()) {
+            result.success(mapOf("launched" to false))
+            return
+        }
+        if (!expectResult) {
+            val ok = launchExternalUrl(url, mimeType, title, headers, subtitles, startPositionMs)
+            result.success(mapOf("launched" to ok))
+            return
+        }
+        pendingExternalPlayResult?.let { stale ->
+            try {
+                stale.success(mapOf("launched" to true))
+            } catch (_: Throwable) {
+            }
+        }
+        pendingExternalPlayResult = result
+        try {
+            val intent = buildExternalUrlIntent(
+                url = url,
+                mimeType = mimeType,
+                title = title,
+                headers = headers,
+                subtitles = subtitles,
+                startPositionMs = startPositionMs,
+                expectResult = true,
+            )
+            val chooserTitle = title?.takeIf { it.isNotBlank() } ?: "Orbis"
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent.createChooser(intent, chooserTitle), REQ_EXTERNAL_PLAYER)
+        } catch (_: Exception) {
+            pendingExternalPlayResult = null
+            result.success(mapOf("launched" to false))
+        }
+    }
+
+    private fun launchOpenLocalFile(
+        localPath: String,
+        explicitMime: String?,
+        startPositionMs: Long = 0L,
+    ): Boolean {
         return try {
             val (file, uri, mime) = resolveLocalFileUriAndMime(localPath, explicitMime)
                 ?: return false
@@ -387,12 +515,85 @@ class MainActivity : FlutterActivity() {
                 setDataAndType(uri, mime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra("title", file.name)
+                if (startPositionMs > 0L) {
+                    val posInt = startPositionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    putExtra("position", posInt)
+                    putExtra("from_start", false)
+                }
             }
             startActivity(Intent.createChooser(viewIntent, file.name))
             true
         } catch (_: Exception) {
             false
         }
+    }
+
+    private fun launchOpenLocalFileForResult(
+        localPath: String,
+        explicitMime: String?,
+        startPositionMs: Long = 0L,
+        expectResult: Boolean = true,
+        result: MethodChannel.Result,
+    ) {
+        if (!expectResult) {
+            val ok = launchOpenLocalFile(localPath, explicitMime, startPositionMs)
+            result.success(mapOf("launched" to ok))
+            return
+        }
+        val resolved = try {
+            resolveLocalFileUriAndMime(localPath, explicitMime)
+        } catch (_: Exception) {
+            null
+        }
+        if (resolved == null) {
+            result.success(mapOf("launched" to false))
+            return
+        }
+        val (file, uri, mime) = resolved
+        pendingExternalPlayResult?.let { stale ->
+            try {
+                stale.success(mapOf("launched" to true))
+            } catch (_: Throwable) {
+            }
+        }
+        pendingExternalPlayResult = result
+        try {
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                putExtra("title", file.name)
+                putExtra("return_result", true)
+                if (startPositionMs > 0L) {
+                    val posInt = startPositionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    putExtra("position", posInt)
+                    putExtra("from_start", false)
+                }
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent.createChooser(viewIntent, file.name), REQ_EXTERNAL_PLAYER)
+        } catch (_: Exception) {
+            pendingExternalPlayResult = null
+            result.success(mapOf("launched" to false))
+        }
+    }
+
+    private fun extractNonNegativeLongExtra(data: Intent?, vararg keys: String): Long? {
+        val extras = data?.extras ?: return null
+        for (key in keys) {
+            if (!extras.containsKey(key)) continue
+            @Suppress("DEPRECATION")
+            val raw = extras.get(key)
+            val value = when (raw) {
+                is Number -> raw.toLong()
+                is String -> raw.trim().toLongOrNull()
+                else -> null
+            }
+            if (value != null && value >= 0L) {
+                return value
+            }
+        }
+        return null
     }
 
     private fun pruneStaleStagedUploads(baseCacheDir: File) {
@@ -560,6 +761,21 @@ class MainActivity : FlutterActivity() {
                 pendingStoragePermResult = null
                 callback.success(hasAllFilesAccess())
             }
+            REQ_EXTERNAL_PLAYER -> {
+                val callback = pendingExternalPlayResult ?: return
+                pendingExternalPlayResult = null
+                val payload = mutableMapOf<String, Any?>("launched" to true)
+                if (data != null) {
+                    // MX Player / Nova / mpv-android / mpvKt / JustPlayer / VLC conventions.
+                    val posMs = extractNonNegativeLongExtra(data, "position", "extra_position")
+                    val durMs = extractNonNegativeLongExtra(data, "duration", "extra_duration")
+                    val endBy = data.getStringExtra("end_by")?.trim()?.takeIf { it.isNotEmpty() }
+                    if (posMs != null) payload["positionMs"] = posMs
+                    if (durMs != null) payload["durationMs"] = durMs
+                    if (endBy != null) payload["endBy"] = endBy
+                }
+                callback.success(payload)
+            }
         }
     }
 
@@ -577,6 +793,13 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        pendingExternalPlayResult?.let { stale ->
+            try {
+                stale.success(mapOf("launched" to true))
+            } catch (_: Throwable) {
+            }
+        }
+        pendingExternalPlayResult = null
         transferChannel?.setMethodCallHandler(null)
         transferChannel = null
         nativeFileChannel?.setMethodCallHandler(null)

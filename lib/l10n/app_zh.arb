@@ -815,5 +815,20 @@
   "media3HdrSubtitle": "自动：HDR 屏原生直出、Android 12+ 硬件映射、电视芯片 VOP；若 Android 10–11 SDR 老屏画面发灰可切强制 GL 映射",
   "media3EngineSummary": "Android 端已统一采用 Media3 + NextLib 原生引擎：硬件直出 4K HDR、原生解码 TrueHD/DTS、内置 libass 特效字幕与实时偏移。",
   "androidSubtitlesAutoHint": "外挂字幕自动识别 UTF-8 / GBK / Big5 / Shift-JIS，内封与外挂 .ass 均由内置 libass 原生渲染",
-  "pressOkToCycleSubtitlePos": "按确认键切换字幕垂直位置（85% / 90% / 95% / 100%）"
+  "pressOkToCycleSubtitlePos": "按确认键切换字幕垂直位置（85% / 90% / 95% / 100%）",
+  "externalPlayerSyncProgressTitle": "外部播放器进度回传",
+  "externalPlayerSyncProgressSubtitle": "退出外部播放器（MX / Nova / mpv / VLC 等）后自动同步续播进度",
+  "syncedExternalProgress": "已同步外部播放进度 {time}",
+  "syncedExternalCompleted": "已同步外部播放完成状态",
+  "playbackErrorFormatTitle": "当前格式或编码不受内置播放器支持",
+  "playbackErrorFormatHint": "建议改用外部播放器（如 Kodi / Nova / MX / mpv / VLC）直接打开。",
+  "playbackErrorNetworkTitle": "媒体加载中断或网络连接异常",
+  "playbackErrorNetworkHint": "请检查网络或服务连接后重试，也可尝试使用外部播放器打开。",
+  "anomalyVideoUnsupported": "视频编码不受内置解码器支持，画面可能黑屏",
+  "anomalyVideoUnsupportedCodec": "视频编码（{codec}）不受内置解码器支持，画面可能黑屏",
+  "anomalyAudioUnsupported": "音频编码不受内置解码器支持，可能无声",
+  "anomalyAudioUnsupportedCodec": "音频编码（{codec}）不受内置解码器支持，可能无声",
+  "anomalyVideoNoFirstFrame": "已开始播放但长时间无画面，疑似解码异常",
+  "anomalyGenericHint": "检测到播放异常，建议转外部播放器观看",
+  "dismissAction": "忽略"
 }

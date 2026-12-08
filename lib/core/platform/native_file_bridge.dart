@@ -62,6 +62,59 @@ class ExternalCompanionTrack {
   final bool isLocalFile;
 }
 
+/// Outcome of launching an external media player, optionally carrying back the
+/// resume position reported via Android `onActivityResult` (`MX Player` / `Nova`
+/// / `mpv-android` / `mpvKt` / `VLC` / `JustPlayer`).
+@immutable
+class ExternalMediaLaunchResult {
+  /// Creates an external media launch outcome.
+  const ExternalMediaLaunchResult({
+    required this.launched,
+    this.positionMs,
+    this.durationMs,
+    this.endBy,
+  });
+
+  /// Parses the map returned by Android `openExternalUrlForResult` / `openLocalFileForResult`.
+  factory ExternalMediaLaunchResult.fromMap(Map<Object?, Object?>? map) {
+    if (map == null) {
+      return const ExternalMediaLaunchResult(launched: false);
+    }
+    final launched = map['launched'] == true;
+    final rawPos = map['positionMs'];
+    final rawDur = map['durationMs'];
+    final posMs = rawPos is num ? rawPos.toInt() : null;
+    final durMs = rawDur is num ? rawDur.toInt() : null;
+    final rawEnd = (map['endBy'] as String?)?.trim();
+    return ExternalMediaLaunchResult(
+      launched: launched,
+      positionMs: posMs != null && posMs >= 0 ? posMs : null,
+      durationMs: durMs != null && durMs >= 0 ? durMs : null,
+      endBy: rawEnd != null && rawEnd.isNotEmpty ? rawEnd : null,
+    );
+  }
+
+  /// True when the OS chooser or external player binary launched successfully.
+  final bool launched;
+
+  /// Returned playback position in milliseconds, if reported by the player.
+  final int? positionMs;
+
+  /// Returned media duration in milliseconds, if reported by the player.
+  final int? durationMs;
+
+  /// Optional player exit reason (e.g. `playback_completion` or `user`).
+  final String? endBy;
+
+  /// True when the external player reported normal end-of-file completion.
+  bool get isCompleted =>
+      (endBy ?? '').toLowerCase() == 'playback_completion';
+
+  /// True when a usable resume position or completion signal was returned.
+  bool get hasReturnedProgress =>
+      (positionMs != null && positionMs! > 0) || isCompleted;
+}
+
 /// Native OS integration for File Explorer workflows:
 /// - Caches remote files to a configurable local temp directory **through TransferManager**
 ///   so live progress is always visible in the Downloads / Transfers queue.
@@ -488,10 +541,35 @@ abstract final class NativeFileBridge {
   })?
   debugExternalUrlLauncher;
 
+  /// Optional test hook intercepting result-returning external media launches.
+  @visibleForTesting
+  static Future<ExternalMediaLaunchResult> Function({
+    required String url,
+    required String mimeType,
+    String? title,
+    Map<String, String> headers,
+    String? customPlayerPath,
+    Duration? startPosition,
+    required bool expectResult,
+    required List<ExternalCompanionTrack> subtitleTracks,
+    required List<ExternalCompanionTrack> audioTracks,
+  })?
+  debugExternalMediaResultLauncher;
+
   /// Optional test hook intercepting native local file launches in tests.
   @visibleForTesting
   static Future<bool> Function(String localPath, {String? mimeType})?
   debugNativeFileOpener;
+
+  /// Optional test hook intercepting result-returning local media launches.
+  @visibleForTesting
+  static Future<ExternalMediaLaunchResult> Function(
+    String localPath, {
+    String? mimeType,
+    Duration? startPosition,
+    required bool expectResult,
+  })?
+  debugLocalMediaResultOpener;
 
   static bool _externalPlayerDetected = false;
   static String? _cachedDesktopExternalPlayer;
@@ -579,6 +657,14 @@ abstract final class NativeFileBridge {
   })?
   debugExternalCompanionsObserver;
 
+  static String _formatPotPlayerSeek(Duration d) {
+    final totalSec = d.inSeconds.clamp(0, 359999);
+    final h = totalSec ~/ 3600;
+    final m = (totalSec % 3600) ~/ 60;
+    final s = totalSec % 60;
+    return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+
   /// Launches a streaming media URL directly in an external player without
   /// downloading the file first (Android `ACTION_VIEW` with MIME/headers/subs,
   /// or Desktop `IINA` / `PotPlayer` / `mpv` / `VLC` / OS URL handler).
@@ -591,50 +677,107 @@ abstract final class NativeFileBridge {
     List<ExternalCompanionTrack> subtitleTracks =
         const <ExternalCompanionTrack>[],
     List<ExternalCompanionTrack> audioTracks = const <ExternalCompanionTrack>[],
+    Duration? startPosition,
+  }) async {
+    final result = await openExternalMediaUrlForResult(
+      url,
+      mimeType: mimeType,
+      title: title,
+      headers: headers,
+      customPlayerPath: customPlayerPath,
+      subtitleTracks: subtitleTracks,
+      audioTracks: audioTracks,
+      startPosition: startPosition,
+      expectResult: false,
+    );
+    return result.launched;
+  }
+
+  /// Launches a streaming media URL in an external player, passing an optional
+  /// [startPosition] and (on Android when [expectResult] is `true`) awaiting
+  /// the external player's `ActivityResult` progress extras upon return.
+  static Future<ExternalMediaLaunchResult> openExternalMediaUrlForResult(
+    String url, {
+    required String mimeType,
+    String? title,
+    Map<String, String> headers = const <String, String>{},
+    String? customPlayerPath,
+    List<ExternalCompanionTrack> subtitleTracks =
+        const <ExternalCompanionTrack>[],
+    List<ExternalCompanionTrack> audioTracks = const <ExternalCompanionTrack>[],
+    Duration? startPosition,
+    bool expectResult = false,
   }) async {
     final trimmed = url.trim();
-    if (kIsWeb || trimmed.isEmpty) return false;
+    if (kIsWeb || trimmed.isEmpty) {
+      return const ExternalMediaLaunchResult(launched: false);
+    }
+    final startPos =
+        (startPosition != null && startPosition > Duration.zero)
+        ? startPosition
+        : null;
     debugExternalCompanionsObserver?.call(
       subtitleTracks: subtitleTracks,
       audioTracks: audioTracks,
     );
+    final resultHook = debugExternalMediaResultLauncher;
+    if (resultHook != null) {
+      return resultHook(
+        url: trimmed,
+        mimeType: mimeType,
+        title: title,
+        headers: headers,
+        customPlayerPath: customPlayerPath,
+        startPosition: startPos,
+        expectResult: expectResult,
+        subtitleTracks: subtitleTracks,
+        audioTracks: audioTracks,
+      );
+    }
     final hook = debugExternalUrlLauncher;
     if (hook != null) {
-      return hook(
+      final ok = await hook(
         url: trimmed,
         mimeType: mimeType,
         title: title,
         headers: headers,
         customPlayerPath: customPlayerPath,
       );
+      return ExternalMediaLaunchResult(launched: ok);
     }
 
     try {
       if (Platform.isAndroid) {
-        final ok = await _androidFileChannel.invokeMethod<bool>(
-          'openExternalUrl',
-          <String, Object?>{
-            'url': trimmed,
-            'mimeType': mimeType,
-            'title': title,
-            if (headers.isNotEmpty) 'headers': headers,
-            if (subtitleTracks.isNotEmpty)
-              'subtitles': subtitleTracks
-                  .map(
-                    (s) => <String, Object>{
-                      'uri': s.uriOrPath,
-                      'title': s.title,
-                      'isLocalFile': s.isLocalFile,
-                    },
-                  )
-                  .toList(growable: false),
-          },
-        );
-        if (ok == true) return true;
-        return await launchUrl(
+        final raw = await _androidFileChannel
+            .invokeMapMethod<Object?, Object?>(
+              'openExternalUrlForResult',
+              <String, Object?>{
+                'url': trimmed,
+                'mimeType': mimeType,
+                'title': title,
+                if (startPos != null)
+                  'startPositionMs': startPos.inMilliseconds,
+                'expectResult': expectResult,
+                if (headers.isNotEmpty) 'headers': headers,
+                if (subtitleTracks.isNotEmpty)
+                  'subtitles': subtitleTracks
+                      .map(
+                        (s) => <String, Object>{
+                          'uri': s.uriOrPath,
+                          'title': s.title,
+                          'isLocalFile': s.isLocalFile,
+                        },
+                      )
+                      .toList(growable: false),
+              },
+            );
+        final outcome = ExternalMediaLaunchResult.fromMap(raw);
+        if (outcome.launched) return outcome;
+        final fallbackOk = await launchUrl(
           Uri.parse(trimmed),
           mode: LaunchMode.externalApplication,
         );
+        return ExternalMediaLaunchResult(launched: fallbackOk);
       }
 
       if (Platform.isLinux || Platform.isMacOS || Platform.isWindows) {
@@ -648,6 +791,9 @@ abstract final class NativeFileBridge {
             final args = <String>['-a', player];
             if (lower.contains('iina') || lower.contains('mpv')) {
               args.addAll(<String>['--args', trimmed]);
+              if (startPos != null) {
+                args.add('--mpv-start=${startPos.inSeconds}');
+              }
               if (headers.isNotEmpty) {
                 final joined = headers.entries
                     .map((e) => '${e.key}: ${e.value}')
@@ -664,7 +810,7 @@ abstract final class NativeFileBridge {
               args.add(trimmed);
             }
             await Process.start('open', args, mode: ProcessStartMode.detached);
-            return true;
+            return const ExternalMediaLaunchResult(launched: true);
           }
 
           // Validate URL/path before passing to an external binary to prevent
@@ -678,7 +824,7 @@ abstract final class NativeFileBridge {
           final isSafeLocalPath =
               !trimmed.startsWith('-') && File(trimmed).existsSync();
           if (!hasSafeScheme && !isSafeLocalPath) {
-            return false;
+            return const ExternalMediaLaunchResult(launched: false);
           }
 
           String sanitizeCliValue(String raw) =>
@@ -688,6 +834,9 @@ abstract final class NativeFileBridge {
           if (lower.contains('mpv')) {
             if (title != null && title.isNotEmpty) {
               args.add('--force-media-title=${sanitizeCliValue(title)}');
+            }
+            if (startPos != null) {
+              args.add('--start=${startPos.inSeconds}');
             }
             for (final entry in headers.entries) {
               // Use --http-header-fields-append per header instead of comma-joining
@@ -708,6 +857,9 @@ abstract final class NativeFileBridge {
           } else if (lower.contains('vlc')) {
             if (title != null && title.isNotEmpty) {
               args.add('--meta-title=${sanitizeCliValue(title)}');
+            }
+            if (startPos != null) {
+              args.add('--start-time=${startPos.inSeconds}');
             }
             for (final entry in headers.entries) {
               final k = entry.key.toLowerCase();
@@ -731,6 +883,9 @@ abstract final class NativeFileBridge {
             args.add(trimmed);
           } else if (lower.contains('potplayer')) {
             args.add(trimmed);
+            if (startPos != null) {
+              args.add('/seek=${_formatPotPlayerSeek(startPos)}');
+            }
             if (subtitleTracks.isNotEmpty) {
               args.add('/sub=${sanitizeCliValue(subtitleTracks.first.uriOrPath)}');
             }
@@ -739,16 +894,69 @@ abstract final class NativeFileBridge {
             args.add(trimmed);
           }
           await Process.start(player, args, mode: ProcessStartMode.detached);
-          return true;
+          return const ExternalMediaLaunchResult(launched: true);
         }
       }
 
-      return await launchUrl(
+      final ok = await launchUrl(
         Uri.parse(trimmed),
         mode: LaunchMode.externalApplication,
       );
+      return ExternalMediaLaunchResult(launched: ok);
     } catch (_) {
-      return false;
+      return const ExternalMediaLaunchResult(launched: false);
+    }
+  }
+
+  /// Opens a local file with an external app, optionally passing a resume
+  /// [startPosition] and awaiting Android `ActivityResult` progress when
+  /// [expectResult] is `true`.
+  static Future<ExternalMediaLaunchResult> openLocalFileForResult(
+    String localPath, {
+    String? mimeType,
+    Duration? startPosition,
+    bool expectResult = false,
+  }) async {
+    if (kIsWeb || localPath.trim().isEmpty) {
+      return const ExternalMediaLaunchResult(launched: false);
+    }
+    final startPos =
+        (startPosition != null && startPosition > Duration.zero)
+        ? startPosition
+        : null;
+    final resultHook = debugLocalMediaResultOpener;
+    if (resultHook != null) {
+      return resultHook(
+        localPath,
+        mimeType: mimeType,
+        startPosition: startPos,
+        expectResult: expectResult,
+      );
+    }
+    final legacyHook = debugNativeFileOpener;
+    if (legacyHook != null) {
+      final ok = await legacyHook(localPath, mimeType: mimeType);
+      return ExternalMediaLaunchResult(launched: ok);
+    }
+    try {
+      if (Platform.isAndroid) {
+        final raw = await _androidFileChannel
+            .invokeMapMethod<Object?, Object?>(
+              'openLocalFileForResult',
+              <String, Object?>{
+                'path': localPath,
+                'mimeType': mimeType,
+                if (startPos != null)
+                  'startPositionMs': startPos.inMilliseconds,
+                'expectResult': expectResult,
+              },
+            );
+        return ExternalMediaLaunchResult.fromMap(raw);
+      }
+      final ok = await openWithNativeApp(localPath, mimeType: mimeType);
+      return ExternalMediaLaunchResult(launched: ok);
+    } catch (_) {
+      return const ExternalMediaLaunchResult(launched: false);
     }
   }
 

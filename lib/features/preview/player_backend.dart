@@ -226,6 +226,73 @@ List<MediaTrackInfo> appendExternalSubtitleTrack(
 /// Playback state exposed to the UI.
 enum PlaybackState { idle, opening, playing, paused, completed, error }
 
+/// High-level classification of a fatal playback error used to prioritize
+/// either "Open in External Player" or "Retry" in the error overlay.
+enum PlaybackErrorCategory {
+  /// Unsupported container, codec, decoder init failure, or DRM mismatch.
+  formatUnsupported,
+
+  /// Transient network, HTTP status, timeout, or upstream I/O failure.
+  networkOrIo,
+
+  /// Unclassified or generic playback error.
+  unknown,
+}
+
+/// Structured non-fatal playback anomaly codes emitted during active playback.
+enum PlaybackWarningCode {
+  /// Container has video tracks, but none are supported by the built-in decoder (black screen with audio).
+  videoUnsupported,
+
+  /// Container has audio tracks, but none are supported by the built-in decoder (silent video).
+  audioUnsupported,
+
+  /// Player is actively advancing READY video playback without rendering a first frame.
+  videoNoFirstFrame,
+
+  /// Engine recovered by switching away from an unsupported track (informational).
+  decoderFallback,
+
+  /// Other non-fatal engine warning.
+  generic,
+}
+
+/// Structured non-fatal playback warning surfaced as a non-blocking banner.
+@immutable
+class PlaybackWarning {
+  /// Creates a structured playback warning.
+  const PlaybackWarning({
+    required this.code,
+    required this.message,
+    this.codec,
+    this.suggestExternal = true,
+  });
+
+  /// Machine-readable anomaly code.
+  final PlaybackWarningCode code;
+
+  /// Diagnostic or fallback description.
+  final String message;
+
+  /// Optional cleaned or raw codec identifier (e.g. `WMV3`, `Dolby Vision`).
+  final String? codec;
+
+  /// True when offering a one-click external player handoff makes sense.
+  final bool suggestExternal;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlaybackWarning &&
+          other.code == code &&
+          other.message == message &&
+          other.codec == codec &&
+          other.suggestExternal == suggestExternal;
+
+  @override
+  int get hashCode => Object.hash(code, message, codec, suggestExternal);
+}
+
 /// Video scaling/aspect fill mode.
 enum VideoFitMode {
   /// Fit entire frame inside viewport (default).
@@ -294,7 +361,9 @@ class PlaybackStatus {
     this.position = Duration.zero,
     this.duration = Duration.zero,
     this.errorMessage,
+    this.errorCategory = PlaybackErrorCategory.unknown,
     this.warningMessage,
+    this.warning,
     this.hardwareDecode = true,
     this.rate = 1.0,
     this.volume = 100.0,
@@ -319,8 +388,14 @@ class PlaybackStatus {
   /// Last fatal playback error, if any.
   final String? errorMessage;
 
+  /// Classification of [errorMessage] (format/codec vs network/IO).
+  final PlaybackErrorCategory errorCategory;
+
   /// Non-fatal engine warning (e.g. auto-switched away from unsupported TrueHD audio).
   final String? warningMessage;
+
+  /// Structured non-fatal playback anomaly surfaced in the player overlay.
+  final PlaybackWarning? warning;
 
   /// Whether hardware decoding is requested.
   final bool hardwareDecode;
@@ -358,8 +433,10 @@ class PlaybackStatus {
     Duration? position,
     Duration? duration,
     String? errorMessage,
+    PlaybackErrorCategory? errorCategory,
     bool clearError = false,
     String? warningMessage,
+    PlaybackWarning? warning,
     bool clearWarning = false,
     bool? hardwareDecode,
     double? rate,
@@ -379,9 +456,13 @@ class PlaybackStatus {
       position: position ?? this.position,
       duration: duration ?? this.duration,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      errorCategory: clearError
+          ? PlaybackErrorCategory.unknown
+          : (errorCategory ?? this.errorCategory),
       warningMessage: clearWarning
           ? null
           : (warningMessage ?? this.warningMessage),
+      warning: clearWarning ? null : (warning ?? this.warning),
       hardwareDecode: hardwareDecode ?? this.hardwareDecode,
       rate: rate ?? this.rate,
       volume: volume ?? this.volume,
@@ -484,6 +565,128 @@ abstract final class PlayerErrorClassifier {
   static String? extractFailedCodec(String message) {
     final match = _codecPattern.firstMatch(message);
     return match?.group(1)?.trim().toLowerCase();
+  }
+
+  /// Classifies a fatal playback error from either Android Media3 or `libmpv`
+  /// so the UI can emphasize "Open in External App" for format/decoder limits
+  /// and "Retry" for transient network/I/O failures.
+  static PlaybackErrorCategory classifyError(
+    String? errorMessage, {
+    String? errorCode,
+    bool? suggestExternal,
+  }) {
+    if (suggestExternal == true) {
+      return PlaybackErrorCategory.formatUnsupported;
+    }
+    final code = (errorCode ?? '').trim().toUpperCase();
+    if (code.isNotEmpty) {
+      if (code.contains('PARSING_') ||
+          code.contains('DECODER_') ||
+          code.contains('DECODING_') ||
+          code.contains('AUDIO_TRACK_') ||
+          code.contains('DRM_')) {
+        return PlaybackErrorCategory.formatUnsupported;
+      }
+      if (code.contains('_IO_') ||
+          code.contains('NETWORK') ||
+          code.contains('HTTP') ||
+          code.contains('TIMEOUT')) {
+        return PlaybackErrorCategory.networkOrIo;
+      }
+    }
+    final lower = (errorMessage ?? '').toLowerCase();
+    if (lower.isEmpty) {
+      return PlaybackErrorCategory.unknown;
+    }
+    if (lower.contains('error_code_parsing_') ||
+        lower.contains('error_code_decoder_') ||
+        lower.contains('error_code_decoding_') ||
+        lower.contains('error_code_audio_track_') ||
+        lower.contains('error_code_drm_') ||
+        lower.contains('unrecognizedinputformatexception') ||
+        lower.contains('failed to recognize file format') ||
+        lower.contains('unsupported format') ||
+        lower.contains('unsupported codec') ||
+        lower.contains('format_unsupported') ||
+        lower.contains('exceeds_capabilities') ||
+        lower.contains('could not open codec') ||
+        lower.contains('no video or audio streams') ||
+        lower.contains('decoder init failed') ||
+        lower.contains('mediacodec') && lower.contains('failed')) {
+      return PlaybackErrorCategory.formatUnsupported;
+    }
+    if (lower.contains('error_code_io_') ||
+        lower.contains('socketexception') ||
+        lower.contains('timed out') ||
+        lower.contains('timeout') ||
+        lower.contains('connection refused') ||
+        lower.contains('connection reset') ||
+        lower.contains('network') ||
+        lower.contains('http 4') ||
+        lower.contains('http 5') ||
+        lower.contains('status code 4') ||
+        lower.contains('status code 5') ||
+        lower.contains('failed to open') && lower.contains('http')) {
+      return PlaybackErrorCategory.networkOrIo;
+    }
+    return PlaybackErrorCategory.unknown;
+  }
+
+  /// Normalizes a raw MIME type or RFC 6381 codec string into a short label
+  /// suitable for user-facing anomaly banners.
+  static String? formatCodecDisplayName(String? rawCodec) {
+    final trimmed = (rawCodec ?? '').trim();
+    if (trimmed.isEmpty) return null;
+    final lower = trimmed.toLowerCase();
+    if (lower.contains('dolby-vision') ||
+        lower.startsWith('dvhe') ||
+        lower.startsWith('dvh1') ||
+        lower.startsWith('dav1')) {
+      return 'Dolby Vision';
+    }
+    if (lower.contains('hevc') ||
+        lower.startsWith('hvc1') ||
+        lower.startsWith('hev1')) {
+      return 'HEVC';
+    }
+    if (lower.contains('avc') || lower.startsWith('avc1')) {
+      return 'H.264';
+    }
+    if (lower.contains('av01') || lower.endsWith('/av01')) {
+      return 'AV1';
+    }
+    if (lower.contains('wmv') || lower.contains('vc1') || lower.contains('vc-1')) {
+      return 'WMV / VC-1';
+    }
+    if (lower.contains('rv40') ||
+        lower.contains('rv30') ||
+        lower.contains('realvideo') ||
+        lower.contains('vnd.rn-realvideo')) {
+      return 'RealVideo';
+    }
+    if (lower.contains('truehd') || lower.contains('mlp')) {
+      return 'TrueHD';
+    }
+    if (lower.contains('dts')) {
+      return 'DTS';
+    }
+    if (lower.contains('eac3') || lower.contains('ec-3')) {
+      return 'E-AC-3';
+    }
+    if (lower.contains('ac3') || lower.contains('ac-3')) {
+      return 'AC-3';
+    }
+    final slash = trimmed.indexOf('/');
+    final stripped = slash >= 0 && slash < trimmed.length - 1
+        ? trimmed.substring(slash + 1)
+        : trimmed;
+    final cleaned = stripped
+        .replaceFirst(RegExp(r'^(x-|vnd\.)', caseSensitive: false), '')
+        .trim();
+    if (cleaned.isEmpty) return trimmed.toUpperCase();
+    return cleaned.length <= 20
+        ? cleaned.toUpperCase()
+        : '${cleaned.substring(0, 20).toUpperCase()}…';
   }
 
   /// Returns `true` when [message] is a non-fatal warning that should NOT

@@ -307,7 +307,21 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
   Future<void> _openExternally() async {
     final serverId = _serverId;
     if (serverId == null || !mounted) return;
-    await SmartExternalOpener.open(
+    final backend = _backend;
+    final status = backend?.status;
+    final resumePos = (status != null && status.position > Duration.zero)
+        ? status.position
+        : _lastKnownGoodPosition;
+    final knownDur = (status != null && status.duration > Duration.zero)
+        ? status.duration
+        : null;
+    if (backend != null &&
+        status != null &&
+        status.state == PlaybackState.playing) {
+      _persistProgress(status, force: true);
+      unawaited(backend.pause());
+    }
+    final result = await SmartExternalOpener.open(
       context: context,
       ref: ref,
       serverId: serverId,
@@ -319,8 +333,24 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
         modifiedAt: 0,
         fileType: _isAudio ? FileType.audio : FileType.video,
       ),
+      initialPosition: resumePos > Duration.zero ? resumePos : null,
+      knownDuration: knownDur,
       onStatusMessage: _showHud,
     );
+    if (!mounted) return;
+    final syncEnabled = ref.read(appSettingsProvider).externalPlayerSyncProgress;
+    final syncedPosMs = result.positionMs;
+    if (syncEnabled && syncedPosMs != null && syncedPosMs > 0) {
+      final syncedPos = Duration(milliseconds: syncedPosMs);
+      _lastSavedPositionMs = syncedPosMs;
+      _lastKnownGoodPosition = syncedPos;
+      final activeBackend = _backend;
+      if (activeBackend != null &&
+          activeBackend.status.state != PlaybackState.error &&
+          activeBackend.status.state != PlaybackState.idle) {
+        unawaited(activeBackend.seek(syncedPos));
+      }
+    }
   }
 
 }

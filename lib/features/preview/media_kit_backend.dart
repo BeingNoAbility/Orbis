@@ -169,11 +169,30 @@ class MediaKitBackend implements PlayerBackend {
               return;
             }
           }
-          _emit(_status.copyWith(warningMessage: message));
+          final cleanedCodec = PlayerErrorClassifier.formatCodecDisplayName(
+            failedCodec,
+          );
+          _emit(
+            _status.copyWith(
+              warningMessage: message,
+              warning: PlaybackWarning(
+                code: failedCodec != null
+                    ? PlaybackWarningCode.audioUnsupported
+                    : PlaybackWarningCode.generic,
+                codec: cleanedCodec,
+                message: message,
+                suggestExternal: true,
+              ),
+            ),
+          );
           return;
         }
         _emit(
-          _status.copyWith(state: PlaybackState.error, errorMessage: message),
+          _status.copyWith(
+            state: PlaybackState.error,
+            errorMessage: message,
+            errorCategory: PlayerErrorClassifier.classifyError(message),
+          ),
         );
       }),
     ]);
@@ -237,6 +256,13 @@ class MediaKitBackend implements PlayerBackend {
       _status.copyWith(
         warningMessage:
             'Audio codec "$failedCodec" unsupported — switched to ${fallback.displayLabel}$media3Hint',
+        warning: PlaybackWarning(
+          code: PlaybackWarningCode.decoderFallback,
+          codec: PlayerErrorClassifier.formatCodecDisplayName(failedCodec),
+          message:
+              'Audio codec "$failedCodec" unsupported — switched to ${fallback.displayLabel}$media3Hint',
+          suggestExternal: false,
+        ),
       ),
     );
     return true;

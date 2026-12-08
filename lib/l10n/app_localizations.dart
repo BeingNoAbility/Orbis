@@ -4988,6 +4988,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Press OK to cycle vertical position (85% / 90% / 95% / 100%)'**
   String get pressOkToCycleSubtitlePos;
+
+  /// No description provided for @externalPlayerSyncProgressTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'External Player Progress Sync'**
+  String get externalPlayerSyncProgressTitle;
+
+  /// No description provided for @externalPlayerSyncProgressSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-sync resume position when returning from MX / Nova / mpv / VLC'**
+  String get externalPlayerSyncProgressSubtitle;
+
+  /// No description provided for @syncedExternalProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Synced external progress {time}'**
+  String syncedExternalProgress(Object time);
+
+  /// No description provided for @syncedExternalCompleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Marked completed from external player'**
+  String get syncedExternalCompleted;
+
+  /// No description provided for @playbackErrorFormatTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Format or codec not supported by built-in player'**
+  String get playbackErrorFormatTitle;
+
+  /// No description provided for @playbackErrorFormatHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Open in an external player (Kodi / Nova / MX / mpv / VLC) for full codec support.'**
+  String get playbackErrorFormatHint;
+
+  /// No description provided for @playbackErrorNetworkTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Playback interrupted or network error'**
+  String get playbackErrorNetworkTitle;
+
+  /// No description provided for @playbackErrorNetworkHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Check network or server connectivity and retry, or try an external player.'**
+  String get playbackErrorNetworkHint;
+
+  /// No description provided for @anomalyVideoUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Video codec unsupported by built-in decoder (screen may stay black)'**
+  String get anomalyVideoUnsupported;
+
+  /// No description provided for @anomalyVideoUnsupportedCodec.
+  ///
+  /// In en, this message translates to:
+  /// **'Video codec ({codec}) is not supported by built-in decoder'**
+  String anomalyVideoUnsupportedCodec(Object codec);
+
+  /// No description provided for @anomalyAudioUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio codec unsupported by built-in decoder (playback may be muted)'**
+  String get anomalyAudioUnsupported;
+
+  /// No description provided for @anomalyAudioUnsupportedCodec.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio codec ({codec}) is not supported by built-in decoder'**
+  String anomalyAudioUnsupportedCodec(Object codec);
+
+  /// No description provided for @anomalyVideoNoFirstFrame.
+  ///
+  /// In en, this message translates to:
+  /// **'Playback is running without video frames (possible decode stall)'**
+  String get anomalyVideoNoFirstFrame;
+
+  /// No description provided for @anomalyGenericHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Playback anomaly detected — try an external player'**
+  String get anomalyGenericHint;
+
+  /// No description provided for @dismissAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss'**
+  String get dismissAction;
 }
 
 class _AppLocalizationsDelegate

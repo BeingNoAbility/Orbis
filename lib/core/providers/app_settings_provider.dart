@@ -108,6 +108,7 @@ class AppSettingsState {
     this.desktopSizeColWidth = 108,
     this.desktopModifiedColWidth = 172,
     this.externalPlayerPath = '',
+    this.externalPlayerSyncProgress = true,
     this.hiddenLocalRoots = const <String>[],
     this.customLocalRoots = const <String>[],
   });
@@ -212,6 +213,10 @@ class AppSettingsState {
   /// (`''` = auto-detect IINA / PotPlayer / mpv / VLC / OS default).
   final String externalPlayerPath;
 
+  /// Whether Android external player launches request & persist returned
+  /// playback progress (`MX Player` / `Nova` / `mpvKt` / `VLC` / `JustPlayer`).
+  final bool externalPlayerSyncProgress;
+
   /// Default local root paths removed by the user from the Desktop sidebar.
   final List<String> hiddenLocalRoots;
 
@@ -282,6 +287,7 @@ class AppSettingsState {
     double? desktopSizeColWidth,
     double? desktopModifiedColWidth,
     String? externalPlayerPath,
+    bool? externalPlayerSyncProgress,
     List<String>? hiddenLocalRoots,
     List<String>? customLocalRoots,
   }) => AppSettingsState(
@@ -323,6 +329,8 @@ class AppSettingsState {
     desktopModifiedColWidth:
         desktopModifiedColWidth ?? this.desktopModifiedColWidth,
     externalPlayerPath: externalPlayerPath ?? this.externalPlayerPath,
+    externalPlayerSyncProgress:
+        externalPlayerSyncProgress ?? this.externalPlayerSyncProgress,
     hiddenLocalRoots: hiddenLocalRoots ?? this.hiddenLocalRoots,
     customLocalRoots: customLocalRoots ?? this.customLocalRoots,
   );
@@ -361,6 +369,7 @@ class AppSettingsState {
     'desktopSizeColWidth': desktopSizeColWidth,
     'desktopModifiedColWidth': desktopModifiedColWidth,
     'externalPlayerPath': externalPlayerPath,
+    'externalPlayerSyncProgress': externalPlayerSyncProgress,
     'hiddenLocalRoots': hiddenLocalRoots,
     'customLocalRoots': customLocalRoots,
   });
@@ -473,6 +482,8 @@ class AppSettingsState {
             280.0,
           ),
       externalPlayerPath: map['externalPlayerPath'] as String? ?? '',
+      externalPlayerSyncProgress:
+          map['externalPlayerSyncProgress'] as bool? ?? true,
       hiddenLocalRoots: List<String>.unmodifiable(
         (map['hiddenLocalRoots'] as List<dynamic>? ?? const <dynamic>[])
             .whereType<String>(),
@@ -783,6 +794,12 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   /// Sets an optional Desktop external player binary path (`''` = auto-detect).
   void setExternalPlayerPath(String path) {
     state = state.copyWith(externalPlayerPath: path.trim());
+    _persist();
+  }
+
+  /// Toggles optional Android external-player playback progress return sync.
+  void setExternalPlayerSyncProgress(bool enabled) {
+    state = state.copyWith(externalPlayerSyncProgress: enabled);
     _persist();
   }
 

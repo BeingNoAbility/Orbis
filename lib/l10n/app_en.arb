@@ -1650,5 +1650,41 @@
   "media3HdrSubtitle": "Auto uses native HDR, Android 12+ HW SDR, or TV VOP; use Force GL for washed-out Android 10–11 SDR displays",
   "media3EngineSummary": "Android uses the unified Media3 + NextLib engine: native 4K HDR hardware decode, TrueHD/DTS audio, libass styled ASS subtitles & live offset.",
   "androidSubtitlesAutoHint": "Auto UTF-8 / GBK / Big5 / Shift-JIS transcoding & native libass .ass subtitle rendering",
-  "pressOkToCycleSubtitlePos": "Press OK to cycle vertical position (85% / 90% / 95% / 100%)"
+  "pressOkToCycleSubtitlePos": "Press OK to cycle vertical position (85% / 90% / 95% / 100%)",
+  "externalPlayerSyncProgressTitle": "External Player Progress Sync",
+  "externalPlayerSyncProgressSubtitle": "Auto-sync resume position when returning from MX / Nova / mpv / VLC",
+  "syncedExternalProgress": "Synced external progress {time}",
+  "@syncedExternalProgress": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "syncedExternalCompleted": "Marked completed from external player",
+  "playbackErrorFormatTitle": "Format or codec not supported by built-in player",
+  "playbackErrorFormatHint": "Open in an external player (Kodi / Nova / MX / mpv / VLC) for full codec support.",
+  "playbackErrorNetworkTitle": "Playback interrupted or network error",
+  "playbackErrorNetworkHint": "Check network or server connectivity and retry, or try an external player.",
+  "anomalyVideoUnsupported": "Video codec unsupported by built-in decoder (screen may stay black)",
+  "anomalyVideoUnsupportedCodec": "Video codec ({codec}) is not supported by built-in decoder",
+  "@anomalyVideoUnsupportedCodec": {
+    "placeholders": {
+      "codec": {
+        "type": "Object"
+      }
+    }
+  },
+  "anomalyAudioUnsupported": "Audio codec unsupported by built-in decoder (playback may be muted)",
+  "anomalyAudioUnsupportedCodec": "Audio codec ({codec}) is not supported by built-in decoder",
+  "@anomalyAudioUnsupportedCodec": {
+    "placeholders": {
+      "codec": {
+        "type": "Object"
+      }
+    }
+  },
+  "anomalyVideoNoFirstFrame": "Playback is running without video frames (possible decode stall)",
+  "anomalyGenericHint": "Playback anomaly detected — try an external player",
+  "dismissAction": "Dismiss"
 }

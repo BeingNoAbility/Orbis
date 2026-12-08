@@ -82,6 +82,15 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   final FocusNode _playPauseFocus = FocusNode(
     debugLabel: 'orbis-player-play-pause',
   );
+  final FocusNode _anomalyExternalFocus = FocusNode(
+    debugLabel: 'orbis-player-anomaly-external',
+  );
+  final FocusNode _anomalyDismissFocus = FocusNode(
+    debugLabel: 'orbis-player-anomaly-dismiss',
+  );
+  final FocusNode _errorPrimaryFocus = FocusNode(
+    debugLabel: 'orbis-player-error-primary',
+  );
 
   late String _currentPath;
   late String _currentName;
@@ -124,9 +133,30 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   List<FileEntry> _playlist = const <FileEntry>[];
   int _playlistIndex = -1;
   bool _sheetOpen = false;
+  PlaybackWarningCode? _dismissedWarningCode;
+  PlaybackWarningCode? _lastFocusedWarningCode;
+  bool _hasErrorFocused = false;
   Duration? _pendingEngineResumePos;
   bool _pendingEngineResumeWasPaused = false;
   bool _engineResumeSeekIssued = false;
+
+  bool get _hasVisibleAnomalyBanner {
+    final stage = _stageStatusNotifier.value;
+    if (stage.isError || _loading || _error != null) return false;
+    final warning = stage.warning;
+    if (warning == null) return false;
+    return warning.code != _dismissedWarningCode;
+  }
+
+  void _dismissAnomalyBanner() {
+    final code = _stageStatusNotifier.value.warning?.code;
+    if (code == null) return;
+    _updateState(() {
+      _dismissedWarningCode = code;
+    });
+    _keyboardFocus.requestFocus();
+    _scheduleAutoHide();
+  }
 
   bool get _hasDirectAssSidecar => _sidecarSubtitles.any((c) {
     if (!c.isDirectMatch) return false;
@@ -198,6 +228,9 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     _topExternalFocus.dispose();
     _seekBarFocus.dispose();
     _playPauseFocus.dispose();
+    _anomalyExternalFocus.dispose();
+    _anomalyDismissFocus.dispose();
+    _errorPrimaryFocus.dispose();
     super.dispose();
   }
 
@@ -217,8 +250,11 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     final isTv =
         const bool.fromEnvironment('ORBIS_FORCE_TV') ||
         ref.watch(nativeAndroidTvProvider);
+    final stageIsError = _stageStatusNotifier.value.isError;
+    final hasAnomalyBanner = _hasVisibleAnomalyBanner;
     final tvHudVisible =
-        isTv && _controlsVisible && !_loading && _error == null;
+        isTv && _controlsVisible && !_loading && _error == null && !stageIsError;
+    final tvOverlayFocused = tvHudVisible || stageIsError || hasAnomalyBanner;
     SingleActivator bind(String id, LogicalKeyboardKey fallback) =>
         ShortcutMatcher.parseActivator(shortcuts[id]) ??
         SingleActivator(fallback);
@@ -252,6 +288,8 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
             const SingleActivator(LogicalKeyboardKey.escape): () {
               if (_isFullscreen) {
                 unawaited(_toggleFullscreen());
+              } else if (hasAnomalyBanner) {
+                _dismissAnomalyBanner();
               } else if (tvHudVisible) {
                 _autoHideTimer?.cancel();
                 setState(() => _controlsVisible = false);
@@ -260,7 +298,7 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
                 Navigator.of(context).maybePop();
               }
             },
-            if (!tvHudVisible) ...<ShortcutActivator, VoidCallback>{
+            if (!tvOverlayFocused) ...<ShortcutActivator, VoidCallback>{
               bind('seekBack', LogicalKeyboardKey.arrowLeft): () =>
                   _seekRelativeDebounced(-seekStep),
               bind('seekForward', LogicalKeyboardKey.arrowRight): () =>
@@ -290,12 +328,16 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
     return Theme(
       data: AppTheme.dark(),
       child: PopScope(
-        canPop: !tvHudVisible,
+        canPop: !tvHudVisible && !hasAnomalyBanner,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop && tvHudVisible) {
-            _autoHideTimer?.cancel();
-            setState(() => _controlsVisible = false);
-            _keyboardFocus.requestFocus();
+          if (!didPop) {
+            if (hasAnomalyBanner) {
+              _dismissAnomalyBanner();
+            } else if (tvHudVisible) {
+              _autoHideTimer?.cancel();
+              setState(() => _controlsVisible = false);
+              _keyboardFocus.requestFocus();
+            }
           }
         },
         child: CallbackShortcuts(
@@ -324,6 +366,8 @@ class _PlayerStageSnapshot {
   const _PlayerStageSnapshot({
     this.isError = false,
     this.errorMessage,
+    this.errorCategory = PlaybackErrorCategory.unknown,
+    this.warning,
     this.fitMode = VideoFitMode.contain,
   });
 
@@ -331,12 +375,16 @@ class _PlayerStageSnapshot {
     return _PlayerStageSnapshot(
       isError: status.state == PlaybackState.error,
       errorMessage: status.errorMessage,
+      errorCategory: status.errorCategory,
+      warning: status.warning,
       fitMode: status.fitMode,
     );
   }
 
   final bool isError;
   final String? errorMessage;
+  final PlaybackErrorCategory errorCategory;
+  final PlaybackWarning? warning;
   final VideoFitMode fitMode;
 
   @override
@@ -345,11 +393,19 @@ class _PlayerStageSnapshot {
         (other is _PlayerStageSnapshot &&
             other.isError == isError &&
             other.errorMessage == errorMessage &&
+            other.errorCategory == errorCategory &&
+            other.warning == warning &&
             other.fitMode == fitMode);
   }
 
   @override
-  int get hashCode => Object.hash(isError, errorMessage, fitMode);
+  int get hashCode => Object.hash(
+    isError,
+    errorMessage,
+    errorCategory,
+    warning,
+    fitMode,
+  );
 }
 
 @immutable

@@ -2803,4 +2803,64 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get pressOkToCycleSubtitlePos =>
       'Press OK to cycle vertical position (85% / 90% / 95% / 100%)';
+
+  @override
+  String get externalPlayerSyncProgressTitle => 'External Player Progress Sync';
+
+  @override
+  String get externalPlayerSyncProgressSubtitle =>
+      'Auto-sync resume position when returning from MX / Nova / mpv / VLC';
+
+  @override
+  String syncedExternalProgress(Object time) {
+    return 'Synced external progress $time';
+  }
+
+  @override
+  String get syncedExternalCompleted => 'Marked completed from external player';
+
+  @override
+  String get playbackErrorFormatTitle =>
+      'Format or codec not supported by built-in player';
+
+  @override
+  String get playbackErrorFormatHint =>
+      'Open in an external player (Kodi / Nova / MX / mpv / VLC) for full codec support.';
+
+  @override
+  String get playbackErrorNetworkTitle =>
+      'Playback interrupted or network error';
+
+  @override
+  String get playbackErrorNetworkHint =>
+      'Check network or server connectivity and retry, or try an external player.';
+
+  @override
+  String get anomalyVideoUnsupported =>
+      'Video codec unsupported by built-in decoder (screen may stay black)';
+
+  @override
+  String anomalyVideoUnsupportedCodec(Object codec) {
+    return 'Video codec ($codec) is not supported by built-in decoder';
+  }
+
+  @override
+  String get anomalyAudioUnsupported =>
+      'Audio codec unsupported by built-in decoder (playback may be muted)';
+
+  @override
+  String anomalyAudioUnsupportedCodec(Object codec) {
+    return 'Audio codec ($codec) is not supported by built-in decoder';
+  }
+
+  @override
+  String get anomalyVideoNoFirstFrame =>
+      'Playback is running without video frames (possible decode stall)';
+
+  @override
+  String get anomalyGenericHint =>
+      'Playback anomaly detected — try an external player';
+
+  @override
+  String get dismissAction => 'Dismiss';
 }
