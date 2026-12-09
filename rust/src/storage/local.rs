@@ -16,7 +16,7 @@ use crate::error::{CoreError, CoreResult};
 use crate::models::{
     file_name_of, infer_file_type, join_virtual_path, normalize_virtual_path, parent_virtual_path,
     AccountPermissions, Capabilities, DirPage, FileEntry, LocalRootEntry, ResolvedStream,
-    ShareLinkInfo,
+    ShareLinkInfo, StorageSpaceInfo,
 };
 
 /// Maximum entries scanned during a local recursive search to stay responsive.
@@ -502,6 +502,102 @@ pub(crate) fn is_local_dir_writable(path: &Path) -> bool {
     }
 }
 
+/// Queries real host filesystem capacity (total / used / available bytes) for `path`.
+pub(crate) fn query_local_storage_space(path: &Path) -> Option<StorageSpaceInfo> {
+    let mut candidate = path;
+    let dir = loop {
+        match std::fs::metadata(candidate) {
+            Ok(meta) => {
+                break if meta.is_file() {
+                    candidate.parent().unwrap_or(candidate)
+                } else {
+                    candidate
+                };
+            }
+            Err(_) => match candidate.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => candidate = parent,
+                _ => return None,
+            },
+        }
+    };
+
+    #[cfg(unix)]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let c_path = CString::new(dir.as_os_str().as_bytes()).ok()?;
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
+        if rc != 0 {
+            return None;
+        }
+        let block_size = if stat.f_frsize > 0 {
+            stat.f_frsize as u128
+        } else {
+            stat.f_bsize as u128
+        };
+        if block_size == 0 {
+            return None;
+        }
+        let total = (stat.f_blocks as u128).saturating_mul(block_size);
+        let free = (stat.f_bavail as u128).saturating_mul(block_size);
+        let used = total.saturating_sub(free);
+        let total_i64 = i64::try_from(total).unwrap_or(i64::MAX);
+        if total_i64 <= 0 {
+            return None;
+        }
+        let free_i64 = i64::try_from(free).unwrap_or(i64::MAX).min(total_i64);
+        let used_i64 = i64::try_from(used).unwrap_or(i64::MAX).min(total_i64);
+        Some(StorageSpaceInfo {
+            total_bytes: total_i64,
+            used_bytes: used_i64,
+            free_bytes: free_i64,
+            is_aggregated: false,
+            mount_count: 1,
+        })
+    }
+
+    #[cfg(windows)]
+    {
+        use std::iter::once;
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+        let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(once(0)).collect();
+        let mut free_avail: u64 = 0;
+        let mut total_bytes: u64 = 0;
+        let mut total_free: u64 = 0;
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                wide.as_ptr(),
+                &mut free_avail,
+                &mut total_bytes,
+                &mut total_free,
+            )
+        };
+        if ok == 0 || total_bytes == 0 {
+            return None;
+        }
+        let total_i64 = i64::try_from(total_bytes).unwrap_or(i64::MAX);
+        let free_i64 = i64::try_from(free_avail).unwrap_or(i64::MAX).min(total_i64);
+        let used_i64 = total_i64.saturating_sub(free_i64);
+        Some(StorageSpaceInfo {
+            total_bytes: total_i64,
+            used_bytes: used_i64,
+            free_bytes: free_i64,
+            is_aggregated: false,
+            mount_count: 1,
+        })
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = dir;
+        None
+    }
+}
+
 /// Host OS local storage driver.
 #[derive(Debug, Default)]
 pub struct LocalStorageProvider {}
@@ -548,6 +644,19 @@ impl StorageProvider for LocalStorageProvider {
 
     async fn test_connection(&self) -> CoreResult<()> {
         Ok(())
+    }
+
+    async fn storage_space(&self, path: &str) -> CoreResult<Option<StorageSpaceInfo>> {
+        let normalized = normalize_virtual_path(path);
+        #[cfg(windows)]
+        if normalized == "/" {
+            return Ok(None);
+        }
+        let fs_path = local_virtual_to_fs_path(&normalized);
+        let space = tokio::task::spawn_blocking(move || query_local_storage_space(&fs_path))
+            .await
+            .unwrap_or(None);
+        Ok(space)
     }
 
     async fn list_dir(

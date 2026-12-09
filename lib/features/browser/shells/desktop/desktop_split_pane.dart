@@ -12,6 +12,7 @@ import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/platform/shortcut_matcher.dart';
+import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -299,14 +300,13 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
   }
 
   void _goUp() {
-    if (_path == '/') return;
-    final parts = _path
-        .split('/')
-        .where((s) => s.isNotEmpty)
-        .toList(growable: false);
-    final parent = parts.length <= 1
-        ? '/'
-        : '/${parts.sublist(0, parts.length - 1).join('/')}';
+    final parent = resolveSafeParentPath(
+      serverId: _serverId,
+      currentPath: _path,
+      localRoots: ref.read(localRootsProvider),
+      isAndroid: ref.read(isAndroidHostProvider),
+    );
+    if (parent == null) return;
     _navigateToLocation(_serverId, parent);
   }
 

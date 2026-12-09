@@ -108,6 +108,31 @@ pub struct Capabilities {
     pub supports_offline_dl: bool,
 }
 
+/// Result returned by `test_server_connection_with_otp`, carrying the detected
+/// protocol capabilities plus an optional freshly minted OpenList JWT so saving
+/// immediately reuses the verified 2FA session without asking for a second code.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ServerConnectionTestResult {
+    pub capabilities: Capabilities,
+    pub auth_token: Option<String>,
+}
+
+/// Reported total, used, and free byte counts for a local volume, OpenList
+/// mounted storage(s), or RFC 4331 WebDAV quota endpoint.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StorageSpaceInfo {
+    /// Total capacity in bytes (`> 0` when reported).
+    pub total_bytes: i64,
+    /// Used bytes (`>= 0`).
+    pub used_bytes: i64,
+    /// Available / free bytes (`>= 0`).
+    pub free_bytes: i64,
+    /// True when OpenList aggregated capacity across multiple mounted storages.
+    pub is_aggregated: bool,
+    /// Number of distinct mounts contributing to the reported capacity (`>= 1`).
+    pub mount_count: i32,
+}
+
 /// Effective account-level permissions resolved for a configured site.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AccountPermissions {

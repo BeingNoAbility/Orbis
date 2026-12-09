@@ -24,6 +24,9 @@ String formatCoreError(
       (lower.contains('file [') && lower.contains('exists'))) {
     return strings.l10n.anItemWithTheSame;
   }
+  if (raw.startsWith('[TWO_FACTOR_REQUIRED]')) {
+    return strings.l10n.twoFactorRequiredError;
+  }
   if (raw.startsWith('[AUTH]')) {
     return strings.l10n.authenticationFailedOrSessionExpired;
   }

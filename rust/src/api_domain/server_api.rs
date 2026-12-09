@@ -44,6 +44,33 @@ pub async fn delete_server(server_id: String) -> CoreResult<()> {
         .await
 }
 
+pub async fn reorder_servers(ordered_ids: Vec<String>) -> CoreResult<()> {
+    let core = core()?;
+    core.db
+        .run_blocking(move |db| db.reorder_servers(&ordered_ids))
+        .await
+}
+
+pub async fn set_server_auth_token(server_id: String, token: String) -> CoreResult<()> {
+    require_id(&server_id, "server_id")?;
+    let core = core()?;
+    core.set_server_auth_token(&server_id, token).await;
+    Ok(())
+}
+
+pub async fn set_server_totp_secret(server_id: String, totp_secret: String) -> CoreResult<()> {
+    require_id(&server_id, "server_id")?;
+    let core = core()?;
+    core.set_server_totp_secret(&server_id, totp_secret).await;
+    Ok(())
+}
+
+pub async fn submit_server_2fa(server_id: String, otp_code: String) -> CoreResult<String> {
+    require_id(&server_id, "server_id")?;
+    let core = core()?;
+    core.submit_server_2fa(&server_id, &otp_code).await
+}
+
 pub async fn set_server_secret(server_id: String, password: String) -> CoreResult<()> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
@@ -81,6 +108,58 @@ pub async fn test_server_connection(config: ServerConfig) -> CoreResult<Capabili
     };
     provider.test_connection().await?;
     Ok(provider.capabilities())
+}
+
+pub async fn test_server_connection_with_otp(
+    config: ServerConfig,
+    otp_code: Option<String>,
+    totp_secret: Option<String>,
+) -> CoreResult<ServerConnectionTestResult> {
+    let clean_totp = totp_secret
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let provider = match AppCore::global() {
+        Ok(c) => c.build_provider_with_auth(&config, None, clean_totp)?,
+        Err(_) => {
+            let clients = crate::storage::HttpClients::new()?;
+            crate::storage::build_provider_with_clients_and_auth(
+                &config, &clients, None, clean_totp,
+            )?
+        }
+    };
+    let clean_otp = otp_code
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let auth_token = if let Some(code) = clean_otp {
+        if config.server_type == ServerType::OpenList {
+            Some(provider.authenticate_with_otp(&code).await?)
+        } else {
+            provider.test_connection().await?;
+            None
+        }
+    } else {
+        provider.test_connection().await?;
+        provider.current_auth_token().await
+    };
+    Ok(ServerConnectionTestResult {
+        capabilities: provider.capabilities(),
+        auth_token,
+    })
+}
+
+pub async fn get_storage_space(
+    server_id: String,
+    path: Option<String>,
+) -> CoreResult<Option<StorageSpaceInfo>> {
+    require_id(&server_id, "server_id")?;
+    let core = core()?;
+    let provider = core.provider_for(&server_id).await?;
+    let target = path
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .map(|p| normalize_virtual_path(&p))
+        .unwrap_or_else(|| "/".to_string());
+    provider.storage_space(&target).await
 }
 
 pub async fn get_server_permissions(

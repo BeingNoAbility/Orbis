@@ -342,7 +342,6 @@ class OrbisStorageSelector extends ConsumerWidget {
     this.compact = false,
     this.expand = false,
     this.pillStyle = false,
-    this.onManageSites,
     this.onAddSite,
     super.key,
   });
@@ -353,10 +352,8 @@ class OrbisStorageSelector extends ConsumerWidget {
   final bool compact;
   final bool expand;
   final bool pillStyle;
-  final VoidCallback? onManageSites;
   final VoidCallback? onAddSite;
 
-  static const String _manageActionId = '__manage_sites__';
   static const String _addActionId = '__add_site__';
 
   @override
@@ -520,24 +517,15 @@ class OrbisStorageSelector extends ConsumerWidget {
           checked: activeServerId == kLocalServerId,
         ),
       ),
-      if (onManageSites != null || onAddSite != null) ...[
+      if (onAddSite != null) ...[
         const OrbisMenuDivider(),
-        if (onAddSite != null)
-          OrbisMenuAction(
-            OrbisMenuItem(
-              id: _addActionId,
-              label: strings.addSite,
-              icon: Icons.add_rounded,
-            ),
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: _addActionId,
+            label: strings.addSite,
+            icon: Icons.add_rounded,
           ),
-        if (onManageSites != null)
-          OrbisMenuAction(
-            OrbisMenuItem(
-              id: _manageActionId,
-              label: strings.l10n.manageSites,
-              icon: Icons.tune_rounded,
-            ),
-          ),
+        ),
       ],
     ];
 
@@ -549,9 +537,7 @@ class OrbisStorageSelector extends ConsumerWidget {
       maxWidth: 312,
     );
     if (picked == null) return;
-    if (picked == _manageActionId) {
-      onManageSites?.call();
-    } else if (picked == _addActionId) {
+    if (picked == _addActionId) {
       onAddSite?.call();
     } else {
       onSelectServer(picked);

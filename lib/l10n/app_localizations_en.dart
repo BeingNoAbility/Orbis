@@ -2965,4 +2965,122 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get moveToRightPane => 'Move to right pane';
+
+  @override
+  String get twoFactorRequiredTitle => 'Two-Factor Authentication (2FA)';
+
+  @override
+  String get twoFactorRequiredError =>
+      'Two-factor authentication required. Enter the 6-digit code from your authenticator app.';
+
+  @override
+  String get twoFactorCodeLabel => '2FA Verification Code';
+
+  @override
+  String get twoFactorCodeHint => '6-digit code';
+
+  @override
+  String twoFactorEnterCodePrompt(Object site) {
+    return '\"$site\" requires two-factor verification or its session expired. Enter the 6-digit code from your authenticator app:';
+  }
+
+  @override
+  String get twoFactorInvalidCode =>
+      'Invalid or expired verification code. Please try again.';
+
+  @override
+  String get twoFactorVerify => 'Verify & Sign In';
+
+  @override
+  String get twoFactorVerifying => 'Verifying…';
+
+  @override
+  String get twoFactorTotpSecretLabel => 'Auto-2FA Secret (TOTP, Optional)';
+
+  @override
+  String get twoFactorTotpSecretHint =>
+      'Base32 key or otpauth:// URI; leave empty to enter 6-digit codes manually';
+
+  @override
+  String get twoFactorFormPrompt =>
+      'This account requires 2FA. Enter the 6-digit code from your authenticator app to test or save.';
+
+  @override
+  String get reorderSites => 'Reorder';
+
+  @override
+  String get doneReordering => 'Done';
+
+  @override
+  String get dragToReorderSites => 'Drag handles on the right to reorder sites';
+
+  @override
+  String get setAsStartupLocation => 'Set as startup location';
+
+  @override
+  String get startupLocationBadge => 'Startup';
+
+  @override
+  String startupLocationUpdated(Object name) {
+    return 'Set \"$name\" as startup location';
+  }
+
+  @override
+  String get externalVolume => 'External Volume';
+
+  @override
+  String get permissionRequiredBadge => 'Permission';
+
+  @override
+  String get emptySitesHomeSubtitle =>
+      'Connect an OpenList or WebDAV site to manage cloud and local files in one place.';
+
+  @override
+  String get moveUp => 'Move up';
+
+  @override
+  String get moveDown => 'Move down';
+
+  @override
+  String get startupLocationTitle => 'Startup Location';
+
+  @override
+  String get startupModeHome => 'Files Home (Recommended)';
+
+  @override
+  String get startupModeHomeDesc =>
+      'Show Local Storage and Sites overview on every launch';
+
+  @override
+  String get startupModeLastVisited => 'Last Visited Location';
+
+  @override
+  String get startupModeLastVisitedDesc =>
+      'Resume the last browsed storage and folder';
+
+  @override
+  String get startupModeSpecific => 'Specific Location';
+
+  @override
+  String get startupModeSpecificDesc =>
+      'Open a chosen local folder or remote site on launch';
+
+  @override
+  String get startupTargetLabel => 'Selected Startup Location';
+
+  @override
+  String get chooseStartupLocation => 'Choose Startup Location';
+
+  @override
+  String get startupTargetNotSet => 'Not set — tap to choose';
+
+  @override
+  String storageUsageSummary(Object used, Object total, Object free) {
+    return '$used used / $total total · $free free';
+  }
+
+  @override
+  String storageUsageAggregated(Object used, Object total, Object count) {
+    return '$used used / $total total ($count mounts)';
+  }
 }

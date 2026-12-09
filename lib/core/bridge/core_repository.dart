@@ -20,6 +20,27 @@ abstract interface class CoreRepository {
   /// Deletes a site and everything cascading from it.
   Future<void> deleteServer(String serverId);
 
+  /// Persists a user-defined display ordering for configured sites.
+  Future<void> reorderServers(List<String> orderedIds);
+
+  /// Hydrates an OpenList JWT session token into Rust's in-memory vault.
+  Future<void> setServerAuthToken({
+    required String serverId,
+    required String token,
+  });
+
+  /// Hydrates an optional Base32 / `otpauth://` TOTP secret into Rust's in-memory vault.
+  Future<void> setServerTotpSecret({
+    required String serverId,
+    required String totpSecret,
+  });
+
+  /// Submits an explicit 6-digit OpenList 2FA OTP code and returns the freshly minted JWT.
+  Future<String> submitServer2fa({
+    required String serverId,
+    required String otpCode,
+  });
+
   /// Hydrates a site's password into Rust's in-memory secret vault (never stored in SQLite).
   Future<void> setServerSecret({
     required String serverId,
@@ -34,6 +55,18 @@ abstract interface class CoreRepository {
 
   /// Verifies credentials/connectivity of a candidate configuration.
   Future<Capabilities> testServerConnection(ServerConfig config);
+
+  /// Verifies credentials/connectivity with optional 2FA OTP code or TOTP secret,
+  /// returning protocol capabilities plus any newly minted OpenList JWT.
+  Future<ServerConnectionTestResult> testServerConnectionWithOtp(
+    ServerConfig config, {
+    String? otpCode,
+    String? totpSecret,
+  });
+
+  /// Queries total/used/free storage capacity for a local volume, OpenList site,
+  /// or RFC 4331 WebDAV quota endpoint (`null` when unsupported).
+  Future<StorageSpaceInfo?> getStorageSpace(String serverId, {String? path});
 
   /// Resolves effective permissions for a configured site (or local directory [path]).
   Future<AccountPermissions> getServerPermissions(

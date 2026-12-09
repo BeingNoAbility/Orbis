@@ -23,6 +23,18 @@ enum AppLanguagePreference {
   en,
 }
 
+/// Where the Mobile Files tab opens on cold launch.
+enum StartupLocationMode {
+  /// Always open on the unified Files Home overview (Local Storage + Sites).
+  home,
+
+  /// Resume the most recently browsed storage and directory.
+  lastVisited,
+
+  /// Always open a user-chosen storage (Local or a specific Site) and path.
+  specific,
+}
+
 /// Action bound to a vertical swipe gesture on the left or right half of the player.
 enum PlayerVerticalSwipeAction {
   /// Adjust per-window screen brightness.
@@ -113,6 +125,10 @@ class AppSettingsState {
     this.browserSortAscending = true,
     this.hiddenLocalRoots = const <String>[],
     this.customLocalRoots = const <String>[],
+    this.startupLocationMode = StartupLocationMode.home,
+    this.startupServerId,
+    this.startupPath = '/',
+    this.lastVisitedPath = '/',
   });
 
   /// Light / Dark / System theme mode.
@@ -231,6 +247,21 @@ class AppSettingsState {
   /// Extra user-chosen local directory paths pinned in the Desktop sidebar.
   final List<String> customLocalRoots;
 
+  /// Where the Mobile Files tab lands on launch (`home` / `lastVisited` / `specific`).
+  final StartupLocationMode startupLocationMode;
+
+  /// Target storage ID (`kLocalServerId` or a saved site ID) when [startupLocationMode]
+  /// is [StartupLocationMode.specific].
+  final String? startupServerId;
+
+  /// Target directory path inside [startupServerId] when [startupLocationMode]
+  /// is [StartupLocationMode.specific].
+  final String startupPath;
+
+  /// Most recently visited directory path paired with [lastActiveServerId] for
+  /// [StartupLocationMode.lastVisited].
+  final String lastVisitedPath;
+
   /// Projects playback tunables into a [PlayerEngineConfig].
   PlayerEngineConfig get playerEngineConfig => PlayerEngineConfig(
     hwdecMode: hwdecMode,
@@ -300,6 +331,11 @@ class AppSettingsState {
     bool? browserSortAscending,
     List<String>? hiddenLocalRoots,
     List<String>? customLocalRoots,
+    StartupLocationMode? startupLocationMode,
+    String? startupServerId,
+    bool clearStartupServerId = false,
+    String? startupPath,
+    String? lastVisitedPath,
   }) => AppSettingsState(
     themeMode: themeMode ?? this.themeMode,
     languagePreference: languagePreference ?? this.languagePreference,
@@ -345,6 +381,12 @@ class AppSettingsState {
     browserSortAscending: browserSortAscending ?? this.browserSortAscending,
     hiddenLocalRoots: hiddenLocalRoots ?? this.hiddenLocalRoots,
     customLocalRoots: customLocalRoots ?? this.customLocalRoots,
+    startupLocationMode: startupLocationMode ?? this.startupLocationMode,
+    startupServerId: clearStartupServerId
+        ? null
+        : (startupServerId ?? this.startupServerId),
+    startupPath: startupPath ?? this.startupPath,
+    lastVisitedPath: lastVisitedPath ?? this.lastVisitedPath,
   );
 
   /// Serializes to JSON string.
@@ -386,6 +428,10 @@ class AppSettingsState {
     'browserSortAscending': browserSortAscending,
     'hiddenLocalRoots': hiddenLocalRoots,
     'customLocalRoots': customLocalRoots,
+    'startupLocationMode': startupLocationMode.name,
+    'startupServerId': startupServerId,
+    'startupPath': startupPath,
+    'lastVisitedPath': lastVisitedPath,
   });
 
   /// Deserializes from JSON string.
@@ -507,6 +553,18 @@ class AppSettingsState {
         (map['customLocalRoots'] as List<dynamic>? ?? const <dynamic>[])
             .whereType<String>(),
       ),
+      startupLocationMode: StartupLocationMode.values.firstWhere(
+        (v) => v.name == map['startupLocationMode'],
+        orElse: () => StartupLocationMode.home,
+      ),
+      startupServerId: map['startupServerId'] as String?,
+      startupPath: (map['startupPath'] as String?)?.trim().isNotEmpty == true
+          ? (map['startupPath'] as String).trim()
+          : '/',
+      lastVisitedPath:
+          (map['lastVisitedPath'] as String?)?.trim().isNotEmpty == true
+          ? (map['lastVisitedPath'] as String).trim()
+          : '/',
     );
   }
 }
@@ -890,6 +948,30 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
         state.customLocalRoots.where((p) => p != path),
       ),
     );
+    _persist();
+  }
+
+  /// Updates the startup location mode and optional specific target storage/path.
+  void setStartupLocation({
+    required StartupLocationMode mode,
+    String? serverId,
+    bool clearServerId = false,
+    String? path,
+  }) {
+    state = state.copyWith(
+      startupLocationMode: mode,
+      startupServerId: serverId,
+      clearStartupServerId: clearServerId,
+      startupPath: path?.trim().isNotEmpty == true ? path!.trim() : null,
+    );
+    _persist();
+  }
+
+  /// Records the most recently browsed directory path for `lastVisited` startup mode.
+  void setLastVisitedPath(String path) {
+    final trimmed = path.trim();
+    if (trimmed.isEmpty || state.lastVisitedPath == trimmed) return;
+    state = state.copyWith(lastVisitedPath: trimmed);
     _persist();
   }
 }

@@ -752,6 +752,30 @@ class ServerConfig {
           updatedAt == other.updatedAt;
 }
 
+/// Result returned by `test_server_connection_with_otp`, carrying the detected
+/// protocol capabilities plus an optional freshly minted OpenList JWT so saving
+/// immediately reuses the verified 2FA session without asking for a second code.
+class ServerConnectionTestResult {
+  final Capabilities capabilities;
+  final String? authToken;
+
+  const ServerConnectionTestResult({
+    required this.capabilities,
+    this.authToken,
+  });
+
+  @override
+  int get hashCode => capabilities.hashCode ^ authToken.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ServerConnectionTestResult &&
+          runtimeType == other.runtimeType &&
+          capabilities == other.capabilities &&
+          authToken == other.authToken;
+}
+
 /// Which storage protocol a configured server speaks.
 enum ServerType { openList, webDav }
 
@@ -800,6 +824,52 @@ enum SidecarPhase {
   starting,
   running,
   error,
+}
+
+/// Reported total, used, and free byte counts for a local volume, OpenList
+/// mounted storage(s), or RFC 4331 WebDAV quota endpoint.
+class StorageSpaceInfo {
+  /// Total capacity in bytes (`> 0` when reported).
+  final PlatformInt64 totalBytes;
+
+  /// Used bytes (`>= 0`).
+  final PlatformInt64 usedBytes;
+
+  /// Available / free bytes (`>= 0`).
+  final PlatformInt64 freeBytes;
+
+  /// True when OpenList aggregated capacity across multiple mounted storages.
+  final bool isAggregated;
+
+  /// Number of distinct mounts contributing to the reported capacity (`>= 1`).
+  final int mountCount;
+
+  const StorageSpaceInfo({
+    required this.totalBytes,
+    required this.usedBytes,
+    required this.freeBytes,
+    required this.isAggregated,
+    required this.mountCount,
+  });
+
+  @override
+  int get hashCode =>
+      totalBytes.hashCode ^
+      usedBytes.hashCode ^
+      freeBytes.hashCode ^
+      isAggregated.hashCode ^
+      mountCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StorageSpaceInfo &&
+          runtimeType == other.runtimeType &&
+          totalBytes == other.totalBytes &&
+          usedBytes == other.usedBytes &&
+          freeBytes == other.freeBytes &&
+          isAggregated == other.isAggregated &&
+          mountCount == other.mountCount;
 }
 
 /// Metadata describing a single destination filename collision detected before

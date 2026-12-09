@@ -154,6 +154,7 @@ void main() {
               const AppSettingsState(
                 languagePreference: AppLanguagePreference.zh,
                 onboardingCompleted: true,
+                startupLocationMode: StartupLocationMode.lastVisited,
               ),
             ),
           ],
@@ -240,6 +241,7 @@ void main() {
               const AppSettingsState(
                 languagePreference: AppLanguagePreference.zh,
                 onboardingCompleted: true,
+                startupLocationMode: StartupLocationMode.lastVisited,
               ),
             ),
           ],
@@ -311,6 +313,7 @@ void main() {
               const AppSettingsState(
                 languagePreference: AppLanguagePreference.zh,
                 onboardingCompleted: true,
+                startupLocationMode: StartupLocationMode.lastVisited,
               ),
             ),
           ],
@@ -432,6 +435,7 @@ void main() {
               const AppSettingsState(
                 languagePreference: AppLanguagePreference.zh,
                 onboardingCompleted: true,
+                startupLocationMode: StartupLocationMode.lastVisited,
               ),
             ),
           ],
@@ -514,6 +518,7 @@ void main() {
               const AppSettingsState(
                 languagePreference: AppLanguagePreference.zh,
                 onboardingCompleted: true,
+                startupLocationMode: StartupLocationMode.lastVisited,
               ),
             ),
           ],

@@ -33,6 +33,28 @@ class RustCoreRepository implements CoreRepository {
       rust.deleteServer(serverId: serverId);
 
   @override
+  Future<void> reorderServers(List<String> orderedIds) =>
+      rust.reorderServers(orderedIds: orderedIds);
+
+  @override
+  Future<void> setServerAuthToken({
+    required String serverId,
+    required String token,
+  }) => rust.setServerAuthToken(serverId: serverId, token: token);
+
+  @override
+  Future<void> setServerTotpSecret({
+    required String serverId,
+    required String totpSecret,
+  }) => rust.setServerTotpSecret(serverId: serverId, totpSecret: totpSecret);
+
+  @override
+  Future<String> submitServer2fa({
+    required String serverId,
+    required String otpCode,
+  }) => rust.submitServer2Fa(serverId: serverId, otpCode: otpCode);
+
+  @override
   Future<void> setServerSecret({
     required String serverId,
     required String password,
@@ -49,6 +71,21 @@ class RustCoreRepository implements CoreRepository {
   @override
   Future<Capabilities> testServerConnection(ServerConfig config) =>
       rust.testServerConnection(config: config);
+
+  @override
+  Future<ServerConnectionTestResult> testServerConnectionWithOtp(
+    ServerConfig config, {
+    String? otpCode,
+    String? totpSecret,
+  }) => rust.testServerConnectionWithOtp(
+    config: config,
+    otpCode: otpCode,
+    totpSecret: totpSecret,
+  );
+
+  @override
+  Future<StorageSpaceInfo?> getStorageSpace(String serverId, {String? path}) =>
+      rust.getStorageSpace(serverId: serverId, path: path);
 
   @override
   Future<AccountPermissions> getServerPermissions(

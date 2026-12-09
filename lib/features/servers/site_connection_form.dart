@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/security/secret_store.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/src/rust/models.dart';
@@ -54,11 +56,18 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
   late final TextEditingController _username;
   late final TextEditingController _password;
   late final TextEditingController _rootPath;
+  late final TextEditingController _otpCode;
+  late final TextEditingController _totpSecret;
+  final FocusNode _otpFocusNode = FocusNode(debugLabel: 'site-form-otp');
   late ServerType _type;
   late bool _allowInsecureTls;
   bool _obscurePassword = true;
+  bool _obscureTotpSecret = true;
   bool _showAdvanced = false;
+  bool _showOtpField = false;
   bool _passwordEdited = false;
+  bool _totpEdited = false;
+  String? _verifiedAuthToken;
   bool _busy = false;
   bool? _testSucceeded;
   String? _testMessage;
@@ -72,11 +81,18 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
     _username = TextEditingController(text: existing?.username ?? '');
     _password = TextEditingController(text: existing?.password ?? '');
     _rootPath = TextEditingController(text: existing?.rootPath ?? '/');
+    _otpCode = TextEditingController();
+    _totpSecret = TextEditingController();
     _type = existing?.serverType ?? ServerType.openList;
     _allowInsecureTls = existing?.allowInsecureTls ?? false;
     _showAdvanced = existing != null && existing.rootPath != '/';
-    if (existing != null && existing.password.isEmpty) {
-      unawaited(_hydratePasswordFromVault(existing.id));
+    if (existing != null) {
+      if (existing.password.isEmpty) {
+        unawaited(_hydratePasswordFromVault(existing.id));
+      }
+      if (existing.serverType == ServerType.openList) {
+        unawaited(_hydrateTotpFromVault(existing.id));
+      }
     }
   }
 
@@ -86,6 +102,15 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
     _password.text = secret;
   }
 
+  Future<void> _hydrateTotpFromVault(String serverId) async {
+    final totp = await ref.read(secretStoreProvider).readTotpSecret(serverId);
+    if (!mounted || _totpEdited || totp == null || totp.isEmpty) return;
+    setState(() {
+      _totpSecret.text = totp;
+      _showAdvanced = true;
+    });
+  }
+
   @override
   void dispose() {
     _name.dispose();
@@ -93,6 +118,9 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
     _username.dispose();
     _password.dispose();
     _rootPath.dispose();
+    _otpCode.dispose();
+    _totpSecret.dispose();
+    _otpFocusNode.dispose();
     super.dispose();
   }
 
@@ -155,6 +183,11 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
   String _friendlyError(Object error, AppStrings strings) {
     final raw = error.toString();
     final lower = raw.toLowerCase();
+    if (raw.contains('[TWO_FACTOR_REQUIRED]')) {
+      return _otpCode.text.trim().isNotEmpty
+          ? strings.l10n.twoFactorInvalidCode
+          : strings.l10n.twoFactorFormPrompt;
+    }
     if (lower.contains('401') ||
         lower.contains('unauthorized') ||
         lower.contains('auth')) {
@@ -195,13 +228,23 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
     final sw = Stopwatch()..start();
     try {
       final config = await _buildResolvedConfig();
-      final caps = await ref
+      final cleanOtp = _otpCode.text.replaceAll(RegExp(r'\s+'), '');
+      final cleanTotp = _type == ServerType.openList
+          ? _totpSecret.text.trim()
+          : '';
+      final result = await ref
           .read(coreRepositoryProvider)
-          .testServerConnection(config);
+          .testServerConnectionWithOtp(
+            config,
+            otpCode: cleanOtp.isNotEmpty ? cleanOtp : null,
+            totpSecret: cleanTotp.isNotEmpty ? cleanTotp : null,
+          );
+      final caps = result.capabilities;
       sw.stop();
       if (!mounted) return;
       final ms = sw.elapsedMilliseconds;
       setState(() {
+        _verifiedAuthToken = result.authToken;
         _testSucceeded = true;
         if (strings.isZh) {
           final features = <String>[
@@ -221,10 +264,20 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
       });
     } catch (error) {
       if (!mounted) return;
+      final needs2fa = error.toString().contains('[TWO_FACTOR_REQUIRED]');
       setState(() {
+        _verifiedAuthToken = null;
+        if (needs2fa && _type == ServerType.openList) {
+          _showOtpField = true;
+        }
         _testSucceeded = false;
         _testMessage = _friendlyError(error, strings);
       });
+      if (needs2fa && _type == ServerType.openList) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _otpFocusNode.requestFocus();
+        });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -245,16 +298,52 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
     });
     try {
       final config = await _buildResolvedConfig();
-      final stored = await ref.read(serverListProvider.notifier).save(config);
+      final cleanOtp = _otpCode.text.replaceAll(RegExp(r'\s+'), '');
+      final cleanTotp = _type == ServerType.openList
+          ? _totpSecret.text.trim()
+          : '';
+      var authToken = _verifiedAuthToken;
+      // If the user entered a 6-digit OTP code directly and tapped Save without
+      // testing first, exchange it for a persistent OpenList JWT right away.
+      if (authToken == null &&
+          _type == ServerType.openList &&
+          cleanOtp.isNotEmpty) {
+        final testResult = await ref
+            .read(coreRepositoryProvider)
+            .testServerConnectionWithOtp(
+              config,
+              otpCode: cleanOtp,
+              totpSecret: cleanTotp.isNotEmpty ? cleanTotp : null,
+            );
+        authToken = testResult.authToken;
+      }
+      final stored = await ref
+          .read(serverListProvider.notifier)
+          .save(
+            config,
+            authToken: authToken,
+            totpSecret: _totpEdited || cleanTotp.isNotEmpty ? cleanTotp : null,
+            clearTotpSecret: _totpEdited && cleanTotp.isEmpty,
+          );
       if (!mounted) return;
+      setState(() => _busy = false);
       widget.onSaved(stored);
     } catch (error) {
       if (!mounted) return;
+      final needs2fa = error.toString().contains('[TWO_FACTOR_REQUIRED]');
       setState(() {
+        if (needs2fa && _type == ServerType.openList) {
+          _showOtpField = true;
+        }
         _testSucceeded = false;
         _testMessage = _friendlyError(error, strings);
         _busy = false;
       });
+      if (needs2fa && _type == ServerType.openList) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _otpFocusNode.requestFocus();
+        });
+      }
     }
   }
 
@@ -303,6 +392,10 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
           onChanged: (next) => setState(() {
             _type = next;
             _testMessage = null;
+            _verifiedAuthToken = null;
+            if (next != ServerType.openList) {
+              _showOtpField = false;
+            }
           }),
         ),
         const SizedBox(height: 6),
@@ -320,7 +413,7 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
           controller: _baseUrl,
           keyboardType: TextInputType.url,
           textInputAction: TextInputAction.next,
-          onChanged: (_) => setState(() {}),
+          onChanged: (_) => setState(() => _verifiedAuthToken = null),
           decoration: InputDecoration(
             isDense: widget.compact,
             contentPadding: fieldPadding,
@@ -354,6 +447,7 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
         TextField(
           controller: _username,
           textInputAction: TextInputAction.next,
+          onChanged: (_) => _verifiedAuthToken = null,
           decoration: InputDecoration(
             isDense: widget.compact,
             contentPadding: fieldPadding,
@@ -367,8 +461,13 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
         TextField(
           controller: _password,
           obscureText: _obscurePassword,
-          textInputAction: TextInputAction.done,
-          onChanged: (_) => _passwordEdited = true,
+          textInputAction: _showOtpField
+              ? TextInputAction.next
+              : TextInputAction.done,
+          onChanged: (_) {
+            _passwordEdited = true;
+            _verifiedAuthToken = null;
+          },
           onSubmitted: (_) => _busy ? null : unawaited(_save()),
           decoration: InputDecoration(
             isDense: widget.compact,
@@ -390,6 +489,27 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
             ),
           ),
         ),
+        if (_type == ServerType.openList && _showOtpField) ...[
+          SizedBox(height: gap),
+          TextField(
+            controller: _otpCode,
+            focusNode: _otpFocusNode,
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.done,
+            inputFormatters: <TextInputFormatter>[
+              FilteringTextInputFormatter.allow(RegExp(r'[0-9\s]')),
+              LengthLimitingTextInputFormatter(8),
+            ],
+            onSubmitted: (_) => _busy ? null : unawaited(_testConnection()),
+            decoration: InputDecoration(
+              isDense: widget.compact,
+              contentPadding: fieldPadding,
+              labelText: strings.l10n.twoFactorCodeLabel,
+              hintText: strings.l10n.twoFactorCodeHint,
+              prefixIcon: const Icon(Icons.verified_user_outlined, size: 19),
+            ),
+          ),
+        ],
         const SizedBox(height: 2),
         SwitchListTile(
           value: _allowInsecureTls,
@@ -431,6 +551,37 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
               prefixIcon: const Icon(Icons.folder_open_outlined, size: 19),
             ),
           ),
+          if (_type == ServerType.openList) ...[
+            SizedBox(height: gap),
+            TextField(
+              controller: _totpSecret,
+              obscureText: _obscureTotpSecret,
+              onChanged: (_) {
+                _totpEdited = true;
+                _verifiedAuthToken = null;
+              },
+              decoration: InputDecoration(
+                isDense: widget.compact,
+                contentPadding: fieldPadding,
+                labelText: strings.l10n.twoFactorTotpSecretLabel,
+                hintText: strings.l10n.twoFactorTotpSecretHint,
+                prefixIcon: const Icon(Icons.key_outlined, size: 19),
+                suffixIcon: IconButton(
+                  tooltip: _obscureTotpSecret
+                      ? strings.l10n.showPassword
+                      : strings.l10n.hidePassword,
+                  icon: Icon(
+                    _obscureTotpSecret
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    size: 19,
+                  ),
+                  onPressed: () =>
+                      setState(() => _obscureTotpSecret = !_obscureTotpSecret),
+                ),
+              ),
+            ),
+          ],
         ],
         if (_testMessage != null) ...[
           const SizedBox(height: 10),

@@ -1,14 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
+import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/security/secret_store.dart';
+import 'package:orbis/features/browser/widgets/local_root_meta.dart';
+import 'package:orbis/features/browser/widgets/orbis_destination_picker_dialog.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/servers/config_sync_dialog.dart';
 import 'package:orbis/features/settings/settings_shared.dart';
+import 'package:orbis/src/rust/models.dart';
 
 /// Mobile-dedicated Settings view (Android / iOS):
 /// - Zero bottom-sheet option popups: every multi-choice setting expands cleanly
@@ -98,6 +105,63 @@ class MobileSettingsView extends ConsumerWidget {
         SettingsGroupCard(
           title: strings.l10n.browsing,
           children: [
+            InlineAccordionSelector<StartupLocationMode>(
+              icon: Icons.home_outlined,
+              title: strings.l10n.startupLocationTitle,
+              currentLabel: switch (settings.startupLocationMode) {
+                StartupLocationMode.home => strings.l10n.startupModeHome,
+                StartupLocationMode.lastVisited =>
+                  strings.l10n.startupModeLastVisited,
+                StartupLocationMode.specific =>
+                  strings.l10n.startupModeSpecific,
+              },
+              selectedValue: settings.startupLocationMode,
+              options: <(StartupLocationMode, String, String?)>[
+                (
+                  StartupLocationMode.home,
+                  strings.l10n.startupModeHome,
+                  strings.l10n.startupModeHomeDesc,
+                ),
+                (
+                  StartupLocationMode.lastVisited,
+                  strings.l10n.startupModeLastVisited,
+                  strings.l10n.startupModeLastVisitedDesc,
+                ),
+                (
+                  StartupLocationMode.specific,
+                  strings.l10n.startupModeSpecific,
+                  strings.l10n.startupModeSpecificDesc,
+                ),
+              ],
+              onSelected: (mode) {
+                if (mode == StartupLocationMode.specific &&
+                    settings.startupServerId == null) {
+                  unawaited(_pickStartupLocation(context, ref));
+                } else {
+                  settingsNotifier.setStartupLocation(mode: mode);
+                }
+              },
+            ),
+            if (settings.startupLocationMode ==
+                StartupLocationMode.specific) ...[
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.my_location_rounded),
+                title: Text(strings.l10n.startupTargetLabel),
+                subtitle: Text(
+                  _startupTargetSummary(ref, settings, strings.isZh),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: TextButton(
+                  onPressed: () =>
+                      unawaited(_pickStartupLocation(context, ref)),
+                  child: Text(strings.l10n.change),
+                ),
+                onTap: () => unawaited(_pickStartupLocation(context, ref)),
+              ),
+            ],
+            const Divider(height: 1),
             SwitchListTile(
               secondary: const Icon(Icons.photo_library_outlined),
               title: Text(
@@ -408,7 +472,7 @@ class MobileSettingsView extends ConsumerWidget {
               leading: const Icon(Icons.info_outline),
               title: const Text('Orbis'),
               trailing: Text(
-                'v3.0.0',
+                'v3.0.1',
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                   fontWeight: FontWeight.w600,
@@ -424,5 +488,75 @@ class MobileSettingsView extends ConsumerWidget {
         ),
       ],
     );
+  }
+
+  static String _startupTargetSummary(
+    WidgetRef ref,
+    AppSettingsState settings,
+    bool isZh,
+  ) {
+    final strings = ref.watch(appStringsProvider);
+    final serverId = settings.startupServerId;
+    if (serverId == null || serverId.isEmpty) {
+      return strings.l10n.startupTargetNotSet;
+    }
+    if (serverId == kLocalServerId) {
+      final roots = ref.watch(localRootsProvider);
+      final isAndroid = ref.watch(isAndroidHostProvider);
+      final crumb = resolveBreadcrumbParts(
+        serverId: kLocalServerId,
+        currentPath: settings.startupPath,
+        localRoots: roots,
+        isAndroid: isAndroid,
+        isZh: isZh,
+      );
+      final rootLabel =
+          crumb.rootLabel ??
+          (roots.isNotEmpty
+              ? localRootLabel(roots.first, isZh: isZh)
+              : strings.l10n.localStorage);
+      if (crumb.relativeSegments.isEmpty) return rootLabel;
+      return '$rootLabel · /${crumb.relativeSegments.join('/')}';
+    }
+    final servers =
+        ref.watch(serverListProvider).value ?? const <ServerConfig>[];
+    final match = servers.where((s) => s.id == serverId).firstOrNull;
+    if (match == null) return strings.l10n.startupTargetNotSet;
+    return settings.startupPath == '/'
+        ? match.name
+        : '${match.name} · ${settings.startupPath}';
+  }
+
+  Future<void> _pickStartupLocation(BuildContext context, WidgetRef ref) async {
+    final strings = ref.read(appStringsProvider);
+    final settings = ref.read(appSettingsProvider);
+    final roots = ref.read(localRootsProvider);
+    final isAndroid = ref.read(isAndroidHostProvider);
+    final initialServerId = settings.startupServerId ?? kLocalServerId;
+    final initialPath = settings.startupServerId != null
+        ? settings.startupPath
+        : defaultRootPathForServer(
+            serverId: kLocalServerId,
+            localRoots: roots,
+            isAndroid: isAndroid,
+          );
+    final picked = await showOrbisDestinationPickerDialog(
+      context: context,
+      ref: ref,
+      currentServerId: initialServerId,
+      currentPath: initialPath,
+      isMove: false,
+      pickAnyLocation: true,
+      titleOverride: strings.l10n.chooseStartupLocation,
+      confirmLabelOverride: strings.ok,
+    );
+    if (picked == null) return;
+    ref
+        .read(appSettingsProvider.notifier)
+        .setStartupLocation(
+          mode: StartupLocationMode.specific,
+          serverId: picked.serverId,
+          path: picked.dirPath,
+        );
   }
 }

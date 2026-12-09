@@ -173,6 +173,28 @@ class _TvShellState extends ConsumerState<TvShell> {
         });
       }
     });
+    ref.listen<bool>(browserProvider.select((s) => s.requires2fa), (
+      prev,
+      next,
+    ) {
+      if (next && prev != true) {
+        final active = ref.read(activeServerProvider);
+        if (active != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              unawaited(
+                BrowserEntryActions.promptOpenList2fa(
+                  context,
+                  ref,
+                  serverId: active.id,
+                  siteName: active.name,
+                ),
+              );
+            }
+          });
+        }
+      }
+    });
     ref.listen<int>(playbackProgressRevisionProvider, (_, _) {
       final sid = _continueServerId ?? ref.read(activeServerIdProvider);
       if (mounted && sid != null) {

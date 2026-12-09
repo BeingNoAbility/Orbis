@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
@@ -72,6 +73,12 @@ void main() {
           coreRepositoryProvider.overrideWithValue(repo),
           secretStoreProvider.overrideWithValue(MemorySecretStore()),
           libraryStorageProvider.overrideWithValue(storage),
+          settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+          initialAppSettingsProvider.overrideWithValue(
+            const AppSettingsState(
+              startupLocationMode: StartupLocationMode.lastVisited,
+            ),
+          ),
         ],
       );
       addTearDown(container.dispose);

@@ -157,6 +157,28 @@ class FakeCoreRepository implements CoreRepository {
   /// In-memory Rust secret vault mirror (`serverId -> password`) for tests.
   final Map<String, String> serverSecrets = <String, String>{};
 
+  /// In-memory Rust JWT session token vault mirror (`serverId -> token`) for tests.
+  final Map<String, String> serverAuthTokens = <String, String>{};
+
+  /// In-memory Rust TOTP secret vault mirror (`serverId -> totpSecret`) for tests.
+  final Map<String, String> serverTotpSecrets = <String, String>{};
+
+  /// Server IDs that answer `[TWO_FACTOR_REQUIRED]` until verified via [submitServer2fa].
+  final Set<String> serversRequiring2fa = <String>{};
+
+  /// Expected 6-digit OTP code for fake 2FA validation (default `'123456'`).
+  String expected2faCode = '123456';
+
+  /// When true, [testServerConnectionWithOtp] requires [expected2faCode] for OpenList sites.
+  bool testConnectionRequires2fa = false;
+
+  /// Recorded reorder calls for assertions.
+  final List<List<String>> reorderCalls = <List<String>>[];
+
+  /// Optional seeded storage capacity keyed by `'$serverId::$path'` or `serverId`.
+  final Map<String, StorageSpaceInfo> storageSpaces =
+      <String, StorageSpaceInfo>{};
+
   /// When true every call throws.
   bool failEverything = false;
 
@@ -205,9 +227,12 @@ class FakeCoreRepository implements CoreRepository {
       createdAt: config.createdAt,
       updatedAt: config.updatedAt,
     );
-    _servers
-      ..removeWhere((server) => server.id == stored.id)
-      ..add(stored);
+    final existingIdx = _servers.indexWhere((server) => server.id == stored.id);
+    if (existingIdx >= 0) {
+      _servers[existingIdx] = stored;
+    } else {
+      _servers.add(stored);
+    }
     return stored;
   }
 
@@ -216,6 +241,66 @@ class FakeCoreRepository implements CoreRepository {
     _guard();
     _servers.removeWhere((server) => server.id == serverId);
     serverSecrets.remove(serverId);
+    serverAuthTokens.remove(serverId);
+    serverTotpSecrets.remove(serverId);
+  }
+
+  @override
+  Future<void> reorderServers(List<String> orderedIds) async {
+    _guard();
+    reorderCalls.add(List<String>.of(orderedIds));
+    final byId = <String, ServerConfig>{for (final s in _servers) s.id: s};
+    final reordered = <ServerConfig>[];
+    for (final id in orderedIds) {
+      final hit = byId.remove(id);
+      if (hit != null) reordered.add(hit);
+    }
+    reordered.addAll(byId.values);
+    _servers
+      ..clear()
+      ..addAll(reordered);
+  }
+
+  @override
+  Future<void> setServerAuthToken({
+    required String serverId,
+    required String token,
+  }) async {
+    _guard();
+    if (token.trim().isEmpty) {
+      serverAuthTokens.remove(serverId);
+    } else {
+      serverAuthTokens[serverId] = token.trim();
+      serversRequiring2fa.remove(serverId);
+    }
+  }
+
+  @override
+  Future<void> setServerTotpSecret({
+    required String serverId,
+    required String totpSecret,
+  }) async {
+    _guard();
+    if (totpSecret.trim().isEmpty) {
+      serverTotpSecrets.remove(serverId);
+    } else {
+      serverTotpSecrets[serverId] = totpSecret.trim();
+    }
+  }
+
+  @override
+  Future<String> submitServer2fa({
+    required String serverId,
+    required String otpCode,
+  }) async {
+    _guard();
+    if (otpCode.trim() != expected2faCode) {
+      throw Exception('[TWO_FACTOR_REQUIRED] invalid 2fa code');
+    }
+    serversRequiring2fa.remove(serverId);
+    final token = 'jwt-$serverId-${otpCode.trim()}';
+    serverAuthTokens[serverId] = token;
+    return token;
   }
 
   @override
@@ -244,6 +329,8 @@ class FakeCoreRepository implements CoreRepository {
   Future<void> clearServerSecret(String serverId) async {
     _guard();
     serverSecrets.remove(serverId);
+    serverAuthTokens.remove(serverId);
+    serverTotpSecrets.remove(serverId);
   }
 
   @override
@@ -256,6 +343,42 @@ class FakeCoreRepository implements CoreRepository {
       supportsDirectLink: true,
       supportsOfflineDl: false,
     );
+  }
+
+  @override
+  Future<ServerConnectionTestResult> testServerConnectionWithOtp(
+    ServerConfig config, {
+    String? otpCode,
+    String? totpSecret,
+  }) async {
+    _guard();
+    if (testConnectionRequires2fa &&
+        config.serverType == ServerType.openList &&
+        (totpSecret == null || totpSecret.trim().isEmpty)) {
+      if (otpCode == null || otpCode.trim() != expected2faCode) {
+        throw Exception('[TWO_FACTOR_REQUIRED] invalid 2fa code');
+      }
+      return ServerConnectionTestResult(
+        capabilities: await testServerConnection(config),
+        authToken: 'jwt-verified-${otpCode.trim()}',
+      );
+    }
+    return ServerConnectionTestResult(
+      capabilities: await testServerConnection(config),
+      authToken: config.serverType == ServerType.openList
+          ? 'jwt-default-session'
+          : null,
+    );
+  }
+
+  @override
+  Future<StorageSpaceInfo?> getStorageSpace(
+    String serverId, {
+    String? path,
+  }) async {
+    _guard();
+    final key = path == null || path.isEmpty ? serverId : '$serverId::$path';
+    return storageSpaces[key] ?? storageSpaces[serverId];
   }
 
   @override
@@ -403,6 +526,9 @@ class FakeCoreRepository implements CoreRepository {
   }) async {
     _guard();
     listDirectoryCalls += 1;
+    if (serversRequiring2fa.contains(serverId)) {
+      throw Exception('[TWO_FACTOR_REQUIRED] 2FA code required');
+    }
     if (lockedDirectories.contains(path) &&
         (password == null || password.isEmpty)) {
       throw Exception('[PASSWORD_REQUIRED] $path');

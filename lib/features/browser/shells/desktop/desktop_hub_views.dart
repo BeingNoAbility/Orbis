@@ -15,6 +15,7 @@ import 'package:orbis/features/browser/widgets/library_lists.dart';
 import 'package:orbis/features/browser/widgets/local_root_meta.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
+import 'package:orbis/features/browser/widgets/storage_capacity_bar.dart';
 import 'package:orbis/features/servers/local_openlist_dialog.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
@@ -272,6 +273,9 @@ class _HubSiteCard extends ConsumerWidget {
     final scheme = theme.colorScheme;
     final strings = ref.watch(appStringsProvider);
     final perms = ref.watch(serverPermissionsProvider(server.id)).value;
+    final space = ref
+        .watch(storageSpaceProvider((serverId: server.id, path: '/')))
+        .value;
     final proto = server.serverType == ServerType.openList
         ? 'OpenList'
         : 'WebDAV';
@@ -434,6 +438,10 @@ class _HubSiteCard extends ConsumerWidget {
                             color: scheme.onSurfaceVariant,
                           ),
                         ),
+                        if (space != null && space.totalBytes > 0) ...[
+                          const SizedBox(height: 8),
+                          StorageCapacityBar(space: space, compact: true),
+                        ],
                       ],
                     ),
                   ),
@@ -447,7 +455,7 @@ class _HubSiteCard extends ConsumerWidget {
   }
 }
 
-class _HubLocalCard extends StatelessWidget {
+class _HubLocalCard extends ConsumerWidget {
   const _HubLocalCard({
     required this.icon,
     required this.title,
@@ -469,10 +477,13 @@ class _HubLocalCard extends StatelessWidget {
   final VoidCallback onRemove;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
+    final space = ref
+        .watch(storageSpaceProvider((serverId: kLocalServerId, path: path)))
+        .value;
     final badgeColor = isDark
         ? const Color(0xFF14B8A6)
         : const Color(0xFF0F766E);
@@ -554,6 +565,10 @@ class _HubLocalCard extends StatelessWidget {
                             color: scheme.onSurfaceVariant,
                           ),
                         ),
+                        if (space != null && space.totalBytes > 0) ...[
+                          const SizedBox(height: 6),
+                          StorageCapacityBar(space: space, compact: true),
+                        ],
                       ],
                     ),
                   ),

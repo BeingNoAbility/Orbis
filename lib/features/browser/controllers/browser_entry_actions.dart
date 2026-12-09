@@ -13,6 +13,7 @@ import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/folder_password_dialog.dart';
+import 'package:orbis/features/browser/widgets/openlist_2fa_dialog.dart';
 import 'package:orbis/features/browser/widgets/orbis_conflict_dialog.dart';
 import 'package:orbis/features/browser/widgets/orbis_destination_picker_dialog.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
@@ -51,6 +52,7 @@ class TransferConflictOutcome {
 /// preventing double `recordVisit` calls).
 abstract final class BrowserEntryActions {
   static bool _passwordDialogOpen = false;
+  static bool _twoFactorDialogOpen = false;
 
   /// Prompts for a new folder name and creates it in the active directory.
   static Future<void> promptNewFolder(
@@ -669,15 +671,41 @@ abstract final class BrowserEntryActions {
       _passwordDialogOpen = false;
     }
   }
+
+  /// Prompts for an OpenList 6-digit 2FA verification code when a site answers
+  /// `[TWO_FACTOR_REQUIRED]`, persists the resulting JWT into OS Keychain, and
+  /// reloads the interrupted directory listing. Deduplicated against rapid events.
+  static Future<void> promptOpenList2fa(
+    BuildContext context,
+    WidgetRef ref, {
+    required String serverId,
+    required String siteName,
+  }) async {
+    if (_twoFactorDialogOpen || !context.mounted) return;
+    _twoFactorDialogOpen = true;
+    try {
+      final verified = await OpenList2faDialog.show(
+        context,
+        serverId: serverId,
+        siteName: siteName,
+      );
+      if (verified && context.mounted) {
+        await ref.read(browserProvider.notifier).refresh();
+      }
+    } finally {
+      _twoFactorDialogOpen = false;
+    }
+  }
 }
 
-/// Unified browser error & password-unlock banner shared across Desktop & Mobile.
+/// Unified browser error, password-unlock & 2FA banner shared across Desktop & Mobile.
 class BrowserErrorBanner extends ConsumerWidget {
   /// Creates the banner.
   const BrowserErrorBanner({
     required this.rawError,
     required this.requiresPassword,
     required this.currentPath,
+    this.requires2fa = false,
     this.rounded = false,
     super.key,
   });
@@ -687,6 +715,9 @@ class BrowserErrorBanner extends ConsumerWidget {
 
   /// True when the directory answered `[PASSWORD_REQUIRED]`.
   final bool requiresPassword;
+
+  /// True when the OpenList site answered `[TWO_FACTOR_REQUIRED]`.
+  final bool requires2fa;
 
   /// Current directory virtual path (for password unlock prompt).
   final String currentPath;
@@ -699,6 +730,7 @@ class BrowserErrorBanner extends ConsumerWidget {
     final strings = ref.watch(appStringsProvider);
     final activeServer = ref.watch(activeServerProvider);
     final scheme = Theme.of(context).colorScheme;
+    final needs2fa = requires2fa || rawError.contains('[TWO_FACTOR_REQUIRED]');
     final message = formatCoreError(
       rawError,
       strings,
@@ -714,7 +746,9 @@ class BrowserErrorBanner extends ConsumerWidget {
       child: Row(
         children: [
           Icon(
-            requiresPassword
+            needs2fa
+                ? Icons.verified_user_outlined
+                : requiresPassword
                 ? Icons.lock_outline_rounded
                 : Icons.error_outline_rounded,
             size: 18,
@@ -732,7 +766,22 @@ class BrowserErrorBanner extends ConsumerWidget {
               ),
             ),
           ),
-          if (requiresPassword)
+          if (needs2fa && activeServer != null)
+            TextButton(
+              onPressed: () => unawaited(
+                BrowserEntryActions.promptOpenList2fa(
+                  context,
+                  ref,
+                  serverId: activeServer.id,
+                  siteName: activeServer.name,
+                ),
+              ),
+              child: Text(
+                strings.l10n.twoFactorVerify,
+                style: TextStyle(color: scheme.onErrorContainer),
+              ),
+            )
+          else if (requiresPassword)
             TextButton(
               onPressed: () => unawaited(
                 BrowserEntryActions.promptFolderPassword(

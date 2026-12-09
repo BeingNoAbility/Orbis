@@ -23,7 +23,9 @@ use crate::proxy::LocalProxyServer;
 use crate::sidecar::SidecarManager;
 use crate::storage::local::LocalStorageProvider;
 use crate::storage::provider::StorageProvider;
-use crate::storage::{build_provider_with_clients, HttpClients};
+use crate::storage::{
+    build_provider_with_clients, build_provider_with_clients_and_auth, HttpClients,
+};
 use crate::transfer::manager::{TransferConfig, TransferManager};
 
 static APP_CORE: OnceLock<Arc<AppCore>> = OnceLock::new();
@@ -54,6 +56,10 @@ pub struct AppCore {
     providers: RwLock<HashMap<String, Arc<dyn StorageProvider>>>,
     /// In-memory-only server passwords hydrated from OS Keychain (never written to SQLite).
     server_secrets: RwLock<HashMap<String, String>>,
+    /// In-memory-only OpenList JWT session tokens hydrated from OS Keychain.
+    server_tokens: RwLock<HashMap<String, String>>,
+    /// In-memory-only optional TOTP secrets hydrated from OS Keychain.
+    server_totp_secrets: RwLock<HashMap<String, String>>,
     /// Bounded LRU cache of peeked ZIP/CBZ Central Directories keyed by `(server_id, path)`.
     archive_cache: Mutex<VecDeque<((String, String), CachedArchive)>>,
     /// Bounded TTL cache of folders known to have no cover artwork.
@@ -120,6 +126,8 @@ impl AppCore {
             sidecar,
             providers: RwLock::new(HashMap::new()),
             server_secrets: RwLock::new(HashMap::new()),
+            server_tokens: RwLock::new(HashMap::new()),
+            server_totp_secrets: RwLock::new(HashMap::new()),
             archive_cache: Mutex::new(VecDeque::new()),
             cover_misses: Mutex::new(HashMap::new()),
             cached_local_roots: std::sync::RwLock::new(None),
@@ -182,10 +190,51 @@ impl AppCore {
         self.invalidate_provider(server_id).await;
     }
 
-    /// Removes a site's password from RAM and evicts its cached provider.
+    /// Removes a site's password, cached JWT token, and TOTP secret from RAM and evicts its provider.
     pub async fn clear_server_secret(&self, server_id: &str) {
         self.server_secrets.write().await.remove(server_id);
+        self.server_tokens.write().await.remove(server_id);
+        self.server_totp_secrets.write().await.remove(server_id);
         self.invalidate_provider(server_id).await;
+    }
+
+    /// Hydrates a persisted OpenList JWT session token into RAM (never written to SQLite).
+    pub async fn set_server_auth_token(&self, server_id: &str, token: String) {
+        let trimmed = token.trim().to_string();
+        {
+            let mut tokens = self.server_tokens.write().await;
+            if trimmed.is_empty() {
+                tokens.remove(server_id);
+            } else {
+                tokens.insert(server_id.to_string(), trimmed);
+            }
+        }
+        self.invalidate_provider(server_id).await;
+    }
+
+    /// Hydrates an optional TOTP secret (Base32 / `otpauth://`) into RAM (never written to SQLite).
+    pub async fn set_server_totp_secret(&self, server_id: &str, totp_secret: String) {
+        let trimmed = totp_secret.trim().to_string();
+        {
+            let mut secrets = self.server_totp_secrets.write().await;
+            if trimmed.is_empty() {
+                secrets.remove(server_id);
+            } else {
+                secrets.insert(server_id.to_string(), trimmed);
+            }
+        }
+        self.invalidate_provider(server_id).await;
+    }
+
+    /// Submits a 6-digit OpenList 2FA OTP code on the live provider and caches the new JWT in RAM.
+    pub async fn submit_server_2fa(&self, server_id: &str, otp_code: &str) -> CoreResult<String> {
+        let provider = self.provider_for(server_id).await?;
+        let token = provider.authenticate_with_otp(otp_code).await?;
+        self.server_tokens
+            .write()
+            .await
+            .insert(server_id.to_string(), token.clone());
+        Ok(token)
     }
 
     /// Returns a cached driver for `server_id`, building and caching it on first access
@@ -215,7 +264,14 @@ impl AppCore {
                 config.password = secret.clone();
             }
         }
-        let built = self.build_provider(&config)?;
+        let initial_token = self.server_tokens.read().await.get(server_id).cloned();
+        let totp_secret = self
+            .server_totp_secrets
+            .read()
+            .await
+            .get(server_id)
+            .cloned();
+        let built = self.build_provider_with_auth(&config, initial_token, totp_secret)?;
         let mut cache = self.providers.write().await;
         let entry = cache
             .entry(server_id.to_string())
@@ -384,5 +440,15 @@ impl AppCore {
     /// Builds a driver for an ad-hoc configuration using the shared HTTP client pool.
     pub fn build_provider(&self, config: &ServerConfig) -> CoreResult<Arc<dyn StorageProvider>> {
         build_provider_with_clients(config, &self.http_clients)
+    }
+
+    /// Builds a driver for a configuration with optional hydrated JWT & TOTP secret.
+    pub fn build_provider_with_auth(
+        &self,
+        config: &ServerConfig,
+        initial_token: Option<String>,
+        totp_secret: Option<String>,
+    ) -> CoreResult<Arc<dyn StorageProvider>> {
+        build_provider_with_clients_and_auth(config, &self.http_clients, initial_token, totp_secret)
     }
 }

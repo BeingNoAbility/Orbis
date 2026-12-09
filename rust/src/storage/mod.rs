@@ -62,11 +62,24 @@ pub fn build_provider_with_clients(
     config: &ServerConfig,
     clients: &HttpClients,
 ) -> CoreResult<Arc<dyn StorageProvider>> {
+    build_provider_with_clients_and_auth(config, clients, None, None)
+}
+
+/// Builds the driver matching `config.server_type` using a shared HTTP client pool,
+/// optionally pre-seeding an OS-Keychain-persisted OpenList JWT and TOTP secret.
+pub fn build_provider_with_clients_and_auth(
+    config: &ServerConfig,
+    clients: &HttpClients,
+    initial_token: Option<String>,
+    totp_secret: Option<String>,
+) -> CoreResult<Arc<dyn StorageProvider>> {
     let client = clients.for_tls(config.allow_insecure_tls);
     match config.server_type {
-        ServerType::OpenList => Ok(Arc::new(OpenListProvider::with_client(
+        ServerType::OpenList => Ok(Arc::new(OpenListProvider::with_client_and_auth(
             config.clone(),
             client,
+            initial_token,
+            totp_secret,
         )?)),
         ServerType::WebDav => Ok(Arc::new(WebDavProvider::with_client(
             config.clone(),

@@ -91,6 +91,26 @@ pub async fn delete_server(server_id: String) -> Result<(), String> {
     ffi_async(server_api::delete_server(server_id)).await
 }
 
+/// Persists a user-defined display order for configured sites.
+pub async fn reorder_servers(ordered_ids: Vec<String>) -> Result<(), String> {
+    ffi_async(server_api::reorder_servers(ordered_ids)).await
+}
+
+/// Hydrates an OpenList JWT session token into Rust's in-memory vault.
+pub async fn set_server_auth_token(server_id: String, token: String) -> Result<(), String> {
+    ffi_async(server_api::set_server_auth_token(server_id, token)).await
+}
+
+/// Hydrates an optional Base32 / `otpauth://` TOTP secret into Rust's in-memory vault.
+pub async fn set_server_totp_secret(server_id: String, totp_secret: String) -> Result<(), String> {
+    ffi_async(server_api::set_server_totp_secret(server_id, totp_secret)).await
+}
+
+/// Submits an explicit 6-digit OpenList 2FA OTP code and returns the freshly minted JWT.
+pub async fn submit_server_2fa(server_id: String, otp_code: String) -> Result<String, String> {
+    ffi_async(server_api::submit_server_2fa(server_id, otp_code)).await
+}
+
 /// Hydrates a site's password into Rust's in-memory secret vault (never stored in SQLite).
 pub async fn set_server_secret(server_id: String, password: String) -> Result<(), String> {
     ffi_async(server_api::set_server_secret(server_id, password)).await
@@ -110,6 +130,29 @@ pub async fn clear_server_secret(server_id: String) -> Result<(), String> {
 /// Verifies connectivity/credentials of a candidate configuration.
 pub async fn test_server_connection(config: ServerConfig) -> Result<Capabilities, String> {
     ffi_async(server_api::test_server_connection(config)).await
+}
+
+/// Verifies connectivity/credentials with optional 6-digit 2FA OTP code or TOTP secret,
+/// returning capabilities plus any newly minted OpenList JWT for immediate Keychain persistence.
+pub async fn test_server_connection_with_otp(
+    config: ServerConfig,
+    otp_code: Option<String>,
+    totp_secret: Option<String>,
+) -> Result<ServerConnectionTestResult, String> {
+    ffi_async(server_api::test_server_connection_with_otp(
+        config,
+        otp_code,
+        totp_secret,
+    ))
+    .await
+}
+
+/// Queries total/used/free storage capacity for a local volume, OpenList site, or WebDAV quota.
+pub async fn get_storage_space(
+    server_id: String,
+    path: Option<String>,
+) -> Result<Option<StorageSpaceInfo>, String> {
+    ffi_async(server_api::get_storage_space(server_id, path)).await
 }
 
 /// Returns effective permissions for a configured site or host local path.

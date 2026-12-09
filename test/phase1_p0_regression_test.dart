@@ -5,7 +5,7 @@ import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/security/secret_store.dart';
-import 'package:orbis/features/browser/shells/mobile/mobile_servers_view.dart';
+import 'package:orbis/features/browser/shells/mobile/mobile_files_home.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
@@ -112,7 +112,6 @@ void main() {
 
       final initialServers = await container.read(serverListProvider.future);
       expect(initialServers, isNotEmpty);
-      final target = initialServers.first;
 
       await tester.pumpWidget(
         UncontrolledProviderScope(
@@ -124,12 +123,15 @@ void main() {
                   final servers =
                       ref.watch(serverListProvider).value ?? const [];
                   final strings = ref.watch(appStringsProvider);
-                  return MobileInlineServersView(
+                  return MobileFilesHomeView(
                     servers: servers,
-                    activeServer: target,
                     strings: strings,
-                    onSelectServer: (_) {},
-                    onSelectLocal: () {},
+                    reordering: false,
+                    onToggleReordering: (_) {},
+                    onOpenLocal: (_) {},
+                    onOpenServer: (_) {},
+                    onAddSite: () {},
+                    onRefreshCapacities: () async {},
                   );
                 },
               ),
@@ -139,8 +141,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Tap delete icon -> confirmation dialog must appear; site still intact.
-      await tester.tap(find.byIcon(Icons.delete_outline_rounded).first);
+      // Open site `⋮` menu -> tap Delete -> confirmation dialog must appear; site still intact.
+      await tester.tap(find.byIcon(Icons.more_vert_rounded).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.delete_outline_rounded));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
       expect(
@@ -156,8 +160,10 @@ void main() {
         hasLength(initialServers.length),
       );
 
-      // Tap delete again and confirm -> site is removed.
-      await tester.tap(find.byIcon(Icons.delete_outline_rounded).first);
+      // Open site `⋮` menu -> tap Delete again and confirm -> site is removed.
+      await tester.tap(find.byIcon(Icons.more_vert_rounded).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.delete_outline_rounded));
       await tester.pumpAndSettle();
       await tester.tap(
         find.descendant(

@@ -37,6 +37,37 @@ extension SecretStoreL10n on SecretStore {
   }
 }
 
+/// Isolated OS Keychain slots for OpenList JWT session tokens and optional
+/// RFC 6238 TOTP secrets without altering [SecretStore]'s core interface.
+extension SecretStoreAuthExt on SecretStore {
+  static String _tokenSlot(String serverId) => '$serverId::token';
+  static String _totpSlot(String serverId) => '$serverId::totp';
+
+  /// Reads the persisted OpenList JWT session token for [serverId].
+  Future<String?> readAuthToken(String serverId) =>
+      readPassword(_tokenSlot(serverId));
+
+  /// Persists an OpenList JWT session token for [serverId] in OS Keychain.
+  Future<void> writeAuthToken(String serverId, String token) =>
+      writePassword(_tokenSlot(serverId), token);
+
+  /// Deletes the stored OpenList JWT session token for [serverId].
+  Future<void> deleteAuthToken(String serverId) =>
+      deletePassword(_tokenSlot(serverId));
+
+  /// Reads the optional TOTP secret (Base32 / `otpauth://`) for [serverId].
+  Future<String?> readTotpSecret(String serverId) =>
+      readPassword(_totpSlot(serverId));
+
+  /// Persists the optional TOTP secret for [serverId] in OS Keychain.
+  Future<void> writeTotpSecret(String serverId, String secret) =>
+      writePassword(_totpSlot(serverId), secret);
+
+  /// Deletes the stored TOTP secret for [serverId].
+  Future<void> deleteTotpSecret(String serverId) =>
+      deletePassword(_totpSlot(serverId));
+}
+
 /// Real OS keychain vault powered by `flutter_secure_storage` with a safe
 /// session-memory fallback when running on headless hosts without a keyring.
 class PlatformKeychainSecretStore implements SecretStore {

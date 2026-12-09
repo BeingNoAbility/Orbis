@@ -281,6 +281,251 @@ pub fn open_secret(master_key: Option<&[u8; 32]>, stored: &str) -> Option<String
     String::from_utf8(pt).ok()
 }
 
+// ------------------------------------------------------------------ RFC 6238 TOTP
+
+/// Streaming FIPS 180-4 SHA-1 hasher (used exclusively for RFC 6238 TOTP HMAC-SHA1).
+#[derive(Clone)]
+struct Sha1 {
+    state: [u32; 5],
+    buf: [u8; 64],
+    buf_len: usize,
+    total_bits: u64,
+}
+
+impl Sha1 {
+    fn new() -> Self {
+        Self {
+            state: [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0],
+            buf: [0u8; 64],
+            buf_len: 0,
+            total_bits: 0,
+        }
+    }
+
+    fn compress(state: &mut [u32; 5], block: &[u8; 64]) {
+        let mut w = [0u32; 80];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                block[i * 4],
+                block[i * 4 + 1],
+                block[i * 4 + 2],
+                block[i * 4 + 3],
+            ]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = *state;
+        for (i, &wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | ((!b) & d), 0x5a827999u32),
+                20..=39 => (b ^ c ^ d, 0x6ed9eba1u32),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8f1bbcdcu32),
+                _ => (b ^ c ^ d, 0xca62c1d6u32),
+            };
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        state[0] = state[0].wrapping_add(a);
+        state[1] = state[1].wrapping_add(b);
+        state[2] = state[2].wrapping_add(c);
+        state[3] = state[3].wrapping_add(d);
+        state[4] = state[4].wrapping_add(e);
+    }
+
+    fn update(&mut self, mut data: &[u8]) {
+        self.total_bits = self.total_bits.wrapping_add((data.len() as u64) * 8);
+        if self.buf_len > 0 {
+            let need = 64 - self.buf_len;
+            if data.len() < need {
+                self.buf[self.buf_len..self.buf_len + data.len()].copy_from_slice(data);
+                self.buf_len += data.len();
+                return;
+            }
+            self.buf[self.buf_len..64].copy_from_slice(&data[..need]);
+            let block = self.buf;
+            Self::compress(&mut self.state, &block);
+            self.buf_len = 0;
+            data = &data[need..];
+        }
+        while data.len() >= 64 {
+            let mut block = [0u8; 64];
+            block.copy_from_slice(&data[..64]);
+            Self::compress(&mut self.state, &block);
+            data = &data[64..];
+        }
+        if !data.is_empty() {
+            self.buf[..data.len()].copy_from_slice(data);
+            self.buf_len = data.len();
+        }
+    }
+
+    fn finalize_bytes(mut self) -> [u8; 20] {
+        self.buf[self.buf_len] = 0x80;
+        self.buf_len += 1;
+        if self.buf_len > 56 {
+            for b in &mut self.buf[self.buf_len..64] {
+                *b = 0;
+            }
+            let block = self.buf;
+            Self::compress(&mut self.state, &block);
+            self.buf_len = 0;
+        }
+        for b in &mut self.buf[self.buf_len..56] {
+            *b = 0;
+        }
+        self.buf[56..64].copy_from_slice(&self.total_bits.to_be_bytes());
+        let block = self.buf;
+        Self::compress(&mut self.state, &block);
+        let mut out = [0u8; 20];
+        for (i, word) in self.state.iter().enumerate() {
+            out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+        }
+        out
+    }
+}
+
+fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut h = Sha1::new();
+    h.update(data);
+    h.finalize_bytes()
+}
+
+/// RFC 2104 HMAC-SHA1 (used by RFC 6238 TOTP).
+pub fn hmac_sha1(key: &[u8], data: &[u8]) -> [u8; 20] {
+    let mut k_block = [0u8; 64];
+    if key.len() > 64 {
+        let hashed = sha1(key);
+        k_block[..20].copy_from_slice(&hashed);
+    } else {
+        k_block[..key.len()].copy_from_slice(key);
+    }
+    let mut ipad = [0x36u8; 64];
+    let mut opad = [0x5cu8; 64];
+    for i in 0..64 {
+        ipad[i] ^= k_block[i];
+        opad[i] ^= k_block[i];
+    }
+    let mut inner = Sha1::new();
+    inner.update(&ipad);
+    inner.update(data);
+    let inner_digest = inner.finalize_bytes();
+
+    let mut outer = Sha1::new();
+    outer.update(&opad);
+    outer.update(&inner_digest);
+    outer.finalize_bytes()
+}
+
+/// Decodes RFC 4648 Base32 (case-insensitive, ignoring spaces, hyphens, and `=` padding).
+pub fn base32_decode(raw: &str) -> Option<Vec<u8>> {
+    let mut buffer: u32 = 0;
+    let mut bits_left: u32 = 0;
+    let mut out = Vec::new();
+    for ch in raw.chars() {
+        if ch.is_whitespace() || ch == '-' || ch == '=' {
+            continue;
+        }
+        let val: u32 = match ch.to_ascii_uppercase() {
+            'A'..='Z' => (ch.to_ascii_uppercase() as u32) - ('A' as u32),
+            '2'..='7' => (ch as u32) - ('2' as u32) + 26,
+            _ => return None,
+        };
+        buffer = (buffer << 5) | val;
+        bits_left += 5;
+        if bits_left >= 8 {
+            bits_left -= 8;
+            out.push(((buffer >> bits_left) & 0xff) as u8);
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// Parsed RFC 6238 TOTP parameters (from raw Base32 secret or `otpauth://totp/...` URI).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TotpConfig {
+    pub secret_bytes: Vec<u8>,
+    pub digits: u32,
+    pub period_secs: u64,
+}
+
+/// Parses either a raw Base32 TOTP secret or an `otpauth://totp/...` URI.
+pub fn parse_totp_secret(raw: &str) -> Option<TotpConfig> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut digits = 6u32;
+    let mut period_secs = 30u64;
+    let secret_str = if trimmed.to_ascii_lowercase().starts_with("otpauth://") {
+        let parsed = url::Url::parse(trimmed).ok()?;
+        let mut found_secret: Option<String> = None;
+        for (k, v) in parsed.query_pairs() {
+            if k.eq_ignore_ascii_case("secret") {
+                found_secret = Some(v.into_owned());
+            } else if k.eq_ignore_ascii_case("digits") {
+                if let Ok(d) = v.parse::<u32>() {
+                    if (6..=8).contains(&d) {
+                        digits = d;
+                    }
+                }
+            } else if k.eq_ignore_ascii_case("period") {
+                if let Ok(p) = v.parse::<u64>() {
+                    if p > 0 {
+                        period_secs = p;
+                    }
+                }
+            }
+        }
+        found_secret?
+    } else {
+        trimmed.to_string()
+    };
+    let secret_bytes = base32_decode(&secret_str)?;
+    Some(TotpConfig {
+        secret_bytes,
+        digits,
+        period_secs,
+    })
+}
+
+/// Generates an RFC 6238 TOTP code for `unix_secs` using HMAC-SHA1.
+pub fn generate_totp_code(raw_secret: &str, unix_secs: u64) -> Option<String> {
+    let cfg = parse_totp_secret(raw_secret)?;
+    let counter = unix_secs / cfg.period_secs.max(1);
+    let mac = hmac_sha1(&cfg.secret_bytes, &counter.to_be_bytes());
+    let offset = (mac[19] & 0x0f) as usize;
+    let binary = (((mac[offset] & 0x7f) as u32) << 24)
+        | ((mac[offset + 1] as u32) << 16)
+        | ((mac[offset + 2] as u32) << 8)
+        | (mac[offset + 3] as u32);
+    let modulo = 10u32.pow(cfg.digits);
+    let code = binary % modulo;
+    Some(format!("{code:0width$}", width = cfg.digits as usize))
+}
+
+/// Generates the current system-clock RFC 6238 TOTP code.
+pub fn generate_current_totp_code(raw_secret: &str) -> Option<String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    generate_totp_code(raw_secret, now)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,5 +557,31 @@ mod tests {
             open_secret(Some(&key), "legacy-plain").as_deref(),
             Some("legacy-plain")
         );
+    }
+
+    #[test]
+    fn totp_matches_rfc_6238_sha1_vectors_and_otpauth_uri() {
+        // RFC 6238 Appendix B ASCII test key "12345678901234567890" -> Base32:
+        // "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+        const RFC_KEY_B32: &str = "GEZD GNBV GY3T QOJQ GEZD GNBV GY3T QOJQ";
+        // T=59s -> 8-digit 94287082 -> 6-digit 287082
+        assert_eq!(
+            generate_totp_code(RFC_KEY_B32, 59).as_deref(),
+            Some("287082")
+        );
+        // T=1111111109s -> 8-digit 07081804 -> 6-digit 081804
+        assert_eq!(
+            generate_totp_code(RFC_KEY_B32, 1_111_111_109).as_deref(),
+            Some("081804")
+        );
+        // T=1234567890s -> 8-digit 89005924 -> 6-digit 005924
+        assert_eq!(
+            generate_totp_code(RFC_KEY_B32, 1_234_567_890).as_deref(),
+            Some("005924")
+        );
+        // otpauth:// URI with custom digits=8
+        let uri = "otpauth://totp/OpenList:admin?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=OpenList&digits=8&period=30";
+        assert_eq!(generate_totp_code(uri, 59).as_deref(), Some("94287082"));
+        assert!(parse_totp_secret("not-valid-***").is_none());
     }
 }

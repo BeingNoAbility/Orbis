@@ -71,6 +71,11 @@ final formFactorOverrideProvider = Provider<AppFormFactor?>((ref) => null);
 /// Native Android TV / Leanback detection resolved once at startup.
 final nativeAndroidTvProvider = Provider<bool>((ref) => false);
 
+/// True when running on an Android host (overridable in headless widget tests).
+final isAndroidHostProvider = Provider<bool>(
+  (ref) => !kIsWeb && Platform.isAndroid,
+);
+
 /// Persisted theme mode proxy (delegates to [appSettingsProvider]).
 class ThemeModeNotifier extends Notifier<ThemeMode> {
   @override

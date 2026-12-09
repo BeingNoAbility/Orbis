@@ -461,3 +461,22 @@ async fn local_copy_rejects_self_nesting_into_subdirectory() {
         "unexpected error: {msg}"
     );
 }
+
+#[tokio::test]
+async fn local_storage_space_reports_real_volume_capacity() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let provider = LocalStorageProvider::new();
+    let vpath = fs_path_to_local_virtual(dir.path());
+    let space = provider
+        .storage_space(&vpath)
+        .await
+        .expect("storage_space")
+        .expect("host filesystem must report real capacity");
+    assert!(space.total_bytes > 0);
+    assert!(space.free_bytes >= 0);
+    assert!(space.used_bytes >= 0);
+    assert!(space.used_bytes <= space.total_bytes);
+    assert!(space.free_bytes <= space.total_bytes);
+    assert!(!space.is_aggregated);
+    assert_eq!(space.mount_count, 1);
+}

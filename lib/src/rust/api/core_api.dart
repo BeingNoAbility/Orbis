@@ -26,6 +26,37 @@ Future<ServerConfig> upsertServer({required ServerConfig config}) =>
 Future<void> deleteServer({required String serverId}) =>
     RustLib.instance.api.crateApiCoreApiDeleteServer(serverId: serverId);
 
+/// Persists a user-defined display order for configured sites.
+Future<void> reorderServers({required List<String> orderedIds}) =>
+    RustLib.instance.api.crateApiCoreApiReorderServers(orderedIds: orderedIds);
+
+/// Hydrates an OpenList JWT session token into Rust's in-memory vault.
+Future<void> setServerAuthToken({
+  required String serverId,
+  required String token,
+}) => RustLib.instance.api.crateApiCoreApiSetServerAuthToken(
+  serverId: serverId,
+  token: token,
+);
+
+/// Hydrates an optional Base32 / `otpauth://` TOTP secret into Rust's in-memory vault.
+Future<void> setServerTotpSecret({
+  required String serverId,
+  required String totpSecret,
+}) => RustLib.instance.api.crateApiCoreApiSetServerTotpSecret(
+  serverId: serverId,
+  totpSecret: totpSecret,
+);
+
+/// Submits an explicit 6-digit OpenList 2FA OTP code and returns the freshly minted JWT.
+Future<String> submitServer2Fa({
+  required String serverId,
+  required String otpCode,
+}) => RustLib.instance.api.crateApiCoreApiSubmitServer2Fa(
+  serverId: serverId,
+  otpCode: otpCode,
+);
+
 /// Hydrates a site's password into Rust's in-memory secret vault (never stored in SQLite).
 Future<void> setServerSecret({
   required String serverId,
@@ -47,6 +78,27 @@ Future<void> clearServerSecret({required String serverId}) =>
 /// Verifies connectivity/credentials of a candidate configuration.
 Future<Capabilities> testServerConnection({required ServerConfig config}) =>
     RustLib.instance.api.crateApiCoreApiTestServerConnection(config: config);
+
+/// Verifies connectivity/credentials with optional 6-digit 2FA OTP code or TOTP secret,
+/// returning capabilities plus any newly minted OpenList JWT for immediate Keychain persistence.
+Future<ServerConnectionTestResult> testServerConnectionWithOtp({
+  required ServerConfig config,
+  String? otpCode,
+  String? totpSecret,
+}) => RustLib.instance.api.crateApiCoreApiTestServerConnectionWithOtp(
+  config: config,
+  otpCode: otpCode,
+  totpSecret: totpSecret,
+);
+
+/// Queries total/used/free storage capacity for a local volume, OpenList site, or WebDAV quota.
+Future<StorageSpaceInfo?> getStorageSpace({
+  required String serverId,
+  String? path,
+}) => RustLib.instance.api.crateApiCoreApiGetStorageSpace(
+  serverId: serverId,
+  path: path,
+);
 
 /// Returns effective permissions for a configured site or host local path.
 Future<AccountPermissions> getServerPermissions({

@@ -15,7 +15,7 @@ use crate::error::{CoreError, CoreResult};
 use crate::models::{
     file_name_of, infer_file_type, join_virtual_path, normalize_base_url, normalize_virtual_path,
     parent_virtual_path, AccountPermissions, Capabilities, DirPage, FileEntry, HeaderPair,
-    OfflineDownloadTask, ResolvedStream, ServerConfig, ShareLinkInfo,
+    OfflineDownloadTask, ResolvedStream, ServerConfig, ShareLinkInfo, StorageSpaceInfo,
 };
 
 /// OpenList wraps every payload in this envelope.
@@ -43,6 +43,16 @@ struct FsListData {
     total: i64,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct MountDetails {
+    #[serde(default)]
+    total_space: i64,
+    #[serde(default)]
+    used_space: i64,
+    #[serde(default)]
+    free_space: i64,
+}
+
 #[derive(Debug, Deserialize)]
 struct OpenListItem {
     #[serde(default)]
@@ -57,6 +67,8 @@ struct OpenListItem {
     sign: Option<String>,
     #[serde(default)]
     thumb: Option<String>,
+    #[serde(default)]
+    mount_details: Option<MountDetails>,
 }
 
 /// `/api/fs/get` payload.
@@ -79,6 +91,8 @@ struct FsGetData {
     /// Some OpenList builds emit an object, others a JSON-encoded string.
     #[serde(default)]
     header: Option<serde_json::Value>,
+    #[serde(default)]
+    mount_details: Option<MountDetails>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -112,6 +126,9 @@ struct MeData {
     /// and `/api/fs/list` expect paths relative to it.
     #[serde(default)]
     base_path: String,
+    /// True when the OpenList user account has TOTP 2FA enabled.
+    #[serde(default)]
+    otp: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -159,6 +176,11 @@ impl From<OpenListOfflineTask> for OfflineDownloadTask {
 struct TokenState {
     token: Option<String>,
     epoch: u64,
+    /// Short-circuits background requests after OpenList returns `code: 402` so
+    /// concurrent probes never exhaust OpenList's IP brute-force `LoginCache`.
+    needs_2fa: bool,
+    /// Set once `/api/me` reports `otp: true` or a 2FA challenge/login occurred.
+    account_has_2fa: bool,
 }
 
 /// OpenList native driver.
@@ -168,6 +190,8 @@ pub struct OpenListProvider {
     root_prefix: String,
     http: reqwest::Client,
     token: RwLock<TokenState>,
+    /// Optional Base32 / `otpauth://` TOTP secret hydrated from OS Keychain only.
+    totp_secret: Option<String>,
     /// Cached `/api/me` effective account permissions.
     cached_permissions: RwLock<Option<AccountPermissions>>,
     /// Cached `/api/me` server-side `base_path` (normalized; empty string for `/`).
@@ -193,6 +217,17 @@ impl OpenListProvider {
 
     /// Builds a driver around an injected HTTP client (used by `AppCore` and tests).
     pub fn with_client(config: ServerConfig, http: reqwest::Client) -> CoreResult<Self> {
+        Self::with_client_and_auth(config, http, None, None)
+    }
+
+    /// Builds a driver with optional OS-Keychain-hydrated JWT session token and
+    /// optional RFC 6238 TOTP secret for automatic 2FA renewal.
+    pub fn with_client_and_auth(
+        config: ServerConfig,
+        http: reqwest::Client,
+        initial_token: Option<String>,
+        totp_secret: Option<String>,
+    ) -> CoreResult<Self> {
         let config = config.normalized();
         let base_url = normalize_base_url(&config.base_url);
         if base_url.is_empty() {
@@ -206,12 +241,25 @@ impl OpenListProvider {
         } else {
             norm_root
         };
+        let clean_token = initial_token
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        let clean_totp = totp_secret
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let initial_state = TokenState {
+            token: clean_token,
+            epoch: 0,
+            needs_2fa: false,
+            account_has_2fa: clean_totp.is_some(),
+        };
         Ok(Self {
             config,
             base_url,
             root_prefix,
             http,
-            token: RwLock::new(TokenState::default()),
+            token: RwLock::new(initial_state),
+            totp_secret: clean_totp,
             cached_permissions: RwLock::new(None),
             cached_base_path: RwLock::new(None),
             auth_refresh_lock: Mutex::new(()),
@@ -247,6 +295,11 @@ impl OpenListProvider {
             if let Some(token) = guard.token.clone() {
                 return Ok((Some(token), guard.epoch));
             }
+            if guard.needs_2fa && self.totp_secret.is_none() {
+                return Err(CoreError::TwoFactorRequired(
+                    "2FA verification code required".to_string(),
+                ));
+            }
         }
         self.refresh_token_singleflight(None).await
     }
@@ -263,7 +316,7 @@ impl OpenListProvider {
         }
         let _refresh_guard = self.auth_refresh_lock.lock().await;
         {
-            let guard = self.token.read().await;
+            let mut guard = self.token.write().await;
             if let Some(token) = guard.token.clone() {
                 let already_refreshed = match failed_epoch {
                     Some(bad) => guard.epoch != bad,
@@ -273,17 +326,49 @@ impl OpenListProvider {
                     return Ok((Some(token), guard.epoch));
                 }
             }
+            if guard.needs_2fa && self.totp_secret.is_none() {
+                return Err(CoreError::TwoFactorRequired(
+                    "2FA verification code required".to_string(),
+                ));
+            }
+            // If we already know this account uses 2FA (from `/api/me` or a prior
+            // 2FA login) and no automatic TOTP secret is configured, do not burn an
+            // unauthenticated login attempt against OpenList's IP lockout counter.
+            if failed_epoch.is_some() && guard.account_has_2fa && self.totp_secret.is_none() {
+                guard.token = None;
+                guard.needs_2fa = true;
+                return Err(CoreError::TwoFactorRequired(
+                    "session expired; 2FA verification code required".to_string(),
+                ));
+            }
         }
-        let (token, epoch) = self.login_locked().await?;
+        let (token, epoch) = self.login_locked(None).await?;
         Ok((Some(token), epoch))
     }
 
     /// Performs `POST /api/auth/login` under `auth_refresh_lock` and advances the token epoch.
-    async fn login_locked(&self) -> CoreResult<(String, u64)> {
-        let body = serde_json::json!({
-            "username": self.config.username,
-            "password": self.config.password,
-        });
+    async fn login_locked(&self, explicit_otp: Option<&str>) -> CoreResult<(String, u64)> {
+        let otp_code = explicit_otp
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                self.totp_secret
+                    .as_deref()
+                    .and_then(crate::crypto::generate_current_totp_code)
+            });
+        let had_otp = otp_code.is_some();
+        let body = match otp_code {
+            Some(code) => serde_json::json!({
+                "username": self.config.username,
+                "password": self.config.password,
+                "otp_code": code,
+            }),
+            None => serde_json::json!({
+                "username": self.config.username,
+                "password": self.config.password,
+            }),
+        };
         let resp = self
             .http
             .post(self.endpoint("/api/auth/login"))
@@ -294,19 +379,43 @@ impl OpenListProvider {
         let token = match (parsed.code, parsed.data) {
             (200, Some(data)) if !data.token.is_empty() => data.token,
             (code, _) => {
-                return Err(map_code(code, &parsed.message, "/api/auth/login"));
+                let err = map_code(code, &parsed.message, "/api/auth/login");
+                if matches!(err, CoreError::TwoFactorRequired(_)) {
+                    let mut guard = self.token.write().await;
+                    guard.token = None;
+                    guard.needs_2fa = true;
+                    guard.account_has_2fa = true;
+                }
+                return Err(err);
             }
         };
         let mut guard = self.token.write().await;
         guard.epoch = guard.epoch.wrapping_add(1);
         guard.token = Some(token.clone());
+        guard.needs_2fa = false;
+        if had_otp {
+            guard.account_has_2fa = true;
+        }
         Ok((token, guard.epoch))
     }
 
     /// Performs a fresh login (used by `test_connection`).
     async fn login(&self) -> CoreResult<String> {
         let _refresh_guard = self.auth_refresh_lock.lock().await;
-        let (token, _) = self.login_locked().await?;
+        let (token, _) = self.login_locked(None).await?;
+        Ok(token)
+    }
+
+    /// Performs a fresh login with an explicit 6-digit OTP code.
+    pub async fn login_with_otp(&self, otp_code: &str) -> CoreResult<String> {
+        let trimmed = otp_code.trim();
+        if trimmed.is_empty() {
+            return Err(CoreError::TwoFactorRequired(
+                "2FA verification code must not be empty".to_string(),
+            ));
+        }
+        let _refresh_guard = self.auth_refresh_lock.lock().await;
+        let (token, _) = self.login_locked(Some(trimmed)).await?;
         Ok(token)
     }
 
@@ -461,6 +570,9 @@ impl OpenListProvider {
     /// Fetches and caches `/api/me` account permissions + server-side `base_path`.
     async fn fetch_and_cache_me(&self) -> CoreResult<(AccountPermissions, String)> {
         let me = self.get_json::<MeData>("/api/me").await?;
+        if me.otp {
+            self.token.write().await.account_has_2fa = true;
+        }
         let resolved = AccountPermissions::from_openlist_mask(me.role, me.permission);
         let base_path = Self::normalize_server_base_path(&me.base_path);
         *self.cached_permissions.write().await = Some(resolved.clone());
@@ -584,6 +696,10 @@ fn retry_after_secs(resp: &reqwest::Response) -> Option<i64> {
 fn map_code(code: i32, message: &str, path: &str) -> CoreError {
     let lower = message.to_ascii_lowercase();
     match code {
+        402 => CoreError::TwoFactorRequired(message.to_string()),
+        400 if path == "/api/auth/login" && (lower.contains("2fa") || lower.contains("otp")) => {
+            CoreError::TwoFactorRequired(message.to_string())
+        }
         401 => CoreError::Auth(message.to_string()),
         403 if lower.contains("password") => CoreError::PasswordRequired(path.to_string()),
         403 if lower.contains("exist") => CoreError::Conflict(message.to_string()),
@@ -620,6 +736,32 @@ fn parse_unix_seconds(raw: &str) -> i64 {
         return dt.and_utc().timestamp();
     }
     0
+}
+
+/// Normalizes OpenList `mount_details` into [`StorageSpaceInfo`].
+fn mount_details_to_space(d: MountDetails) -> Option<StorageSpaceInfo> {
+    if d.total_space <= 0 {
+        return None;
+    }
+    let free = if d.free_space > 0 {
+        d.free_space.min(d.total_space)
+    } else if d.used_space >= 0 {
+        d.total_space.saturating_sub(d.used_space).max(0)
+    } else {
+        0
+    };
+    let used = if d.used_space > 0 {
+        d.used_space.min(d.total_space)
+    } else {
+        d.total_space.saturating_sub(free).max(0)
+    };
+    Some(StorageSpaceInfo {
+        total_bytes: d.total_space,
+        used_bytes: used,
+        free_bytes: free,
+        is_aggregated: false,
+        mount_count: 1,
+    })
 }
 
 /// Normalizes the `header` field of `/api/fs/get` into `Vec<HeaderPair>`.
@@ -670,6 +812,7 @@ impl StorageProvider for OpenListProvider {
         }
         match self.fetch_and_cache_me().await {
             Ok((resolved, _)) => Ok(resolved),
+            Err(CoreError::TwoFactorRequired(_)) => Ok(AccountPermissions::read_only()),
             // Do NOT cache transient/pre-hydration failures as full write permissions;
             // subsequent calls after secret hydration or reconnect will probe cleanly.
             Err(_) => Ok(AccountPermissions::full_no_offline()),
@@ -682,6 +825,92 @@ impl StorageProvider for OpenListProvider {
         } else {
             self.login().await.map(|_| ())
         }
+    }
+
+    async fn authenticate_with_otp(&self, otp_code: &str) -> CoreResult<String> {
+        self.login_with_otp(otp_code).await
+    }
+
+    async fn current_auth_token(&self) -> Option<String> {
+        self.token.read().await.token.clone()
+    }
+
+    async fn storage_space(&self, path: &str) -> CoreResult<Option<StorageSpaceInfo>> {
+        // OpenList only attaches `mount_details` for authenticated non-guest accounts.
+        if self.anonymous() {
+            return Ok(None);
+        }
+        {
+            let guard = self.token.read().await;
+            if guard.needs_2fa && self.totp_secret.is_none() {
+                return Ok(None);
+            }
+        }
+        let target = normalize_virtual_path(path);
+        let remote = self.remote_path(&target);
+
+        // 1. Check whether `target` itself sits on a storage mount reporting `mount_details`.
+        let get_body = serde_json::json!({
+            "path": remote,
+            "password": "",
+        });
+        if let Ok(data) = self
+            .post::<FsGetData>("/api/fs/get", get_body, &target)
+            .await
+        {
+            if let Some(space) = data.mount_details.and_then(mount_details_to_space) {
+                return Ok(Some(space));
+            }
+        }
+
+        // 2. Otherwise inspect immediate mounted children under `target` (the standard
+        //    multi-mount OpenList root `/` layout) and aggregate distinct volumes.
+        let list_body = serde_json::json!({
+            "path": remote,
+            "password": "",
+            "page": 1,
+            "per_page": 0,
+            "refresh": false,
+        });
+        let Ok(list_data) = self
+            .post::<FsListData>("/api/fs/list", list_body, &target)
+            .await
+        else {
+            return Ok(None);
+        };
+        let items = list_data.content.unwrap_or_default();
+        let mut seen_volumes = std::collections::HashSet::<(i64, i64)>::new();
+        let mut total_bytes: i64 = 0;
+        let mut used_bytes: i64 = 0;
+        let mut free_bytes: i64 = 0;
+        let mut mount_count: i32 = 0;
+        for item in items {
+            let Some(details) = item.mount_details else {
+                continue;
+            };
+            let Some(space) = mount_details_to_space(details) else {
+                continue;
+            };
+            // Deduplicate identical `(total_bytes, free_bytes)` pairs so multiple local
+            // directories mounted from the same NAS partition are not double-counted.
+            if !seen_volumes.insert((space.total_bytes, space.free_bytes)) {
+                continue;
+            }
+            total_bytes = total_bytes.saturating_add(space.total_bytes);
+            used_bytes = used_bytes.saturating_add(space.used_bytes);
+            free_bytes = free_bytes.saturating_add(space.free_bytes);
+            mount_count += 1;
+        }
+        if mount_count == 0 || total_bytes <= 0 {
+            return Ok(None);
+        }
+        Ok(Some(StorageSpaceInfo {
+            total_bytes,
+            used_bytes,
+            free_bytes,
+            is_aggregated: mount_count > 1,
+            mount_count,
+        }))
     }
 
     async fn list_dir(

@@ -11,6 +11,8 @@ pub enum CoreError {
     Network(String),
     #[error("authentication failed: {0}")]
     Auth(String),
+    #[error("two-factor authentication required: {0}")]
+    TwoFactorRequired(String),
     #[error("permission denied: {0}")]
     PermissionDenied(String),
     #[error("resource conflict: {0}")]
@@ -41,6 +43,7 @@ impl CoreError {
     pub fn to_ffi_string(&self) -> String {
         match self {
             CoreError::Auth(m) => format!("[AUTH] {m}"),
+            CoreError::TwoFactorRequired(m) => format!("[TWO_FACTOR_REQUIRED] {m}"),
             CoreError::PermissionDenied(m) => format!("[PERMISSION_DENIED] {m}"),
             CoreError::Conflict(m) => format!("[CONFLICT] {m}"),
             CoreError::PasswordRequired(p) => format!("[PASSWORD_REQUIRED] {p}"),
@@ -94,6 +97,10 @@ mod tests {
     #[test]
     fn ffi_string_carries_structured_prefixes() {
         assert_eq!(CoreError::Auth("bad".into()).to_ffi_string(), "[AUTH] bad");
+        assert_eq!(
+            CoreError::TwoFactorRequired("otp required".into()).to_ffi_string(),
+            "[TWO_FACTOR_REQUIRED] otp required"
+        );
         assert_eq!(
             CoreError::PermissionDenied("read-only".into()).to_ffi_string(),
             "[PERMISSION_DENIED] read-only"

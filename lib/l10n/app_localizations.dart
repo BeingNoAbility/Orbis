@@ -5246,6 +5246,210 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Move to right pane'**
   String get moveToRightPane;
+
+  /// No description provided for @twoFactorRequiredTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Two-Factor Authentication (2FA)'**
+  String get twoFactorRequiredTitle;
+
+  /// No description provided for @twoFactorRequiredError.
+  ///
+  /// In en, this message translates to:
+  /// **'Two-factor authentication required. Enter the 6-digit code from your authenticator app.'**
+  String get twoFactorRequiredError;
+
+  /// No description provided for @twoFactorCodeLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'2FA Verification Code'**
+  String get twoFactorCodeLabel;
+
+  /// No description provided for @twoFactorCodeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'6-digit code'**
+  String get twoFactorCodeHint;
+
+  /// No description provided for @twoFactorEnterCodePrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'\"{site}\" requires two-factor verification or its session expired. Enter the 6-digit code from your authenticator app:'**
+  String twoFactorEnterCodePrompt(Object site);
+
+  /// No description provided for @twoFactorInvalidCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Invalid or expired verification code. Please try again.'**
+  String get twoFactorInvalidCode;
+
+  /// No description provided for @twoFactorVerify.
+  ///
+  /// In en, this message translates to:
+  /// **'Verify & Sign In'**
+  String get twoFactorVerify;
+
+  /// No description provided for @twoFactorVerifying.
+  ///
+  /// In en, this message translates to:
+  /// **'Verifying…'**
+  String get twoFactorVerifying;
+
+  /// No description provided for @twoFactorTotpSecretLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-2FA Secret (TOTP, Optional)'**
+  String get twoFactorTotpSecretLabel;
+
+  /// No description provided for @twoFactorTotpSecretHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Base32 key or otpauth:// URI; leave empty to enter 6-digit codes manually'**
+  String get twoFactorTotpSecretHint;
+
+  /// No description provided for @twoFactorFormPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'This account requires 2FA. Enter the 6-digit code from your authenticator app to test or save.'**
+  String get twoFactorFormPrompt;
+
+  /// No description provided for @reorderSites.
+  ///
+  /// In en, this message translates to:
+  /// **'Reorder'**
+  String get reorderSites;
+
+  /// No description provided for @doneReordering.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get doneReordering;
+
+  /// No description provided for @dragToReorderSites.
+  ///
+  /// In en, this message translates to:
+  /// **'Drag handles on the right to reorder sites'**
+  String get dragToReorderSites;
+
+  /// No description provided for @setAsStartupLocation.
+  ///
+  /// In en, this message translates to:
+  /// **'Set as startup location'**
+  String get setAsStartupLocation;
+
+  /// No description provided for @startupLocationBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Startup'**
+  String get startupLocationBadge;
+
+  /// No description provided for @startupLocationUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Set \"{name}\" as startup location'**
+  String startupLocationUpdated(Object name);
+
+  /// No description provided for @externalVolume.
+  ///
+  /// In en, this message translates to:
+  /// **'External Volume'**
+  String get externalVolume;
+
+  /// No description provided for @permissionRequiredBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Permission'**
+  String get permissionRequiredBadge;
+
+  /// No description provided for @emptySitesHomeSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect an OpenList or WebDAV site to manage cloud and local files in one place.'**
+  String get emptySitesHomeSubtitle;
+
+  /// No description provided for @moveUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Move up'**
+  String get moveUp;
+
+  /// No description provided for @moveDown.
+  ///
+  /// In en, this message translates to:
+  /// **'Move down'**
+  String get moveDown;
+
+  /// No description provided for @startupLocationTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Startup Location'**
+  String get startupLocationTitle;
+
+  /// No description provided for @startupModeHome.
+  ///
+  /// In en, this message translates to:
+  /// **'Files Home (Recommended)'**
+  String get startupModeHome;
+
+  /// No description provided for @startupModeHomeDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Show Local Storage and Sites overview on every launch'**
+  String get startupModeHomeDesc;
+
+  /// No description provided for @startupModeLastVisited.
+  ///
+  /// In en, this message translates to:
+  /// **'Last Visited Location'**
+  String get startupModeLastVisited;
+
+  /// No description provided for @startupModeLastVisitedDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Resume the last browsed storage and folder'**
+  String get startupModeLastVisitedDesc;
+
+  /// No description provided for @startupModeSpecific.
+  ///
+  /// In en, this message translates to:
+  /// **'Specific Location'**
+  String get startupModeSpecific;
+
+  /// No description provided for @startupModeSpecificDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Open a chosen local folder or remote site on launch'**
+  String get startupModeSpecificDesc;
+
+  /// No description provided for @startupTargetLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Selected Startup Location'**
+  String get startupTargetLabel;
+
+  /// No description provided for @chooseStartupLocation.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose Startup Location'**
+  String get chooseStartupLocation;
+
+  /// No description provided for @startupTargetNotSet.
+  ///
+  /// In en, this message translates to:
+  /// **'Not set — tap to choose'**
+  String get startupTargetNotSet;
+
+  /// No description provided for @storageUsageSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'{used} used / {total} total · {free} free'**
+  String storageUsageSummary(Object used, Object total, Object free);
+
+  /// No description provided for @storageUsageAggregated.
+  ///
+  /// In en, this message translates to:
+  /// **'{used} used / {total} total ({count} mounts)'**
+  String storageUsageAggregated(Object used, Object total, Object count);
 }
 
 class _AppLocalizationsDelegate

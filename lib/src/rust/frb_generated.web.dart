@@ -70,6 +70,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerConfig dco_decode_box_autoadd_server_config(dynamic raw);
 
   @protected
+  StorageSpaceInfo dco_decode_box_autoadd_storage_space_info(dynamic raw);
+
+  @protected
   CacheStats dco_decode_cache_stats(dynamic raw);
 
   @protected
@@ -173,6 +176,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerConfig? dco_decode_opt_box_autoadd_server_config(dynamic raw);
 
   @protected
+  StorageSpaceInfo? dco_decode_opt_box_autoadd_storage_space_info(dynamic raw);
+
+  @protected
   PairingSessionInfo dco_decode_pairing_session_info(dynamic raw);
 
   @protected
@@ -185,6 +191,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerConfig dco_decode_server_config(dynamic raw);
 
   @protected
+  ServerConnectionTestResult dco_decode_server_connection_test_result(
+    dynamic raw,
+  );
+
+  @protected
   ServerType dco_decode_server_type(dynamic raw);
 
   @protected
@@ -192,6 +203,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SidecarPhase dco_decode_sidecar_phase(dynamic raw);
+
+  @protected
+  StorageSpaceInfo dco_decode_storage_space_info(dynamic raw);
 
   @protected
   TransferConflictInfo dco_decode_transfer_conflict_info(dynamic raw);
@@ -266,6 +280,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ServerConfig sse_decode_box_autoadd_server_config(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StorageSpaceInfo sse_decode_box_autoadd_storage_space_info(
     SseDeserializer deserializer,
   );
 
@@ -399,6 +418,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  StorageSpaceInfo? sse_decode_opt_box_autoadd_storage_space_info(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PairingSessionInfo sse_decode_pairing_session_info(
     SseDeserializer deserializer,
   );
@@ -415,6 +439,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerConfig sse_decode_server_config(SseDeserializer deserializer);
 
   @protected
+  ServerConnectionTestResult sse_decode_server_connection_test_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ServerType sse_decode_server_type(SseDeserializer deserializer);
 
   @protected
@@ -422,6 +451,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SidecarPhase sse_decode_sidecar_phase(SseDeserializer deserializer);
+
+  @protected
+  StorageSpaceInfo sse_decode_storage_space_info(SseDeserializer deserializer);
 
   @protected
   TransferConflictInfo sse_decode_transfer_conflict_info(
@@ -511,6 +543,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_server_config(
     ServerConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_storage_space_info(
+    StorageSpaceInfo self,
     SseSerializer serializer,
   );
 
@@ -674,6 +712,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_storage_space_info(
+    StorageSpaceInfo? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_pairing_session_info(
     PairingSessionInfo self,
     SseSerializer serializer,
@@ -695,6 +739,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_server_config(ServerConfig self, SseSerializer serializer);
 
   @protected
+  void sse_encode_server_connection_test_result(
+    ServerConnectionTestResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_server_type(ServerType self, SseSerializer serializer);
 
   @protected
@@ -702,6 +752,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_sidecar_phase(SidecarPhase self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_storage_space_info(
+    StorageSpaceInfo self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_transfer_conflict_info(

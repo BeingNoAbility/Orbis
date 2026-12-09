@@ -1636,3 +1636,528 @@ async fn webdav_conflict_412_and_resolved_overwrite_and_rename() {
         .await
         .expect("renamed move succeeds");
 }
+
+#[tokio::test]
+async fn openlist_2fa_402_short_circuits_retries_then_succeeds_with_otp_and_reuses_persisted_jwt() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use wiremock::Respond;
+
+    struct TwoFactorLoginResponder {
+        attempts_without_otp: Arc<AtomicUsize>,
+    }
+
+    impl Respond for TwoFactorLoginResponder {
+        fn respond(&self, req: &wiremock::Request) -> ResponseTemplate {
+            let body: serde_json::Value =
+                serde_json::from_slice(&req.body).unwrap_or(serde_json::Value::Null);
+            let otp = body.get("otp_code").and_then(|v| v.as_str()).unwrap_or("");
+            if otp == "654321" {
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "code": 200,
+                    "message": "success",
+                    "data": { "token": "jwt-2fa-ok" }
+                }))
+            } else {
+                if otp.is_empty() {
+                    self.attempts_without_otp.fetch_add(1, Ordering::SeqCst);
+                }
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "code": 402,
+                    "message": "invalid 2fa code",
+                    "data": null
+                }))
+            }
+        }
+    }
+
+    let server = MockServer::start().await;
+    let attempts_without_otp = Arc::new(AtomicUsize::new(0));
+    Mock::given(method("POST"))
+        .and(path("/api/auth/login"))
+        .respond_with(TwoFactorLoginResponder {
+            attempts_without_otp: Arc::clone(&attempts_without_otp),
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/fs/list"))
+        .and(header("Authorization", "jwt-2fa-ok"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200,
+            "message": "success",
+            "data": { "content": [], "total": 0 }
+        })))
+        .mount(&server)
+        .await;
+
+    let driver = provider(&server.uri());
+    // 1. First call receives code 402 -> TwoFactorRequired.
+    let err1 = driver
+        .list_dir("/", 1, 50, false, None)
+        .await
+        .expect_err("must require 2FA");
+    assert!(matches!(err1, CoreError::TwoFactorRequired(_)));
+
+    // 2. Subsequent background/concurrent calls MUST short-circuit without spamming `/api/auth/login`!
+    let err2 = driver
+        .list_dir("/", 1, 50, false, None)
+        .await
+        .expect_err("must short-circuit 2FA");
+    assert!(matches!(err2, CoreError::TwoFactorRequired(_)));
+    assert!(driver.storage_space("/").await.unwrap().is_none());
+    assert_eq!(
+        attempts_without_otp.load(Ordering::SeqCst),
+        1,
+        "anti-lockout guard must prevent repeated unauthenticated login attempts after 402"
+    );
+
+    // 3. Submitting explicit 6-digit OTP unlocks session and issues JWT.
+    let token = driver
+        .authenticate_with_otp("654321")
+        .await
+        .expect("OTP login succeeds");
+    assert_eq!(token, "jwt-2fa-ok");
+    let page = driver
+        .list_dir("/", 1, 50, false, None)
+        .await
+        .expect("list_dir succeeds with 2FA JWT");
+    assert_eq!(page.total, 0);
+
+    // 4. Cold-starting a fresh provider with persisted Keychain JWT makes ZERO login requests.
+    let resumed = OpenListProvider::with_client_and_auth(
+        openlist_config(&server.uri()),
+        reqwest::Client::new(),
+        Some("jwt-2fa-ok".to_string()),
+        None,
+    )
+    .expect("resumed provider");
+    resumed
+        .list_dir("/", 1, 50, false, None)
+        .await
+        .expect("resumed provider uses persisted JWT directly");
+    assert_eq!(attempts_without_otp.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn openlist_auto_totp_secret_authenticates_seamlessly() {
+    use wiremock::Respond;
+
+    const SECRET: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    struct AutoTotpResponder;
+    impl Respond for AutoTotpResponder {
+        fn respond(&self, req: &wiremock::Request) -> ResponseTemplate {
+            let body: serde_json::Value =
+                serde_json::from_slice(&req.body).unwrap_or(serde_json::Value::Null);
+            let otp = body.get("otp_code").and_then(|v| v.as_str()).unwrap_or("");
+            let expected = rust_lib_orbis::crypto::generate_current_totp_code(SECRET).unwrap();
+            if otp == expected {
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "code": 200,
+                    "message": "success",
+                    "data": { "token": "jwt-auto-totp" }
+                }))
+            } else {
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "code": 402,
+                    "message": "invalid 2fa code",
+                    "data": null
+                }))
+            }
+        }
+    }
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/auth/login"))
+        .respond_with(AutoTotpResponder)
+        .mount(&server)
+        .await;
+    let driver = OpenListProvider::with_client_and_auth(
+        openlist_config(&server.uri()),
+        reqwest::Client::new(),
+        None,
+        Some(SECRET.to_string()),
+    )
+    .expect("provider with TOTP");
+    driver
+        .test_connection()
+        .await
+        .expect("auto-TOTP login succeeds");
+    assert_eq!(
+        driver.current_auth_token().await.as_deref(),
+        Some("jwt-auto-totp")
+    );
+}
+
+#[tokio::test]
+async fn openlist_and_webdav_storage_space_parse_and_deduplicate_correctly() {
+    // 1. OpenList multi-mount root aggregation with duplicate partition dedup.
+    let ol_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/auth/login"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200, "message": "success", "data": { "token": "jwt-space" }
+        })))
+        .mount(&ol_server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/fs/get"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200,
+            "message": "success",
+            "data": { "name": "", "is_dir": true, "size": 0 }
+        })))
+        .mount(&ol_server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/fs/list"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 200,
+            "message": "success",
+            "data": {
+                "content": [
+                    {
+                        "name": "Movies",
+                        "is_dir": true,
+                        "mount_details": { "total_space": 1000, "used_space": 400, "free_space": 600 }
+                    },
+                    {
+                        "name": "Music_SameDisk",
+                        "is_dir": true,
+                        "mount_details": { "total_space": 1000, "used_space": 400, "free_space": 600 }
+                    },
+                    {
+                        "name": "OneDrive",
+                        "is_dir": true,
+                        "mount_details": { "total_space": 5000, "used_space": 1000, "free_space": 4000 }
+                    },
+                    {
+                        "name": "NoQuota",
+                        "is_dir": true
+                    }
+                ],
+                "total": 4
+            }
+        })))
+        .mount(&ol_server)
+        .await;
+
+    let ol = provider(&ol_server.uri());
+    let ol_space = ol
+        .storage_space("/")
+        .await
+        .expect("ol space")
+        .expect("aggregated space");
+    assert_eq!(ol_space.total_bytes, 6000);
+    assert_eq!(ol_space.used_bytes, 1400);
+    assert_eq!(ol_space.free_bytes, 4600);
+    assert!(ol_space.is_aggregated);
+    assert_eq!(ol_space.mount_count, 2);
+
+    // 2. WebDAV RFC 4331 quota parsing.
+    let dav_server = MockServer::start().await;
+    Mock::given(method("PROPFIND"))
+        .and(header("Depth", "0"))
+        .respond_with(ResponseTemplate::new(207).set_body_string(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/</D:href>
+    <D:propstat>
+      <D:prop>
+        <D:quota-available-bytes>7500</D:quota-available-bytes>
+        <D:quota-used-bytes>2500</D:quota-used-bytes>
+      </D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>"#,
+        ))
+        .mount(&dav_server)
+        .await;
+
+    let dav_space = dav(&dav_server.uri())
+        .storage_space("/")
+        .await
+        .expect("dav space")
+        .expect("quota present");
+    assert_eq!(dav_space.total_bytes, 10_000);
+    assert_eq!(dav_space.used_bytes, 2500);
+    assert_eq!(dav_space.free_bytes, 7500);
+    assert!(!dav_space.is_aggregated);
+    assert_eq!(dav_space.mount_count, 1);
+}
+
+/// Live end-to-end verification against a real OpenList v4 server with 2FA enabled
+/// and mounted Local storages. Env-gated & ignored by default so CI stays offline:
+///
+/// ```bash
+/// ORBIS_LIVE_OPENLIST_URL=http://127.0.0.1:15244 \
+/// ORBIS_LIVE_OPENLIST_USER=admin \
+/// ORBIS_LIVE_OPENLIST_PASS=... \
+/// ORBIS_LIVE_OPENLIST_TOTP_SECRET=... \
+/// cargo test --test storage_tests openlist_live_server_2fa_and_space_e2e -- --ignored --nocapture
+/// ```
+#[tokio::test]
+#[ignore = "requires live local OpenList server configured via ORBIS_LIVE_OPENLIST_* env vars"]
+async fn openlist_live_server_2fa_and_space_e2e() {
+    use rust_lib_orbis::api::core_api;
+    use rust_lib_orbis::crypto::generate_current_totp_code;
+    use rust_lib_orbis::models::ServerType;
+    use tempfile::tempdir;
+
+    let base_url = std::env::var("ORBIS_LIVE_OPENLIST_URL").expect("ORBIS_LIVE_OPENLIST_URL");
+    let username = std::env::var("ORBIS_LIVE_OPENLIST_USER").unwrap_or_else(|_| "admin".into());
+    let password = std::env::var("ORBIS_LIVE_OPENLIST_PASS").expect("ORBIS_LIVE_OPENLIST_PASS");
+    let totp_secret =
+        std::env::var("ORBIS_LIVE_OPENLIST_TOTP_SECRET").expect("ORBIS_LIVE_OPENLIST_TOTP_SECRET");
+
+    let live_cfg = || ServerConfig {
+        id: "srv-live-openlist".to_string(),
+        name: "Live OpenList E2E".to_string(),
+        server_type: ServerType::OpenList,
+        base_url: base_url.clone(),
+        username: username.clone(),
+        password: password.clone(),
+        root_path: "/".to_string(),
+        allow_insecure_tls: false,
+        max_concurrency: 4,
+        created_at: 0,
+        updated_at: 0,
+    };
+
+    // 1. Direct provider: 6 repeated calls without OTP -> ALL fail with TwoFactorRequired,
+    //    and attempts 2..6 short-circuit in Rust RAM so OpenList LoginCache NEVER locks our IP.
+    let p_manual = OpenListProvider::new(live_cfg()).expect("provider");
+    for attempt in 1..=6 {
+        let err = p_manual
+            .list_dir("/", 1, 20, true, None)
+            .await
+            .expect_err("2FA-enabled account without OTP must fail");
+        assert!(
+            matches!(err, CoreError::TwoFactorRequired(_)),
+            "attempt {attempt}: expected TwoFactorRequired, got {err:?}"
+        );
+    }
+
+    // 2. Now authenticate with real 6-digit TOTP -> must succeed immediately (proving anti-lockout!).
+    let live_code = generate_current_totp_code(&totp_secret).expect("totp generation");
+    let real_jwt = p_manual
+        .authenticate_with_otp(&live_code)
+        .await
+        .expect("real 6-digit OTP must authenticate cleanly without IP lockout");
+    assert!(
+        real_jwt.len() > 20,
+        "expected non-trivial JWT from OpenList"
+    );
+
+    let root_page = p_manual
+        .list_dir("/", 1, 50, true, None)
+        .await
+        .expect("root listing after 2FA");
+    assert!(
+        root_page.entries.iter().any(|e| e.name == "local_disk"),
+        "expected /local_disk mount in live OpenList root: {:?}",
+        root_page.entries
+    );
+    let disk_page = p_manual
+        .list_dir("/local_disk", 1, 50, true, None)
+        .await
+        .expect("/local_disk listing");
+    assert!(
+        disk_page.entries.iter().any(|e| e.name == "hello.txt"),
+        "expected hello.txt inside /local_disk"
+    );
+
+    // 3. Real OpenList mount_details storage space + multi-mount deduplication!
+    let root_space = p_manual
+        .storage_space("/")
+        .await
+        .expect("root storage_space call")
+        .expect("expected mount_details space when hide_storage_details=false");
+    let disk_space = p_manual
+        .storage_space("/local_disk")
+        .await
+        .expect("/local_disk storage_space call")
+        .expect("expected single-mount space");
+    assert!(root_space.total_bytes > 0 && root_space.free_bytes > 0);
+    assert_eq!(
+        root_space.total_bytes, disk_space.total_bytes,
+        "duplicate mounts on same host disk must deduplicate instead of doubling total_bytes"
+    );
+    assert_eq!(root_space.mount_count, 1);
+
+    // 4. Cold restart simulation with persisted OS Keychain JWT -> zero 2FA prompt!
+    let p_restarted = OpenListProvider::with_client_and_auth(
+        live_cfg(),
+        reqwest::Client::new(),
+        Some(real_jwt.clone()),
+        None,
+    )
+    .expect("restarted provider");
+    let perms = p_restarted
+        .permissions()
+        .await
+        .expect("permissions using persisted JWT");
+    assert!(perms.can_write && !perms.is_read_only);
+    let disk_page_2 = p_restarted
+        .list_dir("/local_disk", 1, 50, true, None)
+        .await
+        .expect("listing with persisted JWT must skip 2FA");
+    assert!(disk_page_2.entries.iter().any(|e| e.name == "hello.txt"));
+
+    // 4b. Expired/invalidated JWT on a 2FA account -> 401 triggers refresh -> 402 maps to
+    //     TwoFactorRequired and short-circuits subsequent calls without IP lockout, then recovers.
+    let stale_jwt = "invalid-expired-session-token";
+    let p_expired = OpenListProvider::with_client_and_auth(
+        live_cfg(),
+        reqwest::Client::new(),
+        Some(stale_jwt.to_string()),
+        None,
+    )
+    .expect("expired provider");
+    let expired_err = p_expired
+        .list_dir("/local_disk", 1, 50, true, None)
+        .await
+        .expect_err("stale JWT on 2FA account must require 2FA");
+    assert!(
+        matches!(expired_err, CoreError::TwoFactorRequired(_)),
+        "expected TwoFactorRequired on stale JWT, got: {expired_err:?}"
+    );
+    let recovered_jwt = p_expired
+        .authenticate_with_otp(&generate_current_totp_code(&totp_secret).expect("totp"))
+        .await
+        .expect("recovering from stale JWT with fresh 6-digit OTP");
+    assert!(recovered_jwt.len() > 20);
+    let recovered_page = p_expired
+        .list_dir("/local_disk", 1, 50, true, None)
+        .await
+        .expect("listing after stale JWT recovery");
+    assert!(recovered_page.entries.iter().any(|e| e.name == "hello.txt"));
+
+    // 5. Optional auto-TOTP secret via otpauth:// URI -> zero-prompt fresh authentication!
+    let otpauth_uri =
+        format!("otpauth://totp/OpenList:{username}?secret={totp_secret}&issuer=OpenList");
+    let p_auto_totp = OpenListProvider::with_client_and_auth(
+        live_cfg(),
+        reqwest::Client::new(),
+        None,
+        Some(otpauth_uri.clone()),
+    )
+    .expect("auto-totp provider");
+    let disk_page_3 = p_auto_totp
+        .list_dir("/local_disk", 1, 50, true, None)
+        .await
+        .expect("auto-TOTP must authenticate silently");
+    assert!(disk_page_3.entries.iter().any(|e| e.name == "hello.txt"));
+    assert!(p_auto_totp.current_auth_token().await.is_some());
+
+    // 6. Full CoreApi FFI surface test (init_core -> test_server_connection_with_otp -> upsert ->
+    //    submit_server_2fa -> get_storage_space -> set_server_auth_token -> list_directory).
+    let tmp = tempdir().expect("tmp core dir");
+    core_api::init_core(tmp.path().to_string_lossy().to_string())
+        .await
+        .expect("init_core");
+
+    // 6a. test_server_connection_with_otp without OTP -> [TWO_FACTOR_REQUIRED]
+    let err_no_otp = core_api::test_server_connection_with_otp(live_cfg(), None, None)
+        .await
+        .expect_err("test_server_connection_with_otp without OTP must require 2FA");
+    assert!(
+        err_no_otp.contains("[TWO_FACTOR_REQUIRED]"),
+        "expected [TWO_FACTOR_REQUIRED], got: {err_no_otp}"
+    );
+
+    // 6b. test_server_connection_with_otp with real OTP -> returns capabilities + JWT!
+    let fresh_code = generate_current_totp_code(&totp_secret).expect("fresh totp");
+    let conn_res = core_api::test_server_connection_with_otp(live_cfg(), Some(fresh_code), None)
+        .await
+        .expect("test_server_connection_with_otp with real OTP");
+    assert!(conn_res.capabilities.supports_thumbnails);
+    let verified_jwt = conn_res
+        .auth_token
+        .expect("verified JWT must be returned for reuse on Save");
+    assert!(verified_jwt.len() > 20);
+
+    // 6c. Save scrubbed metadata + hydrate secret & JWT -> list_directory & get_storage_space succeed!
+    let mut scrubbed = live_cfg();
+    scrubbed.password.clear();
+    let stored = core_api::upsert_server(scrubbed)
+        .await
+        .expect("upsert_server");
+    core_api::set_server_secret(stored.id.clone(), password.clone())
+        .await
+        .expect("set_server_secret");
+    core_api::set_server_auth_token(stored.id.clone(), verified_jwt)
+        .await
+        .expect("set_server_auth_token");
+
+    let ffi_page =
+        core_api::list_directory(stored.id.clone(), "/local_disk".into(), 1, 50, true, None)
+            .await
+            .expect("FFI list_directory with verified JWT");
+    assert!(ffi_page.entries.iter().any(|e| e.name == "hello.txt"));
+
+    let ffi_space = core_api::get_storage_space(stored.id.clone(), Some("/".into()))
+        .await
+        .expect("FFI get_storage_space")
+        .expect("FFI space info present");
+    assert_eq!(ffi_space.total_bytes, root_space.total_bytes);
+
+    // 6d. Clear JWT -> FFI list_directory fails with [TWO_FACTOR_REQUIRED] -> submit_server_2fa recovers!
+    core_api::set_server_auth_token(stored.id.clone(), String::new())
+        .await
+        .expect("clear jwt");
+    let ffi_2fa_err =
+        core_api::list_directory(stored.id.clone(), "/local_disk".into(), 1, 50, true, None)
+            .await
+            .expect_err("cleared JWT must require 2FA");
+    assert!(
+        ffi_2fa_err.contains("[TWO_FACTOR_REQUIRED]"),
+        "expected [TWO_FACTOR_REQUIRED], got: {ffi_2fa_err}"
+    );
+    let runtime_code = generate_current_totp_code(&totp_secret).expect("runtime totp");
+    let runtime_jwt = core_api::submit_server_2fa(stored.id.clone(), runtime_code)
+        .await
+        .expect("submit_server_2fa");
+    assert!(runtime_jwt.len() > 20);
+    let ffi_recovered =
+        core_api::list_directory(stored.id.clone(), "/local_disk".into(), 1, 50, true, None)
+            .await
+            .expect("list_directory after submit_server_2fa");
+    assert!(ffi_recovered.entries.iter().any(|e| e.name == "hello.txt"));
+
+    // 7. Live OpenList WebDAV (/dav/) sanity check (listing works, unsupported quota returns None).
+    let dav_cfg = ServerConfig {
+        id: "srv-live-dav".to_string(),
+        name: "Live OpenList DAV".to_string(),
+        server_type: ServerType::WebDav,
+        base_url: format!("{base_url}/dav"),
+        username,
+        password,
+        root_path: "/".to_string(),
+        allow_insecure_tls: false,
+        max_concurrency: 4,
+        created_at: 0,
+        updated_at: 0,
+    };
+    let dav_driver = WebDavProvider::new(dav_cfg).expect("webdav driver");
+    let dav_root = dav_driver
+        .list_dir("/", 1, 50, true, None)
+        .await
+        .expect("live OpenList WebDAV root listing");
+    assert!(dav_root.entries.iter().any(|e| e.name == "local_disk"));
+    let dav_quota = dav_driver
+        .storage_space("/")
+        .await
+        .expect("WebDAV storage_space must not error on 404 quota");
+    assert!(dav_quota.is_none());
+
+    println!(
+        "LIVE OPENLIST v4.2.10 E2E PASSED! root_space={}/{} GB (deduped mounts={})",
+        root_space.used_bytes / (1024 * 1024 * 1024),
+        root_space.total_bytes / (1024 * 1024 * 1024),
+        root_space.mount_count,
+    );
+}

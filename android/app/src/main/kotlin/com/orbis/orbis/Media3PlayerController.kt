@@ -724,7 +724,7 @@ class Media3PlayerController(
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
-            .setUserAgent("Orbis-Media3/3.0.0")
+            .setUserAgent("Orbis-Media3/3.0.1")
 
         // Route embedded MKV ASS/SSA + font attachments + zlib-compressed subtitle tracks
         // (OrbisMatroskaExtractorsFactory), external ASS/SSA (NextLib libass 0.17.5),

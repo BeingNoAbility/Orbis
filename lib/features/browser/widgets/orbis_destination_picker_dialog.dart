@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
@@ -42,6 +43,9 @@ Future<OrbisDestinationChoice?> showOrbisDestinationPickerDialog({
   required String currentServerId,
   required String currentPath,
   required bool isMove,
+  bool pickAnyLocation = false,
+  String? titleOverride,
+  String? confirmLabelOverride,
 }) {
   return showDialog<OrbisDestinationChoice>(
     context: context,
@@ -50,6 +54,9 @@ Future<OrbisDestinationChoice?> showOrbisDestinationPickerDialog({
       currentServerId: currentServerId,
       currentPath: currentPath,
       isMove: isMove,
+      pickAnyLocation: pickAnyLocation,
+      titleOverride: titleOverride,
+      confirmLabelOverride: confirmLabelOverride,
     ),
   );
 }
@@ -59,11 +66,17 @@ class _OrbisDestinationPickerDialog extends ConsumerStatefulWidget {
     required this.currentServerId,
     required this.currentPath,
     required this.isMove,
+    required this.pickAnyLocation,
+    this.titleOverride,
+    this.confirmLabelOverride,
   });
 
   final String currentServerId;
   final String currentPath;
   final bool isMove;
+  final bool pickAnyLocation;
+  final String? titleOverride;
+  final String? confirmLabelOverride;
 
   @override
   ConsumerState<_OrbisDestinationPickerDialog> createState() =>
@@ -99,12 +112,14 @@ class _OrbisDestinationPickerDialogState
               defaultAccountPermissions)
         : (ref.read(serverPermissionsProvider(widget.currentServerId)).value ??
               defaultAccountPermissions);
-    final canUseCurrent = canAcceptTransferInto(
-      srcServerId: widget.currentServerId,
-      dstServerId: widget.currentServerId,
-      isMove: widget.isMove,
-      dstPerms: currentPerms,
-    );
+    final canUseCurrent =
+        widget.pickAnyLocation ||
+        canAcceptTransferInto(
+          srcServerId: widget.currentServerId,
+          dstServerId: widget.currentServerId,
+          isMove: widget.isMove,
+          dstPerms: currentPerms,
+        );
     if (isCurrentLocal) {
       _scopeTab = 0;
       _targetServerId = kLocalServerId;
@@ -229,16 +244,14 @@ class _OrbisDestinationPickerDialogState
   }
 
   void _goUp() {
-    if (_targetPath == '/') return;
-    final parts = _targetPath
-        .split('/')
-        .where((s) => s.isNotEmpty)
-        .toList(growable: false);
-    if (parts.length <= 1) {
-      _targetPath = '/';
-    } else {
-      _targetPath = '/${parts.sublist(0, parts.length - 1).join('/')}';
-    }
+    final parent = resolveSafeParentPath(
+      serverId: _targetServerId,
+      currentPath: _targetPath,
+      localRoots: ref.read(localRootsProvider),
+      isAndroid: ref.read(isAndroidHostProvider),
+    );
+    if (parent == null) return;
+    _targetPath = parent;
     _loadFolders();
   }
 
@@ -288,12 +301,14 @@ class _OrbisDestinationPickerDialogState
             )
             .value ??
         defaultAccountPermissions;
-    final canConfirm = canAcceptTransferInto(
-      srcServerId: widget.currentServerId,
-      dstServerId: _targetServerId,
-      isMove: widget.isMove,
-      dstPerms: targetPerms,
-    );
+    final canConfirm =
+        widget.pickAnyLocation ||
+        canAcceptTransferInto(
+          srcServerId: widget.currentServerId,
+          dstServerId: _targetServerId,
+          isMove: widget.isMove,
+          dstPerms: targetPerms,
+        );
     final sameSite = widget.currentServerId == _targetServerId;
     final screenWidth = MediaQuery.sizeOf(context).width;
     final isWide = screenWidth >= 680;
@@ -328,7 +343,9 @@ class _OrbisDestinationPickerDialogState
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Icon(
-                    widget.isMove
+                    widget.pickAnyLocation
+                        ? Icons.home_outlined
+                        : widget.isMove
                         ? Icons.drive_file_move_rounded
                         : Icons.file_copy_rounded,
                     size: 19,
@@ -341,9 +358,10 @@ class _OrbisDestinationPickerDialogState
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        widget.isMove
-                            ? (strings.l10n.moveToDestination)
-                            : (strings.l10n.copyToDestination),
+                        widget.titleOverride ??
+                            (widget.isMove
+                                ? strings.l10n.moveToDestination
+                                : strings.l10n.copyToDestination),
                         style: theme.textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
@@ -490,15 +508,18 @@ class _OrbisDestinationPickerDialogState
                         )
                       : null,
                   icon: Icon(
-                    widget.isMove
+                    widget.pickAnyLocation
+                        ? Icons.check_rounded
+                        : widget.isMove
                         ? Icons.drive_file_move_rounded
                         : Icons.file_copy_rounded,
                     size: 16,
                   ),
                   label: Text(
-                    widget.isMove
-                        ? (strings.l10n.moveHere)
-                        : (strings.l10n.copyHere),
+                    widget.confirmLabelOverride ??
+                        (widget.isMove
+                            ? strings.l10n.moveHere
+                            : strings.l10n.copyHere),
                   ),
                 ),
               ],
@@ -904,20 +925,47 @@ class _OrbisDestinationPickerDialogState
                   tooltip: strings.backToParent,
                   visualDensity: VisualDensity.compact,
                   iconSize: 18,
-                  onPressed: _targetPath == '/' ? null : _goUp,
+                  onPressed:
+                      isAtEffectiveRootPath(
+                        serverId: _targetServerId,
+                        currentPath: _targetPath,
+                        localRoots: ref.watch(localRootsProvider),
+                        isAndroid: ref.watch(isAndroidHostProvider),
+                      )
+                      ? null
+                      : _goUp,
                   icon: const Icon(Icons.arrow_upward_rounded),
                 ),
                 Expanded(
-                  child: BreadcrumbBar(
-                    path: _targetPath,
-                    rootLabel: serverName,
-                    compact: true,
-                    allowEdit: false,
-                    onNavigate: (nextPath) {
-                      _targetPath = nextPath;
-                      _loadFolders();
-                    },
-                  ),
+                  child: () {
+                    final crumbParts = resolveBreadcrumbParts(
+                      serverId: _targetServerId,
+                      currentPath: _targetPath,
+                      localRoots: ref.watch(localRootsProvider),
+                      isAndroid: ref.watch(isAndroidHostProvider),
+                      isZh: strings.isZh,
+                    );
+                    final displayPath = crumbParts.relativeSegments.isEmpty
+                        ? '/'
+                        : '/${crumbParts.relativeSegments.join('/')}';
+                    return BreadcrumbBar(
+                      path: displayPath,
+                      rootLabel: crumbParts.rootLabel ?? serverName,
+                      compact: true,
+                      allowEdit: false,
+                      onNavigate: (nextRelPath) {
+                        final relSegs = nextRelPath
+                            .split('/')
+                            .where((s) => s.isNotEmpty)
+                            .toList(growable: false);
+                        _targetPath = joinBreadcrumbTarget(
+                          crumbParts.rootPath,
+                          relSegs,
+                        );
+                        _loadFolders();
+                      },
+                    );
+                  }(),
                 ),
                 IconButton(
                   tooltip: strings.refresh,
@@ -926,15 +974,16 @@ class _OrbisDestinationPickerDialogState
                   onPressed: _loadFolders,
                   icon: const Icon(Icons.refresh_rounded),
                 ),
-                IconButton(
-                  tooltip: targetPerms.canWrite
-                      ? strings.newFolder
-                      : (strings.l10n.readOnlyDestination),
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 18,
-                  onPressed: targetPerms.canWrite ? _createSubfolder : null,
-                  icon: const Icon(Icons.create_new_folder_outlined),
-                ),
+                if (!widget.pickAnyLocation)
+                  IconButton(
+                    tooltip: targetPerms.canWrite
+                        ? strings.newFolder
+                        : (strings.l10n.readOnlyDestination),
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 18,
+                    onPressed: targetPerms.canWrite ? _createSubfolder : null,
+                    icon: const Icon(Icons.create_new_folder_outlined),
+                  ),
               ],
             ),
           ),

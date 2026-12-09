@@ -505,12 +505,17 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // MobileShell now launches on Files Home by default -> tap site to enter browser.
+        await tester.tap(find.text('Living Room NAS'));
+        await tester.pumpAndSettle();
+
         // Tap top-left OrbisStorageSelector pill -> opens anchored frosted dropdown!
         await tester.tap(find.byType(OrbisStorageSelector));
         await tester.pumpAndSettle();
         expect(find.text('云端站点'), findsOneWidget);
         expect(find.text('本机存储'), findsOneWidget);
-        expect(find.text('管理站点…'), findsOneWidget);
+        expect(find.text('添加站点'), findsOneWidget);
+        expect(find.text('管理站点…'), findsNothing);
 
         // Select Local Storage right from the dropdown.
         await tester.tap(find.text('本机存储'));

@@ -2863,4 +2863,115 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get moveToRightPane => '移动到右栏';
+
+  @override
+  String get twoFactorRequiredTitle => '两步验证（2FA）';
+
+  @override
+  String get twoFactorRequiredError => '该 OpenList 账号需要两步验证，请输入验证器中的 6 位动态码。';
+
+  @override
+  String get twoFactorCodeLabel => '2FA 动态验证码';
+
+  @override
+  String get twoFactorCodeHint => '请输入 6 位数字验证码';
+
+  @override
+  String twoFactorEnterCodePrompt(Object site) {
+    return '站点「$site」已开启两步验证或会话已过期，请输入验证器中的 6 位动态码：';
+  }
+
+  @override
+  String get twoFactorInvalidCode => '验证码错误或已过期，请重新输入。';
+
+  @override
+  String get twoFactorVerify => '验证并登录';
+
+  @override
+  String get twoFactorVerifying => '正在验证…';
+
+  @override
+  String get twoFactorTotpSecretLabel => '自动 2FA 密钥（TOTP Secret，可选）';
+
+  @override
+  String get twoFactorTotpSecretHint =>
+      'Base32 密钥或 otpauth:// 链接；留空则按需手动输入 6 位码';
+
+  @override
+  String get twoFactorFormPrompt => '该账号已开启两步验证，请输入验证器中的 6 位动态码后再测试或保存。';
+
+  @override
+  String get reorderSites => '排序';
+
+  @override
+  String get doneReordering => '完成';
+
+  @override
+  String get dragToReorderSites => '按住右侧手柄拖动可调整站点顺序';
+
+  @override
+  String get setAsStartupLocation => '设为启动默认位置';
+
+  @override
+  String get startupLocationBadge => '启动页';
+
+  @override
+  String startupLocationUpdated(Object name) {
+    return '已将「$name」设为启动默认位置';
+  }
+
+  @override
+  String get externalVolume => '外置存储卷';
+
+  @override
+  String get permissionRequiredBadge => '需授权';
+
+  @override
+  String get emptySitesHomeSubtitle => '连接 OpenList 或 WebDAV 站点，统一管理云端与本机文件。';
+
+  @override
+  String get moveUp => '上移';
+
+  @override
+  String get moveDown => '下移';
+
+  @override
+  String get startupLocationTitle => '启动默认位置';
+
+  @override
+  String get startupModeHome => '文件首页（推荐）';
+
+  @override
+  String get startupModeHomeDesc => '每次打开展示本机存储与站点总览';
+
+  @override
+  String get startupModeLastVisited => '上次访问的位置';
+
+  @override
+  String get startupModeLastVisitedDesc => '自动回到上次浏览的站点与目录';
+
+  @override
+  String get startupModeSpecific => '指定位置';
+
+  @override
+  String get startupModeSpecificDesc => '每次启动直接进入选定的本机或站点目录';
+
+  @override
+  String get startupTargetLabel => '已选启动位置';
+
+  @override
+  String get chooseStartupLocation => '选择启动位置';
+
+  @override
+  String get startupTargetNotSet => '未选择，点击设定';
+
+  @override
+  String storageUsageSummary(Object used, Object total, Object free) {
+    return '已用 $used / 共 $total · 可用 $free';
+  }
+
+  @override
+  String storageUsageAggregated(Object used, Object total, Object count) {
+    return '已用 $used / 共 $total（$count 个存储）';
+  }
 }

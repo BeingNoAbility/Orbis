@@ -178,6 +178,23 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           }
         });
       }
+      if (next.requires2fa && prev?.requires2fa != true) {
+        final active = ref.read(activeServerProvider);
+        if (active != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              unawaited(
+                BrowserEntryActions.promptOpenList2fa(
+                  context,
+                  ref,
+                  serverId: active.id,
+                  siteName: active.name,
+                ),
+              );
+            }
+          });
+        }
+      }
     });
     // When the active site changes (adding/deleting/switching a site), always
     // clear stale search filters, selection, and snapshot unless we are

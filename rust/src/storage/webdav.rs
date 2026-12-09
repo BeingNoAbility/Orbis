@@ -17,7 +17,7 @@ use crate::error::{CoreError, CoreResult};
 use crate::models::{
     file_name_of, infer_file_type, join_virtual_path, normalize_base_url, normalize_virtual_path,
     parent_virtual_path, AccountPermissions, Capabilities, DirPage, FileEntry, HeaderPair,
-    ResolvedStream, ServerConfig,
+    ResolvedStream, ServerConfig, StorageSpaceInfo,
 };
 
 /// Characters that stay literal when percent-encoding a path segment.
@@ -434,6 +434,44 @@ impl StorageProvider for WebDavProvider {
 
     async fn test_connection(&self) -> CoreResult<()> {
         self.propfind("/", "0").await.map(|_| ())
+    }
+
+    async fn storage_space(&self, path: &str) -> CoreResult<Option<StorageSpaceInfo>> {
+        let target = normalize_virtual_path(path);
+        let url = self.url_for_dir(&target);
+        let body = r#"<?xml version="1.0" encoding="utf-8"?>
+<D:propfind xmlns:D="DAV:">
+  <D:prop>
+    <D:quota-available-bytes/>
+    <D:quota-used-bytes/>
+  </D:prop>
+</D:propfind>"#;
+        let Ok(method) = custom_method("PROPFIND") else {
+            return Ok(None);
+        };
+        let Ok(resp) = self
+            .authorize(
+                self.http
+                    .request(method, &url)
+                    .header("Depth", "0")
+                    .header(
+                        reqwest::header::CONTENT_TYPE,
+                        "application/xml; charset=utf-8",
+                    )
+                    .body(body),
+            )
+            .send()
+            .await
+        else {
+            return Ok(None);
+        };
+        if !resp.status().is_success() {
+            return Ok(None);
+        }
+        let Ok(xml) = resp.text().await else {
+            return Ok(None);
+        };
+        Ok(parse_webdav_quota(&xml))
     }
 
     async fn list_dir(
@@ -1007,4 +1045,114 @@ fn split_origin_and_path(url: &str) -> (String, String) {
 fn custom_method(verb: &str) -> CoreResult<reqwest::Method> {
     reqwest::Method::from_bytes(verb.as_bytes())
         .map_err(|e| CoreError::InvalidArgument(format!("invalid WebDAV method {verb}: {e}")))
+}
+
+/// Parses RFC 4331 `DAV:quota-available-bytes` and `DAV:quota-used-bytes` from a
+/// `PROPFIND` `Depth: 0` multistatus XML response (ignoring non-200 propstats).
+fn parse_webdav_quota(xml: &str) -> Option<StorageSpaceInfo> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+    let mut buf = Vec::new();
+    let mut capture: Option<&'static str> = None;
+    let mut buffer = String::new();
+
+    let mut propstat_status = String::new();
+    let mut propstat_avail: Option<i64> = None;
+    let mut propstat_used: Option<i64> = None;
+
+    let mut available: Option<i64> = None;
+    let mut used: Option<i64> = None;
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(event)) => {
+                let qname = event.name();
+                let tag = local_name_bytes(qname.as_ref());
+                if tag.eq_ignore_ascii_case(b"propstat") {
+                    propstat_status.clear();
+                    propstat_avail = None;
+                    propstat_used = None;
+                } else if tag.eq_ignore_ascii_case(b"quota-available-bytes") {
+                    capture = Some("avail");
+                } else if tag.eq_ignore_ascii_case(b"quota-used-bytes") {
+                    capture = Some("used");
+                } else if tag.eq_ignore_ascii_case(b"status") {
+                    capture = Some("status");
+                }
+                buffer.clear();
+            }
+            Ok(Event::Text(event)) => {
+                if capture.is_some() {
+                    let raw = event.decode().unwrap_or_default();
+                    buffer.push_str(raw.as_ref());
+                }
+            }
+            Ok(Event::End(event)) => {
+                let qname = event.name();
+                let tag = local_name_bytes(qname.as_ref());
+                if tag.eq_ignore_ascii_case(b"quota-available-bytes")
+                    || tag.eq_ignore_ascii_case(b"quota-used-bytes")
+                    || tag.eq_ignore_ascii_case(b"status")
+                {
+                    if let Some(field) = capture.take() {
+                        let val = buffer.trim();
+                        match field {
+                            "avail" => {
+                                if let Ok(n) = val.parse::<i64>() {
+                                    if n >= 0 {
+                                        propstat_avail = Some(n);
+                                    }
+                                }
+                            }
+                            "used" => {
+                                if let Ok(n) = val.parse::<i64>() {
+                                    if n >= 0 {
+                                        propstat_used = Some(n);
+                                    }
+                                }
+                            }
+                            "status" => propstat_status = val.to_string(),
+                            _ => {}
+                        }
+                    }
+                    buffer.clear();
+                } else if tag.eq_ignore_ascii_case(b"propstat") {
+                    let ok = propstat_status.is_empty()
+                        || propstat_status
+                            .split_whitespace()
+                            .nth(1)
+                            .and_then(|s| s.parse::<u16>().ok())
+                            .is_some_and(|code| (200..300).contains(&code));
+                    if ok {
+                        if propstat_avail.is_some() {
+                            available = propstat_avail;
+                        }
+                        if propstat_used.is_some() {
+                            used = propstat_used;
+                        }
+                    }
+                }
+            }
+            Ok(Event::Eof) => break,
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+        buf.clear();
+    }
+
+    let (free_bytes, used_bytes) = match (available, used) {
+        (Some(free), Some(used)) => (free, used),
+        _ => return None,
+    };
+    let total_bytes = used_bytes.saturating_add(free_bytes);
+    if total_bytes <= 0 {
+        return None;
+    }
+    Some(StorageSpaceInfo {
+        total_bytes,
+        used_bytes,
+        free_bytes,
+        is_aggregated: false,
+        mount_count: 1,
+    })
 }

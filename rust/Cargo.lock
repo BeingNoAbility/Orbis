@@ -1514,7 +1514,7 @@ dependencies = [
 
 [[package]]
 name = "rust_lib_orbis"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "async-trait",
  "axum",

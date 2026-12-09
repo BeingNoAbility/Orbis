@@ -573,3 +573,63 @@ async fn wal_read_write_split_handles_concurrent_blocking_stress() {
         .unwrap();
     assert_eq!(recent.len(), 50);
 }
+
+#[test]
+fn server_sort_order_migrates_cleanly_preserves_edit_position_and_reorders() {
+    let db = Database::open_in_memory().expect("memory db");
+    let mut s1 = sample_server("s1");
+    s1.name = "Alpha".into();
+    s1.created_at = 100;
+    let mut s2 = sample_server("s2");
+    s2.name = "Beta".into();
+    s2.created_at = 200;
+    let mut s3 = sample_server("s3");
+    s3.name = "Gamma".into();
+    s3.created_at = 300;
+    db.upsert_server(&s1).unwrap();
+    db.upsert_server(&s2).unwrap();
+    db.upsert_server(&s3).unwrap();
+
+    let initial_ids: Vec<String> = db
+        .list_servers()
+        .unwrap()
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(initial_ids, vec!["s1", "s2", "s3"]);
+
+    // Reorder: Gamma -> Alpha -> Beta
+    db.reorder_servers(&["s3".into(), "s1".into(), "s2".into()])
+        .unwrap();
+    let reordered: Vec<String> = db
+        .list_servers()
+        .unwrap()
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(reordered, vec!["s3", "s1", "s2"]);
+
+    // Updating an existing server preserves its custom sort_order slot.
+    s3.name = "Gamma Edited".into();
+    db.upsert_server(&s3).unwrap();
+    let after_edit: Vec<String> = db
+        .list_servers()
+        .unwrap()
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(after_edit, vec!["s3", "s1", "s2"]);
+
+    // Inserting a brand-new server appends after MAX(sort_order).
+    let mut s4 = sample_server("s4");
+    s4.name = "Delta".into();
+    s4.created_at = 50; // even with smaller created_at, sort_order places it at the tail
+    db.upsert_server(&s4).unwrap();
+    let after_add: Vec<String> = db
+        .list_servers()
+        .unwrap()
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(after_add, vec!["s3", "s1", "s2", "s4"]);
+}

@@ -21,7 +21,7 @@ use crate::error::{CoreError, CoreResult};
 pub mod repository;
 
 /// Current SQLite schema revision tracked in `PRAGMA user_version`.
-pub const CURRENT_SCHEMA_VERSION: i32 = 3;
+pub const CURRENT_SCHEMA_VERSION: i32 = 4;
 
 /// Migration v1: core 6 tables & indexes.
 const MIGRATION_V1_SQL: &str = r#"
@@ -273,6 +273,28 @@ fn configure_and_migrate(conn: &Connection) -> CoreResult<()> {
                 "ALTER TABLE transfer_tasks ADD COLUMN delete_source INTEGER NOT NULL DEFAULT 0",
                 [],
             )?;
+        }
+        conn.pragma_update(None, "user_version", 3)?;
+        version = 3;
+    }
+    if version < 4 {
+        if !column_exists(conn, "servers", "sort_order")? {
+            conn.execute(
+                "ALTER TABLE servers ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+            // Preserve legacy creation-time ordering monotonically on upgrade.
+            let mut stmt =
+                conn.prepare("SELECT id FROM servers ORDER BY created_at ASC, id ASC")?;
+            let ids: Vec<String> = stmt
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            for (idx, id) in ids.iter().enumerate() {
+                conn.execute(
+                    "UPDATE servers SET sort_order = ?1 WHERE id = ?2",
+                    rusqlite::params![idx as i64, id],
+                )?;
+            }
         }
         conn.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
     }

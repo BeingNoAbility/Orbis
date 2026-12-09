@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
@@ -119,6 +120,7 @@ class BrowserState {
     this.isSearching = false,
     this.searchKeyword = '',
     this.requiresPassword = false,
+    this.requires2fa = false,
     this.fromCache = false,
   });
 
@@ -161,6 +163,9 @@ class BrowserState {
   /// The core answered `[PASSWORD_REQUIRED]` for [path].
   final bool requiresPassword;
 
+  /// The core answered `[TWO_FACTOR_REQUIRED]` for the active OpenList site.
+  final bool requires2fa;
+
   /// The listing was served from the SQLite cache.
   final bool fromCache;
 
@@ -183,6 +188,7 @@ class BrowserState {
     bool? isSearching,
     String? searchKeyword,
     bool? requiresPassword,
+    bool? requires2fa,
     bool? fromCache,
   }) {
     return BrowserState(
@@ -199,6 +205,7 @@ class BrowserState {
       isSearching: isSearching ?? this.isSearching,
       searchKeyword: searchKeyword ?? this.searchKeyword,
       requiresPassword: requiresPassword ?? this.requiresPassword,
+      requires2fa: requires2fa ?? this.requires2fa,
       fromCache: fromCache ?? this.fromCache,
     );
   }
@@ -236,15 +243,21 @@ class BrowserNotifier extends Notifier<BrowserState> {
         return;
       }
       // Clear stale previous-site entries immediately if switching from another site.
+      final defaultPath = defaultRootPathForServer(
+        serverId: next,
+        localRoots: ref.read(localRootsProvider),
+        isAndroid: ref.read(isAndroidHostProvider),
+      );
       if (previous != null) {
         state = state.copyWith(
-          path: '/',
+          path: defaultPath,
           entries: const <FileEntry>[],
           isLoading: true,
           isSearching: false,
           searchKeyword: '',
           clearError: true,
           requiresPassword: false,
+          requires2fa: false,
         );
       }
       final genAtSwitch = _loadGeneration;
@@ -255,7 +268,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
         if (ref.mounted &&
             _loadGeneration == genAtSwitch &&
             ref.read(activeServerIdProvider) == next) {
-          load(path: '/');
+          load(path: defaultPath);
         }
       });
     });
@@ -361,6 +374,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
       isSearching: false,
       searchKeyword: '',
       requiresPassword: false,
+      requires2fa: false,
     );
     final repository = ref.read(coreRepositoryProvider);
     try {
@@ -387,8 +401,10 @@ class BrowserNotifier extends Notifier<BrowserState> {
         isLoadingMore: false,
         fromCache: page.fromCache,
         requiresPassword: false,
+        requires2fa: false,
         clearError: true,
       );
+      ref.read(appSettingsProvider.notifier).setLastVisitedPath(page.path);
     } catch (error) {
       if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
         return;
@@ -399,6 +415,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
         isLoadingMore: false,
         errorMessage: message,
         requiresPassword: message.contains('[PASSWORD_REQUIRED]'),
+        requires2fa: message.contains('[TWO_FACTOR_REQUIRED]'),
       );
     }
   }
@@ -540,13 +557,15 @@ class BrowserNotifier extends Notifier<BrowserState> {
     state = snapshot.copyWith(isLoading: false, isLoadingMore: false);
   }
 
-  /// Goes one level up (no-op at the root).
+  /// Goes one level up (respecting Android local storage volume boundaries).
   Future<void> goUp() {
-    if (state.isAtRoot) return Future<void>.value();
-    final segments = state.path.split('/').where((s) => s.isNotEmpty).toList();
-    if (segments.isEmpty) return load(path: '/');
-    segments.removeLast();
-    final parent = segments.isEmpty ? '/' : '/${segments.join('/')}';
+    final parent = resolveSafeParentPath(
+      serverId: _serverId,
+      currentPath: state.path,
+      localRoots: ref.read(localRootsProvider),
+      isAndroid: ref.read(isAndroidHostProvider),
+    );
+    if (parent == null) return Future<void>.value();
     return load(path: parent);
   }
 

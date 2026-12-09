@@ -140,6 +140,11 @@ void main() {
               const AppStrings(AppLanguage.zh),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+            initialAppSettingsProvider.overrideWithValue(
+              const AppSettingsState(
+                startupLocationMode: StartupLocationMode.lastVisited,
+              ),
+            ),
           ],
         );
         addTearDown(container.dispose);
@@ -220,6 +225,11 @@ void main() {
               const AppStrings(AppLanguage.zh),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+            initialAppSettingsProvider.overrideWithValue(
+              const AppSettingsState(
+                startupLocationMode: StartupLocationMode.lastVisited,
+              ),
+            ),
           ],
         );
         addTearDown(container.dispose);
@@ -496,6 +506,11 @@ void main() {
               const AppStrings(AppLanguage.zh),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+            initialAppSettingsProvider.overrideWithValue(
+              const AppSettingsState(
+                startupLocationMode: StartupLocationMode.lastVisited,
+              ),
+            ),
           ],
         );
         addTearDown(container.dispose);
@@ -569,6 +584,11 @@ void main() {
               const AppStrings(AppLanguage.zh),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+            initialAppSettingsProvider.overrideWithValue(
+              const AppSettingsState(
+                startupLocationMode: StartupLocationMode.lastVisited,
+              ),
+            ),
           ],
         );
         addTearDown(container.dispose);

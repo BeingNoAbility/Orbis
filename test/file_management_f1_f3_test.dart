@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/offline_download_provider.dart';
@@ -57,6 +58,12 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(fake),
+          settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+          initialAppSettingsProvider.overrideWithValue(
+            const AppSettingsState(
+              startupLocationMode: StartupLocationMode.lastVisited,
+            ),
+          ),
           appStringsProvider.overrideWithValue(
             const AppStrings(AppLanguage.zh),
           ),
@@ -130,6 +137,12 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(fake),
+          settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+          initialAppSettingsProvider.overrideWithValue(
+            const AppSettingsState(
+              startupLocationMode: StartupLocationMode.lastVisited,
+            ),
+          ),
           appStringsProvider.overrideWithValue(
             const AppStrings(AppLanguage.zh),
           ),
@@ -247,6 +260,12 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(fake),
+          settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+          initialAppSettingsProvider.overrideWithValue(
+            const AppSettingsState(
+              startupLocationMode: StartupLocationMode.lastVisited,
+            ),
+          ),
           appStringsProvider.overrideWithValue(
             const AppStrings(AppLanguage.zh),
           ),
@@ -438,6 +457,12 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(fake),
+          settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+          initialAppSettingsProvider.overrideWithValue(
+            const AppSettingsState(
+              startupLocationMode: StartupLocationMode.lastVisited,
+            ),
+          ),
           appStringsProvider.overrideWithValue(
             const AppStrings(AppLanguage.zh),
           ),

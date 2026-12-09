@@ -68,11 +68,16 @@ impl Database {
             ));
         }
         self.with_conn(|conn| {
+            let next_order: i64 = conn.query_row(
+                "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM servers",
+                [],
+                |row| row.get(0),
+            )?;
             conn.execute(
                 "INSERT INTO servers (
                     id, name, server_type, base_url, username, password, root_path,
-                    allow_insecure_tls, max_concurrency, created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                    allow_insecure_tls, max_concurrency, created_at, updated_at, sort_order
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT(id) DO UPDATE SET
                     name = excluded.name,
                     server_type = excluded.server_type,
@@ -95,6 +100,7 @@ impl Database {
                     i64::from(config.max_concurrency),
                     config.created_at,
                     config.updated_at,
+                    next_order,
                 ],
             )?;
             Ok(())
@@ -102,11 +108,12 @@ impl Database {
         Ok(config)
     }
 
-    /// Lists every configured server ordered by creation time.
+    /// Lists every configured server ordered by user-defined `sort_order`, then creation time.
     pub fn list_servers(&self) -> CoreResult<Vec<ServerConfig>> {
         self.with_read_conn(|conn| {
-            let sql =
-                format!("SELECT {SERVER_COLUMNS} FROM servers ORDER BY created_at ASC, id ASC");
+            let sql = format!(
+                "SELECT {SERVER_COLUMNS} FROM servers ORDER BY sort_order ASC, created_at ASC, id ASC"
+            );
             let mut stmt = conn.prepare(&sql)?;
             let rows = stmt.query_map([], row_to_server)?;
             let mut out = Vec::new();
@@ -114,6 +121,30 @@ impl Database {
                 out.push(row?);
             }
             Ok(out)
+        })
+    }
+
+    /// Persists a user-defined display ordering for configured sites inside one transaction.
+    pub fn reorder_servers(&self, ordered_ids: &[String]) -> CoreResult<()> {
+        if ordered_ids.is_empty() {
+            return Ok(());
+        }
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let mut next_order: i64 = 0;
+            for id in ordered_ids {
+                let trimmed = id.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                tx.execute(
+                    "UPDATE servers SET sort_order = ?1 WHERE id = ?2",
+                    params![next_order, trimmed],
+                )?;
+                next_order += 1;
+            }
+            tx.commit()?;
+            Ok(())
         })
     }
 

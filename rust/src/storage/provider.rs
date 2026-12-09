@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use crate::error::{CoreError, CoreResult};
 use crate::models::{
     AccountPermissions, Capabilities, DirPage, FileEntry, OfflineDownloadTask, ResolvedStream,
-    ShareLinkInfo,
+    ShareLinkInfo, StorageSpaceInfo,
 };
 
 /// Everything Orbis can do against a remote site.
@@ -32,6 +32,25 @@ pub trait StorageProvider: Send + Sync {
 
     /// Verifies that credentials and connectivity work.
     async fn test_connection(&self) -> CoreResult<()>;
+
+    /// Authenticates with an explicit one-time 2FA code (OpenList only) and returns
+    /// the freshly issued session token for secure OS Keychain persistence.
+    async fn authenticate_with_otp(&self, _otp_code: &str) -> CoreResult<String> {
+        Err(CoreError::Unsupported(
+            "2FA authentication not supported by this provider".to_string(),
+        ))
+    }
+
+    /// Returns the provider's currently cached session token, if any (OpenList only).
+    async fn current_auth_token(&self) -> Option<String> {
+        None
+    }
+
+    /// Queries total/used/free storage capacity for `path`, or `Ok(None)` when
+    /// unsupported by the protocol or upstream server.
+    async fn storage_space(&self, _path: &str) -> CoreResult<Option<StorageSpaceInfo>> {
+        Ok(None)
+    }
 
     /// Lists one directory page.
     async fn list_dir(

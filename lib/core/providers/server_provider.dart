@@ -82,6 +82,22 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
     if (rawServers.isEmpty) return const <ServerConfig>[];
     final result = await Future.wait(
       rawServers.map((server) async {
+        // Hydrate persisted OpenList JWT session token and optional TOTP secret first
+        // so subsequent provider construction immediately reuses the 2FA session.
+        final savedToken = await secretStore.readAuthToken(server.id);
+        if (savedToken != null && savedToken.isNotEmpty) {
+          await repository.setServerAuthToken(
+            serverId: server.id,
+            token: savedToken,
+          );
+        }
+        final savedTotp = await secretStore.readTotpSecret(server.id);
+        if (savedTotp != null && savedTotp.isNotEmpty) {
+          await repository.setServerTotpSecret(
+            serverId: server.id,
+            totpSecret: savedTotp,
+          );
+        }
         if (server.password.isNotEmpty) {
           final secret = server.password;
           await secretStore.writePassword(server.id, secret);
@@ -160,10 +176,16 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
     }
   }
 
-  /// Inserts or updates a site, persisting its password in the OS keychain
-  /// (and scrubbing SQLite whenever the OS keychain is persistent), hydrating
-  /// Rust's in-memory vault, and activating the site when new.
-  Future<ServerConfig> save(ServerConfig config) async {
+  /// Inserts or updates a site, persisting its password (plus optional OpenList
+  /// JWT session token and optional TOTP secret) in the OS keychain, hydrating
+  /// Rust's in-memory vault, preserving existing display order on edit, and
+  /// activating the site when newly created.
+  Future<ServerConfig> save(
+    ServerConfig config, {
+    String? authToken,
+    String? totpSecret,
+    bool clearTotpSecret = false,
+  }) async {
     final repository = ref.read(coreRepositoryProvider);
     final secretStore = ref.read(secretStoreProvider);
     final rawPassword = config.password;
@@ -190,31 +212,120 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
       await repository.clearServerSecret(stored.id);
     }
 
+    // Persist & hydrate optional OpenList 2FA JWT session token.
+    final cleanToken = authToken?.trim();
+    if (cleanToken != null && cleanToken.isNotEmpty) {
+      await secretStore.writeAuthToken(stored.id, cleanToken);
+      await repository.setServerAuthToken(
+        serverId: stored.id,
+        token: cleanToken,
+      );
+    } else if (config.serverType != ServerType.openList) {
+      await secretStore.deleteAuthToken(stored.id);
+      await repository.setServerAuthToken(serverId: stored.id, token: '');
+    }
+
+    // Persist & hydrate optional RFC 6238 TOTP secret.
+    if (clearTotpSecret || config.serverType != ServerType.openList) {
+      await secretStore.deleteTotpSecret(stored.id);
+      await repository.setServerTotpSecret(serverId: stored.id, totpSecret: '');
+    } else if (totpSecret != null) {
+      final cleanTotp = totpSecret.trim();
+      if (cleanTotp.isNotEmpty) {
+        await secretStore.writeTotpSecret(stored.id, cleanTotp);
+        await repository.setServerTotpSecret(
+          serverId: stored.id,
+          totpSecret: cleanTotp,
+        );
+      } else {
+        await secretStore.deleteTotpSecret(stored.id);
+        await repository.setServerTotpSecret(
+          serverId: stored.id,
+          totpSecret: '',
+        );
+      }
+    }
+
     if (!ref.mounted) return stored;
     final current = state.value ?? const <ServerConfig>[];
-    final wasNew = !current.any((s) => s.id == stored.id);
-    final next = <ServerConfig>[
-      for (final server in current)
-        if (server.id != stored.id) server,
-      stored,
-    ];
-    state = AsyncValue<List<ServerConfig>>.data(next);
-    // Invalidate cached permissions so credential/account edits reflect immediately.
-    ref.invalidate(serverPermissionsProvider(stored.id));
+    final existingIdx = current.indexWhere((s) => s.id == stored.id);
+    final wasNew = existingIdx < 0;
+    final next = List<ServerConfig>.of(current);
+    if (wasNew) {
+      next.add(stored);
+    } else {
+      next[existingIdx] = stored;
+    }
+    state = AsyncValue<List<ServerConfig>>.data(
+      List<ServerConfig>.unmodifiable(next),
+    );
+    // Bump session epoch so derived permissions & capacity refresh without
+    // creating a Riverpod 3 circular invalidation edge back to serverListProvider.
+    ref.read(_serverSessionEpochProvider.notifier).bump(stored.id);
     if (wasNew || ref.read(activeServerIdProvider) == null) {
       ref.read(activeServerIdProvider.notifier).select(stored.id);
     }
     return stored;
   }
 
-  /// Deletes a site and purges its password from both Rust RAM and OS keychain.
+  /// Persists a user-defined display ordering by moving the item at [fromIndex]
+  /// to final 0-based position [toIndex] (matching `SliverReorderableList.onReorderItem`).
+  Future<void> reorder(int fromIndex, int toIndex) async {
+    final current = state.value;
+    if (current == null || current.length <= 1) return;
+    if (fromIndex < 0 || fromIndex >= current.length) return;
+    final target = toIndex.clamp(0, current.length - 1);
+    if (target == fromIndex) return;
+    final next = List<ServerConfig>.of(current);
+    final moved = next.removeAt(fromIndex);
+    next.insert(target, moved);
+    state = AsyncValue<List<ServerConfig>>.data(
+      List<ServerConfig>.unmodifiable(next),
+    );
+    await ref
+        .read(coreRepositoryProvider)
+        .reorderServers(next.map((s) => s.id).toList(growable: false));
+  }
+
+  /// Submits a 6-digit OpenList 2FA OTP code for [serverId], persists the
+  /// newly minted JWT into OS Keychain, and refreshes cached permissions/space.
+  Future<void> submitTwoFactorCode({
+    required String serverId,
+    required String otpCode,
+  }) async {
+    final repository = ref.read(coreRepositoryProvider);
+    final secretStore = ref.read(secretStoreProvider);
+    final token = await repository.submitServer2fa(
+      serverId: serverId,
+      otpCode: otpCode.trim(),
+    );
+    if (token.isNotEmpty) {
+      await secretStore.writeAuthToken(serverId, token);
+    }
+    if (!ref.mounted) return;
+    ref.read(_serverSessionEpochProvider.notifier).bump(serverId);
+  }
+
+  /// Deletes a site and purges its password, JWT, and TOTP secret from Rust RAM & OS keychain.
   Future<void> remove(String serverId) async {
     final repository = ref.read(coreRepositoryProvider);
     final secretStore = ref.read(secretStoreProvider);
     await repository.deleteServer(serverId);
     await repository.clearServerSecret(serverId);
     await secretStore.deletePassword(serverId);
+    await secretStore.deleteAuthToken(serverId);
+    await secretStore.deleteTotpSecret(serverId);
     if (!ref.mounted) return;
+    final settings = ref.read(appSettingsProvider);
+    if (settings.startupServerId == serverId) {
+      ref
+          .read(appSettingsProvider.notifier)
+          .setStartupLocation(
+            mode: StartupLocationMode.home,
+            clearServerId: true,
+            path: '/',
+          );
+    }
     final current = state.value ?? const <ServerConfig>[];
     final remaining = current
         .where((server) => server.id != serverId)
@@ -288,12 +399,31 @@ const AccountPermissions defaultAccountPermissions = AccountPermissions(
   isReadOnly: false,
 );
 
+/// Per-server monotonic revision bumped whenever credentials or a 2FA JWT
+/// session changes so derived providers ([serverPermissionsProvider],
+/// [storageSpaceProvider]) refresh cleanly without creating a Riverpod 3
+/// circular dependency with [serverListProvider].
+class _ServerSessionEpochNotifier extends Notifier<Map<String, int>> {
+  @override
+  Map<String, int> build() => const <String, int>{};
+
+  void bump(String serverId) {
+    state = <String, int>{...state, serverId: (state[serverId] ?? 0) + 1};
+  }
+}
+
+final _serverSessionEpochProvider =
+    NotifierProvider<_ServerSessionEpochNotifier, Map<String, int>>(
+      _ServerSessionEpochNotifier.new,
+    );
+
 /// Resolves and caches effective account permissions for [serverId].
 ///
 /// Waits for [serverListProvider] so OS Keychain secrets are guaranteed to be
 /// hydrated into Rust RAM before probing `/api/me` or WebDAV `OPTIONS`.
 final serverPermissionsProvider =
     FutureProvider.family<AccountPermissions, String>((ref, serverId) async {
+      ref.watch(_serverSessionEpochProvider.select((m) => m[serverId] ?? 0));
       try {
         if (serverId != kLocalServerId) {
           await ref.watch(serverListProvider.future);
@@ -448,6 +578,28 @@ class AllFilesPermissionNotifier extends AsyncNotifier<bool> {
     return granted;
   }
 }
+
+/// Resolves storage capacity (`total_bytes`, `used_bytes`, `free_bytes`) for a
+/// local volume, OpenList site, or WebDAV site (`null` when unsupported or unavailable).
+final storageSpaceProvider =
+    FutureProvider.family<StorageSpaceInfo?, ({String serverId, String path})>((
+      ref,
+      target,
+    ) async {
+      ref.watch(
+        _serverSessionEpochProvider.select((m) => m[target.serverId] ?? 0),
+      );
+      try {
+        if (target.serverId != kLocalServerId) {
+          await ref.watch(serverListProvider.future);
+        }
+        return await ref
+            .read(coreRepositoryProvider)
+            .getStorageSpace(target.serverId, path: target.path);
+      } catch (_) {
+        return null;
+      }
+    });
 
 /// Global full-storage access permission provider.
 final allFilesPermissionProvider =

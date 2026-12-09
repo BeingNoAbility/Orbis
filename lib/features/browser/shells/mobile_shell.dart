@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/platform/local_path_boundary.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
@@ -13,8 +15,8 @@ import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
+import 'package:orbis/features/browser/shells/mobile/mobile_files_home.dart';
 import 'package:orbis/features/browser/shells/mobile/mobile_library_tab.dart';
-import 'package:orbis/features/browser/shells/mobile/mobile_servers_view.dart';
 import 'package:orbis/features/browser/shells/mobile/mobile_sheets.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
@@ -29,10 +31,13 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 /// Native Mobile shell (`< 900dp` on Android / iOS):
-/// - `PopScope` edge-swipe back navigation (selection -> search -> parent dir -> Files tab -> double-back exit).
-/// - Prominent onboarding card when no site is configured; auto-selects active site on boot.
-/// - Clean top bar with clickable Site Switcher Pill + Search + List/Grid toggle + Sort.
-/// - 4-tab bottom NavigationBar (`Files`, `Library`, `Transfers`, `Settings`).
+/// - True **Files Home** root inside the Files tab (Local Storage + Cloud Sites
+///   with inline Edit, Delete, Drag-Reorder, Set as Startup, and capacity bars).
+/// - `PopScope` edge-swipe back navigation (selection -> search -> parent dir
+///   clamped to Android volume root -> Files Home -> double-back exit).
+/// - Clean top bar with clickable Site Switcher Pill + Search + List/Grid + Sort.
+/// - 4-tab bottom NavigationBar (`Files`, `Library`, `Transfers`, `Settings`);
+///   tapping `Files` while browsing jumps straight back to Files Home.
 class MobileShell extends ConsumerStatefulWidget {
   /// Creates the mobile shell.
   const MobileShell({this.onOpenEntry, super.key});
@@ -47,7 +52,9 @@ class MobileShell extends ConsumerStatefulWidget {
 class _MobileShellState extends ConsumerState<MobileShell> {
   int _tabIndex = 0;
   bool _searching = false;
-  bool _showServersOverview = false;
+  bool _inFilesHome = true;
+  bool _reorderingSites = false;
+  bool _startupResolved = false;
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _breadcrumbScrollController = ScrollController();
   String _lastBreadcrumbPath = '/';
@@ -66,6 +73,178 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         unawaited(ref.read(allFilesPermissionProvider.notifier).refresh());
       },
     );
+    final settings = ref.read(appSettingsProvider);
+    if (settings.startupLocationMode == StartupLocationMode.home) {
+      _inFilesHome = true;
+      _startupResolved = true;
+    } else {
+      final serversAsync = ref.read(serverListProvider);
+      if (serversAsync.hasValue) {
+        _applyStartupTarget(
+          settings,
+          serversAsync.value!,
+          deferNavigation: true,
+        );
+      } else {
+        // Stay gracefully on Files Home until site list hydrates (or enter immediately if local).
+        final targetId =
+            settings.startupLocationMode == StartupLocationMode.specific
+            ? settings.startupServerId
+            : settings.lastActiveServerId;
+        if (targetId == kLocalServerId) {
+          _applyStartupTarget(
+            settings,
+            const <ServerConfig>[],
+            deferNavigation: true,
+          );
+        }
+      }
+    }
+  }
+
+  void _applyStartupTarget(
+    AppSettingsState settings,
+    List<ServerConfig> servers, {
+    bool deferNavigation = false,
+  }) {
+    if (_startupResolved) return;
+    _startupResolved = true;
+    if (settings.startupLocationMode == StartupLocationMode.home) {
+      _inFilesHome = true;
+      return;
+    }
+    final isAndroid = ref.read(isAndroidHostProvider);
+    final roots = ref.read(localRootsProvider);
+    final String? desiredServerId;
+    final String desiredRawPath;
+    if (settings.startupLocationMode == StartupLocationMode.specific) {
+      desiredServerId = settings.startupServerId;
+      desiredRawPath = settings.startupPath;
+    } else {
+      desiredServerId =
+          ref.read(activeServerIdProvider) ??
+          settings.lastActiveServerId ??
+          (servers.isNotEmpty ? servers.first.id : null);
+      desiredRawPath = settings.lastVisitedPath;
+    }
+
+    final isValidTarget =
+        desiredServerId != null &&
+        (desiredServerId == kLocalServerId ||
+            servers.any((s) => s.id == desiredServerId));
+    if (!isValidTarget) {
+      _inFilesHome = true;
+      return;
+    }
+
+    var targetPath = normalizeBoundaryPath(desiredRawPath);
+    if (desiredServerId == kLocalServerId &&
+        isAndroid &&
+        (targetPath == '/' ||
+            targetPath == '/storage' ||
+            targetPath == '/storage/emulated')) {
+      targetPath = defaultRootPathForServer(
+        serverId: kLocalServerId,
+        localRoots: roots,
+        isAndroid: true,
+      );
+    }
+    _inFilesHome = false;
+    void navigate() {
+      if (!mounted) return;
+      ref.read(activeServerIdProvider.notifier).select(desiredServerId);
+      unawaited(ref.read(browserProvider.notifier).navigateTo(targetPath));
+    }
+
+    if (deferNavigation) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => navigate());
+    } else {
+      navigate();
+    }
+  }
+
+  void _returnToFilesHome() {
+    if (_searching) {
+      _searchController.clear();
+      ref.read(browserProvider.notifier).clearSearch();
+    }
+    setState(() {
+      _tabIndex = 0;
+      _searching = false;
+      _selectedPaths.clear();
+      _inFilesHome = true;
+    });
+  }
+
+  void _openLocalPath(String path) {
+    final isAndroid = ref.read(isAndroidHostProvider);
+    final roots = ref.read(localRootsProvider);
+    var target = normalizeBoundaryPath(path);
+    if (isAndroid &&
+        (target == '/' ||
+            target == '/storage' ||
+            target == '/storage/emulated')) {
+      target = defaultRootPathForServer(
+        serverId: kLocalServerId,
+        localRoots: roots,
+        isAndroid: true,
+      );
+    }
+    setState(() {
+      _tabIndex = 0;
+      _searching = false;
+      _selectedPaths.clear();
+      _reorderingSites = false;
+      _inFilesHome = false;
+    });
+    ref.read(activeServerIdProvider.notifier).select(kLocalServerId);
+    unawaited(ref.read(browserProvider.notifier).navigateTo(target));
+  }
+
+  void _openServer(ServerConfig server) {
+    setState(() {
+      _tabIndex = 0;
+      _searching = false;
+      _selectedPaths.clear();
+      _reorderingSites = false;
+      _inFilesHome = false;
+    });
+    ref.read(activeServerIdProvider.notifier).select(server.id);
+    unawaited(ref.read(browserProvider.notifier).navigateTo('/'));
+  }
+
+  Future<void> _openAddSiteDialog() async {
+    final added = await ServerFormDialog.show(context);
+    if (!mounted || added == null) return;
+    _openServer(added);
+  }
+
+  Future<void> _refreshHomeCapacities() async {
+    final roots = ref.read(localRootsProvider);
+    final isAndroid = ref.read(isAndroidHostProvider);
+    final primaryPath = defaultRootPathForServer(
+      serverId: kLocalServerId,
+      localRoots: roots,
+      isAndroid: isAndroid,
+    );
+    ref.invalidate(
+      storageSpaceProvider((serverId: kLocalServerId, path: primaryPath)),
+    );
+    for (final r in roots) {
+      if (r.kind == 'volume') {
+        ref.invalidate(
+          storageSpaceProvider((
+            serverId: kLocalServerId,
+            path: normalizeBoundaryPath(r.path),
+          )),
+        );
+      }
+    }
+    final servers =
+        ref.read(serverListProvider).value ?? const <ServerConfig>[];
+    for (final s in servers) {
+      ref.invalidate(storageSpaceProvider((serverId: s.id, path: '/')));
+    }
   }
 
   Offset? _anchorOf(
@@ -108,20 +287,35 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       setState(() => _searching = false);
       return;
     }
-    if (_tabIndex == 0 && !state.isAtRoot) {
-      unawaited(notifier.goUp());
-      return;
-    }
-    final servers = ref.read(serverListProvider).value ?? const [];
-    if (_tabIndex == 0 &&
-        state.isAtRoot &&
-        !_showServersOverview &&
-        servers.isNotEmpty) {
-      setState(() => _showServersOverview = true);
+    if (_tabIndex == 0 && !_inFilesHome) {
+      final activeServerId = ref.read(activeServerIdProvider);
+      final isLocal = activeServerId == kLocalServerId;
+      final hasAllFiles = ref.read(allFilesPermissionProvider).value ?? true;
+      if (isLocal && !hasAllFiles) {
+        _returnToFilesHome();
+        return;
+      }
+      final atEffectiveRoot = isAtEffectiveRootPath(
+        serverId: activeServerId,
+        currentPath: state.path,
+        localRoots: ref.read(localRootsProvider),
+        isAndroid: ref.read(isAndroidHostProvider),
+      );
+      if (!atEffectiveRoot) {
+        unawaited(notifier.goUp());
+        return;
+      }
+      // At the logical root of ANY site or local storage (even with zero remote sites),
+      // swiping back returns directly to the unified Files Home.
+      _returnToFilesHome();
       return;
     }
     if (_tabIndex != 0) {
       setState(() => _tabIndex = 0);
+      return;
+    }
+    if (_reorderingSites) {
+      setState(() => _reorderingSites = false);
       return;
     }
 
@@ -149,10 +343,10 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       prev,
       next,
     ) {
-      if (next && prev != true) {
+      if (next && prev != true && !_inFilesHome && _tabIndex == 0) {
         final targetPath = ref.read(browserProvider).path;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) {
+          if (mounted && !_inFilesHome && _tabIndex == 0) {
             unawaited(
               BrowserEntryActions.promptFolderPassword(
                 context,
@@ -162,6 +356,38 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             );
           }
         });
+      }
+    });
+    ref.listen<bool>(browserProvider.select((s) => s.requires2fa), (
+      prev,
+      next,
+    ) {
+      if (next && prev != true && !_inFilesHome && _tabIndex == 0) {
+        final active = ref.read(activeServerProvider);
+        if (active != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && !_inFilesHome && _tabIndex == 0) {
+              unawaited(
+                BrowserEntryActions.promptOpenList2fa(
+                  context,
+                  ref,
+                  serverId: active.id,
+                  siteName: active.name,
+                ),
+              );
+            }
+          });
+        }
+      }
+    });
+    ref.listen<AsyncValue<List<ServerConfig>>>(serverListProvider, (
+      prev,
+      next,
+    ) {
+      final list = next.value;
+      if (!_startupResolved && list != null) {
+        final settings = ref.read(appSettingsProvider);
+        setState(() => _applyStartupTarget(settings, list));
       }
     });
     final strings = ref.watch(appStringsProvider);
@@ -178,10 +404,11 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         .where((e) => _selectedPaths.contains(e.path))
         .toList(growable: false);
     final hasActiveTarget = isLocal || activeServer != null;
+    final effectiveInHome = _inFilesHome || !hasActiveTarget;
     final showPasteBar =
         _selectedPaths.isEmpty &&
         _tabIndex == 0 &&
-        !_showServersOverview &&
+        !effectiveInHome &&
         hasActiveTarget &&
         canPasteRemoteClipboard(
           clip: clip,
@@ -194,11 +421,18 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       onPopInvokedWithResult: (didPop, _) => _handleSystemBack(didPop),
       child: Scaffold(
         extendBodyBehindAppBar: false,
-        appBar: _buildAppBar(context, strings, state, activeServer, servers),
+        appBar: _buildAppBar(
+          context,
+          strings,
+          state,
+          activeServer,
+          servers,
+          effectiveInHome: effectiveInHome,
+        ),
         floatingActionButton:
             _tabIndex == 0 &&
                 hasActiveTarget &&
-                !_showServersOverview &&
+                !effectiveInHome &&
                 _selectedPaths.isEmpty &&
                 !showPasteBar &&
                 (perms.canWrite ||
@@ -265,10 +499,15 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                     state,
                     activeServer,
                     servers,
+                    effectiveInHome: effectiveInHome,
                   ),
                   1 => MobileLibraryTab(
                     strings: strings,
-                    onJumpToFilesTab: () => setState(() => _tabIndex = 0),
+                    onJumpToFilesTab: () => setState(() {
+                      _tabIndex = 0;
+                      _inFilesHome = false;
+                      _reorderingSites = false;
+                    }),
                     onOpenEntry: _openEntry,
                   ),
                   2 => const TransfersPanel(showHeader: false),
@@ -311,10 +550,21 @@ class _MobileShellState extends ConsumerState<MobileShell> {
           selectedIndex: _tabIndex,
           height: 64,
           labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          onDestinationSelected: (index) => setState(() {
-            _tabIndex = index;
-            if (index != 0) _selectedPaths.clear();
-          }),
+          onDestinationSelected: (index) {
+            if (index == 0) {
+              if (_tabIndex == 0 && !effectiveInHome) {
+                _returnToFilesHome();
+              } else {
+                setState(() => _tabIndex = 0);
+              }
+            } else {
+              setState(() {
+                _tabIndex = index;
+                _selectedPaths.clear();
+                _reorderingSites = false;
+              });
+            }
+          },
           destinations: <NavigationDestination>[
             NavigationDestination(
               icon: const Icon(Icons.folder_outlined),
@@ -351,8 +601,9 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     AppStrings strings,
     BrowserState state,
     ServerConfig? activeServer,
-    List<ServerConfig> servers,
-  ) {
+    List<ServerConfig> servers, {
+    required bool effectiveInHome,
+  }) {
     if (_tabIndex == 0 && _selectedPaths.isNotEmpty) {
       return AppBar(
         leading: IconButton(
@@ -522,19 +773,27 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     final isLocal = ref.watch(isLocalStorageActiveProvider);
     final perms = ref.watch(activeDirectoryPermissionsProvider);
     final roots = ref.watch(localRootsProvider);
+    final isAndroid = ref.watch(isAndroidHostProvider);
     final hasTarget = isLocal || activeServer != null;
-    if (_showServersOverview) {
+    if (effectiveInHome) {
+      final theme = Theme.of(context);
       return AppBar(
-        leading: IconButton(
-          tooltip: strings.cancel,
-          onPressed: () => setState(() => _showServersOverview = false),
-          icon: const Icon(Icons.arrow_back_rounded),
-        ),
+        titleSpacing: 16,
         title: Text(
-          strings.l10n.sitesLocalStorage,
+          strings.files,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
         ),
+        actions: [
+          IconButton(
+            tooltip: strings.addSite,
+            onPressed: () => unawaited(_openAddSiteDialog()),
+            icon: const Icon(Icons.add_rounded, size: 24),
+          ),
+        ],
       );
     }
     return AppBar(
@@ -545,16 +804,17 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         pillStyle: true,
         onSelectServer: (selectedId) {
           ref.read(activeServerIdProvider.notifier).select(selectedId);
-          final nextPath = selectedId == kLocalServerId && roots.isNotEmpty
-              ? roots.first.path
-              : '/';
+          final nextPath = defaultRootPathForServer(
+            serverId: selectedId,
+            localRoots: roots,
+            isAndroid: isAndroid,
+          );
           unawaited(ref.read(browserProvider.notifier).navigateTo(nextPath));
-          if (_showServersOverview) {
-            setState(() => _showServersOverview = false);
+          if (_inFilesHome) {
+            setState(() => _inFilesHome = false);
           }
         },
-        onManageSites: () => setState(() => _showServersOverview = true),
-        onAddSite: () => unawaited(ServerFormDialog.show(context)),
+        onAddSite: () => unawaited(_openAddSiteDialog()),
       ),
       actions: [
         if (hasTarget) ...[
@@ -599,55 +859,46 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     AppStrings strings,
     BrowserState state,
     ServerConfig? activeServer,
-    List<ServerConfig> servers,
-  ) {
+    List<ServerConfig> servers, {
+    required bool effectiveInHome,
+  }) {
     final notifier = ref.read(browserProvider.notifier);
+    final activeServerId = ref.watch(activeServerIdProvider);
     final isLocal = ref.watch(isLocalStorageActiveProvider);
     final hasAllFiles = ref.watch(allFilesPermissionProvider).value ?? true;
     final roots = ref.watch(localRootsProvider);
+    final isAndroid = ref.watch(isAndroidHostProvider);
 
-    if (_showServersOverview) {
-      return MobileInlineServersView(
+    if (effectiveInHome) {
+      return MobileFilesHomeView(
         strings: strings,
         servers: servers,
-        activeServer: activeServer,
-        isLocalActive: isLocal,
-        onSelectLocal: () {
-          ref.read(activeServerIdProvider.notifier).select(kLocalServerId);
-          final target = roots.isNotEmpty ? roots.first.path : '/';
-          unawaited(ref.read(browserProvider.notifier).navigateTo(target));
-          setState(() => _showServersOverview = false);
-        },
-        onSelectServer: (srv) {
-          ref.read(activeServerIdProvider.notifier).select(srv.id);
-          unawaited(ref.read(browserProvider.notifier).navigateTo('/'));
-          setState(() => _showServersOverview = false);
-        },
+        reordering: _reorderingSites && servers.length > 1,
+        onToggleReordering: (next) => setState(() => _reorderingSites = next),
+        onOpenLocal: _openLocalPath,
+        onOpenServer: _openServer,
+        onAddSite: () => unawaited(_openAddSiteDialog()),
+        onRefreshCapacities: _refreshHomeCapacities,
       );
     }
     if (isLocal && !hasAllFiles) {
       return _buildAllFilesPermissionCard(context, strings, roots);
     }
-    if (!isLocal && servers.isEmpty) {
-      return MobileOnboardingEmptyState(strings: strings);
-    }
-    if (!isLocal && activeServer == null) {
-      return Center(
-        child: FilledButton.icon(
-          onPressed: () => setState(() => _showServersOverview = true),
-          icon: const Icon(Icons.cloud_outlined),
-          label: Text(strings.sitesTooltip),
-        ),
-      );
-    }
+    final atEffectiveRoot = isAtEffectiveRootPath(
+      serverId: activeServerId,
+      currentPath: state.path,
+      localRoots: roots,
+      isAndroid: isAndroid,
+    );
 
     return Column(
       children: [
-        if (!state.isAtRoot) _buildBreadcrumbStrip(context, strings, state),
+        if (!atEffectiveRoot) _buildBreadcrumbStrip(context, strings, state),
         if (state.errorMessage != null)
           BrowserErrorBanner(
             rawError: state.errorMessage!,
             requiresPassword: state.requiresPassword,
+            requires2fa: state.requires2fa,
             currentPath: state.path,
             rounded: true,
           ),
@@ -694,10 +945,16 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   ) {
     final notifier = ref.read(browserProvider.notifier);
     final serverId = ref.watch(activeServerIdProvider);
-    final segments = state.path
-        .split('/')
-        .where((s) => s.isNotEmpty)
-        .toList(growable: false);
+    final roots = ref.watch(localRootsProvider);
+    final isAndroid = ref.watch(isAndroidHostProvider);
+    final crumbParts = resolveBreadcrumbParts(
+      serverId: serverId,
+      currentPath: state.path,
+      localRoots: roots,
+      isAndroid: isAndroid,
+      isZh: strings.isZh,
+    );
+    final segments = crumbParts.relativeSegments;
     final scheme = Theme.of(context).colorScheme;
     if (_lastBreadcrumbPath != state.path) {
       _lastBreadcrumbPath = state.path;
@@ -731,12 +988,14 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 ActionChip(
                   visualDensity: VisualDensity.compact,
                   avatar: Icon(
-                    Icons.home_outlined,
+                    serverId == kLocalServerId
+                        ? Icons.smartphone_rounded
+                        : Icons.home_outlined,
                     size: 15,
                     color: scheme.primary,
                   ),
-                  label: Text(strings.home),
-                  onPressed: () => notifier.navigateTo('/'),
+                  label: Text(crumbParts.rootLabel ?? strings.home),
+                  onPressed: () => notifier.navigateTo(crumbParts.rootPath),
                 ),
                 for (var i = 0; i < segments.length; i++) ...[
                   const Padding(
@@ -751,7 +1010,10 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                       overflow: TextOverflow.ellipsis,
                     ),
                     onPressed: () {
-                      final target = '/${segments.sublist(0, i + 1).join('/')}';
+                      final target = joinBreadcrumbTarget(
+                        crumbParts.rootPath,
+                        segments.sublist(0, i + 1),
+                      );
                       notifier.navigateTo(target);
                     },
                   ),
