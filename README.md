@@ -12,6 +12,7 @@
 
 [![GitHub Releases](https://img.shields.io/github/v/release/BeingNoAbility/Orbis?style=flat-square&color=137CF5&label=下载最新版)](https://github.com/BeingNoAbility/Orbis/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-0EA5E9?style=flat-square)](LICENSE)
+[![爱发电赞助](https://img.shields.io/badge/赞助支持-爱发电-946CE6?style=flat-square)](https://afdian.com/a/BeingNoAbility)
 
 </div>
 
@@ -114,6 +115,10 @@ Orbis 将 **OpenList**、**WebDAV** 与 **本机存储** 整合为统一的高�
   - 请参阅现行架构与开发指南 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 与后续规划清单 [TODO.md](TODO.md)。
 
 ---
+
+## 支持与赞助
+
+如果 Orbis 对你的日常文件管理或影音体验有帮助，欢迎点亮一个 Star，或在 [爱发电 (Afdian)](https://afdian.com/a/BeingNoAbility) 赞助支持项目的持续维护与多端打磨。
 
 ## 开源协议
 
