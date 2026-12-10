@@ -32,6 +32,8 @@ static APP_CORE: OnceLock<Arc<AppCore>> = OnceLock::new();
 
 /// Maximum number of remote ZIP/CBZ archives cached in RAM (central directory + proxy URL).
 const MAX_CACHED_ARCHIVES: usize = 8;
+/// TTL for cached remote archive central directories (prevents stale offsets after overwrite).
+const ARCHIVE_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 /// TTL for negative folder-cover misses (prevents repeated 10-probe `stat` storms).
 const COVER_MISS_TTL: Duration = Duration::from_secs(60);
 const MAX_COVER_MISS_ENTRIES: usize = 512;
@@ -41,6 +43,7 @@ const MAX_COVER_MISS_ENTRIES: usize = 512;
 pub struct CachedArchive {
     pub proxied_stream: ResolvedStream,
     pub entries: Vec<ArchiveEntry>,
+    pub cached_at: Instant,
 }
 
 /// Everything the FFI layer needs, created once per process.
@@ -141,8 +144,37 @@ impl AppCore {
         });
         let _ = APP_CORE.set(Arc::clone(&core));
         // Pre-warm host drives/volumes on a blocking thread during startup so UI never blocks.
-        let core_roots = Arc::clone(&core);
+        core.refresh_local_roots();
+        // Automatically clear negative cover misses & archive central-dir entries when
+        // background transfers or mutations report directory changes (`total < 0`).
+        let core_ev = Arc::clone(&core);
+        let mut rx_ev = core.dir_updates.subscribe();
         core.runtime.spawn(async move {
+            loop {
+                match rx_ev.recv().await {
+                    Ok(ev) if ev.total < 0 => {
+                        core_ev
+                            .invalidate_cover_misses_prefix(&ev.server_id, &ev.path)
+                            .await;
+                        core_ev
+                            .invalidate_archive_cache_prefix(&ev.server_id, &ev.path)
+                            .await;
+                    }
+                    Ok(_) => {}
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        core_ev.clear_all_cover_misses().await;
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// Asynchronously re-scans host drives/volumes so hot-plugged USB/SD media appear on refresh.
+    pub fn refresh_local_roots(self: &Arc<Self>) {
+        let core_roots = Arc::clone(self);
+        self.runtime.spawn(async move {
             if let Ok(roots) =
                 tokio::task::spawn_blocking(crate::storage::local::list_local_roots).await
             {
@@ -151,7 +183,6 @@ impl AppCore {
                 }
             }
         });
-        Ok(())
     }
 
     /// Returns cached local roots without blocking disk I/O (populating once if called before warmup).
@@ -279,16 +310,32 @@ impl AppCore {
         Ok(Arc::clone(entry))
     }
 
-    /// Looks up a previously peeked archive's Central Directory + proxy stream.
+    /// Looks up a previously peeked archive's Central Directory + proxy stream,
+    /// automatically evicting entries past [`ARCHIVE_CACHE_TTL`].
     pub async fn get_cached_archive(&self, server_id: &str, path: &str) -> Option<CachedArchive> {
         let mut guard = self.archive_cache.lock().await;
         let pos = guard
             .iter()
             .position(|((sid, p), _)| sid == server_id && p == path)?;
         let item = guard.remove(pos)?;
+        if item.1.cached_at.elapsed() >= ARCHIVE_CACHE_TTL {
+            return None;
+        }
         let cloned = item.1.clone();
         guard.push_back(item);
         Some(cloned)
+    }
+
+    /// Evicts cached remote archives on `server_id` matching `path_prefix` or inside it.
+    pub async fn invalidate_archive_cache_prefix(&self, server_id: &str, path_prefix: &str) {
+        let norm = crate::models::normalize_virtual_path(path_prefix);
+        let mut guard = self.archive_cache.lock().await;
+        guard.retain(|((sid, p), _)| {
+            if sid != server_id {
+                return true;
+            }
+            !Self::path_matches_prefix(p, &norm)
+        });
     }
 
     /// Stores a peeked archive in the bounded LRU cache.
@@ -341,6 +388,32 @@ impl AppCore {
             guard.remove(&key);
         }
         false
+    }
+
+    fn path_matches_prefix(path: &str, prefix: &str) -> bool {
+        if prefix == "/" {
+            return true;
+        }
+        path == prefix
+            || path
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('/'))
+    }
+
+    /// Clears negative cover misses for `(server_id, dir_prefix)` and any descendant directories.
+    pub async fn invalidate_cover_misses_prefix(&self, server_id: &str, dir_prefix: &str) {
+        let norm = crate::models::normalize_virtual_path(dir_prefix);
+        self.cover_misses.lock().await.retain(|(sid, p), _| {
+            if sid != server_id {
+                return true;
+            }
+            !Self::path_matches_prefix(p, &norm)
+        });
+    }
+
+    /// Clears all negative cover misses across every server.
+    pub async fn clear_all_cover_misses(&self) {
+        self.cover_misses.lock().await.clear();
     }
 
     /// Records a negative cover miss for `(server_id, dir_path)` with bounded capacity.

@@ -417,6 +417,24 @@ final _serverSessionEpochProvider =
       _ServerSessionEpochNotifier.new,
     );
 
+/// Lightweight per-server storage-space refresh revision bumped on explicit
+/// folder refresh or file mutations without forcing `/api/me` permission probes.
+class StorageSpaceEpochNotifier extends Notifier<Map<String, int>> {
+  @override
+  Map<String, int> build() => const <String, int>{};
+
+  /// Invalidates cached storage capacity for [serverId].
+  void bump(String serverId) {
+    state = <String, int>{...state, serverId: (state[serverId] ?? 0) + 1};
+  }
+}
+
+/// Reactive revision watched by [storageSpaceProvider].
+final storageSpaceEpochProvider =
+    NotifierProvider<StorageSpaceEpochNotifier, Map<String, int>>(
+      StorageSpaceEpochNotifier.new,
+    );
+
 /// Resolves and caches effective account permissions for [serverId].
 ///
 /// Waits for [serverListProvider] so OS Keychain secrets are guaranteed to be
@@ -588,6 +606,9 @@ final storageSpaceProvider =
     ) async {
       ref.watch(
         _serverSessionEpochProvider.select((m) => m[target.serverId] ?? 0),
+      );
+      ref.watch(
+        storageSpaceEpochProvider.select((m) => m[target.serverId] ?? 0),
       );
       try {
         if (target.serverId != kLocalServerId) {

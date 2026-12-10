@@ -1,15 +1,16 @@
 part of '../tv_shell.dart';
 
-/// D-pad focus memory, Continue Watching loader, natural A-Z buckets, and BACK handling.
+/// D-pad focus memory, deterministic 2D grid navigation, Continue Watching loader,
+/// natural A-Z buckets, favorite dispatch, and BACK handling.
 extension _TvShellFocus on _TvShellState {
-  void _ensureContinueNodes(int count) {
-    while (_continueNodes.length < count) {
-      _continueNodes.add(
-        FocusNode(debugLabel: 'tv-continue-${_continueNodes.length}'),
+  void _ensureHomeShelfNodes(int count) {
+    while (_homeShelfNodes.length < count) {
+      _homeShelfNodes.add(
+        FocusNode(debugLabel: 'tv-home-shelf-${_homeShelfNodes.length}'),
       );
     }
-    while (_continueNodes.length > count) {
-      _continueNodes.removeLast().dispose();
+    while (_homeShelfNodes.length > count) {
+      _homeShelfNodes.removeLast().dispose();
     }
   }
 
@@ -19,7 +20,6 @@ extension _TvShellFocus on _TvShellState {
         _updateState(() {
           _continueServerId = null;
           _continueItems = const <PlaybackProgress>[];
-          _ensureContinueNodes(0);
         });
       }
       return;
@@ -42,7 +42,6 @@ extension _TvShellFocus on _TvShellState {
           .toList(growable: false);
       _updateState(() {
         _continueItems = filtered;
-        _ensureContinueNodes(filtered.length);
       });
     } catch (_) {
       // Non-fatal: Continue Watching is an optional home enhancement.
@@ -57,9 +56,12 @@ extension _TvShellFocus on _TvShellState {
   }
 
   void _pruneFocusNodes(int activeCount, {int? keepAround}) {
+    final activeIdx = _focusedIndexNotifier.value;
+    final pendingIdx = _pendingFocusIndex;
     final obsoleteKeys = _cardFocusNodes.entries
         .where((e) {
           if (e.value.hasFocus) return false;
+          if (e.key == activeIdx || e.key == pendingIdx) return false;
           if (e.key >= activeCount) return true;
           if (keepAround != null &&
               e.key != 0 &&
@@ -72,6 +74,72 @@ extension _TvShellFocus on _TvShellState {
         .toList(growable: false);
     for (final key in obsoleteKeys) {
       _cardFocusNodes.remove(key)?.dispose();
+    }
+  }
+
+  /// Deterministically moves TV grid focus to [targetIndex] — safely handling
+  /// rapid `KeyRepeatEvent` holds on large virtualized directories by scrolling
+  /// the target row into view synchronously before requesting focus.
+  void _focusGridIndex(
+    int targetIndex, {
+    required int visibleCount,
+    required int crossAxisCount,
+    required double rowExtent,
+    required bool isRepeat,
+  }) {
+    if (visibleCount <= 0) return;
+    final clamped = targetIndex.clamp(0, visibleCount - 1);
+    _pendingFocusIndex = clamped;
+    if (_focusedIndexNotifier.value != clamped) {
+      _focusedIndexNotifier.value = clamped;
+    }
+    final targetNode = _nodeForIndex(clamped);
+    final targetRow = clamped ~/ crossAxisCount;
+    if (_gridScrollController.hasClients && rowExtent > 0) {
+      final pos = _gridScrollController.position;
+      final rowTop = 6.0 + targetRow * rowExtent;
+      final rowBottom = rowTop + rowExtent;
+      final viewTop = pos.pixels;
+      final viewBottom = viewTop + pos.viewportDimension;
+      double? desiredOffset;
+      if (rowBottom > viewBottom - 16.0) {
+        desiredOffset = (rowBottom - pos.viewportDimension + 28.0).clamp(
+          0.0,
+          pos.maxScrollExtent,
+        );
+      } else if (rowTop < viewTop + 8.0) {
+        desiredOffset = (rowTop - 14.0).clamp(0.0, pos.maxScrollExtent);
+      }
+      if (desiredOffset != null && (desiredOffset - pos.pixels).abs() > 1.0) {
+        if (isRepeat || targetNode.context == null) {
+          _gridScrollController.jumpTo(desiredOffset);
+        } else {
+          unawaited(
+            _gridScrollController.animateTo(
+              desiredOffset,
+              duration: const Duration(milliseconds: 90),
+              curve: Curves.easeOutCubic,
+            ),
+          );
+        }
+      }
+    }
+    if (targetNode.context != null) {
+      _pendingFocusIndex = null;
+      targetNode.requestFocus();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _fulfillPendingFocus(clamped);
+      });
+    }
+  }
+
+  void _fulfillPendingFocus(int expectedIndex) {
+    if (!mounted || _pendingFocusIndex != expectedIndex) return;
+    final node = _cardFocusNodes[expectedIndex];
+    if (node != null && node.context != null) {
+      _pendingFocusIndex = null;
+      node.requestFocus();
     }
   }
 
@@ -140,9 +208,32 @@ extension _TvShellFocus on _TvShellState {
     if (state.isLoading) return;
     final pathChanged = state.path != _lastPath;
     final becameNonEmpty = _lastEntryCount == 0 && state.entries.isNotEmpty;
+    final grewFromLoadMore =
+        !pathChanged &&
+        _lastEntryCount > 0 &&
+        state.entries.length > _lastEntryCount;
     final filterChanged = mediaOnly != _lastMediaOnly;
     if (!pathChanged && !becameNonEmpty && !filterChanged) {
       _lastEntryCount = state.entries.length;
+      if (grewFromLoadMore && visible.isNotEmpty) {
+        // Guard against any focus detachment during a `loadMore()` list merge/re-sort.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final route = ModalRoute.of(context);
+          if (route != null && !route.isCurrent) return;
+          if (FocusManager.instance.primaryFocus == null) {
+            final restore = (_pendingFocusIndex ?? _focusedIndexNotifier.value)
+                .clamp(0, visible.length - 1);
+            _focusGridIndex(
+              restore,
+              visibleCount: visible.length,
+              crossAxisCount: _lastCrossAxisCount,
+              rowExtent: _lastRowExtent,
+              isRepeat: true,
+            );
+          }
+        });
+      }
       return;
     }
     _lastPath = state.path;
@@ -154,6 +245,7 @@ extension _TvShellFocus on _TvShellState {
       }
       _selectedBucket = 'ALL';
       _lastBackHandledAt = null;
+      _pendingFocusIndex = null;
     }
     _pruneFocusNodes(visible.length);
     if (visible.isEmpty) {
@@ -185,20 +277,13 @@ extension _TvShellFocus on _TvShellState {
         if (targetNode.context != null) {
           TvLinearFocusHelper.focusAndReveal(targetNode);
         } else {
-          targetNode.requestFocus();
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted) return;
-            final ctx = targetNode.context;
-            if (ctx != null) {
-              unawaited(
-                Scrollable.ensureVisible(
-                  ctx,
-                  alignment: 0.35,
-                  duration: const Duration(milliseconds: 180),
-                ),
-              );
-            }
-          });
+          _focusGridIndex(
+            targetIndex,
+            visibleCount: visible.length,
+            crossAxisCount: _lastCrossAxisCount,
+            rowExtent: _lastRowExtent,
+            isRepeat: true,
+          );
         }
       });
     }
@@ -207,6 +292,7 @@ extension _TvShellFocus on _TvShellState {
   void _selectBucket(String bucket) {
     if (_selectedBucket == bucket) return;
     _focusedIndexNotifier.value = 0;
+    _pendingFocusIndex = null;
     _updateState(() {
       _selectedBucket = bucket;
     });
@@ -226,13 +312,15 @@ extension _TvShellFocus on _TvShellState {
     if (_gridScrollController.hasClients && _gridScrollController.offset > 0) {
       _gridScrollController.jumpTo(0);
     }
+    _pendingFocusIndex = 0;
     _focusedIndexNotifier.value = 0;
     final firstNode = _nodeForIndex(0);
     if (firstNode.context != null) {
+      _pendingFocusIndex = null;
       firstNode.requestFocus();
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _nodeForIndex(0).requestFocus();
+        _fulfillPendingFocus(0);
       });
     }
   }
@@ -248,7 +336,7 @@ extension _TvShellFocus on _TvShellState {
     required FocusNode current,
     required List<FocusNode> headerNodes,
     required KeyEvent event,
-    required bool showContinueShelf,
+    required bool showHomeShelf,
     required bool showIndexStrip,
     required int visibleCount,
   }) {
@@ -257,8 +345,8 @@ extension _TvShellFocus on _TvShellState {
       current: current,
       nodes: headerNodes,
       onMoveDown: () {
-        if (showContinueShelf && _continueNodes.isNotEmpty) {
-          TvLinearFocusHelper.focusAndReveal(_continueNodes.first);
+        if (showHomeShelf && _homeShelfNodes.isNotEmpty) {
+          TvLinearFocusHelper.focusAndReveal(_homeShelfNodes.first);
         } else if (showIndexStrip) {
           _focusSelectedBucketChip();
         } else {
@@ -318,5 +406,45 @@ extension _TvShellFocus on _TvShellState {
   void _enterDir(BrowserState state, int index, FileEntry entry) {
     _focusMemory[state.path] = index;
     ref.read(browserProvider.notifier).enterDirectory(entry);
+  }
+
+  void _toggleFavoriteEntry(
+    String serverId,
+    FileEntry entry,
+    AppStrings strings,
+  ) {
+    final wasFavorite = ref
+        .read(libraryProvider)
+        .isFavorite(serverId, entry.path);
+    ref
+        .read(libraryProvider.notifier)
+        .toggleFavorite(serverId: serverId, entry: entry);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text(
+            wasFavorite
+                ? strings.l10n.tvRemovedFromFavorites(entry.name)
+                : strings.l10n.tvAddedToFavorites(entry.name),
+          ),
+        ),
+      );
+  }
+
+  void _openFavoriteItem(FavoriteItem fav) {
+    final currentServerId = ref.read(activeServerIdProvider);
+    if (currentServerId != fav.serverId) {
+      ref.read(activeServerIdProvider.notifier).select(fav.serverId);
+    }
+    if (fav.isDir) {
+      _selectedBucket = 'ALL';
+      _pendingFocusIndex = null;
+      unawaited(ref.read(browserProvider.notifier).navigateTo(fav.path));
+    } else {
+      widget.onOpenEntry(fav.toFileEntry());
+    }
   }
 }

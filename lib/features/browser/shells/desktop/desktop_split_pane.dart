@@ -25,6 +25,7 @@ import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dar
 import 'package:orbis/features/browser/shells/desktop/desktop_context_menus.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
+import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/folder_password_dialog.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
@@ -325,6 +326,12 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       _selectionAnchorPath = null;
     });
     try {
+      final priorDirectThumbs = refresh
+          ? <String>[
+              for (final e in _entries)
+                if (e.thumbUrl != null && e.thumbUrl!.isNotEmpty) e.thumbUrl!,
+            ]
+          : const <String>[];
       final page = await ref
           .read(coreRepositoryProvider)
           .listDirectory(
@@ -353,6 +360,23 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         _hasMore = page.hasMore;
         _loading = false;
       });
+      if (refresh) {
+        ref
+            .read(artworkCacheEpochProvider.notifier)
+            .invalidate(
+              serverId: _serverId,
+              dirPrefix: _path,
+              directUrls: <String>[
+                ...priorDirectThumbs,
+                for (final e in sorted)
+                  if (e.thumbUrl != null && e.thumbUrl!.isNotEmpty) e.thumbUrl!,
+              ],
+            );
+        ref.read(storageSpaceEpochProvider.notifier).bump(_serverId);
+        if (_serverId == kLocalServerId) {
+          ref.invalidate(localRootsProvider);
+        }
+      }
       widget.onLocationChanged(_serverId, _path);
     } catch (err) {
       if (!mounted || gen != _loadGeneration) return;

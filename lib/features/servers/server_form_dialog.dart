@@ -30,15 +30,16 @@ class ServerFormDialog extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = ref.watch(appStringsProvider);
     final isNewSite = existing == null || existing!.id.isEmpty;
+    final isTv =
+        const bool.fromEnvironment('ORBIS_FORCE_TV') ||
+        ref.watch(nativeAndroidTvProvider);
     final capsOverride = ref.watch(platformCapabilitiesOverrideProvider);
     final caps =
         capsOverride ??
         PlatformCapabilities.resolve(
           formFactor: resolveFormFactor(
             width: MediaQuery.sizeOf(context).width,
-            isTv:
-                const bool.fromEnvironment('ORBIS_FORCE_TV') ||
-                ref.watch(nativeAndroidTvProvider),
+            isTv: isTv,
             platform: Theme.of(context).platform,
           ),
           platform: Theme.of(context).platform,
@@ -46,6 +47,13 @@ class ServerFormDialog extends ConsumerWidget {
     final showSidecarLink = isNewSite && caps.supportsLocalOpenListSidecar;
 
     return AlertDialog(
+      backgroundColor: isTv ? const Color(0xFF141B29) : null,
+      shape: isTv
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+            )
+          : null,
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
       titlePadding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
       contentPadding: const EdgeInsets.fromLTRB(20, 4, 20, 12),

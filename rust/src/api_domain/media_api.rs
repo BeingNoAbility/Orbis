@@ -2,6 +2,9 @@
 //! and smart external-app launch targets.
 
 use std::sync::Arc;
+use std::time::Instant;
+
+use crate::api_domain::fs_api::DIR_CACHE_TTL_MS;
 
 use crate::api_domain::{core, require_id, ProviderStreamResolver};
 use crate::archive::{extract_zip_entry, peek_zip_entries, ArchiveEntry};
@@ -115,6 +118,7 @@ async fn get_or_peek_archive(
     let cached = CachedArchive {
         proxied_stream,
         entries,
+        cached_at: Instant::now(),
     };
     core.put_cached_archive(server_id, normalized, cached.clone())
         .await;
@@ -153,13 +157,34 @@ pub async fn extract_archive_entry(
     require_id(&server_id, "server_id")?;
     let core = core()?;
     let normalized = normalize_virtual_path(&remote_path);
-    let cached = get_or_peek_archive(&core, &server_id, &normalized, password).await?;
+    let was_cached = core
+        .get_cached_archive(&server_id, &normalized)
+        .await
+        .is_some();
+    let cached = get_or_peek_archive(&core, &server_id, &normalized, password.clone()).await?;
     let target: ArchiveEntry = cached
         .entries
         .into_iter()
         .find(|e| e.name == entry_name)
         .ok_or_else(|| CoreError::NotFound(format!("archive entry {entry_name}")))?;
-    extract_zip_entry(&core.http, &cached.proxied_stream, &target).await
+    match extract_zip_entry(&core.http, &cached.proxied_stream, &target).await {
+        Ok(bytes) => Ok(bytes),
+        Err(first_err) if was_cached => {
+            // Stale remote archive (e.g. overwritten externally): evict cache and retry once fresh.
+            core.invalidate_archive_cache_prefix(&server_id, &normalized)
+                .await;
+            let fresh = get_or_peek_archive(&core, &server_id, &normalized, password).await?;
+            let fresh_target: ArchiveEntry = fresh
+                .entries
+                .into_iter()
+                .find(|e| e.name == entry_name)
+                .ok_or_else(|| CoreError::NotFound(format!("archive entry {entry_name}")))?;
+            extract_zip_entry(&core.http, &fresh.proxied_stream, &fresh_target)
+                .await
+                .map_err(|_| first_err)
+        }
+        Err(err) => Err(err),
+    }
 }
 
 pub async fn save_playback_progress(mut progress: PlaybackProgress) -> CoreResult<()> {
@@ -219,7 +244,7 @@ pub async fn resolve_folder_cover(
         core.db
             .run_blocking(move |db| {
                 let pw = db.get_folder_password_for_path(&sid, &np)?;
-                let cached = db.get_dir_cache(&sid, &np, ts, None)?;
+                let cached = db.get_dir_cache(&sid, &np, ts, Some(DIR_CACHE_TTL_MS))?;
                 let insecure = db
                     .get_server(&sid)?
                     .map(|s| s.allow_insecure_tls)

@@ -2070,7 +2070,7 @@ abstract class AppLocalizations {
   /// No description provided for @dPadToMoveOk.
   ///
   /// In en, this message translates to:
-  /// **'D-pad to move  ·  OK to open  ·  BACK to go up'**
+  /// **'D-pad to move  ·  OK to open  ·  Hold OK / Menu for favorites & refresh  ·  BACK to go up'**
   String get dPadToMoveOk;
 
   /// No description provided for @closeSplitView.
@@ -5450,6 +5450,84 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{used} used / {total} total ({count} mounts)'**
   String storageUsageAggregated(Object used, Object total, Object count);
+
+  /// No description provided for @tvManageSitesSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Use Left/Right to switch, edit, or delete a site'**
+  String get tvManageSitesSubtitle;
+
+  /// No description provided for @tvAddSiteManually.
+  ///
+  /// In en, this message translates to:
+  /// **'Add Manually'**
+  String get tvAddSiteManually;
+
+  /// No description provided for @tvConfirmDeleteSiteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete Site'**
+  String get tvConfirmDeleteSiteTitle;
+
+  /// No description provided for @tvConfirmDeleteSiteBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete \"{name}\"? Saved credentials, 2FA sessions, and local directory caches for this site will also be cleared.'**
+  String tvConfirmDeleteSiteBody(Object name);
+
+  /// No description provided for @tvPinFocusedItem.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorite \"{name}\"'**
+  String tvPinFocusedItem(Object name);
+
+  /// No description provided for @tvUnpinFocusedItem.
+  ///
+  /// In en, this message translates to:
+  /// **'Unfavorite \"{name}\"'**
+  String tvUnpinFocusedItem(Object name);
+
+  /// No description provided for @tvPinCurrentFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorite current folder \"{name}\"'**
+  String tvPinCurrentFolder(Object name);
+
+  /// No description provided for @tvUnpinCurrentFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Unfavorite current folder \"{name}\"'**
+  String tvUnpinCurrentFolder(Object name);
+
+  /// No description provided for @tvRefreshFolderAndCovers.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh Folder & Covers'**
+  String get tvRefreshFolderAndCovers;
+
+  /// No description provided for @tvAddedToFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Added to Favorites: {name}'**
+  String tvAddedToFavorites(Object name);
+
+  /// No description provided for @tvRemovedFromFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Removed from Favorites: {name}'**
+  String tvRemovedFromFavorites(Object name);
+
+  /// No description provided for @tvFavoritesEmptyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Hold OK (or press Menu) on any poster card, or favorite the current folder above.'**
+  String get tvFavoritesEmptyHint;
+
+  /// No description provided for @tvContinueAndFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue Watching · Favorites'**
+  String get tvContinueAndFavorites;
 }
 
 class _AppLocalizationsDelegate

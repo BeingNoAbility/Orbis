@@ -597,9 +597,7 @@ abstract final class SmartExternalOpener {
         customCacheDir: customCacheDir,
       );
       final file = File(localPath);
-      if (file.existsSync() &&
-          entry.size > 0 &&
-          file.lengthSync() == entry.size) {
+      if (NativeFileBridge.isStagedFileFresh(file, entry)) {
         return localPath;
       }
       final client = HttpClient()

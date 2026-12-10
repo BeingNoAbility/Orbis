@@ -239,6 +239,21 @@ impl Database {
         }))
     }
 
+    /// Escapes SQL `LIKE` wildcard characters using `\` as the escape character.
+    fn escape_like(value: &str) -> String {
+        let mut out = String::with_capacity(value.len());
+        for ch in value.chars() {
+            match ch {
+                '\\' | '%' | '_' => {
+                    out.push('\\');
+                    out.push(ch);
+                }
+                _ => out.push(ch),
+            }
+        }
+        out
+    }
+
     /// Drops one directory (or every directory of a server when `dir_path` is `None`).
     pub fn invalidate_dir_cache(&self, server_id: &str, dir_path: Option<&str>) -> CoreResult<()> {
         self.with_conn(|conn| {
@@ -256,6 +271,58 @@ impl Database {
                     )?;
                 }
             }
+            Ok(())
+        })
+    }
+
+    /// Drops `dir_prefix` and every cached descendant directory underneath it
+    /// (used when deleting, renaming, or moving directories so orphaned child rows never linger).
+    pub fn invalidate_dir_cache_subtree(
+        &self,
+        server_id: &str,
+        dir_prefix: &str,
+    ) -> CoreResult<()> {
+        let norm = normalize_virtual_path(dir_prefix);
+        if norm == "/" {
+            return self.invalidate_dir_cache(server_id, None);
+        }
+        let like_pattern = format!("{}/%", Self::escape_like(&norm));
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM dir_cache
+                 WHERE server_id = ?1
+                   AND (dir_path = ?2 OR dir_path LIKE ?3 ESCAPE '\\')",
+                params![server_id, norm, like_pattern],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Drops `parent_dir` and its immediate child directories (depth + 1) so
+    /// refreshing a folder also re-probes direct subfolder covers without wiping
+    /// unrelated deep branches of the site.
+    pub fn invalidate_direct_children_dir_cache(
+        &self,
+        server_id: &str,
+        parent_dir: &str,
+    ) -> CoreResult<()> {
+        let norm = normalize_virtual_path(parent_dir);
+        let (child_like, grandchild_like) = if norm == "/" {
+            ("/%".to_string(), "/%/%".to_string())
+        } else {
+            let escaped = Self::escape_like(&norm);
+            (format!("{escaped}/%"), format!("{escaped}/%/%"))
+        };
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM dir_cache
+                 WHERE server_id = ?1
+                   AND (
+                     dir_path = ?2
+                     OR (dir_path LIKE ?3 ESCAPE '\\' AND dir_path NOT LIKE ?4 ESCAPE '\\')
+                   )",
+                params![server_id, norm, child_like, grandchild_like],
+            )?;
             Ok(())
         })
     }

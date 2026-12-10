@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,7 @@ import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
+import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/core/tv/tv_focus_kit.dart';
@@ -16,7 +18,9 @@ import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/shells/tv_directory_helpers.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
+import 'package:orbis/features/browser/widgets/library_lists.dart';
 import 'package:orbis/features/browser/widgets/scannable_qr_code.dart';
+import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
 
 part 'tv/tv_shell_focus.dart';
@@ -48,6 +52,9 @@ class _TvShellState extends ConsumerState<TvShell> {
 
   final ScrollController _gridScrollController = ScrollController();
   final FocusNode _sitePillNode = FocusNode(debugLabel: 'tv-hdr-site');
+  final FocusNode _favoritesPillNode = FocusNode(
+    debugLabel: 'tv-hdr-favorites',
+  );
   final FocusNode _mediaFilterPillNode = FocusNode(debugLabel: 'tv-hdr-media');
   final FocusNode _searchPillNode = FocusNode(debugLabel: 'tv-hdr-search');
   final FocusNode _pairPillNode = FocusNode(debugLabel: 'tv-hdr-pair');
@@ -61,6 +68,9 @@ class _TvShellState extends ConsumerState<TvShell> {
   final Map<String, int> _focusMemory = <String, int>{};
   final Map<int, FocusNode> _cardFocusNodes = <int, FocusNode>{};
   final ValueNotifier<int> _focusedIndexNotifier = ValueNotifier<int>(0);
+  int? _pendingFocusIndex;
+  int _lastCrossAxisCount = 6;
+  double _lastRowExtent = 280.0;
   String _lastPath = '';
   int _lastEntryCount = 0;
   bool _lastMediaOnly = true;
@@ -73,10 +83,10 @@ class _TvShellState extends ConsumerState<TvShell> {
   String _bucketCacheSignature = '';
   List<String> _cachedEntryBuckets = const <String>[];
 
-  // Recent in-progress items for the TV Home "Continue Watching" shelf.
+  // Recent in-progress items for the unified TV Home shelf.
   String? _continueServerId;
   List<PlaybackProgress> _continueItems = const <PlaybackProgress>[];
-  final List<FocusNode> _continueNodes = <FocusNode>[];
+  final List<FocusNode> _homeShelfNodes = <FocusNode>[];
 
   @override
   void initState() {
@@ -100,6 +110,7 @@ class _TvShellState extends ConsumerState<TvShell> {
     _focusedIndexNotifier.dispose();
     _gridScrollController.dispose();
     _sitePillNode.dispose();
+    _favoritesPillNode.dispose();
     _mediaFilterPillNode.dispose();
     _searchPillNode.dispose();
     _pairPillNode.dispose();
@@ -107,7 +118,7 @@ class _TvShellState extends ConsumerState<TvShell> {
     for (final node in _bucketNodes) {
       node.dispose();
     }
-    for (final node in _continueNodes) {
+    for (final node in _homeShelfNodes) {
       node.dispose();
     }
     for (final node in _cardFocusNodes.values) {
@@ -209,6 +220,14 @@ class _TvShellState extends ConsumerState<TvShell> {
     final strings = ref.watch(appStringsProvider);
     final servers =
         ref.watch(serverListProvider).value ?? const <ServerConfig>[];
+    final library = ref.watch(libraryProvider);
+    final validFavorites = library.favorites
+        .where(
+          (f) =>
+              f.serverId == kLocalServerId ||
+              servers.any((s) => s.id == f.serverId),
+        )
+        .toList(growable: false);
     final activeId = ref.watch(activeServerIdProvider);
     final activeServer = servers
         .where((s) => s.id == activeId)
@@ -226,6 +245,7 @@ class _TvShellState extends ConsumerState<TvShell> {
     if (pathChanged) {
       _selectedBucket = 'ALL';
       _lastBackHandledAt = null;
+      _pendingFocusIndex = null;
     }
     final mediaEntries = filterTvMediaEntries(
       state.entries,
@@ -238,7 +258,9 @@ class _TvShellState extends ConsumerState<TvShell> {
       visible: visibleEntries,
       mediaOnly: mediaOnly,
     );
-    final isWideTv = MediaQuery.sizeOf(context).width >= 940;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isWideTv = screenWidth >= 1100;
+    final isExtraWideTv = screenWidth >= 1400;
     final showIndexStrip =
         activeServer != null &&
         !state.isSearching &&
@@ -246,16 +268,21 @@ class _TvShellState extends ConsumerState<TvShell> {
     final populatedBuckets = showIndexStrip
         ? _naturalBucketsFor(mediaEntries).toSet()
         : const <String>{};
-    final showContinueShelf =
+    final showHomeShelf =
         activeServer != null &&
         state.isAtRoot &&
         !state.isSearching &&
-        _continueItems.isNotEmpty;
+        (_continueItems.isNotEmpty || validFavorites.isNotEmpty);
+    _ensureHomeShelfNodes(
+      showHomeShelf ? _continueItems.length + validFavorites.length : 0,
+    );
     final hiddenByMediaFilter =
         mediaOnly && state.entries.isNotEmpty && mediaEntries.isEmpty;
+    final showFavoritesPill = activeServer != null || validFavorites.isNotEmpty;
 
     final activeHeaderNodes = <FocusNode>[
       _sitePillNode,
+      if (showFavoritesPill) _favoritesPillNode,
       if (activeServer != null) _mediaFilterPillNode,
       if (activeServer != null) _searchPillNode,
       _pairPillNode,
@@ -326,17 +353,19 @@ class _TvShellState extends ConsumerState<TvShell> {
                             const SizedBox(width: 10),
                             _TvHeaderPill(
                               focusNode: _sitePillNode,
-                              compact: !isWideTv,
+                              compact: !isExtraWideTv,
                               icon: Icons.cloud_outlined,
                               label:
                                   activeServer?.name ?? (strings.l10n.noServer),
                               highlighted: activeServer != null,
-                              maxLabelWidth: isWideTv ? 156 : 104,
+                              maxLabelWidth: isExtraWideTv
+                                  ? 156
+                                  : (isWideTv ? 128 : 104),
                               onDirectionalKey: (e) => _handleHeaderKeyEvent(
                                 current: _sitePillNode,
                                 headerNodes: activeHeaderNodes,
                                 event: e,
-                                showContinueShelf: showContinueShelf,
+                                showHomeShelf: showHomeShelf,
                                 showIndexStrip: showIndexStrip,
                                 visibleCount: visibleEntries.length,
                               ),
@@ -370,11 +399,56 @@ class _TvShellState extends ConsumerState<TvShell> {
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 6),
+                            if (showFavoritesPill) ...[
+                              _TvHeaderPill(
+                                focusNode: _favoritesPillNode,
+                                compact: !isExtraWideTv,
+                                icon: validFavorites.isNotEmpty
+                                    ? Icons.star_rounded
+                                    : Icons.star_outline_rounded,
+                                label: isWideTv
+                                    ? (validFavorites.isEmpty
+                                          ? strings.favoritesTitle
+                                          : '${strings.favoritesTitle} ${validFavorites.length}')
+                                    : (validFavorites.isEmpty
+                                          ? ''
+                                          : '${validFavorites.length}'),
+                                tooltip: strings.favoritesTitle,
+                                highlighted: validFavorites.isNotEmpty,
+                                onDirectionalKey: (e) => _handleHeaderKeyEvent(
+                                  current: _favoritesPillNode,
+                                  headerNodes: activeHeaderNodes,
+                                  event: e,
+                                  showHomeShelf: showHomeShelf,
+                                  showIndexStrip: showIndexStrip,
+                                  visibleCount: visibleEntries.length,
+                                ),
+                                onPressed: () {
+                                  final focusedEntry = visibleEntries.isEmpty
+                                      ? null
+                                      : visibleEntries[_focusedIndexNotifier
+                                            .value
+                                            .clamp(
+                                              0,
+                                              visibleEntries.length - 1,
+                                            )];
+                                  unawaited(
+                                    _openFavoritesDialog(
+                                      context,
+                                      strings: strings,
+                                      state: state,
+                                      focusedEntry: focusedEntry,
+                                    ),
+                                  );
+                                },
+                              ),
+                              const SizedBox(width: 6),
+                            ],
                             if (activeServer != null) ...[
                               _TvHeaderPill(
                                 focusNode: _mediaFilterPillNode,
-                                compact: !isWideTv,
+                                compact: !isExtraWideTv,
                                 icon: mediaOnly
                                     ? Icons.movie_filter_rounded
                                     : Icons.folder_copy_outlined,
@@ -391,7 +465,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                                   current: _mediaFilterPillNode,
                                   headerNodes: activeHeaderNodes,
                                   event: e,
-                                  showContinueShelf: showContinueShelf,
+                                  showHomeShelf: showHomeShelf,
                                   showIndexStrip: showIndexStrip,
                                   visibleCount: visibleEntries.length,
                                 ),
@@ -401,10 +475,10 @@ class _TvShellState extends ConsumerState<TvShell> {
                                       .setTvMediaOnlyFilter(!mediaOnly);
                                 },
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 6),
                               _TvHeaderPill(
                                 focusNode: _searchPillNode,
-                                compact: !isWideTv,
+                                compact: !isExtraWideTv,
                                 icon: state.isSearching
                                     ? Icons.search_off_rounded
                                     : Icons.search_rounded,
@@ -419,7 +493,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                                   current: _searchPillNode,
                                   headerNodes: activeHeaderNodes,
                                   event: e,
-                                  showContinueShelf: showContinueShelf,
+                                  showHomeShelf: showHomeShelf,
                                   showIndexStrip: showIndexStrip,
                                   visibleCount: visibleEntries.length,
                                 ),
@@ -441,18 +515,18 @@ class _TvShellState extends ConsumerState<TvShell> {
                                   }
                                 },
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 6),
                             ],
                             _TvHeaderPill(
                               focusNode: _pairPillNode,
-                              compact: !isWideTv,
+                              compact: !isExtraWideTv,
                               icon: Icons.qr_code_2_rounded,
                               label: strings.l10n.scanToPair,
                               onDirectionalKey: (e) => _handleHeaderKeyEvent(
                                 current: _pairPillNode,
                                 headerNodes: activeHeaderNodes,
                                 event: e,
-                                showContinueShelf: showContinueShelf,
+                                showHomeShelf: showHomeShelf,
                                 showIndexStrip: showIndexStrip,
                                 visibleCount: visibleEntries.length,
                               ),
@@ -460,10 +534,10 @@ class _TvShellState extends ConsumerState<TvShell> {
                                 _openPairingDialog(context, strings),
                               ),
                             ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 6),
                             _TvHeaderPill(
                               focusNode: _settingsPillNode,
-                              compact: !isWideTv,
+                              compact: !isExtraWideTv,
                               icon: Icons.settings_outlined,
                               label: isWideTv ? strings.settingsTitle : '',
                               tooltip: strings.settingsTitle,
@@ -471,7 +545,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                                 current: _settingsPillNode,
                                 headerNodes: activeHeaderNodes,
                                 event: e,
-                                showContinueShelf: showContinueShelf,
+                                showHomeShelf: showHomeShelf,
                                 showIndexStrip: showIndexStrip,
                                 visibleCount: visibleEntries.length,
                               ),
@@ -506,10 +580,12 @@ class _TvShellState extends ConsumerState<TvShell> {
                       ),
                       const SizedBox(height: 12),
                     ],
-                    if (showContinueShelf) ...[
-                      _TvContinueWatchingShelf(
-                        items: _continueItems,
-                        nodes: _continueNodes,
+                    if (showHomeShelf) ...[
+                      _TvHomeShelf(
+                        continueItems: _continueItems,
+                        favoriteItems: validFavorites,
+                        servers: servers,
+                        nodes: _homeShelfNodes,
                         isZh: strings.isZh,
                         onMoveUp: () => _sitePillNode.requestFocus(),
                         onMoveDown: () {
@@ -519,7 +595,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                             _focusFirstGridItem(visibleEntries.length);
                           }
                         },
-                        onSelect: (progress) {
+                        onSelectContinue: (progress) {
                           final name = p.posix.basename(progress.remotePath);
                           widget.onOpenEntry(
                             FileEntry(
@@ -532,6 +608,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                             ),
                           );
                         },
+                        onSelectFavorite: _openFavoriteItem,
                       ),
                       const SizedBox(height: 10),
                     ],
@@ -544,9 +621,9 @@ class _TvShellState extends ConsumerState<TvShell> {
                         nodes: _bucketNodes,
                         onSelect: _selectBucket,
                         onMoveUp: () {
-                          if (showContinueShelf && _continueNodes.isNotEmpty) {
+                          if (showHomeShelf && _homeShelfNodes.isNotEmpty) {
                             TvLinearFocusHelper.focusAndReveal(
-                              _continueNodes.first,
+                              _homeShelfNodes.first,
                             );
                           } else {
                             _sitePillNode.requestFocus();
@@ -563,10 +640,11 @@ class _TvShellState extends ConsumerState<TvShell> {
                         state: state,
                         strings: strings,
                         activeServer: activeServer,
+                        library: library,
                         visibleEntries: visibleEntries,
                         hiddenByMediaFilter: hiddenByMediaFilter,
                         showIndexStrip: showIndexStrip,
-                        showContinueShelf: showContinueShelf,
+                        showHomeShelf: showHomeShelf,
                         siblingCoverPath: siblingCoverPath,
                       ),
                     ),

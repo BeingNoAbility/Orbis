@@ -11,6 +11,22 @@ import 'package:orbis/src/rust/models.dart';
 
 const int _maxCoverCacheEntries = 240;
 const int _maxConcurrentArtworkResolves = 4;
+const Duration _negativeArtworkCacheTtl = Duration(seconds: 60);
+const Duration _positiveArtworkCacheTtl = Duration(minutes: 10);
+
+class _ArtworkCacheEntry {
+  const _ArtworkCacheEntry(this.url, this.cachedAt);
+
+  final String? url;
+  final DateTime cachedAt;
+
+  bool isExpired(DateTime now) {
+    final ttl = url == null
+        ? _negativeArtworkCacheTtl
+        : _positiveArtworkCacheTtl;
+    return now.difference(cachedAt) >= ttl;
+  }
+}
 
 /// Lightweight async semaphore bounding concurrent artwork/cover IPC calls
 /// so scrolling a 500-item media directory never floods the proxy or NAS.
@@ -38,23 +54,61 @@ class _ArtworkResolveSemaphore {
 
 final _ArtworkResolveSemaphore _artworkSemaphore = _ArtworkResolveSemaphore();
 
-/// Bounded LRU session cache for resolved local folder covers & inline image
-/// preview URLs (`serverId:kind:path` -> URL or `null`).
-final LinkedHashMap<String, String?> _artworkUrlCache =
-    LinkedHashMap<String, String?>();
+/// Bounded TTL + LRU session cache for resolved local folder covers & inline
+/// image preview URLs (`serverId:kind:path` -> URL or `null`).
+final LinkedHashMap<String, _ArtworkCacheEntry> _artworkUrlCache =
+    LinkedHashMap<String, _ArtworkCacheEntry>();
+
+String _normalizeArtworkPath(String raw) {
+  final trimmed = raw.trim().replaceAll('\\', '/');
+  if (trimmed.isEmpty || trimmed == '/') return '/';
+  final withSlash = trimmed.startsWith('/') ? trimmed : '/$trimmed';
+  return withSlash.length > 1 && withSlash.endsWith('/')
+      ? withSlash.substring(0, withSlash.length - 1)
+      : withSlash;
+}
+
+bool _artworkPathMatchesPrefix(String entryPath, String prefix) {
+  final normPath = _normalizeArtworkPath(entryPath);
+  final normPrefix = _normalizeArtworkPath(prefix);
+  if (normPrefix == '/') return true;
+  return normPath == normPrefix || normPath.startsWith('$normPrefix/');
+}
+
+bool _cacheContainsFresh(String key) {
+  final entry = _artworkUrlCache[key];
+  if (entry == null) return false;
+  if (entry.isExpired(DateTime.now())) {
+    _artworkUrlCache.remove(key);
+    return false;
+  }
+  return true;
+}
 
 String? _cacheGet(String key) {
-  if (!_artworkUrlCache.containsKey(key)) return null;
-  final val = _artworkUrlCache.remove(key);
-  _artworkUrlCache[key] = val;
-  return val;
+  final entry = _artworkUrlCache.remove(key);
+  if (entry == null) return null;
+  if (entry.isExpired(DateTime.now())) return null;
+  _artworkUrlCache[key] = entry;
+  return entry.url;
 }
 
 void _cachePut(String key, String? value) {
   _artworkUrlCache.remove(key);
-  _artworkUrlCache[key] = value;
+  _artworkUrlCache[key] = _ArtworkCacheEntry(value, DateTime.now());
   while (_artworkUrlCache.length > _maxCoverCacheEntries) {
     _artworkUrlCache.remove(_artworkUrlCache.keys.first);
+  }
+}
+
+void _evictImageUrl(String url) {
+  if (url.isEmpty) return;
+  try {
+    unawaited(NetworkImage(url).evict());
+    // Also evict any ResizeImage-wrapped decoded entry matching cacheWidth: 360.
+    unawaited(ResizeImage(NetworkImage(url), width: 360).evict());
+  } catch (_) {
+    // Non-fatal in unit tests without full PaintingBinding initialization.
   }
 }
 
@@ -62,7 +116,99 @@ void _cachePut(String key, String? value) {
 int get folderCoverCacheCount => _artworkUrlCache.length;
 
 /// Clears the in-memory artwork URL cache (used by tests, site switch, or Cache Manager).
-void clearFolderCoverCache() => _artworkUrlCache.clear();
+void clearFolderCoverCache() {
+  for (final entry in _artworkUrlCache.values) {
+    final u = entry.url;
+    if (u != null && u.isNotEmpty) _evictImageUrl(u);
+  }
+  _artworkUrlCache.clear();
+}
+
+/// Signal payload emitted when artwork URL / bitmap caches are invalidated
+/// (manual directory refresh, file mutations, or Cache Manager clear).
+@immutable
+class ArtworkCacheInvalidation {
+  /// Creates an invalidation signal.
+  const ArtworkCacheInvalidation({
+    this.epoch = 0,
+    this.serverId,
+    this.dirPrefix,
+  });
+
+  /// Monotonically increasing invalidation counter.
+  final int epoch;
+
+  /// Optional affected server ID (`null` means all servers).
+  final String? serverId;
+
+  /// Optional affected directory prefix (`null` means whole server / global).
+  final String? dirPrefix;
+
+  /// Returns true when an artwork item at `(targetServerId, targetPath)` is affected.
+  bool affects({required String? targetServerId, required String targetPath}) {
+    if (epoch <= 0) return false;
+    if (serverId != null && serverId != targetServerId) return false;
+    if (dirPrefix == null) return true;
+    return _artworkPathMatchesPrefix(targetPath, dirPrefix!);
+  }
+}
+
+/// Riverpod notifier coordinating targeted artwork & bitmap cache invalidation
+/// across Desktop, Mobile, TV, and Split Pane without flickering unrelated views.
+class ArtworkCacheEpochNotifier extends Notifier<ArtworkCacheInvalidation> {
+  @override
+  ArtworkCacheInvalidation build() => const ArtworkCacheInvalidation();
+
+  /// Evicts cached cover/image URLs matching `(serverId, dirPrefix)` (or all
+  /// entries when omitted), evicts corresponding Flutter decoded bitmaps, and
+  /// notifies mounted [EntryArtwork] widgets to re-resolve fresh artwork.
+  void invalidate({
+    String? serverId,
+    String? dirPrefix,
+    Iterable<String> directUrls = const <String>[],
+  }) {
+    final normPrefix = dirPrefix != null
+        ? _normalizeArtworkPath(dirPrefix)
+        : null;
+    if (serverId == null && normPrefix == null) {
+      clearFolderCoverCache();
+    } else {
+      final toRemove = <String>[];
+      _artworkUrlCache.forEach((key, entry) {
+        final firstColon = key.indexOf(':');
+        if (firstColon <= 0) return;
+        final keyServer = key.substring(0, firstColon);
+        if (serverId != null && keyServer != serverId) return;
+        final secondColon = key.indexOf(':', firstColon + 1);
+        if (secondColon <= firstColon) return;
+        final keyPath = key.substring(secondColon + 1);
+        if (normPrefix == null ||
+            _artworkPathMatchesPrefix(keyPath, normPrefix)) {
+          toRemove.add(key);
+          final u = entry.url;
+          if (u != null && u.isNotEmpty) _evictImageUrl(u);
+        }
+      });
+      for (final k in toRemove) {
+        _artworkUrlCache.remove(k);
+      }
+    }
+    for (final url in directUrls) {
+      _evictImageUrl(url);
+    }
+    state = ArtworkCacheInvalidation(
+      epoch: state.epoch + 1,
+      serverId: serverId,
+      dirPrefix: normPrefix,
+    );
+  }
+}
+
+/// Reactive invalidation channel observed by mounted [EntryArtwork] widgets.
+final artworkCacheEpochProvider =
+    NotifierProvider<ArtworkCacheEpochNotifier, ArtworkCacheInvalidation>(
+      ArtworkCacheEpochNotifier.new,
+    );
 
 /// Performance-safe cover/poster artwork widget for files and directories.
 ///
@@ -137,6 +283,20 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
   String? get _effectiveServerId =>
       widget.serverId ?? ref.read(activeServerIdProvider);
 
+  String? get _currentCacheKey {
+    final serverId = _effectiveServerId;
+    if (serverId == null) return null;
+    if (widget.fallbackCoverPath != null && !widget.entry.isDir) {
+      return '$serverId:img:${widget.fallbackCoverPath}';
+    }
+    return '$serverId:${widget.entry.isDir ? 'dir' : 'img'}:${widget.entry.path}';
+  }
+
+  String get _effectiveTargetPath =>
+      (widget.fallbackCoverPath != null && !widget.entry.isDir)
+      ? widget.fallbackCoverPath!
+      : widget.entry.path;
+
   @override
   void didUpdateWidget(covariant EntryArtwork oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -173,10 +333,9 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
     }
     final serverId = _effectiveServerId;
     if (serverId == null) return;
-    final key = widget.fallbackCoverPath != null && !widget.entry.isDir
-        ? '$serverId:img:${widget.fallbackCoverPath}'
-        : '$serverId:${widget.entry.isDir ? 'dir' : 'img'}:${widget.entry.path}';
-    if (_artworkUrlCache.containsKey(key)) {
+    final key = _currentCacheKey;
+    if (key == null) return;
+    if (_cacheContainsFresh(key)) {
       _resolvedUrl = _cacheGet(key);
       return;
     }
@@ -212,7 +371,7 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
 
     if (expectedIsDir) {
       final key = '$serverId:dir:$expectedPath';
-      if (_artworkUrlCache.containsKey(key)) {
+      if (_cacheContainsFresh(key)) {
         _resolvedUrl = _cacheGet(key);
         return;
       }
@@ -259,7 +418,7 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
             : null);
     if (resolvePath != null) {
       final key = '$serverId:img:$resolvePath';
-      if (_artworkUrlCache.containsKey(key)) {
+      if (_cacheContainsFresh(key)) {
         _resolvedUrl = _cacheGet(key);
         return;
       }
@@ -301,6 +460,25 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
         _scheduleResolve();
       }
     });
+    ref.listen<ArtworkCacheInvalidation>(artworkCacheEpochProvider, (
+      prev,
+      next,
+    ) {
+      if (next.epoch == prev?.epoch) return;
+      if (!next.affects(
+        targetServerId: _effectiveServerId,
+        targetPath: _effectiveTargetPath,
+      )) {
+        return;
+      }
+      _deferTimer?.cancel();
+      if (mounted && _resolvedUrl != null) {
+        setState(() => _resolvedUrl = null);
+      } else {
+        _resolvedUrl = null;
+      }
+      _scheduleResolve();
+    });
     final inlinePreview = ref.watch(
       appSettingsProvider.select((s) => s.gridInlinePreview),
     );
@@ -327,10 +505,8 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
           errorBuilder: (_, _, _) {
             // Evict potentially expired/evicted loopback proxy URLs so future
             // mounts re-resolve fresh artwork cleanly.
-            final serverId = _effectiveServerId;
-            if (serverId != null) {
-              final key =
-                  '$serverId:${widget.entry.isDir ? 'dir' : 'img'}:${widget.entry.path}';
+            final key = _currentCacheKey;
+            if (key != null) {
               _artworkUrlCache.remove(key);
             }
             return _buildFallback(context);

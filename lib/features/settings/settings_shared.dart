@@ -1053,7 +1053,7 @@ class _GranularCacheManagerDialogState
     if (clearArtwork) {
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
-      clearFolderCoverCache();
+      widget.parentRef.read(artworkCacheEpochProvider.notifier).invalidate();
       await NativeFileBridge.clearThumbnailDiskCache(customDir);
       clearedParts.add(strings.l10n.artworkCache);
     }

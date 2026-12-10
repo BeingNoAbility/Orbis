@@ -633,3 +633,78 @@ fn server_sort_order_migrates_cleanly_preserves_edit_position_and_reorders() {
         .collect();
     assert_eq!(after_add, vec!["s3", "s1", "s2", "s4"]);
 }
+
+#[test]
+fn dir_cache_subtree_and_direct_children_invalidation_escapes_wildcards() {
+    let db = Database::open_in_memory().unwrap();
+    db.upsert_server(&sample_server("s1")).unwrap();
+    let sample_entry = vec![FileEntry {
+        name: "a.mkv".into(),
+        path: "/a.mkv".into(),
+        is_dir: false,
+        size: 10,
+        modified_at: 1,
+        file_type: FileType::Video,
+        thumb_url: None,
+        etag: None,
+        sign: None,
+    }];
+    let paths = [
+        "/Movies_100%",
+        "/Movies_100%/Dune",
+        "/Movies_100%/Dune/Extras",
+        "/MoviesX100%/Other",
+        "/Shows",
+    ];
+    for p in paths {
+        db.put_dir_cache("s1", p, &sample_entry, 1, 1_000).unwrap();
+    }
+
+    // 1. Direct-children invalidation on `/Movies_100%` clears itself + depth+1 `/Movies_100%/Dune`,
+    //    while keeping depth+2 `/Movies_100%/Dune/Extras`, wildcard-adjacent `/MoviesX100%/Other`, and `/Shows`.
+    db.invalidate_direct_children_dir_cache("s1", "/Movies_100%")
+        .unwrap();
+    assert!(db
+        .get_dir_cache("s1", "/Movies_100%", 2_000, None)
+        .unwrap()
+        .is_none());
+    assert!(db
+        .get_dir_cache("s1", "/Movies_100%/Dune", 2_000, None)
+        .unwrap()
+        .is_none());
+    assert!(db
+        .get_dir_cache("s1", "/Movies_100%/Dune/Extras", 2_000, None)
+        .unwrap()
+        .is_some());
+    assert!(db
+        .get_dir_cache("s1", "/MoviesX100%/Other", 2_000, None)
+        .unwrap()
+        .is_some());
+    assert!(db
+        .get_dir_cache("s1", "/Shows", 2_000, None)
+        .unwrap()
+        .is_some());
+
+    // 2. Subtree invalidation on `/Movies_100%/Dune` clears depth+2 `/Movies_100%/Dune/Extras`
+    //    without touching `/MoviesX100%/Other` or `/Shows`.
+    db.put_dir_cache("s1", "/Movies_100%/Dune", &sample_entry, 1, 1_000)
+        .unwrap();
+    db.invalidate_dir_cache_subtree("s1", "/Movies_100%/Dune")
+        .unwrap();
+    assert!(db
+        .get_dir_cache("s1", "/Movies_100%/Dune", 2_000, None)
+        .unwrap()
+        .is_none());
+    assert!(db
+        .get_dir_cache("s1", "/Movies_100%/Dune/Extras", 2_000, None)
+        .unwrap()
+        .is_none());
+    assert!(db
+        .get_dir_cache("s1", "/MoviesX100%/Other", 2_000, None)
+        .unwrap()
+        .is_some());
+    assert!(db
+        .get_dir_cache("s1", "/Shows", 2_000, None)
+        .unwrap()
+        .is_some());
+}

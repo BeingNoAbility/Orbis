@@ -450,6 +450,24 @@ abstract final class NativeFileBridge {
     return ext + thumbs;
   }
 
+  /// Returns `true` when [file] matches [entry]'s expected byte length and is
+  /// at least as new as [entry.modifiedAt] (preventing stale cache hits when a
+  /// remote file is overwritten with the exact same byte count).
+  static bool isStagedFileFresh(File file, FileEntry entry) {
+    if (!file.existsSync() || entry.size <= 0) return false;
+    try {
+      final stat = file.statSync();
+      if (stat.size != entry.size) return false;
+      if (entry.modifiedAt > 0 &&
+          stat.modified.millisecondsSinceEpoch < entry.modifiedAt * 1000) {
+        return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Downloads [entry] into the local temp cache **tracked inside the visible
   /// Transfer Queue**, returning the ready local file path on completion.
   ///
@@ -468,9 +486,7 @@ abstract final class NativeFileBridge {
       customCacheDir: customDir,
     );
     final existing = File(localPath);
-    if (existing.existsSync() &&
-        entry.size > 0 &&
-        existing.lengthSync() == entry.size) {
+    if (isStagedFileFresh(existing, entry)) {
       return localPath;
     }
 

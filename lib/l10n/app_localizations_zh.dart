@@ -1074,7 +1074,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get scanToPair => '扫码配对';
 
   @override
-  String get dPadToMoveOk => '方向键移动焦点  ·  确认键播放 / 打开  ·  返回键回到上级';
+  String get dPadToMoveOk => '方向键移动焦点  ·  确认键打开  ·  长按确认 / 菜单键收藏与刷新  ·  返回键上级';
 
   @override
   String get closeSplitView => '关闭双栏分屏';
@@ -2974,4 +2974,57 @@ class AppLocalizationsZh extends AppLocalizations {
   String storageUsageAggregated(Object used, Object total, Object count) {
     return '已用 $used / 共 $total（$count 个存储）';
   }
+
+  @override
+  String get tvManageSitesSubtitle => '按左右键切换操作：确认切换站点、编辑配置或删除站点';
+
+  @override
+  String get tvAddSiteManually => '手动添加站点';
+
+  @override
+  String get tvConfirmDeleteSiteTitle => '删除站点';
+
+  @override
+  String tvConfirmDeleteSiteBody(Object name) {
+    return '确定要删除站点「$name」吗？保存的密码、2FA 会话与本地目录缓存也将一并清除。';
+  }
+
+  @override
+  String tvPinFocusedItem(Object name) {
+    return '收藏「$name」';
+  }
+
+  @override
+  String tvUnpinFocusedItem(Object name) {
+    return '取消收藏「$name」';
+  }
+
+  @override
+  String tvPinCurrentFolder(Object name) {
+    return '收藏当前目录「$name」';
+  }
+
+  @override
+  String tvUnpinCurrentFolder(Object name) {
+    return '取消收藏当前目录「$name」';
+  }
+
+  @override
+  String get tvRefreshFolderAndCovers => '刷新当前目录与封面';
+
+  @override
+  String tvAddedToFavorites(Object name) {
+    return '已加入收藏：$name';
+  }
+
+  @override
+  String tvRemovedFromFavorites(Object name) {
+    return '已取消收藏：$name';
+  }
+
+  @override
+  String get tvFavoritesEmptyHint => '在任意目录卡片上长按确认键（或按遥控器菜单键），或在上方直接收藏当前目录。';
+
+  @override
+  String get tvContinueAndFavorites => '继续观看 · 我的收藏';
 }

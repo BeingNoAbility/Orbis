@@ -551,7 +551,7 @@
   "search2": "Search",
   "search3": "Search",
   "scanToPair": "Scan to pair",
-  "dPadToMoveOk": "D-pad to move  ·  OK to open  ·  BACK to go up",
+  "dPadToMoveOk": "D-pad to move  ·  OK to open  ·  Hold OK / Menu for favorites & refresh  ·  BACK to go up",
   "closeSplitView": "Close Split View",
   "toggleSplitView": "Toggle Split View",
   "dragToResizeNameSize": "Drag to resize Name/Size (double-click to reset)",
@@ -1833,5 +1833,67 @@
         "type": "Object"
       }
     }
-  }
+  },
+  "tvManageSitesSubtitle": "Use Left/Right to switch, edit, or delete a site",
+  "tvAddSiteManually": "Add Manually",
+  "tvConfirmDeleteSiteTitle": "Delete Site",
+  "tvConfirmDeleteSiteBody": "Delete \"{name}\"? Saved credentials, 2FA sessions, and local directory caches for this site will also be cleared.",
+  "@tvConfirmDeleteSiteBody": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "tvPinFocusedItem": "Favorite \"{name}\"",
+  "@tvPinFocusedItem": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "tvUnpinFocusedItem": "Unfavorite \"{name}\"",
+  "@tvUnpinFocusedItem": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "tvPinCurrentFolder": "Favorite current folder \"{name}\"",
+  "@tvPinCurrentFolder": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "tvUnpinCurrentFolder": "Unfavorite current folder \"{name}\"",
+  "@tvUnpinCurrentFolder": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "tvRefreshFolderAndCovers": "Refresh Folder & Covers",
+  "tvAddedToFavorites": "Added to Favorites: {name}",
+  "@tvAddedToFavorites": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "tvRemovedFromFavorites": "Removed from Favorites: {name}",
+  "@tvRemovedFromFavorites": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "tvFavoritesEmptyHint": "Hold OK (or press Menu) on any poster card, or favorite the current folder above.",
+  "tvContinueAndFavorites": "Continue Watching · Favorites"
 }

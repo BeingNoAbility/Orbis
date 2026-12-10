@@ -133,4 +133,104 @@ async fn swr_serves_stale_cache_immediately_and_refreshes_in_background() {
     assert_eq!(event.server_id, saved.id);
     assert_eq!(event.path, "/Movies");
     assert_eq!(event.total, 1);
+
+    // 3. Folder cover cache invalidation on parent manual refresh:
+    //    Child `/Movies/Dune` initially has no cover (cached in both SQLite dir_cache & cover_misses).
+    //    Once `folder.jpg` is added and parent `/Movies` is refreshed (`refresh: true`),
+    //    `resolve_folder_cover("/Movies/Dune")` must immediately discover the new cover
+    //    without requiring manual `clear_dir_cache()`.
+    let cover_server = MockServer::start().await;
+    let has_cover = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    struct CoverListResponder {
+        has_cover: Arc<std::sync::atomic::AtomicBool>,
+    }
+    impl Respond for CoverListResponder {
+        fn respond(&self, req: &Request) -> ResponseTemplate {
+            let body: serde_json::Value =
+                serde_json::from_slice(&req.body).unwrap_or(serde_json::Value::Null);
+            let req_path = body.get("path").and_then(|v| v.as_str()).unwrap_or("/");
+            if req_path == "/Movies/Dune" {
+                let mut entries = vec![serde_json::json!({
+                    "name": "Dune.mkv",
+                    "size": 4096,
+                    "is_dir": false,
+                    "modified": "2026-12-01T00:00:00Z"
+                })];
+                if self.has_cover.load(Ordering::SeqCst) {
+                    entries.push(serde_json::json!({
+                        "name": "folder.jpg",
+                        "size": 1024,
+                        "is_dir": false,
+                        "thumb": "https://cdn.example.com/dune-folder.jpg",
+                        "modified": "2026-12-02T00:00:00Z"
+                    }));
+                }
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "code": 200,
+                    "message": "success",
+                    "data": { "content": entries, "total": entries.len() }
+                }))
+            } else {
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "code": 200,
+                    "message": "success",
+                    "data": {
+                        "content": [{
+                            "name": "Dune",
+                            "size": 0,
+                            "is_dir": true,
+                            "modified": "2026-12-01T00:00:00Z"
+                        }],
+                        "total": 1
+                    }
+                }))
+            }
+        }
+    }
+    Mock::given(method("POST"))
+        .and(path("/api/fs/list"))
+        .respond_with(CoverListResponder {
+            has_cover: Arc::clone(&has_cover),
+        })
+        .mount(&cover_server)
+        .await;
+
+    let cover_site = core_api::upsert_server(ServerConfig {
+        id: "srv-cover-refresh".to_string(),
+        name: "Cover Refresh Test".to_string(),
+        server_type: ServerType::OpenList,
+        base_url: cover_server.uri(),
+        username: String::new(),
+        password: String::new(),
+        root_path: "/".to_string(),
+        allow_insecure_tls: false,
+        max_concurrency: 4,
+        created_at: 0,
+        updated_at: 0,
+    })
+    .await
+    .unwrap();
+
+    // First probe caches empty cover in both SQLite dir_cache & RAM cover_misses.
+    let initial_cover =
+        core_api::resolve_folder_cover(cover_site.id.clone(), "/Movies/Dune".into())
+            .await
+            .unwrap();
+    assert!(initial_cover.is_none());
+
+    // Now add `folder.jpg` on server, then manually refresh parent `/Movies`.
+    has_cover.store(true, Ordering::SeqCst);
+    core_api::list_directory(cover_site.id.clone(), "/Movies".into(), 1, 50, true, None)
+        .await
+        .unwrap();
+
+    // Re-probing `/Movies/Dune` immediately picks up the newly added cover!
+    let refreshed_cover =
+        core_api::resolve_folder_cover(cover_site.id.clone(), "/Movies/Dune".into())
+            .await
+            .unwrap();
+    assert_eq!(
+        refreshed_cover.as_deref(),
+        Some("https://cdn.example.com/dune-folder.jpg")
+    );
 }

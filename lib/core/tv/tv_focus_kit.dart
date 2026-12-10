@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/theme/app_theme.dart';
@@ -154,6 +156,7 @@ class TvFocusableSurface extends StatefulWidget {
   const TvFocusableSurface({
     required this.builder,
     required this.onPressed,
+    this.onLongPress,
     this.focusNode,
     this.autofocus = false,
     this.enabled = true,
@@ -187,6 +190,10 @@ class TvFocusableSurface extends StatefulWidget {
 
   /// Invoked on OK/Enter/Select or tap.
   final VoidCallback? onPressed;
+
+  /// Optional callback invoked on long-press OK/Select (500ms), touch long-press,
+  /// or TV remote Menu / Info key.
+  final VoidCallback? onLongPress;
 
   /// Optional external [FocusNode] for deterministic focus graphs.
   final FocusNode? focusNode;
@@ -257,14 +264,63 @@ class TvFocusableSurface extends StatefulWidget {
 
 class _TvFocusableSurfaceState extends State<TvFocusableSurface> {
   bool _focused = false;
+  Timer? _longPressTimer;
+  bool _selectHeld = false;
+  bool _longPressFired = false;
+
+  @override
+  void dispose() {
+    _longPressTimer?.cancel();
+    super.dispose();
+  }
+
+  void _cancelSelectHold() {
+    _longPressTimer?.cancel();
+    _longPressTimer = null;
+    _selectHeld = false;
+    _longPressFired = false;
+  }
+
+  static bool _isTvMenuKey(LogicalKeyboardKey key) =>
+      key == LogicalKeyboardKey.contextMenu ||
+      key == LogicalKeyboardKey.info ||
+      key == LogicalKeyboardKey.gameButtonY;
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
-    if (event is KeyDownEvent &&
-        widget.enabled &&
-        widget.onPressed != null &&
-        isTvSelectKey(event.logicalKey)) {
-      widget.onPressed!();
+    if (widget.enabled &&
+        widget.onLongPress != null &&
+        event is KeyDownEvent &&
+        _isTvMenuKey(event.logicalKey)) {
+      widget.onLongPress!();
       return KeyEventResult.handled;
+    }
+    if (widget.enabled && isTvSelectKey(event.logicalKey)) {
+      if (widget.onLongPress != null) {
+        if (event is KeyDownEvent) {
+          _cancelSelectHold();
+          _selectHeld = true;
+          _longPressTimer = Timer(const Duration(milliseconds: 500), () {
+            if (!mounted || !_selectHeld || !widget.enabled) return;
+            _longPressFired = true;
+            widget.onLongPress?.call();
+          });
+          return KeyEventResult.handled;
+        }
+        if (event is KeyRepeatEvent) {
+          return KeyEventResult.handled;
+        }
+        if (event is KeyUpEvent) {
+          final shouldFirePress = _selectHeld && !_longPressFired;
+          _cancelSelectHold();
+          if (shouldFirePress) {
+            widget.onPressed?.call();
+          }
+          return KeyEventResult.handled;
+        }
+      } else if (event is KeyDownEvent && widget.onPressed != null) {
+        widget.onPressed!();
+        return KeyEventResult.handled;
+      }
     }
     final custom = widget.onDirectionalKey?.call(event);
     if (custom != null && custom != KeyEventResult.ignored) {
@@ -329,6 +385,7 @@ class _TvFocusableSurfaceState extends State<TvFocusableSurface> {
         canRequestFocus: widget.enabled,
         skipTraversal: !widget.enabled,
         onFocusChange: (focused) {
+          if (!focused) _cancelSelectHold();
           if (mounted) setState(() => _focused = focused);
           widget.onFocusChange?.call(focused);
         },
@@ -340,6 +397,7 @@ class _TvFocusableSurfaceState extends State<TvFocusableSurface> {
             canRequestFocus: false,
             borderRadius: radius,
             onTap: widget.enabled ? widget.onPressed : null,
+            onLongPress: widget.enabled ? widget.onLongPress : null,
             child: AnimatedContainer(
               duration: MediaQuery.disableAnimationsOf(context)
                   ? Duration.zero

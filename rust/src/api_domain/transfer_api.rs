@@ -325,10 +325,30 @@ pub async fn transfer_items_resolved(
                 }
             }
         }
+        if is_move {
+            core.invalidate_cover_misses_prefix(&src_server_id, &src_norm)
+                .await;
+            core.invalidate_archive_cache_prefix(&src_server_id, &src_norm)
+                .await;
+        }
+        core.invalidate_cover_misses_prefix(&dst_server_id, &dst_norm)
+            .await;
+        core.invalidate_archive_cache_prefix(&dst_server_id, &dst_norm)
+            .await;
         if src_server_id != LOCAL_SERVER_ID {
             let sid = src_server_id.clone();
             let s = src_norm.clone();
             let d = dst_norm.clone();
+            let affected_subtrees: Vec<String> = items
+                .iter()
+                .flat_map(|it| {
+                    let mut paths = vec![join_virtual_path(&d, &it.dst_name)];
+                    if is_move {
+                        paths.push(join_virtual_path(&s, &it.src_name));
+                    }
+                    paths
+                })
+                .collect();
             let _ = core
                 .db
                 .run_blocking(move |db| {
@@ -336,6 +356,9 @@ pub async fn transfer_items_resolved(
                         let _ = db.invalidate_dir_cache(&sid, Some(&s));
                     }
                     let _ = db.invalidate_dir_cache(&sid, Some(&d));
+                    for sub in &affected_subtrees {
+                        let _ = db.invalidate_dir_cache_subtree(&sid, sub);
+                    }
                     Ok(())
                 })
                 .await;

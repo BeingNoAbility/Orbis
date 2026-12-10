@@ -1113,7 +1113,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get scanToPair => 'Scan to pair';
 
   @override
-  String get dPadToMoveOk => 'D-pad to move  ·  OK to open  ·  BACK to go up';
+  String get dPadToMoveOk =>
+      'D-pad to move  ·  OK to open  ·  Hold OK / Menu for favorites & refresh  ·  BACK to go up';
 
   @override
   String get closeSplitView => 'Close Split View';
@@ -3083,4 +3084,59 @@ class AppLocalizationsEn extends AppLocalizations {
   String storageUsageAggregated(Object used, Object total, Object count) {
     return '$used used / $total total ($count mounts)';
   }
+
+  @override
+  String get tvManageSitesSubtitle =>
+      'Use Left/Right to switch, edit, or delete a site';
+
+  @override
+  String get tvAddSiteManually => 'Add Manually';
+
+  @override
+  String get tvConfirmDeleteSiteTitle => 'Delete Site';
+
+  @override
+  String tvConfirmDeleteSiteBody(Object name) {
+    return 'Delete \"$name\"? Saved credentials, 2FA sessions, and local directory caches for this site will also be cleared.';
+  }
+
+  @override
+  String tvPinFocusedItem(Object name) {
+    return 'Favorite \"$name\"';
+  }
+
+  @override
+  String tvUnpinFocusedItem(Object name) {
+    return 'Unfavorite \"$name\"';
+  }
+
+  @override
+  String tvPinCurrentFolder(Object name) {
+    return 'Favorite current folder \"$name\"';
+  }
+
+  @override
+  String tvUnpinCurrentFolder(Object name) {
+    return 'Unfavorite current folder \"$name\"';
+  }
+
+  @override
+  String get tvRefreshFolderAndCovers => 'Refresh Folder & Covers';
+
+  @override
+  String tvAddedToFavorites(Object name) {
+    return 'Added to Favorites: $name';
+  }
+
+  @override
+  String tvRemovedFromFavorites(Object name) {
+    return 'Removed from Favorites: $name';
+  }
+
+  @override
+  String get tvFavoritesEmptyHint =>
+      'Hold OK (or press Menu) on any poster card, or favorite the current folder above.';
+
+  @override
+  String get tvContinueAndFavorites => 'Continue Watching · Favorites';
 }

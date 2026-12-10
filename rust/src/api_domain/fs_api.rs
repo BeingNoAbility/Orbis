@@ -8,7 +8,7 @@ use crate::models::*;
 use crate::transfer::manager::now_ms;
 
 /// Freshness window for the first page of a directory listing (60 seconds).
-const DIR_CACHE_TTL_MS: i64 = 60_000;
+pub(crate) const DIR_CACHE_TTL_MS: i64 = 60_000;
 
 /// Maximum age for serving stale directory cache while revalidating in background (24 hours).
 const DIR_CACHE_STALE_TTL_MS: i64 = 24 * 60 * 60 * 1_000;
@@ -26,9 +26,30 @@ pub async fn list_directory(
     let normalized = normalize_virtual_path(&path);
     let page = page.max(1);
     if server_id == LOCAL_SERVER_ID {
+        if refresh {
+            core.refresh_local_roots();
+            core.invalidate_cover_misses_prefix(LOCAL_SERVER_ID, &normalized)
+                .await;
+            core.invalidate_archive_cache_prefix(LOCAL_SERVER_ID, &normalized)
+                .await;
+        }
         let provider = core.provider_for(LOCAL_SERVER_ID).await?;
         return provider
             .list_dir(&normalized, page, per_page, true, None)
+            .await;
+    }
+    if refresh && page == 1 {
+        // Manual refresh penetrates negative cover misses, child-folder cover listings,
+        // and any cached remote archive indexes under this directory.
+        core.invalidate_cover_misses_prefix(&server_id, &normalized)
+            .await;
+        core.invalidate_archive_cache_prefix(&server_id, &normalized)
+            .await;
+        let sid_c = server_id.clone();
+        let norm_c = normalized.clone();
+        let _ = core
+            .db
+            .run_blocking(move |db| db.invalidate_direct_children_dir_cache(&sid_c, &norm_c))
             .await;
     }
     let explicit_password = password.filter(|p| !p.is_empty());
@@ -193,6 +214,8 @@ pub async fn create_folder(server_id: String, path: String) -> CoreResult<()> {
     let target = normalize_virtual_path(&path);
     provider.mkdir(&target).await?;
     let parent = parent_virtual_path(&target);
+    core.invalidate_cover_misses_prefix(&server_id, &parent)
+        .await;
     core.db
         .run_blocking(move |db| db.invalidate_dir_cache(&server_id, Some(&parent)))
         .await
@@ -210,8 +233,19 @@ pub async fn rename_item(server_id: String, path: String, new_name: String) -> C
     let target = normalize_virtual_path(&path);
     provider.rename(&target, new_name.trim()).await?;
     let parent = parent_virtual_path(&target);
+    let renamed = join_virtual_path(&parent, new_name.trim());
+    core.invalidate_cover_misses_prefix(&server_id, &parent)
+        .await;
+    core.invalidate_archive_cache_prefix(&server_id, &target)
+        .await;
+    core.invalidate_archive_cache_prefix(&server_id, &renamed)
+        .await;
     core.db
-        .run_blocking(move |db| db.invalidate_dir_cache(&server_id, Some(&parent)))
+        .run_blocking(move |db| {
+            db.invalidate_dir_cache(&server_id, Some(&parent))?;
+            db.invalidate_dir_cache_subtree(&server_id, &target)?;
+            db.invalidate_dir_cache_subtree(&server_id, &renamed)
+        })
         .await
 }
 
@@ -228,8 +262,22 @@ pub async fn delete_items(
     let provider = core.provider_for(&server_id).await?;
     let dir = normalize_virtual_path(&dir_path);
     provider.delete(&dir, &names).await?;
+    core.invalidate_cover_misses_prefix(&server_id, &dir).await;
+    let deleted_paths: Vec<String> = names
+        .iter()
+        .map(|name| join_virtual_path(&dir, name))
+        .collect();
+    for p in &deleted_paths {
+        core.invalidate_archive_cache_prefix(&server_id, p).await;
+    }
     core.db
-        .run_blocking(move |db| db.invalidate_dir_cache(&server_id, Some(&dir)))
+        .run_blocking(move |db| {
+            db.invalidate_dir_cache(&server_id, Some(&dir))?;
+            for p in &deleted_paths {
+                db.invalidate_dir_cache_subtree(&server_id, p)?;
+            }
+            Ok(())
+        })
         .await
 }
 
@@ -248,8 +296,22 @@ pub async fn copy_items(
     let src = normalize_virtual_path(&src_dir);
     let dst = normalize_virtual_path(&dst_dir);
     provider.copy_items(&src, &dst, &names).await?;
+    core.invalidate_cover_misses_prefix(&server_id, &dst).await;
+    let dst_paths: Vec<String> = names
+        .iter()
+        .map(|name| join_virtual_path(&dst, name))
+        .collect();
+    for p in &dst_paths {
+        core.invalidate_archive_cache_prefix(&server_id, p).await;
+    }
     core.db
-        .run_blocking(move |db| db.invalidate_dir_cache(&server_id, Some(&dst)))
+        .run_blocking(move |db| {
+            db.invalidate_dir_cache(&server_id, Some(&dst))?;
+            for p in &dst_paths {
+                db.invalidate_dir_cache_subtree(&server_id, p)?;
+            }
+            Ok(())
+        })
         .await
 }
 
@@ -268,10 +330,23 @@ pub async fn move_items(
     let src = normalize_virtual_path(&src_dir);
     let dst = normalize_virtual_path(&dst_dir);
     provider.move_items(&src, &dst, &names).await?;
+    core.invalidate_cover_misses_prefix(&server_id, &src).await;
+    core.invalidate_cover_misses_prefix(&server_id, &dst).await;
+    let affected: Vec<String> = names
+        .iter()
+        .flat_map(|name| [join_virtual_path(&src, name), join_virtual_path(&dst, name)])
+        .collect();
+    for p in &affected {
+        core.invalidate_archive_cache_prefix(&server_id, p).await;
+    }
     core.db
         .run_blocking(move |db| {
             db.invalidate_dir_cache(&server_id, Some(&src))?;
-            db.invalidate_dir_cache(&server_id, Some(&dst))
+            db.invalidate_dir_cache(&server_id, Some(&dst))?;
+            for p in &affected {
+                db.invalidate_dir_cache_subtree(&server_id, p)?;
+            }
+            Ok(())
         })
         .await
 }
@@ -290,6 +365,7 @@ pub async fn get_cache_stats() -> CoreResult<CacheStats> {
 
 pub async fn clear_dir_cache() -> CoreResult<i64> {
     let core = core()?;
+    core.clear_all_cover_misses().await;
     core.db.run_blocking(|db| db.clear_all_dir_cache()).await
 }
 

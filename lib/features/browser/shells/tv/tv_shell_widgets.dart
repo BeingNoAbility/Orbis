@@ -227,6 +227,8 @@ class _TvCard extends StatelessWidget {
     required this.isZh,
     required this.onSelect,
     required this.onFocused,
+    this.onLongPress,
+    this.isFavorite = false,
     this.focusNode,
     this.fallbackCoverPath,
     this.onDirectionalKey,
@@ -236,6 +238,8 @@ class _TvCard extends StatelessWidget {
   final bool isZh;
   final VoidCallback onSelect;
   final VoidCallback onFocused;
+  final VoidCallback? onLongPress;
+  final bool isFavorite;
   final FocusNode? focusNode;
   final String? fallbackCoverPath;
   final KeyEventResult Function(KeyEvent event)? onDirectionalKey;
@@ -257,6 +261,7 @@ class _TvCard extends StatelessWidget {
       },
       onDirectionalKey: onDirectionalKey,
       onPressed: onSelect,
+      onLongPress: onLongPress,
       builder: (context, focused) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -272,6 +277,26 @@ class _TvCard extends StatelessWidget {
                   darkFallback: true,
                   focused: focused,
                 ),
+                if (isFavorite)
+                  Positioned(
+                    left: 6,
+                    top: 6,
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0A101D).withValues(alpha: 0.82),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: const Color(0xFFF5B731).withValues(alpha: 0.6),
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.star_rounded,
+                        size: 14,
+                        color: Color(0xFFF5B731),
+                      ),
+                    ),
+                  ),
                 if (!entry.isDir)
                   Positioned(
                     right: 6,
@@ -418,24 +443,31 @@ class _TvAlphabetStrip extends StatelessWidget {
   }
 }
 
-/// Horizontal "Continue Watching" shelf displayed on TV Home root when the
-/// active site has saved playback progress records.
-class _TvContinueWatchingShelf extends StatelessWidget {
-  const _TvContinueWatchingShelf({
-    required this.items,
+/// Unified compact horizontal Home shelf displayed on TV root combining
+/// "Continue Watching" and "Favorites" into a single height-safe row so 540dp
+/// TVs preserve full poster grid space.
+class _TvHomeShelf extends StatelessWidget {
+  const _TvHomeShelf({
+    required this.continueItems,
+    required this.favoriteItems,
+    required this.servers,
     required this.nodes,
     required this.isZh,
     required this.onMoveUp,
     required this.onMoveDown,
-    required this.onSelect,
+    required this.onSelectContinue,
+    required this.onSelectFavorite,
   });
 
-  final List<PlaybackProgress> items;
+  final List<PlaybackProgress> continueItems;
+  final List<FavoriteItem> favoriteItems;
+  final List<ServerConfig> servers;
   final List<FocusNode> nodes;
   final bool isZh;
   final VoidCallback onMoveUp;
   final VoidCallback onMoveDown;
-  final ValueChanged<PlaybackProgress> onSelect;
+  final ValueChanged<PlaybackProgress> onSelectContinue;
+  final ValueChanged<FavoriteItem> onSelectFavorite;
 
   String _formatPos(int ms) {
     final d = Duration(milliseconds: ms);
@@ -447,19 +479,29 @@ class _TvContinueWatchingShelf extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppStrings.l10nFor(isZh);
+    final hasContinue = continueItems.isNotEmpty;
+    final hasFavs = favoriteItems.isNotEmpty;
+    final headerTitle = hasContinue && hasFavs
+        ? l10n.tvContinueAndFavorites
+        : hasContinue
+        ? l10n.continueWatching
+        : AppStrings(isZh ? AppLanguage.zh : AppLanguage.en).favoritesTitle;
+    final headerIcon = hasContinue ? Icons.history_rounded : Icons.star_rounded;
+    final headerIconColor = hasContinue
+        ? AppTheme.focusRing
+        : const Color(0xFFF5B731);
+    final totalCount = continueItems.length + favoriteItems.length;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            const Icon(
-              Icons.history_rounded,
-              size: 16,
-              color: AppTheme.focusRing,
-            ),
+            Icon(headerIcon, size: 16, color: headerIconColor),
             const SizedBox(width: 6),
             Text(
-              AppStrings.l10nFor(isZh).continueWatching,
+              headerTitle,
               style: const TextStyle(
                 color: Colors.white,
                 fontSize: 13.5,
@@ -477,28 +519,128 @@ class _TvContinueWatchingShelf extends StatelessWidget {
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.only(right: 16),
-              itemCount: items.length,
+              itemCount: totalCount,
               separatorBuilder: (_, _) => const SizedBox(width: 10),
               itemBuilder: (context, index) {
-                final item = items[index];
-                final title = p.posix.basename(item.remotePath);
-                final posMs = item.positionMs.toInt();
-                final durMs = item.durationMs.toInt();
-                final ratio = durMs > 0 ? (posMs / durMs).clamp(0.0, 1.0) : 0.0;
                 final node = index < nodes.length ? nodes[index] : null;
+                if (index < continueItems.length) {
+                  final item = continueItems[index];
+                  final title = p.posix.basename(item.remotePath);
+                  final posMs = item.positionMs.toInt();
+                  final durMs = item.durationMs.toInt();
+                  final ratio = durMs > 0
+                      ? (posMs / durMs).clamp(0.0, 1.0)
+                      : 0.0;
+                  return SizedBox(
+                    width: 248,
+                    child: TvFocusableSurface(
+                      focusNode: node,
+                      borderRadius: 14,
+                      borderWidth: 2,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      backgroundColor: const Color(0xFF131D30),
+                      focusedBackgroundColor: const Color(0xFF1C2D4A),
+                      borderColor: Colors.white.withValues(alpha: 0.12),
+                      focusedBorderColor: Colors.white,
+                      onDirectionalKey: node == null
+                          ? null
+                          : (event) => TvLinearFocusHelper.handleRowKey(
+                              event,
+                              current: node,
+                              nodes: nodes,
+                              onMoveUp: onMoveUp,
+                              onMoveDown: onMoveDown,
+                              clampHorizontal: true,
+                              clampUp: true,
+                              clampDown: true,
+                            ),
+                      onPressed: () => onSelectContinue(item),
+                      builder: (context, focused) => Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.play_circle_fill_rounded,
+                                size: 16,
+                                color: focused
+                                    ? Colors.white
+                                    : AppTheme.focusRing,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(999),
+                                  child: LinearProgressIndicator(
+                                    value: ratio,
+                                    minHeight: 4,
+                                    backgroundColor: Colors.white.withValues(
+                                      alpha: 0.14,
+                                    ),
+                                    color: AppTheme.focusRing,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                durMs > 0
+                                    ? '${_formatPos(posMs)} / ${_formatPos(durMs)}'
+                                    : _formatPos(posMs),
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+
+                final fav = favoriteItems[index - continueItems.length];
+                final siteName = resolveLibrarySiteLabel(
+                  servers,
+                  fav.serverId,
+                  isZh: isZh,
+                  compactLocal: true,
+                );
                 return SizedBox(
-                  width: 248,
+                  width: 232,
                   child: TvFocusableSurface(
                     focusNode: node,
                     borderRadius: 14,
                     borderWidth: 2,
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
+                      horizontal: 10,
                       vertical: 8,
                     ),
-                    backgroundColor: const Color(0xFF131D30),
-                    focusedBackgroundColor: const Color(0xFF1C2D4A),
-                    borderColor: Colors.white.withValues(alpha: 0.12),
+                    backgroundColor: const Color(0xFF151E30),
+                    focusedBackgroundColor: const Color(0xFF1F2F4C),
+                    borderColor: const Color(0xFFF5B731)
+                        .withValues(alpha: 0.24),
                     focusedBorderColor: Colors.white,
                     onDirectionalKey: node == null
                         ? null
@@ -512,62 +654,61 @@ class _TvContinueWatchingShelf extends StatelessWidget {
                             clampUp: true,
                             clampDown: true,
                           ),
-                    onPressed: () => onSelect(item),
-                    builder: (context, focused) => Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
+                    onPressed: () => onSelectFavorite(fav),
+                    builder: (context, focused) => Row(
                       children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.play_circle_fill_rounded,
-                              size: 16,
-                              color: focused
-                                  ? Colors.white
-                                  : AppTheme.focusRing,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                title,
+                        SizedBox(
+                          width: 34,
+                          height: 46,
+                          child: EntryArtwork(
+                            entry: fav.toFileEntry(),
+                            serverId: fav.serverId,
+                            borderRadius: 8,
+                            iconSize: 20,
+                            darkFallback: true,
+                            focused: focused,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.star_rounded,
+                                    size: 14,
+                                    color: Color(0xFFF5B731),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    child: Text(
+                                      fav.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                servers.length > 1 ? siteName : fav.path,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white60,
+                                  fontSize: 11,
                                 ),
                               ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(999),
-                                child: LinearProgressIndicator(
-                                  value: ratio,
-                                  minHeight: 4,
-                                  backgroundColor: Colors.white.withValues(
-                                    alpha: 0.14,
-                                  ),
-                                  color: AppTheme.focusRing,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              durMs > 0
-                                  ? '${_formatPos(posMs)} / ${_formatPos(durMs)}'
-                                  : _formatPos(posMs),
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 11,
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ],
                     ),

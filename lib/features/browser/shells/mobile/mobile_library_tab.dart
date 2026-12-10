@@ -37,6 +37,32 @@ class MobileLibraryTab extends ConsumerStatefulWidget {
 class _MobileLibraryTabState extends ConsumerState<MobileLibraryTab> {
   // 0 = Favorites, 1 = Recent History
   int _segment = 0;
+  late final PageController _pageController = PageController(
+    initialPage: _segment,
+  );
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _selectSegment(int next) {
+    if (next == _segment) return;
+    setState(() => _segment = next);
+    if (!_pageController.hasClients) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pageController.jumpToPage(next);
+    } else {
+      unawaited(
+        _pageController.animateToPage(
+          next,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -68,47 +94,58 @@ class _MobileLibraryTabState extends ConsumerState<MobileLibraryTab> {
                     : '${strings.recentHistoryTitle} (${library.history.length})',
               ),
             ],
-            onChanged: (next) => setState(() => _segment = next),
+            onChanged: _selectSegment,
           ),
         ),
         const Divider(height: 1),
         Expanded(
-          child: _segment == 0
-              ? SharedFavoritesList(
-                  strings: strings,
-                  library: library,
-                  servers: servers,
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
-                  compactLocalLabel: true,
-                  emptyHint: strings.l10n.tapOnAnyFolderOr,
-                  onTapFavorite: (fav) {
-                    ref
-                        .read(activeServerIdProvider.notifier)
-                        .select(fav.serverId);
-                    widget.onJumpToFilesTab();
-                    if (fav.isDir) {
-                      unawaited(
-                        ref.read(browserProvider.notifier).navigateTo(fav.path),
-                      );
-                    } else {
-                      widget.onOpenEntry(context, fav.toFileEntry());
-                    }
-                  },
-                )
-              : SharedHistoryList(
-                  strings: strings,
-                  library: library,
-                  servers: servers,
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
-                  compactLocalLabel: true,
-                  pausedSubtitle: strings.l10n.reEnableHistoryRecordingFrom,
-                  onTapItem: (item) {
-                    ref
-                        .read(activeServerIdProvider.notifier)
-                        .select(item.serverId);
-                    widget.onOpenEntry(context, item.toFileEntry());
-                  },
-                ),
+          child: PageView(
+            controller: _pageController,
+            onPageChanged: (index) {
+              if (_segment != index && mounted) {
+                setState(() => _segment = index);
+              }
+            },
+            children: <Widget>[
+              SharedFavoritesList(
+                key: const PageStorageKey<String>('mobile-library-favorites'),
+                strings: strings,
+                library: library,
+                servers: servers,
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+                compactLocalLabel: true,
+                emptyHint: strings.l10n.tapOnAnyFolderOr,
+                onTapFavorite: (fav) {
+                  ref
+                      .read(activeServerIdProvider.notifier)
+                      .select(fav.serverId);
+                  widget.onJumpToFilesTab();
+                  if (fav.isDir) {
+                    unawaited(
+                      ref.read(browserProvider.notifier).navigateTo(fav.path),
+                    );
+                  } else {
+                    widget.onOpenEntry(context, fav.toFileEntry());
+                  }
+                },
+              ),
+              SharedHistoryList(
+                key: const PageStorageKey<String>('mobile-library-history'),
+                strings: strings,
+                library: library,
+                servers: servers,
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+                compactLocalLabel: true,
+                pausedSubtitle: strings.l10n.reEnableHistoryRecordingFrom,
+                onTapItem: (item) {
+                  ref
+                      .read(activeServerIdProvider.notifier)
+                      .select(item.serverId);
+                  widget.onOpenEntry(context, item.toFileEntry());
+                },
+              ),
+            ],
+          ),
         ),
       ],
     );

@@ -740,12 +740,16 @@ class FakeCoreRepository implements CoreRepository {
   ];
   static const List<String> _coverExts = <String>['jpg', 'jpeg', 'png', 'webp'];
 
+  /// Number of `resolveFolderCover` calls made (used by cache-invalidation tests).
+  int resolveFolderCoverCalls = 0;
+
   @override
   Future<String?> resolveFolderCover({
     required String serverId,
     required String dirPath,
   }) async {
     _guard();
+    resolveFolderCoverCalls += 1;
     final entries = _tree[dirPath] ?? const <FileEntry>[];
     FileEntry? best;
     var bestStem = 999;

@@ -138,7 +138,7 @@ class _LiveArchivePreviewPageState
     }
   }
 
-  Future<void> _loadEntries() async {
+  Future<void> _loadEntries({bool clearCache = false}) async {
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
       final strings = ref.read(appStringsProvider);
@@ -147,6 +147,18 @@ class _LiveArchivePreviewPageState
         _loading = false;
       });
       return;
+    }
+    if (clearCache) {
+      setState(() {
+        _loading = true;
+        _error = null;
+        _pageCache.clear();
+        _pageErrors.clear();
+        _inFlightPages.clear();
+      });
+      try {
+        await ref.read(coreRepositoryProvider).clearArchiveCache();
+      } catch (_) {}
     }
     try {
       final raw = await ref
@@ -351,6 +363,11 @@ class _LiveArchivePreviewPageState
             title: Text('$title · ${safeIdx + 1}/${imagePages.length}'),
             actions: [
               IconButton(
+                tooltip: strings.refresh,
+                onPressed: () => unawaited(_loadEntries(clearCache: true)),
+                icon: const Icon(Icons.refresh_rounded),
+              ),
+              IconButton(
                 tooltip: strings.l10n.archiveListView,
                 onPressed: () => setState(() => _comicMode = false),
                 icon: const Icon(Icons.view_list_outlined),
@@ -429,6 +446,7 @@ class _LiveArchivePreviewPageState
         strings: strings,
         isLocal: isLocal,
         onExtractEntry: _extractAndPreview,
+        onRefresh: () => unawaited(_loadEntries(clearCache: true)),
         onOpenComicReader: imagePages.isNotEmpty
             ? () {
                 setState(() {
@@ -458,6 +476,7 @@ class ArchivePreviewPage extends StatelessWidget {
     this.isLocal = false,
     this.onExtractEntry,
     this.onOpenComicReader,
+    this.onRefresh,
     super.key,
   });
 
@@ -484,6 +503,9 @@ class ArchivePreviewPage extends StatelessWidget {
 
   /// Optional callback to open continuous comic reader mode for image archives.
   final VoidCallback? onOpenComicReader;
+
+  /// Optional callback bypassing archive cache and re-peeking the remote archive.
+  final VoidCallback? onRefresh;
 
   @override
   Widget build(BuildContext context) {
@@ -528,6 +550,12 @@ class ArchivePreviewPage extends StatelessWidget {
           ],
         ),
         actions: [
+          if (onRefresh != null)
+            IconButton(
+              tooltip: resolvedStrings.refresh,
+              onPressed: onRefresh,
+              icon: const Icon(Icons.refresh_rounded),
+            ),
           if (onOpenComicReader != null)
             Padding(
               padding: const EdgeInsets.only(right: 8),

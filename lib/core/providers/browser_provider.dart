@@ -4,6 +4,7 @@ import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
+import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:path/path.dart' as p;
 
@@ -278,6 +279,15 @@ class BrowserNotifier extends Notifier<BrowserState> {
     ) {
       final event = next.value;
       if (event == null) return;
+      if (event.total < 0) {
+        // Mutation-driven directory update (upload, cross-site transfer, move/copy):
+        // invalidate affected folder covers/thumbnails (including child folders)
+        // and refresh storage capacity for the mutated server.
+        ref
+            .read(artworkCacheEpochProvider.notifier)
+            .invalidate(serverId: event.serverId, dirPrefix: event.path);
+        ref.read(storageSpaceEpochProvider.notifier).bump(event.serverId);
+      }
       if (!state.isSearching &&
           event.serverId == _serverId &&
           event.path == state.path) {
@@ -376,6 +386,12 @@ class BrowserNotifier extends Notifier<BrowserState> {
       requiresPassword: false,
       requires2fa: false,
     );
+    final priorDirectThumbs = refresh
+        ? <String>[
+            for (final e in state.entries)
+              if (e.thumbUrl != null && e.thumbUrl!.isNotEmpty) e.thumbUrl!,
+          ]
+        : const <String>[];
     final repository = ref.read(coreRepositoryProvider);
     try {
       final page = await repository.listDirectory(
@@ -404,6 +420,23 @@ class BrowserNotifier extends Notifier<BrowserState> {
         requires2fa: false,
         clearError: true,
       );
+      if (refresh) {
+        ref
+            .read(artworkCacheEpochProvider.notifier)
+            .invalidate(
+              serverId: serverId,
+              dirPrefix: page.path,
+              directUrls: <String>[
+                ...priorDirectThumbs,
+                for (final e in sorted)
+                  if (e.thumbUrl != null && e.thumbUrl!.isNotEmpty) e.thumbUrl!,
+              ],
+            );
+        ref.read(storageSpaceEpochProvider.notifier).bump(serverId);
+        if (serverId == kLocalServerId) {
+          ref.invalidate(localRootsProvider);
+        }
+      }
       ref.read(appSettingsProvider.notifier).setLastVisitedPath(page.path);
     } catch (error) {
       if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
@@ -759,8 +792,22 @@ class BrowserNotifier extends Notifier<BrowserState> {
       if (!ref.mounted) return tasks.length;
       if (tasks.isNotEmpty) {
         await ref.read(transferListProvider.notifier).reload();
-      } else if (srcServerId == _serverId || dstServerId == _serverId) {
-        await refresh();
+      } else {
+        ref
+            .read(artworkCacheEpochProvider.notifier)
+            .invalidate(serverId: dstServerId, dirPrefix: dstDir);
+        ref.read(storageSpaceEpochProvider.notifier).bump(dstServerId);
+        if (isMove) {
+          ref
+              .read(artworkCacheEpochProvider.notifier)
+              .invalidate(serverId: srcServerId, dirPrefix: srcDir);
+          if (srcServerId != dstServerId) {
+            ref.read(storageSpaceEpochProvider.notifier).bump(srcServerId);
+          }
+        }
+        if (srcServerId == _serverId || dstServerId == _serverId) {
+          await refresh();
+        }
       }
       return tasks.length;
     } catch (error) {

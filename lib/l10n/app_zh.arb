@@ -328,7 +328,7 @@
   "search2": "搜索",
   "search3": "搜索媒体库",
   "scanToPair": "扫码配对",
-  "dPadToMoveOk": "方向键移动焦点  ·  确认键播放 / 打开  ·  返回键回到上级",
+  "dPadToMoveOk": "方向键移动焦点  ·  确认键打开  ·  长按确认 / 菜单键收藏与刷新  ·  返回键上级",
   "closeSplitView": "关闭双栏分屏",
   "toggleSplitView": "开启双栏分屏（跨盘搬运）",
   "dragToResizeNameSize": "拖动调整「名称 / 大小」列宽（双击恢复默认）",
@@ -892,5 +892,18 @@
   "chooseStartupLocation": "选择启动位置",
   "startupTargetNotSet": "未选择，点击设定",
   "storageUsageSummary": "已用 {used} / 共 {total} · 可用 {free}",
-  "storageUsageAggregated": "已用 {used} / 共 {total}（{count} 个存储）"
+  "storageUsageAggregated": "已用 {used} / 共 {total}（{count} 个存储）",
+  "tvManageSitesSubtitle": "按左右键切换操作：确认切换站点、编辑配置或删除站点",
+  "tvAddSiteManually": "手动添加站点",
+  "tvConfirmDeleteSiteTitle": "删除站点",
+  "tvConfirmDeleteSiteBody": "确定要删除站点「{name}」吗？保存的密码、2FA 会话与本地目录缓存也将一并清除。",
+  "tvPinFocusedItem": "收藏「{name}」",
+  "tvUnpinFocusedItem": "取消收藏「{name}」",
+  "tvPinCurrentFolder": "收藏当前目录「{name}」",
+  "tvUnpinCurrentFolder": "取消收藏当前目录「{name}」",
+  "tvRefreshFolderAndCovers": "刷新当前目录与封面",
+  "tvAddedToFavorites": "已加入收藏：{name}",
+  "tvRemovedFromFavorites": "已取消收藏：{name}",
+  "tvFavoritesEmptyHint": "在任意目录卡片上长按确认键（或按遥控器菜单键），或在上方直接收藏当前目录。",
+  "tvContinueAndFavorites": "继续观看 · 我的收藏"
 }

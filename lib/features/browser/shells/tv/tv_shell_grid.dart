@@ -1,16 +1,18 @@
 part of '../tv_shell.dart';
 
-/// 10-foot TV poster grid and empty-state content host.
+/// 10-foot TV poster grid and empty-state content host with deterministic
+/// 2D D-pad navigation (including held `KeyRepeatEvent` protection).
 extension _TvShellGrid on _TvShellState {
   Widget _buildTvContentArea({
     required BuildContext context,
     required BrowserState state,
     required AppStrings strings,
     required ServerConfig? activeServer,
+    required LibraryState library,
     required List<FileEntry> visibleEntries,
     required bool hiddenByMediaFilter,
     required bool showIndexStrip,
-    required bool showContinueShelf,
+    required bool showHomeShelf,
     required String? siblingCoverPath,
   }) {
     if (state.isLoading) {
@@ -118,18 +120,26 @@ extension _TvShellGrid on _TvShellState {
           2,
           8,
         );
+        final cardWidth =
+            (gridWidth - (crossAxisCount - 1) * 16) / crossAxisCount;
+        final cardHeight = cardWidth / 0.70;
+        final rowExtent = cardHeight + 16.0;
+        _lastCrossAxisCount = crossAxisCount;
+        _lastRowExtent = rowExtent;
+
         return NotificationListener<ScrollNotification>(
           onNotification: (notification) {
             if (_selectedBucket == 'ALL' &&
                 state.hasMore &&
                 !state.isLoadingMore &&
-                notification.metrics.extentAfter < 600) {
+                notification.metrics.extentAfter < 1000) {
               unawaited(ref.read(browserProvider.notifier).loadMore());
             }
             return false;
           },
           child: GridView.builder(
             controller: _gridScrollController,
+            scrollCacheExtent: const ScrollCacheExtent.pixels(900.0),
             padding: const EdgeInsets.fromLTRB(6, 6, 6, 14),
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: crossAxisCount,
@@ -139,7 +149,7 @@ extension _TvShellGrid on _TvShellState {
             ),
             itemCount:
                 visibleEntries.length +
-                (_selectedBucket == 'ALL' && state.hasMore ? 1 : 0),
+                (_selectedBucket == 'ALL' && state.isLoadingMore ? 1 : 0),
             itemBuilder: (context, index) {
               if (index >= visibleEntries.length) {
                 return const Center(child: CircularProgressIndicator());
@@ -148,6 +158,15 @@ extension _TvShellGrid on _TvShellState {
               final lastRow = (visibleEntries.length - 1) ~/ crossAxisCount;
               final myRow = index ~/ crossAxisCount;
               final myCol = index % crossAxisCount;
+              final node = _nodeForIndex(index);
+              if (_pendingFocusIndex == index) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  _fulfillPendingFocus(index);
+                });
+              }
+              final isFav =
+                  activeServer != null &&
+                  library.isFavorite(activeServer.id, entry.path);
               return RepaintBoundary(
                 child: _TvCard(
                   entry: entry,
@@ -156,43 +175,95 @@ extension _TvShellGrid on _TvShellState {
                       ? siblingCoverPath
                       : null,
                   isZh: strings.isZh,
-                  focusNode: _nodeForIndex(index),
+                  isFavorite: isFav,
+                  focusNode: node,
                   onDirectionalKey: (event) {
-                    if (event is! KeyDownEvent) {
+                    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
                       return KeyEventResult.ignored;
                     }
+                    final isRepeat = event is KeyRepeatEvent;
                     final key = event.logicalKey;
-                    if (key == LogicalKeyboardKey.arrowUp && myRow == 0) {
-                      if (showIndexStrip) {
-                        _focusSelectedBucketChip();
-                      } else if (showContinueShelf &&
-                          _continueNodes.isNotEmpty) {
-                        TvLinearFocusHelper.focusAndReveal(
-                          _continueNodes.first,
-                        );
+                    if (key == LogicalKeyboardKey.arrowUp) {
+                      if (myRow == 0) {
+                        if (showIndexStrip) {
+                          _focusSelectedBucketChip();
+                        } else if (showHomeShelf &&
+                            _homeShelfNodes.isNotEmpty) {
+                          TvLinearFocusHelper.focusAndReveal(
+                            _homeShelfNodes.first,
+                          );
+                        } else {
+                          _sitePillNode.requestFocus();
+                        }
                       } else {
-                        _sitePillNode.requestFocus();
+                        _focusGridIndex(
+                          index - crossAxisCount,
+                          visibleCount: visibleEntries.length,
+                          crossAxisCount: crossAxisCount,
+                          rowExtent: rowExtent,
+                          isRepeat: isRepeat,
+                        );
                       }
                       return KeyEventResult.handled;
                     }
-                    if (key == LogicalKeyboardKey.arrowLeft && myCol == 0) {
+                    if (key == LogicalKeyboardKey.arrowLeft) {
+                      if (myCol > 0) {
+                        _focusGridIndex(
+                          index - 1,
+                          visibleCount: visibleEntries.length,
+                          crossAxisCount: crossAxisCount,
+                          rowExtent: rowExtent,
+                          isRepeat: isRepeat,
+                        );
+                      }
                       return KeyEventResult.handled;
                     }
-                    if (key == LogicalKeyboardKey.arrowRight &&
-                        (myCol == crossAxisCount - 1 ||
-                            index == visibleEntries.length - 1)) {
+                    if (key == LogicalKeyboardKey.arrowRight) {
+                      if (myCol < crossAxisCount - 1 &&
+                          index + 1 < visibleEntries.length) {
+                        _focusGridIndex(
+                          index + 1,
+                          visibleCount: visibleEntries.length,
+                          crossAxisCount: crossAxisCount,
+                          rowExtent: rowExtent,
+                          isRepeat: isRepeat,
+                        );
+                      }
                       return KeyEventResult.handled;
                     }
-                    if (key == LogicalKeyboardKey.arrowDown &&
-                        index + crossAxisCount >= visibleEntries.length) {
-                      if (myRow < lastRow) {
-                        _nodeForIndex(visibleEntries.length - 1).requestFocus();
+                    if (key == LogicalKeyboardKey.arrowDown) {
+                      final nextRowIdx = index + crossAxisCount;
+                      if (nextRowIdx < visibleEntries.length) {
+                        _focusGridIndex(
+                          nextRowIdx,
+                          visibleCount: visibleEntries.length,
+                          crossAxisCount: crossAxisCount,
+                          rowExtent: rowExtent,
+                          isRepeat: isRepeat,
+                        );
+                      } else if (myRow < lastRow) {
+                        _focusGridIndex(
+                          visibleEntries.length - 1,
+                          visibleCount: visibleEntries.length,
+                          crossAxisCount: crossAxisCount,
+                          rowExtent: rowExtent,
+                          isRepeat: isRepeat,
+                        );
+                      } else if (_selectedBucket == 'ALL' &&
+                          state.hasMore &&
+                          !state.isLoadingMore) {
+                        unawaited(
+                          ref.read(browserProvider.notifier).loadMore(),
+                        );
                       }
                       return KeyEventResult.handled;
                     }
                     return KeyEventResult.ignored;
                   },
                   onFocused: () {
+                    if (_pendingFocusIndex == index) {
+                      _pendingFocusIndex = null;
+                    }
                     if (_selectedBucket == 'ALL') {
                       _focusMemory[state.path] = index;
                     }
@@ -205,10 +276,14 @@ extension _TvShellGrid on _TvShellState {
                         keepAround: index,
                       );
                     }
+                    final prefetchLookahead = math.min(
+                      crossAxisCount * 3,
+                      math.max(crossAxisCount, visibleEntries.length ~/ 2),
+                    );
                     if (_selectedBucket == 'ALL' &&
                         state.hasMore &&
                         !state.isLoadingMore &&
-                        index >= visibleEntries.length - 10) {
+                        index >= visibleEntries.length - prefetchLookahead) {
                       unawaited(ref.read(browserProvider.notifier).loadMore());
                     }
                   },
@@ -219,6 +294,24 @@ extension _TvShellGrid on _TvShellState {
                       widget.onOpenEntry(entry);
                     }
                   },
+                  onLongPress: activeServer == null
+                      ? null
+                      : () => unawaited(
+                          _openCardActionDialog(
+                            context,
+                            strings: strings,
+                            serverId: activeServer.id,
+                            entry: entry,
+                            restoreNode: node,
+                            onOpen: () {
+                              if (entry.isDir) {
+                                _enterDir(state, index, entry);
+                              } else {
+                                widget.onOpenEntry(entry);
+                              }
+                            },
+                          ),
+                        ),
                 ),
               );
             },

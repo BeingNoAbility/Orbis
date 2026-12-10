@@ -656,7 +656,7 @@ class DesktopSettingsView extends ConsumerWidget {
               icon: Icons.shield_outlined,
               title: strings.l10n.privacySecurityAbout,
               subtitle:
-                  'Orbis v3.0.1 · ${secretStore.localizedBackendLabel(isZh: strings.isZh)}',
+                  'Orbis v3.0.2 · ${secretStore.localizedBackendLabel(isZh: strings.isZh)}',
               children: [
                 const Divider(height: 1),
                 SwitchListTile(
