@@ -200,21 +200,79 @@ extension _TvShellFocus on _TvShellState {
     );
   }
 
+  String _focusMemoryKey(String? serverId, String path) =>
+      '${serverId ?? ''}::$path';
+
+  void _clearFocusMemorySubtree(String? serverId, String path) {
+    final normalized = path == '/' || !path.endsWith('/')
+        ? path
+        : path.substring(0, path.length - 1);
+    final exactKey = _focusMemoryKey(serverId, normalized);
+    final prefix = normalized == '/'
+        ? _focusMemoryKey(serverId, '/')
+        : '$exactKey/';
+    _focusMemory.removeWhere(
+      (key, _) => key == exactKey || key.startsWith(prefix),
+    );
+  }
+
+  void _parkFocusForDirectoryTransition() {
+    _pendingFocusIndex = null;
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    if (_loadingFocusNode.context != null) {
+      _loadingFocusNode.requestFocus();
+    }
+  }
+
+  void _goUpDirectory(BrowserState state) {
+    final serverId = ref.read(activeServerIdProvider);
+    _clearFocusMemorySubtree(serverId, state.path);
+    _parkFocusForDirectoryTransition();
+    unawaited(ref.read(browserProvider.notifier).goUp());
+  }
+
   void _syncFocusOnDirectoryChange(
     BrowserState state, {
     required List<FileEntry> visible,
     required bool mediaOnly,
   }) {
-    if (state.isLoading) return;
+    if (state.isLoading) {
+      if (!_wasLoading) {
+        _wasLoading = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !ref.read(browserProvider).isLoading) return;
+          final route = ModalRoute.of(context);
+          if (route != null && !route.isCurrent) return;
+          if (_loadingFocusNode.context != null &&
+              !_loadingFocusNode.hasFocus) {
+            _loadingFocusNode.requestFocus();
+          }
+        });
+      }
+      return;
+    }
+    final finishedLoading = _wasLoading;
+    _wasLoading = false;
     final pathChanged = state.path != _lastPath;
-    final becameNonEmpty = _lastEntryCount == 0 && state.entries.isNotEmpty;
+    final becameNonEmpty =
+        (_lastEntryCount == 0 && state.entries.isNotEmpty) ||
+        (_lastVisibleCount == 0 && visible.isNotEmpty);
+    final searchingChanged = state.isSearching != _lastWasSearching;
     final grewFromLoadMore =
         !pathChanged &&
+        !finishedLoading &&
         _lastEntryCount > 0 &&
         state.entries.length > _lastEntryCount;
     final filterChanged = mediaOnly != _lastMediaOnly;
-    if (!pathChanged && !becameNonEmpty && !filterChanged) {
+    if (!pathChanged &&
+        !becameNonEmpty &&
+        !filterChanged &&
+        !finishedLoading &&
+        !searchingChanged) {
       _lastEntryCount = state.entries.length;
+      _lastVisibleCount = visible.length;
       if (grewFromLoadMore && visible.isNotEmpty) {
         // Guard against any focus detachment during a `loadMore()` list merge/re-sort.
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -238,7 +296,9 @@ extension _TvShellFocus on _TvShellState {
     }
     _lastPath = state.path;
     _lastEntryCount = state.entries.length;
+    _lastVisibleCount = visible.length;
     _lastMediaOnly = mediaOnly;
+    _lastWasSearching = state.isSearching;
     if (pathChanged) {
       if (_lastEntryCount > 40) {
         PaintingBinding.instance.imageCache.clearLiveImages();
@@ -250,32 +310,58 @@ extension _TvShellFocus on _TvShellState {
     _pruneFocusNodes(visible.length);
     if (visible.isEmpty) {
       _focusedIndexNotifier.value = 0;
-      final hiddenByMediaFilter = mediaOnly && state.entries.isNotEmpty;
-      if (state.isAtRoot && !hiddenByMediaFilter) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _sitePillNode.context != null) {
-            _sitePillNode.requestFocus();
-          }
-        });
-      }
-      return;
-    }
-    // Always restore parent focus position when returning, or start cleanly at
-    // index 0 when entering a new directory (never auto-jump to another file).
-    final remembered = _focusMemory[state.path] ?? 0;
-    final targetIndex = remembered.clamp(0, visible.length - 1);
-    _focusedIndexNotifier.value = targetIndex;
-    if (pathChanged || becameNonEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        if (targetIndex == 0 &&
-            _gridScrollController.hasClients &&
-            _gridScrollController.offset > 0) {
-          _gridScrollController.jumpTo(0);
+        final route = ModalRoute.of(context);
+        if (route != null && !route.isCurrent) return;
+        if (_emptyActionNode.context != null) {
+          _emptyActionNode.requestFocus();
+        } else if (state.isSearching && _searchPillNode.context != null) {
+          _searchPillNode.requestFocus();
+        } else if (_sitePillNode.context != null) {
+          _sitePillNode.requestFocus();
         }
-        final targetNode = _nodeForIndex(targetIndex);
-        if (targetNode.context != null) {
-          TvLinearFocusHelper.focusAndReveal(targetNode);
+      });
+      return;
+    }
+    // Opening a directory forward always lands cleanly on index 0 (because
+    // `_enterDir` / `_openFavoriteItem` / `_goUpDirectory` clear child memory);
+    // returning via BACK restores the parent directory's remembered index.
+    final serverId = ref.read(activeServerIdProvider);
+    final remembered = state.isSearching
+        ? 0
+        : (_focusMemory[_focusMemoryKey(serverId, state.path)] ?? 0);
+    final targetIndex = remembered.clamp(0, visible.length - 1);
+    _focusedIndexNotifier.value = targetIndex;
+    final shouldAcquireFocus =
+        pathChanged ||
+        becameNonEmpty ||
+        finishedLoading ||
+        searchingChanged ||
+        _loadingFocusNode.hasFocus;
+    if (shouldAcquireFocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final route = ModalRoute.of(context);
+        if (route != null && !route.isCurrent) return;
+        if (targetIndex == 0) {
+          if (_gridScrollController.hasClients &&
+              _gridScrollController.offset > 0) {
+            _gridScrollController.jumpTo(0);
+          }
+          final firstNode = _nodeForIndex(0);
+          if (firstNode.context != null) {
+            _pendingFocusIndex = null;
+            firstNode.requestFocus();
+          } else {
+            _focusGridIndex(
+              0,
+              visibleCount: visible.length,
+              crossAxisCount: _lastCrossAxisCount,
+              rowExtent: _lastRowExtent,
+              isRepeat: true,
+            );
+          }
         } else {
           _focusGridIndex(
             targetIndex,
@@ -382,7 +468,7 @@ extension _TvShellFocus on _TvShellState {
       return;
     }
     if (!state.isAtRoot) {
-      unawaited(ref.read(browserProvider.notifier).goUp());
+      _goUpDirectory(state);
       return;
     }
     if (!allowExit) return;
@@ -404,8 +490,12 @@ extension _TvShellFocus on _TvShellState {
   }
 
   void _enterDir(BrowserState state, int index, FileEntry entry) {
-    _focusMemory[state.path] = index;
-    ref.read(browserProvider.notifier).enterDirectory(entry);
+    final serverId = ref.read(activeServerIdProvider);
+    _focusMemory[_focusMemoryKey(serverId, state.path)] = index;
+    _clearFocusMemorySubtree(serverId, entry.path);
+    _focusedIndexNotifier.value = 0;
+    _parkFocusForDirectoryTransition();
+    unawaited(ref.read(browserProvider.notifier).enterDirectory(entry));
   }
 
   void _toggleFavoriteEntry(
@@ -441,7 +531,13 @@ extension _TvShellFocus on _TvShellState {
     }
     if (fav.isDir) {
       _selectedBucket = 'ALL';
-      _pendingFocusIndex = null;
+      if (currentServerId != fav.serverId) {
+        _focusMemory.clear();
+      } else {
+        _clearFocusMemorySubtree(fav.serverId, fav.path);
+      }
+      _focusedIndexNotifier.value = 0;
+      _parkFocusForDirectoryTransition();
       unawaited(ref.read(browserProvider.notifier).navigateTo(fav.path));
     } else {
       widget.onOpenEntry(fav.toFileEntry());

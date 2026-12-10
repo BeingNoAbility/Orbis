@@ -3027,4 +3027,13 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get tvContinueAndFavorites => '继续观看 · 我的收藏';
+
+  @override
+  String get tvFormHintLegend => '方向键切换 · 确认键编辑 · 返回键退出编辑';
+
+  @override
+  String get tvPressOkToEdit => '按确认键编辑';
+
+  @override
+  String get tvPressBackWhenDone => '按返回键完成';
 }

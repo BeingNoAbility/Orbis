@@ -3139,4 +3139,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get tvContinueAndFavorites => 'Continue Watching · Favorites';
+
+  @override
+  String get tvFormHintLegend =>
+      'D-pad to move · OK to edit · Back to exit edit';
+
+  @override
+  String get tvPressOkToEdit => 'OK to edit';
+
+  @override
+  String get tvPressBackWhenDone => 'Back when done';
 }

@@ -50,7 +50,14 @@ class TvShell extends ConsumerStatefulWidget {
 class _TvShellState extends ConsumerState<TvShell> {
   static const int _tvProxyMemoryCapBytes = 16 * 1024 * 1024;
 
-  final ScrollController _gridScrollController = ScrollController();
+  final ScrollController _gridScrollController = ScrollController(
+    keepScrollOffset: false,
+  );
+  final FocusNode _loadingFocusNode = FocusNode(
+    debugLabel: 'tv-loading-anchor',
+    skipTraversal: true,
+  );
+  final FocusNode _emptyActionNode = FocusNode(debugLabel: 'tv-empty-action');
   final FocusNode _sitePillNode = FocusNode(debugLabel: 'tv-hdr-site');
   final FocusNode _favoritesPillNode = FocusNode(
     debugLabel: 'tv-hdr-favorites',
@@ -71,9 +78,13 @@ class _TvShellState extends ConsumerState<TvShell> {
   int? _pendingFocusIndex;
   int _lastCrossAxisCount = 6;
   double _lastRowExtent = 280.0;
+  String? _lastServerId;
   String _lastPath = '';
   int _lastEntryCount = 0;
+  int _lastVisibleCount = 0;
   bool _lastMediaOnly = true;
+  bool _wasLoading = false;
+  bool _lastWasSearching = false;
   String _selectedBucket = 'ALL';
   DateTime? _lastBackAttempt;
   DateTime? _lastBackHandledAt;
@@ -109,6 +120,8 @@ class _TvShellState extends ConsumerState<TvShell> {
   void dispose() {
     _focusedIndexNotifier.dispose();
     _gridScrollController.dispose();
+    _loadingFocusNode.dispose();
+    _emptyActionNode.dispose();
     _sitePillNode.dispose();
     _favoritesPillNode.dispose();
     _mediaFilterPillNode.dispose();
@@ -233,6 +246,16 @@ class _TvShellState extends ConsumerState<TvShell> {
         .where((s) => s.id == activeId)
         .cast<ServerConfig?>()
         .firstOrNull;
+    if (activeId != _lastServerId) {
+      _lastServerId = activeId;
+      _focusMemory.clear();
+      _selectedBucket = 'ALL';
+      _pendingFocusIndex = null;
+      _focusedIndexNotifier.value = 0;
+      _lastPath = '';
+      _lastEntryCount = 0;
+      _lastVisibleCount = 0;
+    }
     if (activeServer?.id != _continueServerId) {
       final sid = activeServer?.id;
       _continueServerId = sid;
@@ -263,6 +286,7 @@ class _TvShellState extends ConsumerState<TvShell> {
     final isExtraWideTv = screenWidth >= 1400;
     final showIndexStrip =
         activeServer != null &&
+        !state.isLoading &&
         !state.isSearching &&
         (state.total >= 50 || mediaEntries.length >= 50);
     final populatedBuckets = showIndexStrip
@@ -270,6 +294,7 @@ class _TvShellState extends ConsumerState<TvShell> {
         : const <String>{};
     final showHomeShelf =
         activeServer != null &&
+        !state.isLoading &&
         state.isAtRoot &&
         !state.isSearching &&
         (_continueItems.isNotEmpty || validFavorites.isNotEmpty);
@@ -556,7 +581,32 @@ class _TvShellState extends ConsumerState<TvShell> {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    if (visibleEntries.isNotEmpty) ...[
+                    // Silent always-mounted focus anchor that holds D-pad focus
+                    // during directory loading transitions so unmounting the
+                    // GridView never bounces focus onto top-bar pills (e.g. Search).
+                    Focus(
+                      focusNode: _loadingFocusNode,
+                      skipTraversal: true,
+                      onKeyEvent: (_, event) {
+                        if (!state.isLoading) return KeyEventResult.ignored;
+                        if (event is KeyDownEvent || event is KeyRepeatEvent) {
+                          final k = event.logicalKey;
+                          if (k == LogicalKeyboardKey.arrowUp ||
+                              k == LogicalKeyboardKey.arrowDown ||
+                              k == LogicalKeyboardKey.arrowLeft ||
+                              k == LogicalKeyboardKey.arrowRight ||
+                              isTvSelectKey(k)) {
+                            return KeyEventResult.handled;
+                          }
+                        }
+                        return KeyEventResult.ignored;
+                      },
+                      child: const SizedBox.shrink(),
+                    ),
+                    if (state.isLoading) ...[
+                      const SizedBox(height: 108),
+                      const SizedBox(height: 12),
+                    ] else if (visibleEntries.isNotEmpty) ...[
                       RepaintBoundary(
                         child: ValueListenableBuilder<int>(
                           valueListenable: _focusedIndexNotifier,

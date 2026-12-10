@@ -8,6 +8,7 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/security/secret_store.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -28,6 +29,9 @@ class SiteConnectionForm extends ConsumerStatefulWidget {
     this.onCancel,
     this.saveLabel,
     this.compact = false,
+    this.tvMode = false,
+    this.onFieldEditingChanged,
+    this.exitEditSignal,
     super.key,
   });
 
@@ -46,6 +50,18 @@ class SiteConnectionForm extends ConsumerStatefulWidget {
   /// Tighter spacing for modal dialogs and narrow mobile viewports.
   final bool compact;
 
+  /// Enables 10-foot Android TV dark-cinema layout with two-stage D-pad fields
+  /// (move focus first, OK to enter text edit, Back to exit edit mode).
+  final bool tvMode;
+
+  /// Notifies the enclosing TV dialog whenever any field enters/exits editing
+  /// mode so `PopScope` intercepts TV BACK instead of dismissing the dialog.
+  final ValueChanged<bool>? onFieldEditingChanged;
+
+  /// External signal triggered when the enclosing dialog receives TV BACK
+  /// while a text field is editing.
+  final Listenable? exitEditSignal;
+
   @override
   ConsumerState<SiteConnectionForm> createState() => _SiteConnectionFormState();
 }
@@ -58,7 +74,28 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
   late final TextEditingController _rootPath;
   late final TextEditingController _otpCode;
   late final TextEditingController _totpSecret;
-  final FocusNode _otpFocusNode = FocusNode(debugLabel: 'site-form-otp');
+  final FocusNode _otpFocusNode = FocusNode(debugLabel: 'tv-form-otp');
+  final FocusNode _tvNameNode = FocusNode(debugLabel: 'tv-form-name');
+  final FocusNode _tvProtoOpenListNode = FocusNode(
+    debugLabel: 'tv-form-proto-openlist',
+  );
+  final FocusNode _tvProtoWebDavNode = FocusNode(
+    debugLabel: 'tv-form-proto-webdav',
+  );
+  final FocusNode _tvUrlNode = FocusNode(debugLabel: 'tv-form-url');
+  final FocusNode _tvDavHintNode = FocusNode(debugLabel: 'tv-form-dav-hint');
+  final FocusNode _tvUserNode = FocusNode(debugLabel: 'tv-form-user');
+  final FocusNode _tvPassNode = FocusNode(debugLabel: 'tv-form-pass');
+  final FocusNode _tvPassVisNode = FocusNode(debugLabel: 'tv-form-pass-vis');
+  final FocusNode _tvTlsNode = FocusNode(debugLabel: 'tv-form-tls');
+  final FocusNode _tvAdvNode = FocusNode(debugLabel: 'tv-form-adv');
+  final FocusNode _tvRootNode = FocusNode(debugLabel: 'tv-form-root');
+  final FocusNode _tvTotpNode = FocusNode(debugLabel: 'tv-form-totp');
+  final FocusNode _tvTotpVisNode = FocusNode(debugLabel: 'tv-form-totp-vis');
+  final FocusNode _tvCancelNode = FocusNode(debugLabel: 'tv-form-cancel');
+  final FocusNode _tvTestNode = FocusNode(debugLabel: 'tv-form-test');
+  final FocusNode _tvSaveNode = FocusNode(debugLabel: 'tv-form-save');
+  int _tvEditingFieldCount = 0;
   late ServerType _type;
   late bool _allowInsecureTls;
   bool _obscurePassword = true;
@@ -121,6 +158,22 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
     _otpCode.dispose();
     _totpSecret.dispose();
     _otpFocusNode.dispose();
+    _tvNameNode.dispose();
+    _tvProtoOpenListNode.dispose();
+    _tvProtoWebDavNode.dispose();
+    _tvUrlNode.dispose();
+    _tvDavHintNode.dispose();
+    _tvUserNode.dispose();
+    _tvPassNode.dispose();
+    _tvPassVisNode.dispose();
+    _tvTlsNode.dispose();
+    _tvAdvNode.dispose();
+    _tvRootNode.dispose();
+    _tvTotpNode.dispose();
+    _tvTotpVisNode.dispose();
+    _tvCancelNode.dispose();
+    _tvTestNode.dispose();
+    _tvSaveNode.dispose();
     super.dispose();
   }
 
@@ -275,7 +328,12 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
       });
       if (needs2fa && _type == ServerType.openList) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _otpFocusNode.requestFocus();
+          if (!mounted) return;
+          if (widget.tvMode) {
+            TvLinearFocusHelper.focusAndReveal(_otpFocusNode);
+          } else {
+            _otpFocusNode.requestFocus();
+          }
         });
       }
     } finally {
@@ -341,15 +399,816 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
       });
       if (needs2fa && _type == ServerType.openList) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _otpFocusNode.requestFocus();
+          if (!mounted) return;
+          if (widget.tvMode) {
+            TvLinearFocusHelper.focusAndReveal(_otpFocusNode);
+          } else {
+            _otpFocusNode.requestFocus();
+          }
         });
       }
     }
   }
 
+  void _handleTvFieldEditingChanged(bool editing) {
+    final next = editing
+        ? _tvEditingFieldCount + 1
+        : (_tvEditingFieldCount - 1).clamp(0, 99);
+    if (next == _tvEditingFieldCount) return;
+    _tvEditingFieldCount = next;
+    widget.onFieldEditingChanged?.call(_tvEditingFieldCount > 0);
+  }
+
+  void _moveTvGridRow(
+    List<List<FocusNode>> rows,
+    int rowIndex,
+    int colIndex,
+    int deltaRow,
+  ) {
+    final nextRow = rowIndex + deltaRow;
+    if (nextRow < 0 || nextRow >= rows.length) return;
+    final targetRow = rows[nextRow];
+    if (targetRow.isEmpty) return;
+    final targetCol = colIndex.clamp(0, targetRow.length - 1);
+    final target = targetRow[targetCol];
+    if (target.context != null) {
+      TvLinearFocusHelper.focusAndReveal(target);
+    }
+  }
+
+  Widget _buildTvForm(BuildContext context, AppStrings strings) {
+    final l10n = strings.l10n;
+    final editHint = l10n.tvPressOkToEdit;
+    final editingHint = l10n.tvPressBackWhenDone;
+    final showDavHint = _type == ServerType.openList && _looksLikeWebDavUrl;
+    final showOtp = _type == ServerType.openList && _showOtpField;
+    final showTotp = _showAdvanced && _type == ServerType.openList;
+
+    final rows = <List<FocusNode>>[
+      <FocusNode>[_tvNameNode],
+      <FocusNode>[_tvProtoOpenListNode, _tvProtoWebDavNode],
+      <FocusNode>[_tvUrlNode],
+      if (showDavHint) <FocusNode>[_tvDavHintNode],
+      <FocusNode>[_tvUserNode],
+      <FocusNode>[_tvPassNode, _tvPassVisNode],
+      if (showOtp) <FocusNode>[_otpFocusNode],
+      <FocusNode>[_tvTlsNode],
+      <FocusNode>[_tvAdvNode],
+      if (_showAdvanced) <FocusNode>[_tvRootNode],
+      if (showTotp) <FocusNode>[_tvTotpNode, _tvTotpVisNode],
+      <FocusNode>[
+        if (widget.onCancel != null) _tvCancelNode,
+        _tvTestNode,
+        _tvSaveNode,
+      ],
+    ];
+
+    int rowOf(FocusNode node) => rows.indexWhere((r) => r.contains(node));
+
+    final nameRow = rowOf(_tvNameNode);
+    final protoRow = rowOf(_tvProtoOpenListNode);
+    final urlRow = rowOf(_tvUrlNode);
+    final davHintRow = showDavHint ? rowOf(_tvDavHintNode) : -1;
+    final userRow = rowOf(_tvUserNode);
+    final passRow = rowOf(_tvPassNode);
+    final otpRow = showOtp ? rowOf(_otpFocusNode) : -1;
+    final tlsRow = rowOf(_tvTlsNode);
+    final advRow = rowOf(_tvAdvNode);
+    final rootRow = _showAdvanced ? rowOf(_tvRootNode) : -1;
+    final totpRow = showTotp ? rowOf(_tvTotpNode) : -1;
+    final actionsRow = rowOf(_tvSaveNode);
+    final actionNodes = rows[actionsRow];
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Flexible(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(right: 2),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Row 0: Display Name
+                TvEditableField(
+                  controller: _name,
+                  focusNode: _tvNameNode,
+                  autofocus: true,
+                  label: strings.displayName,
+                  hintText: l10n.autoFilledFromHostIf,
+                  icon: Icons.label_outline_rounded,
+                  editHint: editHint,
+                  editingHint: editingHint,
+                  exitEditSignal: widget.exitEditSignal,
+                  onEditingChanged: _handleTvFieldEditingChanged,
+                  clampUp: true,
+                  clampLeft: true,
+                  clampRight: true,
+                  onMoveDown: () => _moveTvGridRow(rows, nameRow, 0, 1),
+                ),
+                const SizedBox(height: 10),
+                // Row 1: Protocol selector (OpenList / WebDAV)
+                Row(
+                  children: [
+                    Expanded(
+                      child: TvFocusableSurface(
+                        focusNode: _tvProtoOpenListNode,
+                        height: 44,
+                        borderRadius: 12,
+                        borderWidth: 2.2,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        backgroundColor: _type == ServerType.openList
+                            ? AppTheme.seed.withValues(alpha: 0.28)
+                            : const Color(0xFF0B1220),
+                        focusedBackgroundColor: AppTheme.focusRing.withValues(
+                          alpha: 0.28,
+                        ),
+                        borderColor: _type == ServerType.openList
+                            ? AppTheme.focusRing.withValues(alpha: 0.65)
+                            : Colors.white.withValues(alpha: 0.16),
+                        focusedBorderColor: Colors.white,
+                        focusedGlow: true,
+                        selected: _type == ServerType.openList,
+                        onMoveUp: () => _moveTvGridRow(rows, protoRow, 0, -1),
+                        onMoveDown: () => _moveTvGridRow(rows, protoRow, 0, 1),
+                        onMoveRight: () => TvLinearFocusHelper.focusAndReveal(
+                          _tvProtoWebDavNode,
+                        ),
+                        clampLeft: true,
+                        onPressed: () => setState(() {
+                          _type = ServerType.openList;
+                          _testMessage = null;
+                          _verifiedAuthToken = null;
+                        }),
+                        builder: (context, focused) => Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.cloud_outlined,
+                              size: 18,
+                              color: focused || _type == ServerType.openList
+                                  ? AppTheme.focusRing
+                                  : Colors.white70,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'OpenList',
+                              style: TextStyle(
+                                color: focused || _type == ServerType.openList
+                                    ? Colors.white
+                                    : const Color(0xFFCBD5E1),
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TvFocusableSurface(
+                        focusNode: _tvProtoWebDavNode,
+                        height: 44,
+                        borderRadius: 12,
+                        borderWidth: 2.2,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        backgroundColor: _type == ServerType.webDav
+                            ? AppTheme.seed.withValues(alpha: 0.28)
+                            : const Color(0xFF0B1220),
+                        focusedBackgroundColor: AppTheme.focusRing.withValues(
+                          alpha: 0.28,
+                        ),
+                        borderColor: _type == ServerType.webDav
+                            ? AppTheme.focusRing.withValues(alpha: 0.65)
+                            : Colors.white.withValues(alpha: 0.16),
+                        focusedBorderColor: Colors.white,
+                        focusedGlow: true,
+                        selected: _type == ServerType.webDav,
+                        onMoveUp: () => _moveTvGridRow(rows, protoRow, 1, -1),
+                        onMoveDown: () => _moveTvGridRow(rows, protoRow, 1, 1),
+                        onMoveLeft: () => TvLinearFocusHelper.focusAndReveal(
+                          _tvProtoOpenListNode,
+                        ),
+                        clampRight: true,
+                        onPressed: () => setState(() {
+                          _type = ServerType.webDav;
+                          _testMessage = null;
+                          _verifiedAuthToken = null;
+                          _showOtpField = false;
+                        }),
+                        builder: (context, focused) => Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.dns_outlined,
+                              size: 18,
+                              color: focused || _type == ServerType.webDav
+                                  ? AppTheme.focusRing
+                                  : Colors.white70,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'WebDAV',
+                              style: TextStyle(
+                                color: focused || _type == ServerType.webDav
+                                    ? Colors.white
+                                    : const Color(0xFFCBD5E1),
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    _type == ServerType.openList
+                        ? l10n.recommendedNativeServerSearchPagination
+                        : l10n.universalCompatibleWithOpenlistDav,
+                    style: const TextStyle(
+                      color: Color(0xFFCBD5E1),
+                      fontSize: 13,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                // Row 2: Base URL
+                TvEditableField(
+                  controller: _baseUrl,
+                  focusNode: _tvUrlNode,
+                  label: strings.baseUrl,
+                  hintText: _type == ServerType.openList
+                      ? 'https://nas.example.com/openlist'
+                      : 'https://nas.example.com/dav',
+                  icon: Icons.link_rounded,
+                  keyboardType: TextInputType.url,
+                  editHint: editHint,
+                  editingHint: editingHint,
+                  exitEditSignal: widget.exitEditSignal,
+                  onEditingChanged: _handleTvFieldEditingChanged,
+                  onChanged: (_) => setState(() => _verifiedAuthToken = null),
+                  clampLeft: true,
+                  clampRight: true,
+                  onMoveUp: () => _moveTvGridRow(rows, urlRow, 0, -1),
+                  onMoveDown: () => _moveTvGridRow(rows, urlRow, 0, 1),
+                ),
+                if (showDavHint) ...[
+                  const SizedBox(height: 8),
+                  TvFocusableSurface(
+                    focusNode: _tvDavHintNode,
+                    height: 40,
+                    borderRadius: 10,
+                    borderWidth: 2,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    backgroundColor: AppTheme.focusRing.withValues(alpha: 0.14),
+                    focusedBackgroundColor: AppTheme.focusRing.withValues(
+                      alpha: 0.30,
+                    ),
+                    borderColor: AppTheme.focusRing.withValues(alpha: 0.45),
+                    focusedBorderColor: Colors.white,
+                    onMoveUp: () => _moveTvGridRow(rows, davHintRow, 0, -1),
+                    onMoveDown: () => _moveTvGridRow(rows, davHintRow, 0, 1),
+                    clampLeft: true,
+                    clampRight: true,
+                    onPressed: () {
+                      setState(() {
+                        _type = ServerType.webDav;
+                        _showOtpField = false;
+                      });
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted && _tvUrlNode.context != null) {
+                          TvLinearFocusHelper.focusAndReveal(_tvUrlNode);
+                        }
+                      });
+                    },
+                    builder: (context, focused) => Row(
+                      children: [
+                        const Icon(
+                          Icons.auto_fix_high_rounded,
+                          size: 16,
+                          color: AppTheme.focusRing,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            l10n.detectedDavPathSwitchTo,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                // Row 3: Username
+                TvEditableField(
+                  controller: _username,
+                  focusNode: _tvUserNode,
+                  label: strings.username,
+                  hintText: l10n.optionalForPublicSites,
+                  icon: Icons.person_outline_rounded,
+                  editHint: editHint,
+                  editingHint: editingHint,
+                  exitEditSignal: widget.exitEditSignal,
+                  onEditingChanged: _handleTvFieldEditingChanged,
+                  onChanged: (_) => _verifiedAuthToken = null,
+                  clampLeft: true,
+                  clampRight: true,
+                  onMoveUp: () => _moveTvGridRow(rows, userRow, 0, -1),
+                  onMoveDown: () => _moveTvGridRow(rows, userRow, 0, 1),
+                ),
+                const SizedBox(height: 10),
+                // Row 4: Password + Show/Hide Eye button
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: TvEditableField(
+                        controller: _password,
+                        focusNode: _tvPassNode,
+                        label: strings.password,
+                        hintText: strings.password,
+                        icon: Icons.lock_outline_rounded,
+                        obscureText: _obscurePassword,
+                        editHint: editHint,
+                        editingHint: editingHint,
+                        exitEditSignal: widget.exitEditSignal,
+                        onEditingChanged: _handleTvFieldEditingChanged,
+                        onChanged: (_) {
+                          _passwordEdited = true;
+                          _verifiedAuthToken = null;
+                        },
+                        clampLeft: true,
+                        onMoveUp: () => _moveTvGridRow(rows, passRow, 0, -1),
+                        onMoveDown: () => _moveTvGridRow(rows, passRow, 0, 1),
+                        onMoveRight: () =>
+                            TvLinearFocusHelper.focusAndReveal(_tvPassVisNode),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    TvFocusableSurface(
+                      focusNode: _tvPassVisNode,
+                      width: 52,
+                      height: 58,
+                      borderRadius: 14,
+                      borderWidth: 2.2,
+                      tooltip: _obscurePassword
+                          ? l10n.showPassword
+                          : l10n.hidePassword,
+                      backgroundColor: const Color(0xFF0B1220),
+                      focusedBackgroundColor: const Color(0xFF1A2B49),
+                      borderColor: Colors.white.withValues(alpha: 0.16),
+                      focusedBorderColor: AppTheme.focusRing,
+                      onMoveUp: () => _moveTvGridRow(rows, passRow, 1, -1),
+                      onMoveDown: () => _moveTvGridRow(rows, passRow, 1, 1),
+                      onMoveLeft: () =>
+                          TvLinearFocusHelper.focusAndReveal(_tvPassNode),
+                      clampRight: true,
+                      onPressed: () =>
+                          setState(() => _obscurePassword = !_obscurePassword),
+                      builder: (context, focused) => Center(
+                        child: Icon(
+                          _obscurePassword
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          size: 20,
+                          color: focused ? AppTheme.focusRing : Colors.white70,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (showOtp) ...[
+                  const SizedBox(height: 10),
+                  TvEditableField(
+                    controller: _otpCode,
+                    focusNode: _otpFocusNode,
+                    label: l10n.twoFactorCodeLabel,
+                    hintText: l10n.twoFactorCodeHint,
+                    icon: Icons.verified_user_outlined,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: <TextInputFormatter>[
+                      FilteringTextInputFormatter.allow(RegExp(r'[0-9\s]')),
+                      LengthLimitingTextInputFormatter(8),
+                    ],
+                    editHint: editHint,
+                    editingHint: editingHint,
+                    exitEditSignal: widget.exitEditSignal,
+                    onEditingChanged: _handleTvFieldEditingChanged,
+                    clampLeft: true,
+                    clampRight: true,
+                    onMoveUp: () => _moveTvGridRow(rows, otpRow, 0, -1),
+                    onMoveDown: () => _moveTvGridRow(rows, otpRow, 0, 1),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                // Row 5: Allow self-signed TLS switch row
+                TvFocusableSurface(
+                  focusNode: _tvTlsNode,
+                  height: 48,
+                  borderRadius: 12,
+                  borderWidth: 2.2,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  backgroundColor: const Color(0xFF0B1220),
+                  focusedBackgroundColor: const Color(0xFF1A2B49),
+                  borderColor: Colors.white.withValues(alpha: 0.14),
+                  focusedBorderColor: AppTheme.focusRing,
+                  onMoveUp: () => _moveTvGridRow(rows, tlsRow, 0, -1),
+                  onMoveDown: () => _moveTvGridRow(rows, tlsRow, 0, 1),
+                  clampLeft: true,
+                  clampRight: true,
+                  onPressed: () =>
+                      setState(() => _allowInsecureTls = !_allowInsecureTls),
+                  builder: (context, focused) => Row(
+                    children: [
+                      Icon(
+                        Icons.verified_user_outlined,
+                        size: 18,
+                        color: focused ? AppTheme.focusRing : Colors.white70,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          strings.allowInsecureTls,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      IgnorePointer(
+                        child: ExcludeFocus(
+                          child: Switch(
+                            value: _allowInsecureTls,
+                            onChanged: (_) {},
+                            activeThumbColor: AppTheme.focusRing,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                // Row 6: Advanced settings toggle
+                TvFocusableSurface(
+                  focusNode: _tvAdvNode,
+                  height: 42,
+                  borderRadius: 12,
+                  borderWidth: 2,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  backgroundColor: Colors.white.withValues(alpha: 0.04),
+                  focusedBackgroundColor: const Color(0xFF1A2B49),
+                  borderColor: Colors.white.withValues(alpha: 0.12),
+                  focusedBorderColor: AppTheme.focusRing,
+                  onMoveUp: () => _moveTvGridRow(rows, advRow, 0, -1),
+                  onMoveDown: () => _moveTvGridRow(rows, advRow, 0, 1),
+                  clampLeft: true,
+                  clampRight: true,
+                  onPressed: () =>
+                      setState(() => _showAdvanced = !_showAdvanced),
+                  builder: (context, focused) => Row(
+                    children: [
+                      Icon(
+                        _showAdvanced
+                            ? Icons.expand_less_rounded
+                            : Icons.expand_more_rounded,
+                        size: 20,
+                        color: focused
+                            ? AppTheme.focusRing
+                            : const Color(0xFFCBD5E1),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          l10n.advancedRootPath,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: focused
+                                ? Colors.white
+                                : const Color(0xFFCBD5E1),
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_showAdvanced) ...[
+                  const SizedBox(height: 10),
+                  TvEditableField(
+                    controller: _rootPath,
+                    focusNode: _tvRootNode,
+                    label: l10n.startingRootPath,
+                    hintText: '/',
+                    icon: Icons.folder_open_outlined,
+                    editHint: editHint,
+                    editingHint: editingHint,
+                    exitEditSignal: widget.exitEditSignal,
+                    onEditingChanged: _handleTvFieldEditingChanged,
+                    clampLeft: true,
+                    clampRight: true,
+                    onMoveUp: () => _moveTvGridRow(rows, rootRow, 0, -1),
+                    onMoveDown: () => _moveTvGridRow(rows, rootRow, 0, 1),
+                  ),
+                  if (showTotp) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: TvEditableField(
+                            controller: _totpSecret,
+                            focusNode: _tvTotpNode,
+                            label: l10n.twoFactorTotpSecretLabel,
+                            hintText: l10n.twoFactorTotpSecretHint,
+                            icon: Icons.key_outlined,
+                            obscureText: _obscureTotpSecret,
+                            editHint: editHint,
+                            editingHint: editingHint,
+                            exitEditSignal: widget.exitEditSignal,
+                            onEditingChanged: _handleTvFieldEditingChanged,
+                            onChanged: (_) {
+                              _totpEdited = true;
+                              _verifiedAuthToken = null;
+                            },
+                            clampLeft: true,
+                            onMoveUp: () =>
+                                _moveTvGridRow(rows, totpRow, 0, -1),
+                            onMoveDown: () =>
+                                _moveTvGridRow(rows, totpRow, 0, 1),
+                            onMoveRight: () =>
+                                TvLinearFocusHelper.focusAndReveal(
+                                  _tvTotpVisNode,
+                                ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        TvFocusableSurface(
+                          focusNode: _tvTotpVisNode,
+                          width: 52,
+                          height: 58,
+                          borderRadius: 14,
+                          borderWidth: 2.2,
+                          tooltip: _obscureTotpSecret
+                              ? l10n.showPassword
+                              : l10n.hidePassword,
+                          backgroundColor: const Color(0xFF0B1220),
+                          focusedBackgroundColor: const Color(0xFF1A2B49),
+                          borderColor: Colors.white.withValues(alpha: 0.16),
+                          focusedBorderColor: AppTheme.focusRing,
+                          onMoveUp: () => _moveTvGridRow(rows, totpRow, 1, -1),
+                          onMoveDown: () => _moveTvGridRow(rows, totpRow, 1, 1),
+                          onMoveLeft: () =>
+                              TvLinearFocusHelper.focusAndReveal(_tvTotpNode),
+                          clampRight: true,
+                          onPressed: () => setState(
+                            () => _obscureTotpSecret = !_obscureTotpSecret,
+                          ),
+                          builder: (context, focused) => Center(
+                            child: Icon(
+                              _obscureTotpSecret
+                                  ? Icons.visibility_outlined
+                                  : Icons.visibility_off_outlined,
+                              size: 20,
+                              color: focused
+                                  ? AppTheme.focusRing
+                                  : Colors.white70,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+                if (_testMessage != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color:
+                          (_testSucceeded == true
+                                  ? const Color(0xFF14532D)
+                                  : const Color(0xFF7F1D1D))
+                              .withValues(alpha: 0.42),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color:
+                            (_testSucceeded == true
+                                    ? const Color(0xFF4ADE80)
+                                    : const Color(0xFFF87171))
+                                .withValues(alpha: 0.55),
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          _testSucceeded == true
+                              ? Icons.check_circle_outline_rounded
+                              : Icons.error_outline_rounded,
+                          size: 18,
+                          color: _testSucceeded == true
+                              ? const Color(0xFF86EFAC)
+                              : const Color(0xFFFCA5A5),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _testMessage!,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13.5,
+                              height: 1.4,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+              ],
+            ),
+          ),
+        ),
+        Divider(height: 1, color: Colors.white.withValues(alpha: 0.10)),
+        const SizedBox(height: 12),
+        // Bottom Action Row: Cancel | Test Connection | Save (pinned)
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            if (widget.onCancel != null) ...[
+              TvFocusableSurface(
+                focusNode: _tvCancelNode,
+                enabled: !_busy,
+                height: 44,
+                borderRadius: 12,
+                borderWidth: 2.2,
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                backgroundColor: Colors.white.withValues(alpha: 0.06),
+                focusedBackgroundColor: Colors.white.withValues(alpha: 0.16),
+                borderColor: Colors.white.withValues(alpha: 0.16),
+                focusedBorderColor: Colors.white,
+                onDirectionalKey: (e) => TvLinearFocusHelper.handleRowKey(
+                  e,
+                  current: _tvCancelNode,
+                  nodes: actionNodes,
+                  onMoveUp: () => _moveTvGridRow(rows, actionsRow, 0, -1),
+                  clampHorizontal: true,
+                  clampDown: true,
+                ),
+                onPressed: _busy ? null : widget.onCancel,
+                builder: (context, focused) => Center(
+                  child: Text(
+                    strings.cancel,
+                    style: TextStyle(
+                      color: focused ? Colors.white : const Color(0xFFCBD5E1),
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+            ],
+            TvFocusableSurface(
+              focusNode: _tvTestNode,
+              enabled: !_busy,
+              height: 44,
+              borderRadius: 12,
+              borderWidth: 2.2,
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              backgroundColor: Colors.white.withValues(alpha: 0.08),
+              focusedBackgroundColor: AppTheme.focusRing.withValues(
+                alpha: 0.24,
+              ),
+              borderColor: Colors.white.withValues(alpha: 0.22),
+              focusedBorderColor: Colors.white,
+              onDirectionalKey: (e) => TvLinearFocusHelper.handleRowKey(
+                e,
+                current: _tvTestNode,
+                nodes: actionNodes,
+                onMoveUp: () => _moveTvGridRow(
+                  rows,
+                  actionsRow,
+                  actionNodes.indexOf(_tvTestNode),
+                  -1,
+                ),
+                clampHorizontal: true,
+                clampDown: true,
+              ),
+              onPressed: _busy ? null : () => unawaited(_testConnection()),
+              builder: (context, focused) => Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_busy)
+                    const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppTheme.focusRing,
+                      ),
+                    )
+                  else
+                    Icon(
+                      Icons.wifi_tethering_rounded,
+                      size: 18,
+                      color: focused ? Colors.white : AppTheme.focusRing,
+                    ),
+                  const SizedBox(width: 8),
+                  Text(
+                    strings.testConnection,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            TvFocusableSurface(
+              focusNode: _tvSaveNode,
+              enabled: !_busy,
+              height: 44,
+              borderRadius: 12,
+              borderWidth: 2.2,
+              padding: const EdgeInsets.symmetric(horizontal: 22),
+              backgroundColor: AppTheme.focusRing.withValues(alpha: 0.28),
+              focusedBackgroundColor: AppTheme.focusRing,
+              borderColor: AppTheme.focusRing.withValues(alpha: 0.72),
+              focusedBorderColor: Colors.white,
+              focusedGlow: true,
+              onDirectionalKey: (e) => TvLinearFocusHelper.handleRowKey(
+                e,
+                current: _tvSaveNode,
+                nodes: actionNodes,
+                onMoveUp: () => _moveTvGridRow(
+                  rows,
+                  actionsRow,
+                  actionNodes.indexOf(_tvSaveNode),
+                  -1,
+                ),
+                clampHorizontal: true,
+                clampDown: true,
+              ),
+              onPressed: _busy ? null : () => unawaited(_save()),
+              builder: (context, focused) => Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.check_rounded,
+                    size: 18,
+                    color: focused ? const Color(0xFF07111F) : Colors.white,
+                  ),
+                  const SizedBox(width: 7),
+                  Text(
+                    widget.saveLabel ?? strings.save,
+                    style: TextStyle(
+                      color: focused ? const Color(0xFF07111F) : Colors.white,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
+    if (widget.tvMode) {
+      return _buildTvForm(context, strings);
+    }
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final gap = widget.compact ? 6.0 : 12.0;

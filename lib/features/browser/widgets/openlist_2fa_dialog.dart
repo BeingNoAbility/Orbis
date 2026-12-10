@@ -90,10 +90,13 @@ class _OpenList2faDialogState extends ConsumerState<OpenList2faDialog> {
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
-    final theme = Theme.of(context);
+    final isTv =
+        const bool.fromEnvironment('ORBIS_FORCE_TV') ||
+        ref.watch(nativeAndroidTvProvider);
+    final theme = isTv ? AppTheme.dark() : Theme.of(context);
     final scheme = theme.colorScheme;
 
-    return OrbisFrostedDialog(
+    final dialog = OrbisFrostedDialog(
       maxWidth: 420,
       padding: const EdgeInsets.all(22),
       child: SingleChildScrollView(
@@ -219,5 +222,6 @@ class _OpenList2faDialogState extends ConsumerState<OpenList2faDialog> {
         ),
       ),
     );
+    return isTv ? Theme(data: theme, child: dialog) : dialog;
   }
 }

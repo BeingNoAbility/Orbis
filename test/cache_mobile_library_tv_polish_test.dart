@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -38,6 +39,37 @@ FileEntry _video(String path) => FileEntry(
   modifiedAt: 1714649500,
   fileType: FileType.video,
 );
+
+/// Fake repository that optionally gates a specific path behind a Completer so
+/// tests can inspect TV focus mid-load (`state.isLoading == true`).
+class _GatedLargeDirRepo extends FakeCoreRepository {
+  _GatedLargeDirRepo({super.tree});
+
+  String? gatedPath;
+  Completer<void>? gate;
+
+  @override
+  Future<DirPage> listDirectory({
+    required String serverId,
+    required String path,
+    required int page,
+    required int perPage,
+    required bool refresh,
+    String? password,
+  }) async {
+    if (gatedPath != null && path == gatedPath && gate != null) {
+      await gate!.future;
+    }
+    return super.listDirectory(
+      serverId: serverId,
+      path: path,
+      page: page,
+      perPage: perPage,
+      refresh: refresh,
+      password: password,
+    );
+  }
+}
 
 void main() {
   group('Systemic Cache Invalidation (Artwork + Staging)', () {
@@ -546,6 +578,266 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.select);
         await tester.pumpAndSettle();
         expect(container.read(browserProvider).path, '/Movies');
+      },
+    );
+
+    testWidgets(
+      'TvShell never bounces focus to Search during large-directory load and always opens forward on index 0',
+      (tester) async {
+        tester.view.physicalSize = const Size(960, 540);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final largeAnimeEntries = List<FileEntry>.generate(
+          80,
+          (i) => _dir('/Anime/Show_${i.toString().padLeft(3, '0')}'),
+        );
+        final repo = _GatedLargeDirRepo(
+          tree: <String, List<FileEntry>>{
+            '/': <FileEntry>[_dir('/Anime'), _dir('/Movies')],
+            '/Anime': largeAnimeEntries,
+            '/Anime/Show_010': <FileEntry>[_video('/Anime/Show_010/ep01.mkv')],
+          },
+        );
+        addTearDown(repo.dispose);
+
+        final container = ProviderContainer(
+          overrides: [
+            coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+            libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
+            nativeAndroidTvProvider.overrideWithValue(true),
+            appStringsProvider.overrideWithValue(
+              const AppStrings(AppLanguage.zh),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        await container.read(serverListProvider.future);
+        container.read(activeServerIdProvider.notifier).select('srv-openlist');
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: TvShell(onOpenEntry: (_) {}),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Prime FocusScope history with the Search pill (the exact real-world
+        // condition that previously caused Flutter focus-detach rescue to jump
+        // straight onto `tv-hdr-search` whenever GridView unmounted during load).
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pump();
+        for (var i = 0; i < 3; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+          await tester.pump();
+        }
+        expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-hdr-search');
+
+        // Move back down to card 0 (`/Anime`) and open it while gated in `isLoading`.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+        expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-card-0');
+
+        repo.gatedPath = '/Anime';
+        repo.gate = Completer<void>();
+        await tester.sendKeyEvent(LogicalKeyboardKey.select);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // Mid-load: focus MUST stay parked on silent `tv-loading-anchor`, NEVER Search!
+        expect(container.read(browserProvider).isLoading, isTrue);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'tv-loading-anchor',
+        );
+        // Stray D-pad press during load must not escape to header pills either.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'tv-loading-anchor',
+        );
+
+        // Complete the large directory load -> lands cleanly on index 0!
+        repo.gate!.complete();
+        repo.gate = null;
+        await tester.pumpAndSettle();
+        expect(container.read(browserProvider).path, '/Anime');
+        expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-card-0');
+        expect(find.text('1 / 80'), findsOneWidget);
+
+        // Navigate down to `Show_010` (index 10 = 2 rows down + 2 right on 4-col 960dp grid),
+        // enter it, then BACK to `/Anime` (restores index 10), then BACK to `/`.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+        final rememberedLabel = FocusManager.instance.primaryFocus?.debugLabel;
+        expect(rememberedLabel, isNot('tv-card-0'));
+        expect(rememberedLabel, startsWith('tv-card-'));
+
+        // Back out of `/Anime` to `/` (clears `/Anime`'s child memory).
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(container.read(browserProvider).path, '/');
+        expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-card-0');
+
+        // Re-open `/Anime` forward again with gated load:
+        // 1) Mid-load stays on `tv-loading-anchor` (never jumps to Search).
+        // 2) Post-load opens FIXED on `tv-card-0` (`1 / 80`), NOT the old index!
+        repo.gate = Completer<void>();
+        await tester.sendKeyEvent(LogicalKeyboardKey.select);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'tv-loading-anchor',
+        );
+
+        repo.gate!.complete();
+        repo.gate = null;
+        await tester.pumpAndSettle();
+        expect(container.read(browserProvider).path, '/Anime');
+        expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-card-0');
+        expect(find.text('1 / 80'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'TV ServerFormDialog forces dark cinema contrast under Light ThemeMode and uses two-stage D-pad focus/edit',
+      (tester) async {
+        tester.view.physicalSize = const Size(960, 540);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final repo = FakeCoreRepository();
+        addTearDown(repo.dispose);
+        final container = ProviderContainer(
+          overrides: [
+            coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+            libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
+            nativeAndroidTvProvider.overrideWithValue(true),
+            appStringsProvider.overrideWithValue(
+              const AppStrings(AppLanguage.zh),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        await container.read(serverListProvider.future);
+        container.read(activeServerIdProvider.notifier).select('srv-openlist');
+
+        // Deliberately mount under Light theme (matching default Android TV
+        // ThemeMode.system) to ensure ServerFormDialog enforces dark contrast!
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: TvShell(onOpenEntry: (_) {}),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Open Site Manager -> move Right to Edit -> open ServerFormDialog.
+        await tester.tap(find.text('Living Room NAS'));
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.select);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(ServerFormDialog), findsOneWidget);
+        // Must enforce Brightness.dark inside the dialog even under Light app theme.
+        final dialogTheme = Theme.of(tester.element(find.text('编辑站点')));
+        expect(dialogTheme.brightness, Brightness.dark);
+        expect(find.textContaining('方向键切换'), findsOneWidget);
+
+        // Stage 1 (Browse): autofocus lands on Name field WITHOUT opening TextField/IME.
+        expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-form-name');
+        expect(find.byType(TextField), findsNothing);
+        expect(find.text('按确认键编辑'), findsOneWidget);
+
+        // D-pad Down moves smoothly across Protocol, URL, Username, Password without trapping!
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'tv-form-proto-openlist',
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-form-url');
+        expect(find.byType(TextField), findsNothing);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-form-user');
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-form-pass');
+
+        // Arrow back up to Name field -> press OK to enter Stage 2 (Editing)!
+        for (var i = 0; i < 4; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+          await tester.pumpAndSettle();
+        }
+        expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-form-name');
+        await tester.sendKeyEvent(LogicalKeyboardKey.select);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(TextField), findsOneWidget);
+        expect(find.text('按返回键完成'), findsOneWidget);
+
+        // Edit display name inside TextField.
+        await tester.enterText(find.byType(TextField), '客厅影院 NAS');
+        await tester.pump();
+
+        // System BACK (`maybePop`) while editing MUST exit edit mode back to
+        // `tv-form-name` WITHOUT closing ServerFormDialog!
+        final navState = tester.state<NavigatorState>(find.byType(Navigator));
+        await navState.maybePop();
+        await tester.pumpAndSettle();
+        expect(find.byType(ServerFormDialog), findsOneWidget);
+        expect(find.byType(TextField), findsNothing);
+        expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-form-name');
+        expect(find.text('客厅影院 NAS'), findsOneWidget);
+
+        // Arrow down to the bottom action bar, move right to Save, and persist!
+        for (var i = 0; i < 7; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+          await tester.pumpAndSettle();
+        }
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'tv-form-cancel',
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+        expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-form-test');
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+        expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv-form-save');
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.select);
+        await tester.pumpAndSettle();
+        expect(find.byType(ServerFormDialog), findsNothing);
+        final updated = await repo.listServers();
+        expect(updated.first.name, '客厅影院 NAS');
       },
     );
   });

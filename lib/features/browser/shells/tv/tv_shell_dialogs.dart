@@ -13,71 +13,74 @@ extension _TvShellDialogs on _TvShellState {
     final controller = TextEditingController(text: state.searchKeyword);
     final keyword = await showDialog<String>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        backgroundColor: const Color(0xFF141B29),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
-        ),
-        title: Row(
-          children: [
-            const Icon(Icons.search_rounded, color: AppTheme.focusRing),
-            const SizedBox(width: 10),
-            Text(
-              strings.l10n.searchMediaLibrary,
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
+      builder: (dialogCtx) => Theme(
+        data: AppTheme.dark(),
+        child: AlertDialog(
+          backgroundColor: const Color(0xFF141B29),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+          ),
+          title: Row(
+            children: [
+              const Icon(Icons.search_rounded, color: AppTheme.focusRing),
+              const SizedBox(width: 10),
+              Text(
+                strings.l10n.searchMediaLibrary,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
+            ],
+          ),
+          content: SizedBox(
+            width: 440,
+            child: TextField(
+              controller: controller,
+              autofocus: true,
+              cursorColor: AppTheme.focusRing,
+              style: const TextStyle(color: Colors.white, fontSize: 16),
+              decoration: InputDecoration(
+                filled: true,
+                fillColor: const Color(0xFF0B1220),
+                hintText: strings.l10n.typeMovieOrAnimeTitle,
+                hintStyle: const TextStyle(color: Colors.white60),
+                prefixIcon: const Icon(Icons.search, color: Colors.white70),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(
+                    color: Colors.white.withValues(alpha: 0.28),
+                  ),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(
+                    color: AppTheme.focusRing,
+                    width: 2,
+                  ),
+                ),
+              ),
+              onSubmitted: (val) => Navigator.of(dialogCtx).pop(val.trim()),
+            ),
+          ),
+          actions: [
+            if (state.isSearching)
+              TextButton(
+                onPressed: () => Navigator.of(dialogCtx).pop(''),
+                child: Text(strings.l10n.clear2),
+              ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(),
+              child: Text(strings.cancel),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.of(dialogCtx).pop(controller.text.trim()),
+              child: Text(strings.l10n.search2),
             ),
           ],
         ),
-        content: SizedBox(
-          width: 440,
-          child: TextField(
-            controller: controller,
-            autofocus: true,
-            cursorColor: AppTheme.focusRing,
-            style: const TextStyle(color: Colors.white, fontSize: 16),
-            decoration: InputDecoration(
-              filled: true,
-              fillColor: const Color(0xFF0B1220),
-              hintText: strings.l10n.typeMovieOrAnimeTitle,
-              hintStyle: const TextStyle(color: Colors.white60),
-              prefixIcon: const Icon(Icons.search, color: Colors.white70),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(
-                  color: Colors.white.withValues(alpha: 0.28),
-                ),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(
-                  color: AppTheme.focusRing,
-                  width: 2,
-                ),
-              ),
-            ),
-            onSubmitted: (val) => Navigator.of(dialogCtx).pop(val.trim()),
-          ),
-        ),
-        actions: [
-          if (state.isSearching)
-            TextButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(''),
-              child: Text(strings.l10n.clear2),
-            ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(),
-            child: Text(strings.cancel),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(dialogCtx).pop(controller.text.trim()),
-            child: Text(strings.l10n.search2),
-          ),
-        ],
       ),
     );
     controller.dispose();
@@ -217,12 +220,8 @@ extension _TvShellDialogs on _TvShellState {
       case 'open':
         onOpen();
       case 'refresh':
+        _parkFocusForDirectoryTransition();
         unawaited(ref.read(browserProvider.notifier).refresh());
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && restoreNode.context != null) {
-            restoreNode.requestFocus();
-          }
-        });
       default:
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && restoreNode.context != null) {

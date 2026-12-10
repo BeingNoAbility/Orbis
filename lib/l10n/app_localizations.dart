@@ -5528,6 +5528,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Continue Watching · Favorites'**
   String get tvContinueAndFavorites;
+
+  /// No description provided for @tvFormHintLegend.
+  ///
+  /// In en, this message translates to:
+  /// **'D-pad to move · OK to edit · Back to exit edit'**
+  String get tvFormHintLegend;
+
+  /// No description provided for @tvPressOkToEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'OK to edit'**
+  String get tvPressOkToEdit;
+
+  /// No description provided for @tvPressBackWhenDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Back when done'**
+  String get tvPressBackWhenDone;
 }
 
 class _AppLocalizationsDelegate

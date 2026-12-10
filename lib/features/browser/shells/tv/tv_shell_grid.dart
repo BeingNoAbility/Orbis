@@ -55,6 +55,7 @@ extension _TvShellGrid on _TvShellState {
             if (activeServer == null) ...[
               const SizedBox(height: 20),
               _TvHeaderPill(
+                focusNode: _emptyActionNode,
                 icon: Icons.qr_code_2_rounded,
                 label: strings.l10n.scanQrToAddSite,
                 highlighted: true,
@@ -73,6 +74,7 @@ extension _TvShellGrid on _TvShellState {
             ] else if (hiddenByMediaFilter) ...[
               const SizedBox(height: 18),
               _TvHeaderPill(
+                focusNode: _emptyActionNode,
                 icon: Icons.folder_copy_outlined,
                 label: strings.l10n.showAllFiles,
                 highlighted: true,
@@ -92,6 +94,7 @@ extension _TvShellGrid on _TvShellState {
             ] else if (!state.isAtRoot) ...[
               const SizedBox(height: 18),
               _TvHeaderPill(
+                focusNode: _emptyActionNode,
                 icon: Icons.arrow_upward_rounded,
                 label: strings.l10n.goUp,
                 highlighted: true,
@@ -104,8 +107,7 @@ extension _TvShellGrid on _TvShellState {
                   }
                   return KeyEventResult.ignored;
                 },
-                onPressed: () =>
-                    unawaited(ref.read(browserProvider.notifier).goUp()),
+                onPressed: () => _goUpDirectory(state),
               ),
             ],
           ],
@@ -264,8 +266,12 @@ extension _TvShellGrid on _TvShellState {
                     if (_pendingFocusIndex == index) {
                       _pendingFocusIndex = null;
                     }
-                    if (_selectedBucket == 'ALL') {
-                      _focusMemory[state.path] = index;
+                    if (_selectedBucket == 'ALL' && !state.isSearching) {
+                      _focusMemory[_focusMemoryKey(
+                            activeServer?.id,
+                            state.path,
+                          )] =
+                          index;
                     }
                     if (_focusedIndexNotifier.value != index) {
                       _focusedIndexNotifier.value = index;
