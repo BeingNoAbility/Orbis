@@ -641,14 +641,14 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               if (_tabIndex == 0 && !effectiveInHome) {
                 _returnToFilesHome();
               } else {
-                _goToShellPage(_pageFiles);
+                _goToShellPage(_pageFiles, animateIfAdjacent: false);
               }
             } else if (index == 1) {
-              _goToShellPage(_lastLibraryPage);
+              _goToShellPage(_lastLibraryPage, animateIfAdjacent: false);
             } else if (index == 2) {
-              _goToShellPage(_lastTransfersPage);
+              _goToShellPage(_lastTransfersPage, animateIfAdjacent: false);
             } else {
-              _goToShellPage(_pageSettings);
+              _goToShellPage(_pageSettings, animateIfAdjacent: false);
             }
           },
           destinations: <NavigationDestination>[
@@ -1020,6 +1020,9 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                       children: [
                         if (showLibrary)
                           Transform.translate(
+                            key: const ValueKey<String>(
+                              'mobile-subtab-library',
+                            ),
                             offset: Offset(
                               page < 1.0
                                   ? (1.0 - page) * w
@@ -1035,6 +1038,9 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                           ),
                         if (showTransfers)
                           Transform.translate(
+                            key: const ValueKey<String>(
+                              'mobile-subtab-transfers',
+                            ),
                             offset: Offset(
                               page < 3.0
                                   ? (3.0 - page) * w

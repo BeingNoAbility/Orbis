@@ -54,5 +54,13 @@ windows-sys = { version = "0.59", features = [
 wiremock = "0.6"
 tempfile = "3"
 
+[profile.release]
+# Optimize native library footprint across Android, Windows, Linux & macOS
+# while preserving `panic = "unwind"` for safe FFI catch_unwind boundaries.
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

@@ -1452,6 +1452,29 @@ void main() {
           await tester.pumpAndSettle();
           expect(selectedNavIndex(), 0);
           expect(find.text('NAS Alpha'), findsOneWidget);
+
+          // Bottom-tab switch from Library·Recent (page 2) -> Transfers·Local (page 3)
+          // must cut cleanly with distinct overlay keys (never replaying a pill slide/flip).
+          await tester.tap(find.text('收藏'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.textContaining('最近打开'));
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const ValueKey<String>('mobile-subtab-library')),
+            findsOneWidget,
+          );
+          await tester.tap(find.text('传输'));
+          await tester.pump();
+          expect(selectedNavIndex(), 2);
+          expect(
+            find.byKey(const ValueKey<String>('mobile-subtab-library')),
+            findsNothing,
+          );
+          expect(
+            find.byKey(const ValueKey<String>('mobile-subtab-transfers')),
+            findsOneWidget,
+          );
+          expect(find.text('LocalClip.mp4'), findsOneWidget);
         },
       );
 
