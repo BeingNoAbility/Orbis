@@ -191,7 +191,20 @@ class _TvShellState extends ConsumerState<TvShell> {
                 context,
                 ref,
                 path: targetPath,
-              ),
+              ).then((_) {
+                if (!mounted) return;
+                final s = ref.read(browserProvider);
+                if (!s.isLoading &&
+                    s.entries.isEmpty &&
+                    (FocusManager.instance.primaryFocus == null ||
+                        _loadingFocusNode.hasFocus)) {
+                  if (_emptyActionNode.context != null) {
+                    _emptyActionNode.requestFocus();
+                  } else if (_sitePillNode.context != null) {
+                    _sitePillNode.requestFocus();
+                  }
+                }
+              }),
             );
           }
         });
@@ -212,7 +225,20 @@ class _TvShellState extends ConsumerState<TvShell> {
                   ref,
                   serverId: active.id,
                   siteName: active.name,
-                ),
+                ).then((_) {
+                  if (!mounted) return;
+                  final s = ref.read(browserProvider);
+                  if (!s.isLoading &&
+                      s.entries.isEmpty &&
+                      (FocusManager.instance.primaryFocus == null ||
+                          _loadingFocusNode.hasFocus)) {
+                    if (_emptyActionNode.context != null) {
+                      _emptyActionNode.requestFocus();
+                    } else if (_sitePillNode.context != null) {
+                      _sitePillNode.requestFocus();
+                    }
+                  }
+                }),
               );
             }
           });
@@ -642,7 +668,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                           if (showIndexStrip) {
                             _focusSelectedBucketChip();
                           } else {
-                            _focusFirstGridItem(visibleEntries.length);
+                            _focusPrimaryContentOrEmpty(visibleEntries.length);
                           }
                         },
                         onSelectContinue: (progress) {
@@ -680,7 +706,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                           }
                         },
                         onMoveDown: () =>
-                            _focusFirstGridItem(visibleEntries.length),
+                            _focusPrimaryContentOrEmpty(visibleEntries.length),
                       ),
                       const SizedBox(height: 10),
                     ],

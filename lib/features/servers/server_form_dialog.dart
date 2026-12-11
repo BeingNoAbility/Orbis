@@ -36,6 +36,7 @@ class ServerFormDialog extends ConsumerStatefulWidget {
 class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
   final ValueNotifier<int> _exitEditSignal = ValueNotifier<int>(0);
   bool _tvFieldEditing = false;
+  DateTime? _lastEditExitAt;
 
   @override
   void dispose() {
@@ -61,11 +62,24 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
       return Theme(
         data: AppTheme.dark(),
         child: PopScope(
-          canPop: !_tvFieldEditing,
+          canPop: false,
           onPopInvokedWithResult: (didPop, _) {
-            if (!didPop && _tvFieldEditing) {
+            if (didPop) return;
+            final now = DateTime.now();
+            if (_tvFieldEditing) {
+              _lastEditExitAt = now;
               _exitEditSignal.value++;
+              return;
             }
+            // Absorb any trailing Android TV system BACK event delivered right
+            // after exiting text edit mode so a single remote BACK never pops
+            // both the editor and the entire dialog.
+            if (_lastEditExitAt != null &&
+                now.difference(_lastEditExitAt!) <
+                    const Duration(milliseconds: 300)) {
+              return;
+            }
+            Navigator.of(context).pop();
           },
           child: Dialog(
             backgroundColor: const Color(0xFF111827),
@@ -153,6 +167,9 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
                         tvMode: true,
                         exitEditSignal: _exitEditSignal,
                         onFieldEditingChanged: (editing) {
+                          if (!editing && _tvFieldEditing) {
+                            _lastEditExitAt = DateTime.now();
+                          }
                           if (mounted && _tvFieldEditing != editing) {
                             setState(() => _tvFieldEditing = editing);
                           }

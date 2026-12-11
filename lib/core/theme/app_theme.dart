@@ -516,6 +516,22 @@ abstract final class AppTheme {
           ),
         ),
       ),
+      snackBarTheme: isDark
+          ? SnackBarThemeData(
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: const Color(0xFF192438),
+              contentTextStyle: roundedTextTheme.bodyMedium?.copyWith(
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
+              ),
+              actionTextColor: focusRing,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(radiusLg),
+                side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
+              ),
+              elevation: 8,
+            )
+          : null,
       buttonTheme: ButtonThemeData(
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radiusMd),

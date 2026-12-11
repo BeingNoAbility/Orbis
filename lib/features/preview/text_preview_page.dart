@@ -36,6 +36,8 @@ class TextPreviewPage extends ConsumerStatefulWidget {
 }
 
 class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
+  final ScrollController _scrollController = ScrollController();
+  final FocusNode _focusNode = FocusNode(debugLabel: 'text-preview-keys');
   List<String>? _lines;
   String? _error;
   bool _truncated = false;
@@ -45,6 +47,20 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _scrollBy(double delta) {
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    final target = (pos.pixels + delta).clamp(0.0, pos.maxScrollExtent);
+    _scrollController.jumpTo(target);
   }
 
   static bool _containsBinaryBytes(List<int> bytes) {
@@ -96,41 +112,73 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
-    return CallbackShortcuts(
-      bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            Navigator.of(context).maybePop(),
+    final isTv =
+        const bool.fromEnvironment('ORBIS_FORCE_TV') ||
+        ref.watch(nativeAndroidTvProvider);
+    return Focus(
+      focusNode: _focusNode,
+      autofocus: true,
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+          return KeyEventResult.ignored;
+        }
+        final key = event.logicalKey;
+        if (key == LogicalKeyboardKey.escape) {
+          Navigator.of(context).maybePop();
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.arrowDown) {
+          _scrollBy(120);
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.arrowUp) {
+          _scrollBy(-120);
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.pageDown) {
+          _scrollBy(420);
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.pageUp) {
+          _scrollBy(-420);
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
       },
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-          extendBodyBehindAppBar: true,
-          appBar: AppBar(
-            title: Text(
-              widget.displayName.isEmpty
-                  ? widget.remotePath
-                  : widget.displayName,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            actions: [
-              if (_truncated)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Center(child: Text(strings.l10n.truncatedTo256Kb)),
-                ),
-            ],
+      child: Scaffold(
+        extendBodyBehindAppBar: true,
+        appBar: AppBar(
+          leading: isTv
+              ? ExcludeFocus(
+                  child: IconButton(
+                    tooltip: strings.back,
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: const Icon(Icons.arrow_back_rounded),
+                  ),
+                )
+              : null,
+          title: Text(
+            widget.displayName.isEmpty ? widget.remotePath : widget.displayName,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
-          body: AppTheme.micaBackdrop(
-            context,
-            child: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(AppTheme.gutter),
-                child: AppTheme.frostedPanel(
-                  context,
-                  borderRadius: AppTheme.radiusLg,
-                  child: _buildBody(context),
-                ),
+          actions: [
+            if (_truncated)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Center(child: Text(strings.l10n.truncatedTo256Kb)),
+              ),
+          ],
+        ),
+        body: AppTheme.micaBackdrop(
+          context,
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(AppTheme.gutter),
+              child: AppTheme.frostedPanel(
+                context,
+                borderRadius: AppTheme.radiusLg,
+                child: _buildBody(context),
               ),
             ),
           ),
@@ -169,8 +217,10 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
       return const Center(child: CircularProgressIndicator());
     }
     return Scrollbar(
+      controller: _scrollController,
       child: SelectionArea(
         child: ListView.builder(
+          controller: _scrollController,
           padding: const EdgeInsets.all(16),
           itemCount: lines.length,
           itemBuilder: (_, index) => Text(

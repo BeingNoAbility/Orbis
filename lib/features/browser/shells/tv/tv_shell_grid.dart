@@ -58,12 +58,20 @@ extension _TvShellGrid on _TvShellState {
                 focusNode: _emptyActionNode,
                 icon: Icons.qr_code_2_rounded,
                 label: strings.l10n.scanQrToAddSite,
+                maxLabelWidth: 360,
                 highlighted: true,
                 autofocus: true,
                 onDirectionalKey: (e) {
-                  if (e is KeyDownEvent &&
-                      e.logicalKey == LogicalKeyboardKey.arrowUp) {
+                  if (e is! KeyDownEvent && e is! KeyRepeatEvent) {
+                    return KeyEventResult.ignored;
+                  }
+                  if (e.logicalKey == LogicalKeyboardKey.arrowUp) {
                     _sitePillNode.requestFocus();
+                    return KeyEventResult.handled;
+                  }
+                  if (e.logicalKey == LogicalKeyboardKey.arrowDown ||
+                      e.logicalKey == LogicalKeyboardKey.arrowLeft ||
+                      e.logicalKey == LogicalKeyboardKey.arrowRight) {
                     return KeyEventResult.handled;
                   }
                   return KeyEventResult.ignored;
@@ -77,12 +85,26 @@ extension _TvShellGrid on _TvShellState {
                 focusNode: _emptyActionNode,
                 icon: Icons.folder_copy_outlined,
                 label: strings.l10n.showAllFiles,
+                maxLabelWidth: 360,
                 highlighted: true,
                 autofocus: true,
                 onDirectionalKey: (e) {
-                  if (e is KeyDownEvent &&
-                      e.logicalKey == LogicalKeyboardKey.arrowUp) {
-                    _sitePillNode.requestFocus();
+                  if (e is! KeyDownEvent && e is! KeyRepeatEvent) {
+                    return KeyEventResult.ignored;
+                  }
+                  if (e.logicalKey == LogicalKeyboardKey.arrowUp) {
+                    if (showIndexStrip) {
+                      _focusSelectedBucketChip();
+                    } else if (showHomeShelf && _homeShelfNodes.isNotEmpty) {
+                      TvLinearFocusHelper.focusAndReveal(_homeShelfNodes.first);
+                    } else {
+                      _sitePillNode.requestFocus();
+                    }
+                    return KeyEventResult.handled;
+                  }
+                  if (e.logicalKey == LogicalKeyboardKey.arrowDown ||
+                      e.logicalKey == LogicalKeyboardKey.arrowLeft ||
+                      e.logicalKey == LogicalKeyboardKey.arrowRight) {
                     return KeyEventResult.handled;
                   }
                   return KeyEventResult.ignored;
@@ -97,12 +119,26 @@ extension _TvShellGrid on _TvShellState {
                 focusNode: _emptyActionNode,
                 icon: Icons.arrow_upward_rounded,
                 label: strings.l10n.goUp,
+                maxLabelWidth: 360,
                 highlighted: true,
                 autofocus: true,
                 onDirectionalKey: (e) {
-                  if (e is KeyDownEvent &&
-                      e.logicalKey == LogicalKeyboardKey.arrowUp) {
-                    _sitePillNode.requestFocus();
+                  if (e is! KeyDownEvent && e is! KeyRepeatEvent) {
+                    return KeyEventResult.ignored;
+                  }
+                  if (e.logicalKey == LogicalKeyboardKey.arrowUp) {
+                    if (showIndexStrip) {
+                      _focusSelectedBucketChip();
+                    } else if (showHomeShelf && _homeShelfNodes.isNotEmpty) {
+                      TvLinearFocusHelper.focusAndReveal(_homeShelfNodes.first);
+                    } else {
+                      _sitePillNode.requestFocus();
+                    }
+                    return KeyEventResult.handled;
+                  }
+                  if (e.logicalKey == LogicalKeyboardKey.arrowDown ||
+                      e.logicalKey == LogicalKeyboardKey.arrowLeft ||
+                      e.logicalKey == LogicalKeyboardKey.arrowRight) {
                     return KeyEventResult.handled;
                   }
                   return KeyEventResult.ignored;

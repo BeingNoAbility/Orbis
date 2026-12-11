@@ -301,7 +301,7 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              'v3.0.2',
+                              'v3.0.3',
                               style: TextStyle(
                                 color: Colors.white.withValues(alpha: 0.72),
                                 fontSize: 12,

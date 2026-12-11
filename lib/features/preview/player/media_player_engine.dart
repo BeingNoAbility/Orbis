@@ -4,13 +4,17 @@ part of '../media_player_page.dart';
 extension _MediaPlayerEngine on _MediaPlayerPageState {
   void _scheduleAutoHide() {
     _autoHideTimer?.cancel();
-    if (_isAudio || _sheetOpen) return;
-    if (mounted && MediaQuery.accessibleNavigationOf(context)) return;
+    if (_isAudio || _sheetOpen || _hasVisibleAnomalyBanner) return;
+    // Note: Do NOT gate auto-hide on `MediaQuery.accessibleNavigationOf(context)`:
+    // Android TV OEMs (TCL, Xiaomi, Hisense, etc.) and Android password managers
+    // commonly enable a system AccessibilityService (`accessibility_enabled=1`)
+    // without TalkBack touch-exploration, which previously prevented the TV
+    // playback HUD from ever auto-hiding over movies.
     if (_backend?.status.state != PlaybackState.playing) return;
     _autoHideTimer = Timer(const Duration(milliseconds: 3200), () {
       if (mounted &&
           !_sheetOpen &&
-          !MediaQuery.accessibleNavigationOf(context) &&
+          !_hasVisibleAnomalyBanner &&
           _backend?.status.state == PlaybackState.playing) {
         _updateState(() => _controlsVisible = false);
         _keyboardFocus.requestFocus();
@@ -178,8 +182,10 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
       final prevState = _lastPlaybackState;
       _lastPlaybackState = status.state;
       if (status.state == PlaybackState.playing &&
-          prevState != PlaybackState.playing &&
-          _controlsVisible) {
+          _controlsVisible &&
+          (prevState != PlaybackState.playing ||
+              _autoHideTimer == null ||
+              !_autoHideTimer!.isActive)) {
         _scheduleAutoHide();
       } else if (status.state == PlaybackState.paused &&
           prevState != PlaybackState.paused) {

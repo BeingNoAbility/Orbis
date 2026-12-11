@@ -663,15 +663,40 @@ class TvEditableField extends StatefulWidget {
   State<TvEditableField> createState() => _TvEditableFieldState();
 }
 
-class _TvEditableFieldState extends State<TvEditableField> {
+class _TvEditableFieldState extends State<TvEditableField>
+    with WidgetsBindingObserver {
   final FocusNode _inputNode = FocusNode(debugLabel: 'tv-editable-input');
   bool _editing = false;
+  bool _sawSoftKeyboardOpen = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.controller.addListener(_onTextChanged);
     widget.exitEditSignal?.addListener(_onExternalExit);
+  }
+
+  @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    if (!mounted || !_editing) return;
+    final view = View.maybeOf(context);
+    final bottomInset = view?.viewInsets.bottom ?? 0.0;
+    if (bottomInset > 0) {
+      _sawSoftKeyboardOpen = true;
+    } else if (_sawSoftKeyboardOpen) {
+      // Android TV soft IME (e.g. Sogou / Leanback keyboard) consumes the
+      // first physical BACK key to close itself without notifying Flutter's
+      // PopScope. Auto-exiting edit mode when viewInsets collapses from >0 to 0
+      // ensures a single BACK closes the keyboard AND returns to browse focus.
+      _sawSoftKeyboardOpen = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _editing) {
+          _exitEditing();
+        }
+      });
+    }
   }
 
   @override
@@ -692,6 +717,7 @@ class _TvEditableFieldState extends State<TvEditableField> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.controller.removeListener(_onTextChanged);
     widget.exitEditSignal?.removeListener(_onExternalExit);
     _inputNode.dispose();
@@ -712,6 +738,7 @@ class _TvEditableFieldState extends State<TvEditableField> {
 
   void _enterEditing() {
     if (!widget.enabled || _editing) return;
+    _sawSoftKeyboardOpen = false;
     setState(() => _editing = true);
     widget.onEditingChanged?.call(true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -735,6 +762,7 @@ class _TvEditableFieldState extends State<TvEditableField> {
 
   void _exitEditing({bool restoreFocus = true}) {
     if (!_editing) return;
+    _sawSoftKeyboardOpen = false;
     unawaited(
       SystemChannels.textInput
           .invokeMethod<void>('TextInput.hide')
@@ -757,9 +785,12 @@ class _TvEditableFieldState extends State<TvEditableField> {
       return Focus(
         canRequestFocus: false,
         onKeyEvent: (_, event) {
+          // Handle desktop/USB keyboard `Escape` here; Android TV remote BACK
+          // (`LogicalKeyboardKey.goBack`) is handled exclusively by the
+          // enclosing `PopScope` so a single physical BACK press never triggers
+          // both `_exitEditing()` and a trailing route pop.
           if (event is KeyDownEvent &&
-              (event.logicalKey == LogicalKeyboardKey.escape ||
-                  event.logicalKey == LogicalKeyboardKey.goBack)) {
+              event.logicalKey == LogicalKeyboardKey.escape) {
             _exitEditing();
             return KeyEventResult.handled;
           }

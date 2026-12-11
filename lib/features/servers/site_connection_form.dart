@@ -999,61 +999,60 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
                     ),
                   ],
                 ],
-                if (_testMessage != null) ...[
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color:
-                          (_testSucceeded == true
-                                  ? const Color(0xFF14532D)
-                                  : const Color(0xFF7F1D1D))
-                              .withValues(alpha: 0.42),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color:
-                            (_testSucceeded == true
-                                    ? const Color(0xFF4ADE80)
-                                    : const Color(0xFFF87171))
-                                .withValues(alpha: 0.55),
-                      ),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(
-                          _testSucceeded == true
-                              ? Icons.check_circle_outline_rounded
-                              : Icons.error_outline_rounded,
-                          size: 18,
-                          color: _testSucceeded == true
-                              ? const Color(0xFF86EFAC)
-                              : const Color(0xFFFCA5A5),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _testMessage!,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13.5,
-                              height: 1.4,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
               ],
             ),
           ),
         ),
         Divider(height: 1, color: Colors.white.withValues(alpha: 0.10)),
+        if (_testMessage != null) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color:
+                  (_testSucceeded == true
+                          ? const Color(0xFF14532D)
+                          : const Color(0xFF7F1D1D))
+                      .withValues(alpha: 0.48),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color:
+                    (_testSucceeded == true
+                            ? const Color(0xFF4ADE80)
+                            : const Color(0xFFF87171))
+                        .withValues(alpha: 0.6),
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  _testSucceeded == true
+                      ? Icons.check_circle_outline_rounded
+                      : Icons.error_outline_rounded,
+                  size: 18,
+                  color: _testSucceeded == true
+                      ? const Color(0xFF86EFAC)
+                      : const Color(0xFFFCA5A5),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _testMessage!,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13.5,
+                      height: 1.38,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
         // Bottom Action Row: Cancel | Test Connection | Save (pinned)
         Row(

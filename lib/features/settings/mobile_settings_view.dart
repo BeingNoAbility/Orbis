@@ -472,7 +472,7 @@ class MobileSettingsView extends ConsumerWidget {
               leading: const Icon(Icons.info_outline),
               title: const Text('Orbis'),
               trailing: Text(
-                'v3.0.2',
+                'v3.0.3',
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                   fontWeight: FontWeight.w600,

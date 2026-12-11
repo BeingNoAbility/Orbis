@@ -418,6 +418,14 @@ extension _TvShellFocus on _TvShellState {
     _bucketNodes[idx].requestFocus();
   }
 
+  void _focusPrimaryContentOrEmpty(int visibleCount) {
+    if (visibleCount > 0) {
+      _focusFirstGridItem(visibleCount);
+    } else if (_emptyActionNode.context != null) {
+      _emptyActionNode.requestFocus();
+    }
+  }
+
   KeyEventResult _handleHeaderKeyEvent({
     required FocusNode current,
     required List<FocusNode> headerNodes,
@@ -436,7 +444,7 @@ extension _TvShellFocus on _TvShellState {
         } else if (showIndexStrip) {
           _focusSelectedBucketChip();
         } else {
-          _focusFirstGridItem(visibleCount);
+          _focusPrimaryContentOrEmpty(visibleCount);
         }
       },
       clampHorizontal: true,

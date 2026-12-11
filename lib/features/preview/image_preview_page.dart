@@ -9,6 +9,7 @@ import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
+import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// Swipeable, zoomable image gallery preview served through the loopback proxy.
@@ -49,6 +50,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
 
   late final List<FileEntry> _images;
   late final PageController _pageController;
+  final FocusNode _galleryFocusNode = FocusNode(debugLabel: 'image-gallery');
   final Map<int, String> _resolvedUrls = <int, String>{};
   final Map<int, String> _errors = <int, String>{};
   final Set<int> _inFlight = <int>{};
@@ -123,6 +125,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
 
   @override
   void dispose() {
+    _galleryFocusNode.dispose();
     _pageController.dispose();
     for (final ctrl in _transformControllers.values) {
       ctrl.dispose();
@@ -161,13 +164,17 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
   void _goTo(int next) {
     if (next < 0 || next >= _images.length) return;
     _resetZoom(_currentIndex);
-    _pageController.animateToPage(
-      next,
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
-    );
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pageController.jumpToPage(next);
+    } else {
+      unawaited(
+        _pageController.animateToPage(
+          next,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    }
   }
 
   void _resetZoom([int? index]) {
@@ -251,99 +258,160 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
     final current = _images[_currentIndex];
     final hasMultiple = _images.length > 1;
     final isLocal = ref.watch(isLocalStorageActiveProvider);
-    return CallbackShortcuts(
-      bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            Navigator.of(context).maybePop(),
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
-          if (!_isZoomed && _currentIndex > 0) _goTo(_currentIndex - 1);
-        },
-        const SingleActivator(LogicalKeyboardKey.arrowRight): () {
-          if (!_isZoomed && _currentIndex < _images.length - 1) {
-            _goTo(_currentIndex + 1);
-          }
-        },
-        const SingleActivator(LogicalKeyboardKey.equal): () => _stepZoom(1.35),
-        const SingleActivator(LogicalKeyboardKey.minus): () => _stepZoom(0.74),
-        const SingleActivator(LogicalKeyboardKey.digit0): () => _resetZoom(),
-      },
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-          appBar: AppBar(
-            title: Text(
-              current.name.isEmpty ? current.path : current.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            actions: [
-              if (hasMultiple)
-                Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Text(
-                      '${_currentIndex + 1} / ${_images.length}',
-                      style: Theme.of(context).textTheme.labelMedium,
-                    ),
+    final isTv =
+        const bool.fromEnvironment('ORBIS_FORCE_TV') ||
+        ref.watch(nativeAndroidTvProvider);
+
+    KeyEventResult handleKeyEvent(FocusNode _, KeyEvent event) {
+      if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+        return KeyEventResult.ignored;
+      }
+      final key = event.logicalKey;
+      if (key == LogicalKeyboardKey.escape) {
+        Navigator.of(context).maybePop();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowLeft) {
+        if (!_isZoomed && _currentIndex > 0) {
+          _goTo(_currentIndex - 1);
+        }
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowRight) {
+        if (!_isZoomed && _currentIndex < _images.length - 1) {
+          _goTo(_currentIndex + 1);
+        }
+        return KeyEventResult.handled;
+      }
+      if (isTv && key == LogicalKeyboardKey.arrowUp) {
+        _stepZoom(1.35);
+        return KeyEventResult.handled;
+      }
+      if (isTv && key == LogicalKeyboardKey.arrowDown) {
+        _stepZoom(0.74);
+        return KeyEventResult.handled;
+      }
+      if (isTv && isTvSelectKey(key) && event is KeyDownEvent) {
+        if (_isZoomed) {
+          _resetZoom();
+        } else {
+          _stepZoom(2.0);
+        }
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.equal) {
+        _stepZoom(1.35);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.minus) {
+        _stepZoom(0.74);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.digit0) {
+        _resetZoom();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    return Focus(
+      focusNode: _galleryFocusNode,
+      autofocus: true,
+      onKeyEvent: handleKeyEvent,
+      child: Scaffold(
+        appBar: AppBar(
+          leading: isTv
+              ? ExcludeFocus(
+                  child: IconButton(
+                    tooltip: strings.back,
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: const Icon(Icons.arrow_back_rounded),
+                  ),
+                )
+              : null,
+          title: Text(
+            current.name.isEmpty ? current.path : current.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          actions: [
+            if (hasMultiple)
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    '${_currentIndex + 1} / ${_images.length}',
+                    style: Theme.of(context).textTheme.labelMedium,
                   ),
                 ),
-              IconButton(
-                tooltip: strings.l10n.zoomOutAction,
-                onPressed: () => _stepZoom(0.74),
-                icon: const Icon(Icons.zoom_out_rounded, size: 20),
               ),
-              if (_isZoomed)
-                IconButton(
-                  tooltip: strings.l10n.resetZoomAction,
-                  onPressed: _resetZoom,
-                  icon: const Icon(Icons.fit_screen_rounded, size: 19),
-                ),
-              IconButton(
-                tooltip: strings.l10n.zoomInAction,
-                onPressed: () => _stepZoom(1.35),
-                icon: const Icon(Icons.zoom_in_rounded, size: 20),
+            ExcludeFocus(
+              excluding: isTv,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: strings.l10n.zoomOutAction,
+                    onPressed: () => _stepZoom(0.74),
+                    icon: const Icon(Icons.zoom_out_rounded, size: 20),
+                  ),
+                  if (_isZoomed)
+                    IconButton(
+                      tooltip: strings.l10n.resetZoomAction,
+                      onPressed: _resetZoom,
+                      icon: const Icon(Icons.fit_screen_rounded, size: 19),
+                    ),
+                  IconButton(
+                    tooltip: strings.l10n.zoomInAction,
+                    onPressed: () => _stepZoom(1.35),
+                    icon: const Icon(Icons.zoom_in_rounded, size: 20),
+                  ),
+                  if (!isLocal && !isTv)
+                    IconButton(
+                      tooltip: strings.l10n.downloadImageAction,
+                      onPressed: () => unawaited(_downloadCurrent(current)),
+                      icon: const Icon(Icons.download_rounded, size: 20),
+                    ),
+                  IconButton(
+                    tooltip: strings.l10n.shareImageAction,
+                    onPressed: () => unawaited(_shareOrOpenExternally(current)),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 20),
+                  ),
+                ],
               ),
-              if (!isLocal)
-                IconButton(
-                  tooltip: strings.l10n.downloadImageAction,
-                  onPressed: () => unawaited(_downloadCurrent(current)),
-                  icon: const Icon(Icons.download_rounded, size: 20),
-                ),
-              IconButton(
-                tooltip: strings.l10n.shareImageAction,
-                onPressed: () => unawaited(_shareOrOpenExternally(current)),
-                icon: const Icon(Icons.open_in_new_rounded, size: 20),
-              ),
-            ],
-          ),
-          body: Stack(
-            children: [
-              PageView.builder(
-                controller: _pageController,
-                // Lock horizontal page swipe while zoomed so panning never conflicts.
-                physics: _isZoomed
-                    ? const NeverScrollableScrollPhysics()
-                    : const BouncingScrollPhysics(),
-                itemCount: _images.length,
-                onPageChanged: (index) {
-                  setState(() {
-                    _currentIndex = index;
-                    _isZoomed =
-                        (_transformControllers[index]?.value
-                                .getMaxScaleOnAxis() ??
-                            1.0) >
-                        _zoomThreshold;
-                  });
-                  _prefetchWindow(index);
-                },
-                itemBuilder: (context, index) => _buildPage(context, index),
-              ),
-              if (hasMultiple && _currentIndex > 0 && !_isZoomed)
-                Positioned(
-                  left: 12,
-                  top: 0,
-                  bottom: 0,
-                  child: Center(
+            ),
+          ],
+        ),
+        body: Stack(
+          children: [
+            PageView.builder(
+              controller: _pageController,
+              // Lock horizontal page swipe while zoomed so panning never conflicts.
+              physics: _isZoomed
+                  ? const NeverScrollableScrollPhysics()
+                  : const BouncingScrollPhysics(),
+              itemCount: _images.length,
+              onPageChanged: (index) {
+                setState(() {
+                  _currentIndex = index;
+                  _isZoomed =
+                      (_transformControllers[index]?.value
+                              .getMaxScaleOnAxis() ??
+                          1.0) >
+                      _zoomThreshold;
+                });
+                _prefetchWindow(index);
+              },
+              itemBuilder: (context, index) => _buildPage(context, index),
+            ),
+            if (hasMultiple && _currentIndex > 0 && !_isZoomed)
+              Positioned(
+                left: 12,
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: ExcludeFocus(
+                    excluding: isTv,
                     child: IconButton.filledTonal(
                       tooltip: strings.l10n.previousImage,
                       onPressed: () => _goTo(_currentIndex - 1),
@@ -351,14 +419,15 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
                     ),
                   ),
                 ),
-              if (hasMultiple &&
-                  _currentIndex < _images.length - 1 &&
-                  !_isZoomed)
-                Positioned(
-                  right: 12,
-                  top: 0,
-                  bottom: 0,
-                  child: Center(
+              ),
+            if (hasMultiple && _currentIndex < _images.length - 1 && !_isZoomed)
+              Positioned(
+                right: 12,
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: ExcludeFocus(
+                    excluding: isTv,
                     child: IconButton.filledTonal(
                       tooltip: strings.l10n.nextImage,
                       onPressed: () => _goTo(_currentIndex + 1),
@@ -366,8 +435,8 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
                     ),
                   ),
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
       ),
     );

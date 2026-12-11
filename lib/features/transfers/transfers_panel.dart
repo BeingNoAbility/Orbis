@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
@@ -64,11 +66,14 @@ Color transferStatusColor(TransferStatus status, ColorScheme scheme) {
 
 /// The transfer queue: segmented between Local Transfers (downloads/uploads/
 /// relays with live speed & ETA) and OpenList Cloud Offline Downloads.
-class TransfersPanel extends ConsumerWidget {
+class TransfersPanel extends ConsumerStatefulWidget {
   /// Creates the panel.
   const TransfersPanel({
     this.compact = false,
     this.showHeader = true,
+    this.alwaysShowCloudOffline = false,
+    this.enableSwipe = false,
+    this.onAddSite,
     super.key,
   });
 
@@ -79,15 +84,64 @@ class TransfersPanel extends ConsumerWidget {
   /// and toolbar actions (e.g. Mobile Transfers tab) to prevent duplicate headers.
   final bool showHeader;
 
+  /// Always exposes the Local / Cloud Offline segment switcher regardless of
+  /// whether the Files browser currently points at Local Storage or a WebDAV site.
+  final bool alwaysShowCloudOffline;
+
+  /// Allows horizontal swipe gestures between Local Transfers and Cloud Offline.
+  final bool enableSwipe;
+
+  /// Optional callback invoked when zero OpenList sites exist and the user taps
+  /// to add one from the Cloud Offline empty state.
+  final VoidCallback? onAddSite;
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TransfersPanel> createState() => _TransfersPanelState();
+}
+
+class _TransfersPanelState extends ConsumerState<TransfersPanel> {
+  PageController? _pageController;
+
+  PageController _ensureController(int initialTab) {
+    return _pageController ??= PageController(initialPage: initialTab);
+  }
+
+  @override
+  void dispose() {
+    _pageController?.dispose();
+    super.dispose();
+  }
+
+  void _selectSegment(int tab) {
+    ref.read(transfersPanelTabProvider.notifier).select(tab);
+    final ctrl = _pageController;
+    if (widget.enableSwipe && ctrl != null && ctrl.hasClients) {
+      if (MediaQuery.disableAnimationsOf(context)) {
+        ctrl.jumpToPage(tab);
+      } else {
+        unawaited(
+          ctrl.animateToPage(
+            tab,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final strings = ref.watch(appStringsProvider);
     final activeServer = ref.watch(activeServerProvider);
-    final perms = ref.watch(activeServerPermissionsProvider);
-    final offlineTools = ref.watch(activeOfflineToolsProvider);
-    final isOpenList = activeServer?.serverType == ServerType.openList;
+    final offlineServer = ref.watch(effectiveOfflineServerProvider);
+    final offlinePerms = ref.watch(effectiveOfflinePermissionsProvider);
+    final offlineTools = ref.watch(effectiveOfflineToolsProvider);
+    final showOfflineSegment =
+        widget.alwaysShowCloudOffline ||
+        activeServer?.serverType == ServerType.openList;
     final activeTab = ref.watch(transfersPanelTabProvider);
     final transfers = ref.watch(transferListProvider);
     final offlineTasks = ref.watch(offlineTasksProvider);
@@ -100,13 +154,38 @@ class TransfersPanel extends ConsumerWidget {
         (offlineTasks.value ?? const <OfflineDownloadTask>[]).any(
           (t) => !isOfflineTaskActive(t.state),
         );
+    final targetPath =
+        offlineServer != null && activeServer?.id == offlineServer.id
+        ? ref.read(browserProvider).path
+        : '/';
+
+    if (widget.enableSwipe && showOfflineSegment) {
+      ref.listen<int>(transfersPanelTabProvider, (_, next) {
+        final ctrl = _pageController;
+        if (ctrl != null &&
+            ctrl.hasClients &&
+            (ctrl.page?.round() ?? next) != next) {
+          if (MediaQuery.disableAnimationsOf(context)) {
+            ctrl.jumpToPage(next);
+          } else {
+            unawaited(
+              ctrl.animateToPage(
+                next,
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+              ),
+            );
+          }
+        }
+      });
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (showHeader)
+        if (widget.showHeader)
           Padding(
-            padding: EdgeInsets.fromLTRB(14, compact ? 10 : 14, 8, 6),
+            padding: EdgeInsets.fromLTRB(14, widget.compact ? 10 : 14, 8, 6),
             child: Row(
               children: [
                 Icon(Icons.swap_vert_rounded, size: 18, color: scheme.primary),
@@ -119,16 +198,17 @@ class TransfersPanel extends ConsumerWidget {
                 ),
                 const Spacer(),
                 if (activeTab == 1 &&
-                    isOpenList &&
+                    offlineServer != null &&
                     offlineTools.isNotEmpty &&
-                    perms.canOfflineDl)
+                    offlinePerms.canOfflineDl)
                   IconButton(
                     tooltip: strings.l10n.addCloudOfflineDownload,
                     visualDensity: VisualDensity.compact,
                     onPressed: () => showOfflineDownloadDialog(
                       context: context,
                       ref: ref,
-                      targetPath: ref.read(browserProvider).path,
+                      targetPath: targetPath,
+                      serverId: offlineServer.id,
                     ),
                     icon: const Icon(Icons.add_link_rounded, size: 18),
                   ),
@@ -163,11 +243,16 @@ class TransfersPanel extends ConsumerWidget {
               ],
             ),
           ),
-        if (isOpenList)
+        if (showOfflineSegment)
           Padding(
-            padding: EdgeInsets.fromLTRB(12, showHeader ? 2 : 10, 12, 10),
+            padding: EdgeInsets.fromLTRB(
+              12,
+              widget.showHeader ? 2 : 10,
+              12,
+              10,
+            ),
             child: OrbisSegmentedPill<int>(
-              compact: compact,
+              compact: widget.compact,
               selected: activeTab,
               options: <OrbisSegmentOption<int>>[
                 OrbisSegmentOption<int>(
@@ -185,82 +270,294 @@ class TransfersPanel extends ConsumerWidget {
                       : (strings.l10n.cloudOffline),
                 ),
               ],
-              onChanged: (tab) =>
-                  ref.read(transfersPanelTabProvider.notifier).select(tab),
+              onChanged: _selectSegment,
             ),
           ),
-        if (showHeader || isOpenList) const Divider(height: 1),
+        if (widget.showHeader || showOfflineSegment) const Divider(height: 1),
         Expanded(
-          child: activeTab == 1 && isOpenList
-              ? _OfflineTasksList(
-                  tasksAsync: offlineTasks,
-                  hasTools: offlineTools.isNotEmpty,
-                  canOfflineDl: perms.canOfflineDl,
-                  scheme: scheme,
-                )
-              : transfers.when(
-                  loading: () =>
-                      const Center(child: CircularProgressIndicator()),
-                  error: (error, _) => Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Text(
-                        formatCoreError(error, strings),
-                        textAlign: TextAlign.center,
+          child: widget.enableSwipe && showOfflineSegment
+              ? PageView(
+                  controller: _ensureController(activeTab),
+                  onPageChanged: (index) {
+                    if (ref.read(transfersPanelTabProvider) != index) {
+                      ref
+                          .read(transfersPanelTabProvider.notifier)
+                          .select(index);
+                    }
+                  },
+                  children: <Widget>[
+                    const LocalTransfersList(
+                      key: PageStorageKey<String>('transfers-panel-local'),
+                    ),
+                    CloudOfflineTransfersList(
+                      key: const PageStorageKey<String>(
+                        'transfers-panel-offline',
                       ),
+                      showSiteBanner: widget.alwaysShowCloudOffline,
+                      onAddSite: widget.onAddSite,
+                    ),
+                  ],
+                )
+              : activeTab == 1 && showOfflineSegment
+              ? CloudOfflineTransfersList(
+                  showSiteBanner: widget.alwaysShowCloudOffline,
+                  onAddSite: widget.onAddSite,
+                )
+              : const LocalTransfersList(),
+        ),
+      ],
+    );
+  }
+}
+
+/// Reusable Local Transfers queue body (downloads, uploads, cross-site relays).
+class LocalTransfersList extends ConsumerWidget {
+  /// Creates the local transfers list.
+  const LocalTransfersList({
+    this.padding = const EdgeInsets.fromLTRB(10, 10, 10, 14),
+    super.key,
+  });
+
+  /// Scroll list padding.
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final strings = ref.watch(appStringsProvider);
+    final transfers = ref.watch(transferListProvider);
+
+    return transfers.when(
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (error, _) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(
+            formatCoreError(error, strings),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ),
+      data: (tasks) {
+        if (tasks.isEmpty) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      color: scheme.primary.withValues(alpha: 0.12),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.swap_vert_rounded,
+                      size: 26,
+                      color: scheme.primary,
                     ),
                   ),
-                  data: (tasks) {
-                    if (tasks.isEmpty) {
-                      return Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                width: 52,
-                                height: 52,
-                                decoration: BoxDecoration(
-                                  color: scheme.primary.withValues(alpha: 0.12),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Icon(
-                                  Icons.swap_vert_rounded,
-                                  size: 26,
-                                  color: scheme.primary,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              Text(
-                                strings.l10n.noTransfersYet,
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                strings.l10n.downloadsUploadsAndCrossSite,
-                                textAlign: TextAlign.center,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
+                  const SizedBox(height: 12),
+                  Text(
+                    strings.l10n.noTransfersYet,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    strings.l10n.downloadsUploadsAndCrossSite,
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+        return ListView.separated(
+          padding: padding,
+          itemCount: tasks.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 8),
+          itemBuilder: (context, index) => _TransferTile(task: tasks[index]),
+        );
+      },
+    );
+  }
+}
+
+/// Reusable Cloud Offline task queue decoupled from Files browser selection.
+///
+/// Automatically resolves an OpenList site via [effectiveOfflineServerProvider]
+/// (even when the user previously opened Local Storage or a WebDAV site) and
+/// provides an inline site selector chip bar when multiple OpenList sites exist.
+class CloudOfflineTransfersList extends ConsumerWidget {
+  /// Creates the cloud offline transfers list.
+  const CloudOfflineTransfersList({
+    this.padding = const EdgeInsets.fromLTRB(10, 10, 10, 14),
+    this.showSiteBanner = true,
+    this.onAddSite,
+    super.key,
+  });
+
+  /// Scroll list padding.
+  final EdgeInsetsGeometry padding;
+
+  /// Displays the target OpenList site header / switcher above the task list.
+  final bool showSiteBanner;
+
+  /// Optional callback to add a new OpenList site when none are configured.
+  final VoidCallback? onAddSite;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final strings = ref.watch(appStringsProvider);
+    final openListSites = ref.watch(openListServersProvider);
+    final offlineServer = ref.watch(effectiveOfflineServerProvider);
+    final activeServer = ref.watch(activeServerProvider);
+    final offlineTasks = ref.watch(offlineTasksProvider);
+    final offlineTools = ref.watch(effectiveOfflineToolsProvider);
+    final offlinePerms = ref.watch(effectiveOfflinePermissionsProvider);
+
+    if (offlineServer == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.cloud_download_outlined,
+                  size: 26,
+                  color: scheme.primary,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                strings.isZh ? '暂无 OpenList 站点' : 'No OpenList site yet',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                strings.isZh ? '添加 OpenList 站点后即可在此统一查看和管理云端离线下载任务。' : 'Add an OpenList site to view and manage cloud offline download tasks here.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              if (onAddSite != null) ...[
+                const SizedBox(height: 14),
+                FilledButton.tonalIcon(
+                  onPressed: onAddSite,
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: Text(strings.addSite),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    final targetPath = activeServer?.id == offlineServer.id
+        ? ref.read(browserProvider).path
+        : '/';
+    final showSelectorBar =
+        openListSites.length > 1 ||
+        (showSiteBanner && activeServer?.id != offlineServer.id);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showSelectorBar)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: openListSites.length > 1
+                ? SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < openListSites.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 8),
+                          ChoiceChip(
+                            showCheckmark: false,
+                            avatar: Icon(
+                              openListSites[i].id == offlineServer.id
+                                  ? Icons.cloud_done_outlined
+                                  : Icons.cloud_outlined,
+                              size: 16,
+                              color: openListSites[i].id == offlineServer.id
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                            ),
+                            label: Text(openListSites[i].name),
+                            selected: openListSites[i].id == offlineServer.id,
+                            selectedColor: scheme.primary.withValues(
+                              alpha: 0.18,
+                            ),
+                            side: BorderSide(
+                              color: openListSites[i].id == offlineServer.id
+                                  ? scheme.primary.withValues(alpha: 0.55)
+                                  : scheme.outlineVariant.withValues(
+                                      alpha: 0.6,
+                                    ),
+                            ),
+                            onSelected: (_) => ref
+                                .read(selectedOfflineServerIdProvider.notifier)
+                                .select(openListSites[i].id),
+                          ),
+                        ],
+                      ],
+                    ),
+                  )
+                : Row(
+                    children: [
+                      Icon(
+                        Icons.cloud_outlined,
+                        size: 15,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          offlineServer.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                      );
-                    }
-                    return ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(10, 10, 10, 14),
-                      itemCount: tasks.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 8),
-                      itemBuilder: (context, index) {
-                        return _TransferTile(task: tasks[index]);
-                      },
-                    );
-                  },
-                ),
+                      ),
+                    ],
+                  ),
+          ),
+        Expanded(
+          child: _OfflineTasksList(
+            tasksAsync: offlineTasks,
+            hasTools: offlineTools.isNotEmpty,
+            canOfflineDl: offlinePerms.canOfflineDl,
+            scheme: scheme,
+            serverId: offlineServer.id,
+            targetPath: targetPath,
+            padding: padding,
+          ),
         ),
       ],
     );
@@ -273,12 +570,18 @@ class _OfflineTasksList extends ConsumerWidget {
     required this.hasTools,
     required this.canOfflineDl,
     required this.scheme,
+    required this.serverId,
+    required this.targetPath,
+    this.padding = const EdgeInsets.fromLTRB(10, 10, 10, 14),
   });
 
   final AsyncValue<List<OfflineDownloadTask>> tasksAsync;
   final bool hasTools;
   final bool canOfflineDl;
   final ColorScheme scheme;
+  final String serverId;
+  final String targetPath;
+  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -335,7 +638,8 @@ class _OfflineTasksList extends ConsumerWidget {
                       onPressed: () => showOfflineDownloadDialog(
                         context: context,
                         ref: ref,
-                        targetPath: ref.read(browserProvider).path,
+                        targetPath: targetPath,
+                        serverId: serverId,
                       ),
                       icon: const Icon(Icons.add_link_rounded, size: 16),
                       label: Text(strings.l10n.newOfflineTask),
@@ -347,7 +651,7 @@ class _OfflineTasksList extends ConsumerWidget {
           );
         }
         return ListView.separated(
-          padding: const EdgeInsets.fromLTRB(10, 10, 10, 14),
+          padding: padding,
           itemCount: tasks.length,
           separatorBuilder: (_, _) => const SizedBox(height: 8),
           itemBuilder: (context, index) => _OfflineTaskTile(task: tasks[index]),

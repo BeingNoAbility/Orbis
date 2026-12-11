@@ -16,10 +16,10 @@ import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/shells/mobile/mobile_files_home.dart';
-import 'package:orbis/features/browser/shells/mobile/mobile_library_tab.dart';
 import 'package:orbis/features/browser/shells/mobile/mobile_sheets.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
+import 'package:orbis/features/browser/widgets/library_lists.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/browser/widgets/orbis_share_dialog.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
@@ -50,11 +50,30 @@ class MobileShell extends ConsumerStatefulWidget {
 }
 
 class _MobileShellState extends ConsumerState<MobileShell> {
-  int _tabIndex = 0;
+  static const int _pageFiles = 0;
+  static const int _pageFavorites = 1;
+  static const int _pageHistory = 2;
+  static const int _pageLocalTransfers = 3;
+  static const int _pageCloudOffline = 4;
+  static const int _pageSettings = 5;
+
+  int _shellPage = _pageFiles;
+  int _lastLibraryPage = _pageFavorites;
+  int _lastTransfersPage = _pageLocalTransfers;
+  late final PageController _shellPageController = PageController(
+    initialPage: _pageFiles,
+  );
   bool _searching = false;
   bool _inFilesHome = true;
   bool _reorderingSites = false;
   bool _startupResolved = false;
+
+  int get _tabIndex => switch (_shellPage) {
+    _pageFiles => 0,
+    _pageFavorites || _pageHistory => 1,
+    _pageLocalTransfers || _pageCloudOffline => 2,
+    _ => 3,
+  };
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _breadcrumbScrollController = ScrollController();
   String _lastBreadcrumbPath = '/';
@@ -163,17 +182,86 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     }
   }
 
+  void _goToShellPage(int page, {bool animateIfAdjacent = true}) {
+    final prevPage = _shellPage;
+    if (page == _pageFavorites || page == _pageHistory) {
+      _lastLibraryPage = page;
+    } else if (page == _pageLocalTransfers || page == _pageCloudOffline) {
+      _lastTransfersPage = page;
+    }
+    setState(() {
+      _shellPage = page;
+      if (page != _pageFiles) {
+        _selectedPaths.clear();
+        _reorderingSites = false;
+      }
+    });
+    if (page == _pageLocalTransfers || page == _pageCloudOffline) {
+      final desiredSubTab = page == _pageCloudOffline ? 1 : 0;
+      if (ref.read(transfersPanelTabProvider) != desiredSubTab) {
+        ref.read(transfersPanelTabProvider.notifier).select(desiredSubTab);
+      }
+    }
+    if (!_shellPageController.hasClients) return;
+    final currentPage = _shellPageController.page?.round() ?? prevPage;
+    if (currentPage == page) return;
+    if (animateIfAdjacent &&
+        (page - currentPage).abs() == 1 &&
+        !MediaQuery.disableAnimationsOf(context)) {
+      unawaited(
+        _shellPageController.animateToPage(
+          page,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    } else {
+      _shellPageController.jumpToPage(page);
+    }
+  }
+
+  void _onShellPageChanged(int index) {
+    if (index == _pageFavorites || index == _pageHistory) {
+      _lastLibraryPage = index;
+    } else if (index == _pageLocalTransfers || index == _pageCloudOffline) {
+      _lastTransfersPage = index;
+    }
+    if (_shellPage != index) {
+      setState(() {
+        _shellPage = index;
+        if (index != _pageFiles) {
+          _selectedPaths.clear();
+          _reorderingSites = false;
+        }
+      });
+    }
+    if (index == _pageLocalTransfers || index == _pageCloudOffline) {
+      final desiredSubTab = index == _pageCloudOffline ? 1 : 0;
+      if (ref.read(transfersPanelTabProvider) != desiredSubTab) {
+        ref.read(transfersPanelTabProvider.notifier).select(desiredSubTab);
+      }
+    }
+  }
+
+  double _currentContinuousPage() {
+    if (_shellPageController.hasClients &&
+        _shellPageController.position.hasContentDimensions) {
+      return _shellPageController.page ?? _shellPage.toDouble();
+    }
+    return _shellPage.toDouble();
+  }
+
   void _returnToFilesHome() {
     if (_searching) {
       _searchController.clear();
       ref.read(browserProvider.notifier).clearSearch();
     }
     setState(() {
-      _tabIndex = 0;
       _searching = false;
       _selectedPaths.clear();
       _inFilesHome = true;
     });
+    _goToShellPage(_pageFiles, animateIfAdjacent: false);
   }
 
   void _openLocalPath(String path) {
@@ -191,24 +279,24 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       );
     }
     setState(() {
-      _tabIndex = 0;
       _searching = false;
       _selectedPaths.clear();
       _reorderingSites = false;
       _inFilesHome = false;
     });
+    _goToShellPage(_pageFiles, animateIfAdjacent: false);
     ref.read(activeServerIdProvider.notifier).select(kLocalServerId);
     unawaited(ref.read(browserProvider.notifier).navigateTo(target));
   }
 
   void _openServer(ServerConfig server) {
     setState(() {
-      _tabIndex = 0;
       _searching = false;
       _selectedPaths.clear();
       _reorderingSites = false;
       _inFilesHome = false;
     });
+    _goToShellPage(_pageFiles, animateIfAdjacent: false);
     ref.read(activeServerIdProvider.notifier).select(server.id);
     unawaited(ref.read(browserProvider.notifier).navigateTo('/'));
   }
@@ -267,6 +355,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   @override
   void dispose() {
     _lifecycleListener.dispose();
+    _shellPageController.dispose();
     _breadcrumbScrollController.dispose();
     _searchController.dispose();
     super.dispose();
@@ -311,7 +400,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       return;
     }
     if (_tabIndex != 0) {
-      setState(() => _tabIndex = 0);
+      _goToShellPage(_pageFiles, animateIfAdjacent: false);
       return;
     }
     if (_reorderingSites) {
@@ -388,6 +477,13 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       if (!_startupResolved && list != null) {
         final settings = ref.read(appSettingsProvider);
         setState(() => _applyStartupTarget(settings, list));
+      }
+    });
+    ref.listen<int>(transfersPanelTabProvider, (prev, next) {
+      final targetPage = next == 1 ? _pageCloudOffline : _pageLocalTransfers;
+      _lastTransfersPage = targetPage;
+      if (_tabIndex == 2 && _shellPage != targetPage) {
+        _goToShellPage(targetPage);
       }
     });
     final strings = ref.watch(appStringsProvider);
@@ -492,27 +588,14 @@ class _MobileShellState extends ConsumerState<MobileShell> {
           child: Column(
             children: [
               Expanded(
-                child: switch (_tabIndex) {
-                  0 => _buildFilesTab(
-                    context,
-                    strings,
-                    state,
-                    activeServer,
-                    servers,
-                    effectiveInHome: effectiveInHome,
-                  ),
-                  1 => MobileLibraryTab(
-                    strings: strings,
-                    onJumpToFilesTab: () => setState(() {
-                      _tabIndex = 0;
-                      _inFilesHome = false;
-                      _reorderingSites = false;
-                    }),
-                    onOpenEntry: _openEntry,
-                  ),
-                  2 => const TransfersPanel(showHeader: false),
-                  _ => const SettingsPage(embedded: true),
-                },
+                child: _buildUnifiedShellPager(
+                  context,
+                  strings,
+                  state,
+                  activeServer,
+                  servers,
+                  effectiveInHome: effectiveInHome,
+                ),
               ),
               if (_selectedPaths.isNotEmpty && _tabIndex == 0)
                 MobileSelectionBar(
@@ -539,7 +622,10 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                     if (running.isEmpty) return const SizedBox.shrink();
                     return MobileMiniTransferPill(
                       tasks: running,
-                      onTap: () => setState(() => _tabIndex = 2),
+                      onTap: () => _goToShellPage(
+                        _pageLocalTransfers,
+                        animateIfAdjacent: false,
+                      ),
                     );
                   },
                 ),
@@ -555,14 +641,14 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               if (_tabIndex == 0 && !effectiveInHome) {
                 _returnToFilesHome();
               } else {
-                setState(() => _tabIndex = 0);
+                _goToShellPage(_pageFiles);
               }
+            } else if (index == 1) {
+              _goToShellPage(_lastLibraryPage);
+            } else if (index == 2) {
+              _goToShellPage(_lastTransfersPage);
             } else {
-              setState(() {
-                _tabIndex = index;
-                _selectedPaths.clear();
-                _reorderingSites = false;
-              });
+              _goToShellPage(_pageSettings);
             }
           },
           destinations: <NavigationDestination>[
@@ -698,10 +784,10 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             ),
         ];
       } else if (_tabIndex == 2) {
-        final activeTab = ref.watch(transfersPanelTabProvider);
-        final isOpenList = activeServer?.serverType == ServerType.openList;
-        final perms = ref.watch(activeServerPermissionsProvider);
-        final offlineTools = ref.watch(activeOfflineToolsProvider);
+        final isCloudOffline = _shellPage == _pageCloudOffline;
+        final offlineServer = ref.watch(effectiveOfflineServerProvider);
+        final perms = ref.watch(effectiveOfflinePermissionsProvider);
+        final offlineTools = ref.watch(effectiveOfflineToolsProvider);
         final hasClearableLocal = ref.watch(
           transferListProvider.select(
             (v) => v.value?.any((t) => t.status.isTerminal) ?? false,
@@ -712,9 +798,13 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             (v) => v.value?.any((t) => !isOfflineTaskActive(t.state)) ?? false,
           ),
         );
+        final targetPath =
+            offlineServer != null && activeServer?.id == offlineServer.id
+            ? state.path
+            : '/';
         tabActions = <Widget>[
-          if (activeTab == 1 &&
-              isOpenList &&
+          if (isCloudOffline &&
+              offlineServer != null &&
               offlineTools.isNotEmpty &&
               perms.canOfflineDl)
             IconButton(
@@ -722,13 +812,14 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               onPressed: () => showOfflineDownloadDialog(
                 context: context,
                 ref: ref,
-                targetPath: state.path,
+                targetPath: targetPath,
+                serverId: offlineServer.id,
               ),
               icon: const Icon(Icons.add_link_rounded, size: 21),
             ),
           IconButton(
             tooltip: strings.l10n.clearFinishedTasks,
-            onPressed: activeTab == 0
+            onPressed: !isCloudOffline
                 ? (hasClearableLocal
                       ? () => ref
                             .read(transferListProvider.notifier)
@@ -743,7 +834,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
           IconButton(
             tooltip: strings.refresh,
             onPressed: () {
-              if (activeTab == 0) {
+              if (!isCloudOffline) {
                 ref.read(transferListProvider.notifier).reload();
               } else {
                 ref.read(offlineTasksProvider.notifier).reload();
@@ -851,6 +942,296 @@ class _MobileShellState extends ConsumerState<MobileShell> {
           ),
         ],
       ],
+    );
+  }
+
+  Widget _buildUnifiedShellPager(
+    BuildContext context,
+    AppStrings strings,
+    BrowserState state,
+    ServerConfig? activeServer,
+    List<ServerConfig> servers, {
+    required bool effectiveInHome,
+  }) {
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final subTabHeaderHeight =
+        77.0 + ((textScale - 1.0).clamp(0.0, 1.5) * 24.0);
+    final lockPager =
+        _selectedPaths.isNotEmpty || _searching || _reorderingSites;
+
+    return Stack(
+      clipBehavior: Clip.hardEdge,
+      children: [
+        PageView(
+          key: const ValueKey<String>('mobile-shell-pager'),
+          controller: _shellPageController,
+          physics: lockPager
+              ? const NeverScrollableScrollPhysics()
+              : const PageScrollPhysics(),
+          onPageChanged: _onShellPageChanged,
+          children: <Widget>[
+            _buildFilesTab(
+              context,
+              strings,
+              state,
+              activeServer,
+              servers,
+              effectiveInHome: effectiveInHome,
+            ),
+            _buildFavoritesPage(strings, servers, subTabHeaderHeight),
+            _buildHistoryPage(strings, servers, subTabHeaderHeight),
+            Padding(
+              padding: EdgeInsets.only(top: subTabHeaderHeight),
+              child: const LocalTransfersList(
+                key: PageStorageKey<String>('mobile-transfers-local'),
+              ),
+            ),
+            Padding(
+              padding: EdgeInsets.only(top: subTabHeaderHeight),
+              child: CloudOfflineTransfersList(
+                key: const PageStorageKey<String>('mobile-transfers-offline'),
+                showSiteBanner: true,
+                onAddSite: () => unawaited(_openAddSiteDialog()),
+              ),
+            ),
+            const SettingsPage(embedded: true),
+          ],
+        ),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: subTabHeaderHeight,
+          child: AnimatedBuilder(
+            animation: _shellPageController,
+            builder: (context, _) {
+              final page = _currentContinuousPage();
+              final showLibrary = page > 0.001 && page < 2.999;
+              final showTransfers = page > 2.001 && page < 4.999;
+              if (!showLibrary && !showTransfers) {
+                return const SizedBox.shrink();
+              }
+              return LayoutBuilder(
+                builder: (context, constraints) {
+                  final w = constraints.maxWidth;
+                  return ClipRect(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (showLibrary)
+                          Transform.translate(
+                            offset: Offset(
+                              page < 1.0
+                                  ? (1.0 - page) * w
+                                  : page <= 2.0
+                                  ? 0.0
+                                  : (2.0 - page) * w,
+                              0,
+                            ),
+                            child: _buildLibrarySubTabHeader(
+                              strings,
+                              selectedSegment: page >= 1.5 ? 1 : 0,
+                            ),
+                          ),
+                        if (showTransfers)
+                          Transform.translate(
+                            offset: Offset(
+                              page < 3.0
+                                  ? (3.0 - page) * w
+                                  : page <= 4.0
+                                  ? 0.0
+                                  : (4.0 - page) * w,
+                              0,
+                            ),
+                            child: _buildTransfersSubTabHeader(
+                              strings,
+                              selectedSegment: page >= 3.5 ? 1 : 0,
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLibrarySubTabHeader(
+    AppStrings strings, {
+    required int selectedSegment,
+  }) {
+    return Column(
+      mainAxisSize: MainAxisSize.max,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: Align(
+            alignment: Alignment.center,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Consumer(
+                builder: (context, subRef, _) {
+                  final favCount = subRef.watch(
+                    libraryProvider.select((l) => l.favorites.length),
+                  );
+                  final historyCount = subRef.watch(
+                    libraryProvider.select((l) => l.history.length),
+                  );
+                  return OrbisSegmentedPill<int>(
+                    selected: selectedSegment,
+                    options: <OrbisSegmentOption<int>>[
+                      OrbisSegmentOption<int>(
+                        value: 0,
+                        icon: Icons.star_rounded,
+                        label: favCount == 0
+                            ? strings.favoritesTitle
+                            : '${strings.favoritesTitle} ($favCount)',
+                      ),
+                      OrbisSegmentOption<int>(
+                        value: 1,
+                        icon: Icons.history_rounded,
+                        label: historyCount == 0
+                            ? strings.recentHistoryTitle
+                            : '${strings.recentHistoryTitle} ($historyCount)',
+                      ),
+                    ],
+                    onChanged: (seg) => _goToShellPage(
+                      seg == 0 ? _pageFavorites : _pageHistory,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+        const Divider(height: 1),
+      ],
+    );
+  }
+
+  Widget _buildTransfersSubTabHeader(
+    AppStrings strings, {
+    required int selectedSegment,
+  }) {
+    return Column(
+      mainAxisSize: MainAxisSize.max,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: Align(
+            alignment: Alignment.center,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Consumer(
+                builder: (context, subRef, _) {
+                  final localCount = subRef.watch(
+                    transferListProvider.select((v) => v.value?.length ?? 0),
+                  );
+                  final offlineCount = subRef.watch(
+                    offlineTasksProvider.select((v) => v.value?.length ?? 0),
+                  );
+                  return OrbisSegmentedPill<int>(
+                    selected: selectedSegment,
+                    options: <OrbisSegmentOption<int>>[
+                      OrbisSegmentOption<int>(
+                        value: 0,
+                        icon: Icons.swap_vert_rounded,
+                        label: localCount > 0
+                            ? '${strings.l10n.local3} ($localCount)'
+                            : strings.l10n.local3,
+                      ),
+                      OrbisSegmentOption<int>(
+                        value: 1,
+                        icon: Icons.cloud_download_outlined,
+                        label: offlineCount > 0
+                            ? '${strings.l10n.offline} ($offlineCount)'
+                            : strings.l10n.cloudOffline,
+                      ),
+                    ],
+                    onChanged: (seg) => _goToShellPage(
+                      seg == 0 ? _pageLocalTransfers : _pageCloudOffline,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+        const Divider(height: 1),
+      ],
+    );
+  }
+
+  Widget _buildFavoritesPage(
+    AppStrings strings,
+    List<ServerConfig> servers,
+    double topInset,
+  ) {
+    return Padding(
+      padding: EdgeInsets.only(top: topInset),
+      child: Consumer(
+        builder: (context, subRef, _) {
+          final library = subRef.watch(libraryProvider);
+          return SharedFavoritesList(
+            key: const PageStorageKey<String>('mobile-library-favorites'),
+            strings: strings,
+            library: library,
+            servers: servers,
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+            compactLocalLabel: true,
+            emptyHint: strings.l10n.tapOnAnyFolderOr,
+            onTapFavorite: (fav) {
+              subRef.read(activeServerIdProvider.notifier).select(fav.serverId);
+              setState(() {
+                _inFilesHome = false;
+                _reorderingSites = false;
+              });
+              _goToShellPage(_pageFiles, animateIfAdjacent: false);
+              if (fav.isDir) {
+                unawaited(
+                  subRef.read(browserProvider.notifier).navigateTo(fav.path),
+                );
+              } else {
+                _openEntry(context, fav.toFileEntry());
+              }
+            },
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildHistoryPage(
+    AppStrings strings,
+    List<ServerConfig> servers,
+    double topInset,
+  ) {
+    return Padding(
+      padding: EdgeInsets.only(top: topInset),
+      child: Consumer(
+        builder: (context, subRef, _) {
+          final library = subRef.watch(libraryProvider);
+          return SharedHistoryList(
+            key: const PageStorageKey<String>('mobile-library-history'),
+            strings: strings,
+            library: library,
+            servers: servers,
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+            compactLocalLabel: true,
+            pausedSubtitle: strings.l10n.reEnableHistoryRecordingFrom,
+            onTapItem: (item) {
+              subRef
+                  .read(activeServerIdProvider.notifier)
+                  .select(item.serverId);
+              _openEntry(context, item.toFileEntry());
+            },
+          );
+        },
+      ),
     );
   }
 

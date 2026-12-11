@@ -465,6 +465,16 @@ final pathPermissionsProvider =
         if (target.serverId != kLocalServerId) {
           return ref.watch(serverPermissionsProvider(target.serverId).future);
         }
+        // Re-evaluate local directory writability whenever Android's
+        // All-Files Access permission transitions (denied -> granted), so
+        // `/storage/emulated/0` never remains stuck showing a stale read-only
+        // badge after the user grants storage access in System Settings.
+        final hasAllFiles = ref.watch(
+          allFilesPermissionProvider.select((v) => v.value),
+        );
+        if (hasAllFiles == false) {
+          return loadingReadOnlyPermissions;
+        }
         try {
           return await ref
               .read(coreRepositoryProvider)

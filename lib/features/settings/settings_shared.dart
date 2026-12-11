@@ -8,6 +8,7 @@ import 'package:orbis/core/platform/shortcut_matcher.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
@@ -994,10 +995,32 @@ class _GranularCacheManagerDialogState
   bool _selArtwork = true;
   bool _selArchive = true;
 
+  // Deterministic 10-foot TV focus graph (rows 0..3 + footer buttons).
+  late final List<FocusNode> _tvRowNodes = List<FocusNode>.generate(
+    4,
+    (i) => FocusNode(debugLabel: 'tv-cache-row-$i'),
+    growable: false,
+  );
+  final FocusNode _tvClearAllNode = FocusNode(debugLabel: 'tv-cache-clear-all');
+  final FocusNode _tvCancelNode = FocusNode(debugLabel: 'tv-cache-cancel');
+  final FocusNode _tvClearSelNode = FocusNode(debugLabel: 'tv-cache-clear-sel');
+  bool _tvInitialFocused = false;
+
   @override
   void initState() {
     super.initState();
     _refreshStats();
+  }
+
+  @override
+  void dispose() {
+    for (final n in _tvRowNodes) {
+      n.dispose();
+    }
+    _tvClearAllNode.dispose();
+    _tvCancelNode.dispose();
+    _tvClearSelNode.dispose();
+    super.dispose();
   }
 
   Future<void> _refreshStats() async {
@@ -1025,6 +1048,14 @@ class _GranularCacheManagerDialogState
       _ramCovers = folderCoverCacheCount;
       _loading = false;
     });
+    if (!_tvInitialFocused) {
+      _tvInitialFocused = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _tvRowNodes.first.context != null) {
+          TvLinearFocusHelper.focusAndReveal(_tvRowNodes.first);
+        }
+      });
+    }
   }
 
   Future<void> _runClear({
@@ -1075,11 +1106,23 @@ class _GranularCacheManagerDialogState
   @override
   Widget build(BuildContext context) {
     final strings = widget.parentRef.watch(appStringsProvider);
+    final isTv =
+        const bool.fromEnvironment('ORBIS_FORCE_TV') ||
+        widget.parentRef.watch(nativeAndroidTvProvider);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final imgCacheBytes = PaintingBinding.instance.imageCache.currentSizeBytes;
     final hasAnySelected =
         _selExternal || _selDirCache || _selArtwork || _selArchive;
+
+    if (isTv) {
+      return _buildTvDialog(
+        context,
+        strings: strings,
+        imgCacheBytes: imgCacheBytes,
+        hasAnySelected: hasAnySelected,
+      );
+    }
 
     return OrbisFrostedDialog(
       maxWidth: 520,
@@ -1219,6 +1262,426 @@ class _GranularCacheManagerDialogState
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildTvDialog(
+    BuildContext context, {
+    required AppStrings strings,
+    required int imgCacheBytes,
+    required bool hasAnySelected,
+  }) {
+    final rows = <(IconData, String, String, bool, VoidCallback)>[
+      (
+        Icons.open_in_new_rounded,
+        strings.l10n.externalOpenPreviewStaging,
+        strings.l10n.files3(
+          _disk.externalFiles,
+          formatFileSize(_disk.externalBytes),
+        ),
+        _selExternal,
+        () => setState(() => _selExternal = !_selExternal),
+      ),
+      (
+        Icons.folder_copy_outlined,
+        strings.l10n.directoryListingCache,
+        strings.l10n.cachedDirs(
+          _coreStats.dirCacheEntries,
+          formatFileSize(_coreStats.dirCacheBytes),
+        ),
+        _selDirCache,
+        () => setState(() => _selDirCache = !_selDirCache),
+      ),
+      (
+        Icons.image_outlined,
+        strings.l10n.imageCoverThumbnailCache,
+        strings.l10n.ramImgsCoversDisk(
+          _ramImages,
+          formatFileSize(imgCacheBytes),
+          _ramCovers,
+          formatFileSize(_disk.thumbnailBytes),
+        ),
+        _selArtwork,
+        () => setState(() => _selArtwork = !_selArtwork),
+      ),
+      (
+        Icons.archive_outlined,
+        strings.l10n.archiveIndexCache,
+        strings.l10n.parsedArchiveCentralDirectories(
+          _coreStats.archiveCacheEntries,
+        ),
+        _selArchive,
+        () => setState(() => _selArchive = !_selArchive),
+      ),
+    ];
+    final canClearSelected = !_clearing && !_loading && hasAnySelected;
+    final footerNodes = <FocusNode>[
+      if (!_clearing) _tvClearAllNode,
+      if (!_clearing) _tvCancelNode,
+      if (canClearSelected) _tvClearSelNode,
+    ];
+
+    void focusFooter(int preferredIndex) {
+      if (footerNodes.isEmpty) return;
+      final idx = preferredIndex.clamp(0, footerNodes.length - 1);
+      TvLinearFocusHelper.focusAndReveal(footerNodes[idx]);
+    }
+
+    return Theme(
+      data: AppTheme.dark(),
+      child: Dialog(
+        backgroundColor: const Color(0xFF141B29),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 620, maxHeight: 500),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 20, 24, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: AppTheme.focusRing.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(
+                        Icons.cleaning_services_outlined,
+                        size: 20,
+                        color: AppTheme.focusRing,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            strings.l10n.manageAppCache,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            strings.l10n.chooseCacheTypesToClear,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xFFCBD5E1),
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Flexible(
+                  child: _loading
+                      ? const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 32),
+                          child: Center(child: CircularProgressIndicator()),
+                        )
+                      : SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (var i = 0; i < rows.length; i++) ...[
+                                if (i > 0) const SizedBox(height: 8),
+                                TvFocusableSurface(
+                                  focusNode: _tvRowNodes[i],
+                                  autofocus: i == 0,
+                                  selected: rows[i].$4,
+                                  borderRadius: 14,
+                                  borderWidth: 2.2,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 11,
+                                  ),
+                                  backgroundColor: const Color(0xFF0B1220),
+                                  focusedBackgroundColor: const Color(
+                                    0xFF1A2B49,
+                                  ),
+                                  borderColor: rows[i].$4
+                                      ? AppTheme.focusRing.withValues(
+                                          alpha: 0.35,
+                                        )
+                                      : Colors.white.withValues(alpha: 0.14),
+                                  focusedBorderColor: Colors.white,
+                                  focusedGlow: true,
+                                  clampLeft: true,
+                                  clampRight: true,
+                                  clampUp: i == 0,
+                                  onMoveUp: i > 0
+                                      ? () =>
+                                            TvLinearFocusHelper.focusAndReveal(
+                                              _tvRowNodes[i - 1],
+                                            )
+                                      : null,
+                                  onMoveDown: () {
+                                    if (i < rows.length - 1) {
+                                      TvLinearFocusHelper.focusAndReveal(
+                                        _tvRowNodes[i + 1],
+                                      );
+                                    } else {
+                                      focusFooter(footerNodes.length - 1);
+                                    }
+                                  },
+                                  onPressed: rows[i].$5,
+                                  builder: (context, focused) => Row(
+                                    children: [
+                                      Icon(
+                                        rows[i].$1,
+                                        size: 20,
+                                        color: focused
+                                            ? Colors.white
+                                            : AppTheme.focusRing,
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              rows[i].$2,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              rows[i].$3,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: focused
+                                                    ? Colors.white70
+                                                    : const Color(0xFF94A3B8),
+                                                fontSize: 12.5,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Icon(
+                                        rows[i].$4
+                                            ? Icons.check_box_rounded
+                                            : Icons
+                                                  .check_box_outline_blank_rounded,
+                                        size: 24,
+                                        color: rows[i].$4
+                                            ? AppTheme.focusRing
+                                            : Colors.white38,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                ),
+                const SizedBox(height: 14),
+                Divider(height: 1, color: Colors.white.withValues(alpha: 0.10)),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Flexible(
+                      child: TvFocusableSurface(
+                        focusNode: _tvClearAllNode,
+                        enabled: !_clearing,
+                        height: 44,
+                        borderRadius: 12,
+                        borderWidth: 2.2,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        backgroundColor: const Color(0xFF7F1D1D)
+                            .withValues(alpha: 0.35),
+                        focusedBackgroundColor: const Color(0xFFDC2626),
+                        borderColor: const Color(0xFFF87171)
+                            .withValues(alpha: 0.45),
+                        focusedBorderColor: Colors.white,
+                        onDirectionalKey: (e) =>
+                            TvLinearFocusHelper.handleRowKey(
+                              e,
+                              current: _tvClearAllNode,
+                              nodes: footerNodes,
+                              onMoveUp: () =>
+                                  TvLinearFocusHelper.focusAndReveal(
+                                    _tvRowNodes.last,
+                                  ),
+                              clampHorizontal: true,
+                              clampUp: true,
+                              clampDown: true,
+                            ),
+                        onPressed: _clearing
+                            ? null
+                            : () => _runClear(
+                                clearExternal: true,
+                                clearDir: true,
+                                clearArtwork: true,
+                                clearArchive: true,
+                              ),
+                        builder: (context, focused) => Center(
+                          widthFactor: 1.0,
+                          child: Text(
+                            strings.l10n.clearAll,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: focused
+                                  ? Colors.white
+                                  : const Color(0xFFFCA5A5),
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 2,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Flexible(
+                            child: TvFocusableSurface(
+                              focusNode: _tvCancelNode,
+                              enabled: !_clearing,
+                              height: 44,
+                              borderRadius: 12,
+                              borderWidth: 2.2,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              backgroundColor: Colors.white.withValues(
+                                alpha: 0.08,
+                              ),
+                              focusedBackgroundColor: AppTheme.focusRing
+                                  .withValues(alpha: 0.28),
+                              borderColor: Colors.white.withValues(alpha: 0.16),
+                              focusedBorderColor: Colors.white,
+                              onDirectionalKey: (e) =>
+                                  TvLinearFocusHelper.handleRowKey(
+                                    e,
+                                    current: _tvCancelNode,
+                                    nodes: footerNodes,
+                                    onMoveUp: () =>
+                                        TvLinearFocusHelper.focusAndReveal(
+                                          _tvRowNodes.last,
+                                        ),
+                                    clampHorizontal: true,
+                                    clampUp: true,
+                                    clampDown: true,
+                                  ),
+                              onPressed: _clearing
+                                  ? null
+                                  : () => Navigator.of(context).pop(),
+                              builder: (context, focused) => Center(
+                                widthFactor: 1.0,
+                                child: Text(
+                                  strings.cancel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Flexible(
+                            flex: 2,
+                            child: TvFocusableSurface(
+                              focusNode: _tvClearSelNode,
+                              enabled: canClearSelected,
+                              height: 44,
+                              borderRadius: 12,
+                              borderWidth: 2.2,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 18,
+                              ),
+                              backgroundColor: AppTheme.focusRing.withValues(
+                                alpha: 0.22,
+                              ),
+                              focusedBackgroundColor: AppTheme.focusRing,
+                              borderColor: AppTheme.focusRing.withValues(
+                                alpha: 0.55,
+                              ),
+                              focusedBorderColor: Colors.white,
+                              onDirectionalKey: (e) =>
+                                  TvLinearFocusHelper.handleRowKey(
+                                    e,
+                                    current: _tvClearSelNode,
+                                    nodes: footerNodes,
+                                    onMoveUp: () =>
+                                        TvLinearFocusHelper.focusAndReveal(
+                                          _tvRowNodes.last,
+                                        ),
+                                    clampHorizontal: true,
+                                    clampUp: true,
+                                    clampDown: true,
+                                  ),
+                              onPressed: canClearSelected
+                                  ? () => _runClear(
+                                      clearExternal: _selExternal,
+                                      clearDir: _selDirCache,
+                                      clearArtwork: _selArtwork,
+                                      clearArchive: _selArchive,
+                                    )
+                                  : null,
+                              builder: (context, focused) => Center(
+                                widthFactor: 1.0,
+                                child: Text(
+                                  _clearing
+                                      ? strings.l10n.clearing
+                                      : strings.l10n.clearSelected,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: !canClearSelected
+                                        ? Colors.white38
+                                        : focused
+                                        ? const Color(0xFF07111F)
+                                        : Colors.white,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

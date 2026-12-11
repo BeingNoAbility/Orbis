@@ -15,18 +15,21 @@ Future<void> showOfflineDownloadDialog({
   required BuildContext context,
   required WidgetRef ref,
   required String targetPath,
+  String? serverId,
 }) {
   return showDialog<void>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.42),
-    builder: (_) => _OfflineDownloadDialog(targetPath: targetPath),
+    builder: (_) =>
+        _OfflineDownloadDialog(targetPath: targetPath, serverId: serverId),
   );
 }
 
 class _OfflineDownloadDialog extends ConsumerStatefulWidget {
-  const _OfflineDownloadDialog({required this.targetPath});
+  const _OfflineDownloadDialog({required this.targetPath, this.serverId});
 
   final String targetPath;
+  final String? serverId;
 
   @override
   ConsumerState<_OfflineDownloadDialog> createState() =>
@@ -113,6 +116,7 @@ class _OfflineDownloadDialogState
             urls: urls,
             tool: tool,
             deletePolicy: _deletePolicy,
+            serverId: widget.serverId,
           );
       if (!mounted) return;
       ref.read(transfersPanelTabProvider.notifier).select(1);
@@ -139,7 +143,10 @@ class _OfflineDownloadDialogState
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final strings = ref.watch(appStringsProvider);
-    final tools = ref.watch(activeOfflineToolsProvider);
+    final tools = widget.serverId != null
+        ? (ref.watch(offlineDownloadToolsProvider(widget.serverId!)).value ??
+              const <String>[])
+        : ref.watch(effectiveOfflineToolsProvider);
     final activeTool = (_selectedTool != null && tools.contains(_selectedTool))
         ? _selectedTool!
         : (tools.isNotEmpty ? tools.first : '');

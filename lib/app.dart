@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/window_control_bridge.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -30,6 +31,11 @@ class OrbisApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(appRouterProvider);
     final themeMode = ref.watch(themeModeProvider);
+    final isTv =
+        const bool.fromEnvironment('ORBIS_FORCE_TV') ||
+        ref.watch(nativeAndroidTvProvider) ||
+        ref.watch(formFactorOverrideProvider) == AppFormFactor.tv;
+    final effectiveThemeMode = isTv ? ThemeMode.dark : themeMode;
     final fontScale = ref.watch(
       appSettingsProvider.select((s) => s.uiFontScale),
     );
@@ -49,7 +55,7 @@ class OrbisApp extends ConsumerWidget {
       supportedLocales: AppLocalizations.supportedLocales,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
-      themeMode: themeMode,
+      themeMode: effectiveThemeMode,
       routerConfig: router,
       builder: (context, child) {
         final mq = MediaQuery.of(context);
