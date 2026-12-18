@@ -44,6 +44,7 @@ Future<OrbisDestinationChoice?> showOrbisDestinationPickerDialog({
   required String currentPath,
   required bool isMove,
   bool pickAnyLocation = false,
+  bool localOnly = false,
   String? titleOverride,
   String? confirmLabelOverride,
 }) {
@@ -55,6 +56,7 @@ Future<OrbisDestinationChoice?> showOrbisDestinationPickerDialog({
       currentPath: currentPath,
       isMove: isMove,
       pickAnyLocation: pickAnyLocation,
+      localOnly: localOnly,
       titleOverride: titleOverride,
       confirmLabelOverride: confirmLabelOverride,
     ),
@@ -67,6 +69,7 @@ class _OrbisDestinationPickerDialog extends ConsumerStatefulWidget {
     required this.currentPath,
     required this.isMove,
     required this.pickAnyLocation,
+    this.localOnly = false,
     this.titleOverride,
     this.confirmLabelOverride,
   });
@@ -75,6 +78,7 @@ class _OrbisDestinationPickerDialog extends ConsumerStatefulWidget {
   final String currentPath;
   final bool isMove;
   final bool pickAnyLocation;
+  final bool localOnly;
   final String? titleOverride;
   final String? confirmLabelOverride;
 
@@ -99,6 +103,25 @@ class _OrbisDestinationPickerDialogState
   @override
   void initState() {
     super.initState();
+    if (widget.localOnly) {
+      final visibleRoots = ref.read(visibleLocalRootsProvider);
+      final roots = visibleRoots.isNotEmpty
+          ? visibleRoots.map((e) => e.root).toList(growable: false)
+          : ref.read(localRootsProvider);
+      _scopeTab = 0;
+      _targetServerId = kLocalServerId;
+      _targetPath =
+          widget.currentServerId == kLocalServerId &&
+              widget.currentPath.trim().isNotEmpty
+          ? widget.currentPath.trim()
+          : defaultRootPathForServer(
+              serverId: kLocalServerId,
+              localRoots: roots,
+              isAndroid: ref.read(isAndroidHostProvider),
+            );
+      _loadFolders();
+      return;
+    }
     final isCurrentLocal = widget.currentServerId == kLocalServerId;
     final currentPerms = isCurrentLocal
         ? (ref
@@ -304,14 +327,15 @@ class _OrbisDestinationPickerDialogState
             )
             .value ??
         loadingReadOnlyPermissions;
-    final canConfirm =
-        widget.pickAnyLocation ||
-        canAcceptTransferInto(
-          srcServerId: widget.currentServerId,
-          dstServerId: _targetServerId,
-          isMove: widget.isMove,
-          dstPerms: targetPerms,
-        );
+    final canConfirm = widget.localOnly
+        ? targetPerms.canWrite
+        : (widget.pickAnyLocation ||
+              canAcceptTransferInto(
+                srcServerId: widget.currentServerId,
+                dstServerId: _targetServerId,
+                isMove: widget.isMove,
+                dstPerms: targetPerms,
+              ));
     final sameSite = widget.currentServerId == _targetServerId;
     final screenWidth = MediaQuery.sizeOf(context).width;
     final isWide = screenWidth >= 680;
@@ -346,7 +370,9 @@ class _OrbisDestinationPickerDialogState
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Icon(
-                    widget.pickAnyLocation
+                    widget.localOnly
+                        ? Icons.folder_copy_outlined
+                        : widget.pickAnyLocation
                         ? Icons.home_outlined
                         : widget.isMove
                         ? Icons.drive_file_move_rounded
@@ -511,7 +537,7 @@ class _OrbisDestinationPickerDialogState
                         )
                       : null,
                   icon: Icon(
-                    widget.pickAnyLocation
+                    widget.localOnly || widget.pickAnyLocation
                         ? Icons.check_rounded
                         : widget.isMove
                         ? Icons.drive_file_move_rounded
@@ -550,7 +576,7 @@ class _OrbisDestinationPickerDialogState
           controller: _sourceScrollController,
           padding: const EdgeInsets.fromLTRB(10, 12, 10, 12),
           children: [
-            if (servers.isNotEmpty) ...[
+            if (!widget.localOnly && servers.isNotEmpty) ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
                 child: Text(
@@ -564,7 +590,8 @@ class _OrbisDestinationPickerDialogState
               for (final s in servers) _buildSiteRailTile(context, strings, s),
             ],
             if (roots.isNotEmpty) ...[
-              if (servers.isNotEmpty) const SizedBox(height: 10),
+              if (!widget.localOnly && servers.isNotEmpty)
+                const SizedBox(height: 10),
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
                 child: Text(
@@ -767,25 +794,27 @@ class _OrbisDestinationPickerDialogState
     required bool isCurrentLocal,
   }) {
     final scheme = Theme.of(context).colorScheme;
-    final options = <OrbisSegmentOption<int>>[
-      OrbisSegmentOption<int>(
-        value: 0,
-        icon: Icons.storage_rounded,
-        label: strings.l10n.local2,
-      ),
-      if (!isCurrentLocal)
-        OrbisSegmentOption<int>(
-          value: 1,
-          icon: Icons.cloud_outlined,
-          label: strings.l10n.current,
-        ),
-      if (others.isNotEmpty)
-        OrbisSegmentOption<int>(
-          value: 2,
-          icon: Icons.swap_horiz_rounded,
-          label: strings.l10n.crossSite,
-        ),
-    ];
+    final options = widget.localOnly
+        ? const <OrbisSegmentOption<int>>[]
+        : <OrbisSegmentOption<int>>[
+            OrbisSegmentOption<int>(
+              value: 0,
+              icon: Icons.storage_rounded,
+              label: strings.l10n.local2,
+            ),
+            if (!isCurrentLocal)
+              OrbisSegmentOption<int>(
+                value: 1,
+                icon: Icons.cloud_outlined,
+                label: strings.l10n.current,
+              ),
+            if (others.isNotEmpty)
+              OrbisSegmentOption<int>(
+                value: 2,
+                icon: Icons.swap_horiz_rounded,
+                label: strings.l10n.crossSite,
+              ),
+          ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1022,7 +1051,12 @@ class _OrbisDestinationPickerDialogState
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      sameSite && !widget.isMove && !targetPerms.canCopy
+                      widget.localOnly &&
+                              ref.watch(isAndroidHostProvider) &&
+                              ref.watch(allFilesPermissionProvider).value ==
+                                  false
+                          ? strings.l10n.downloadDirNeedAllFilesNotice
+                          : sameSite && !widget.isMove && !targetPerms.canCopy
                           ? (strings.l10n.noSameSiteCopyPermission)
                           : (strings.l10n.destinationIsReadOnlyChoose),
                       style: theme.textTheme.labelSmall?.copyWith(
@@ -1030,6 +1064,25 @@ class _OrbisDestinationPickerDialogState
                       ),
                     ),
                   ),
+                  if (widget.localOnly &&
+                      ref.watch(isAndroidHostProvider) &&
+                      ref.watch(allFilesPermissionProvider).value == false) ...[
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: () async {
+                        final granted = await ref
+                            .read(allFilesPermissionProvider.notifier)
+                            .request();
+                        if (granted && mounted) {
+                          await _loadFolders();
+                        }
+                      },
+                      child: Text(
+                        strings.l10n.grantAllFilesAccess,
+                        style: TextStyle(color: scheme.onErrorContainer),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

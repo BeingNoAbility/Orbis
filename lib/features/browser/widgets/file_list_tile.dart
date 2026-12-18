@@ -104,6 +104,8 @@ class FileListTile extends StatelessWidget {
     this.onMorePressed,
     this.trailing,
     this.selected = false,
+    this.focused = false,
+    this.canRequestFocus = true,
     this.tabular = false,
     this.touchFriendly = false,
     this.sizeColumnWidth = 108,
@@ -131,6 +133,14 @@ class FileListTile extends StatelessWidget {
 
   /// Whether the row is highlighted.
   final bool selected;
+
+  /// Whether this row holds the active virtual keyboard cursor inside a
+  /// Composite Listbox viewport (renders a WCAG AA focus outline).
+  final bool focused;
+
+  /// When false (used inside Desktop Composite Listbox), excludes individual
+  /// row controls from Tab traversal so Tab never gets trapped across 200+ rows.
+  final bool canRequestFocus;
 
   /// When true, renders Name / Size / Modified aligned under desktop column headers.
   final bool tabular;
@@ -212,19 +222,44 @@ class FileListTile extends StatelessWidget {
           ),
         ),
       );
+      final trailingMenu = SizedBox(
+        width: 40,
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: menu == null
+              ? const SizedBox.shrink()
+              : canRequestFocus
+              ? menu
+              : FocusTraversalGroup(
+                  descendantsAreTraversable: false,
+                  child: menu,
+                ),
+        ),
+      );
       return Semantics(
         selected: selected,
+        focused: focused ? true : null,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
           child: Material(
             color: selected
                 ? scheme.primary.withValues(alpha: 0.14)
+                : focused
+                ? theme.focusColor
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(AppTheme.radiusMd),
             child: Container(
               height: touchFriendly ? 50 : AppTheme.desktopRowHeight,
               padding: const EdgeInsets.only(right: 10),
-              decoration: selected
+              decoration: focused
+                  ? BoxDecoration(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                      border: Border.all(
+                        color: AppTheme.focusBorder(context),
+                        width: 2,
+                      ),
+                    )
+                  : selected
                   ? BoxDecoration(
                       borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                       border: Border.all(
@@ -235,26 +270,28 @@ class FileListTile extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(
-                    child: onActivate == null
-                        ? rowBody
-                        : CallbackShortcuts(
-                            bindings: <ShortcutActivator, VoidCallback>{
-                              const SingleActivator(LogicalKeyboardKey.enter):
-                                  onActivate!,
-                              const SingleActivator(
-                                LogicalKeyboardKey.numpadEnter,
-                              ): onActivate!,
-                            },
-                            child: rowBody,
-                          ),
+                    child: () {
+                      final activatable = onActivate == null
+                          ? rowBody
+                          : CallbackShortcuts(
+                              bindings: <ShortcutActivator, VoidCallback>{
+                                const SingleActivator(LogicalKeyboardKey.enter):
+                                    onActivate!,
+                                const SingleActivator(
+                                  LogicalKeyboardKey.numpadEnter,
+                                ): onActivate!,
+                              },
+                              child: rowBody,
+                            );
+                      return canRequestFocus
+                          ? activatable
+                          : FocusTraversalGroup(
+                              descendantsAreTraversable: false,
+                              child: activatable,
+                            );
+                    }(),
                   ),
-                  SizedBox(
-                    width: 40,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: menu ?? const SizedBox.shrink(),
-                    ),
-                  ),
+                  trailingMenu,
                 ],
               ),
             ),

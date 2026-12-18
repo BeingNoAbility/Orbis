@@ -41,11 +41,13 @@ class FlutterWindow : public Win32Window {
                              uint32_t text_rgb);
   bool OpenWithNativeApp(const std::string& path);
   bool RevealInFileManager(const std::string& path);
-  std::optional<std::string> PickSaveFile(const std::string& suggested_name,
-                                          const std::string& title);
+  std::optional<std::string> PickSaveFile(
+      const std::string& suggested_name, const std::string& title,
+      const std::string& initial_directory = "");
   std::vector<std::string> PickOpenFiles(const std::string& title,
                                          bool allow_multiple);
-  std::optional<std::string> PickDirectory(const std::string& title);
+  std::optional<std::string> PickDirectory(
+      const std::string& title, const std::string& initial_directory = "");
 
   // The project to run.
   flutter::DartProject project_;

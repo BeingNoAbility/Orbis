@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -9,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
-import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/platform/shortcut_matcher.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
@@ -24,13 +22,14 @@ import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_context_menus.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_drag_drop.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_file_viewport.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_hub_views.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_inspector_pane.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_sidebar.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_split_pane.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
-import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/features/browser/widgets/orbis_share_dialog.dart';
@@ -65,10 +64,15 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   final TextEditingController _search = TextEditingController();
   final FocusNode _searchFocus = FocusNode(debugLabel: 'desktop-search');
   final FocusNode _shellFocus = FocusNode(debugLabel: 'desktop-shell');
+  final FocusScopeNode _primaryScopeNode = FocusScopeNode(
+    debugLabel: 'desktop-primary-scope',
+  );
+  final FocusNode _primaryViewportFocus = FocusNode(
+    debugLabel: 'desktop-primary-viewport',
+  );
   final FocusScopeNode _splitScopeNode = FocusScopeNode(
     debugLabel: 'desktop-split-scope',
   );
-  final ValueNotifier<int> _splitRefreshTick = ValueNotifier<int>(0);
   final ScrollController _scrollController = ScrollController();
 
   double _gridTileExtent = 184;
@@ -93,8 +97,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   bool _narrowPrimarySearchOpen = false;
   bool _restoringTabServer = false;
   bool _applyingNavEntry = false;
-  String _splitServerId = kLocalServerId;
-  String _splitPath = '/';
   DateTime? _lastEntryMenuAt;
   String? _lastTappedPath;
   DateTime? _lastTapAt;
@@ -153,10 +155,24 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     _search.dispose();
     _searchFocus.dispose();
     _shellFocus.dispose();
+    _primaryScopeNode.dispose();
+    _primaryViewportFocus.dispose();
     _splitScopeNode.dispose();
-    _splitRefreshTick.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _setSplitViewOpen(bool open) {
+    if (_splitViewOpen == open) return;
+    setState(() {
+      _splitViewOpen = open;
+      if (open) {
+        _inspectorOpen = false;
+      }
+    });
+    if (!open) {
+      ref.read(secondaryPaneServerIdProvider.notifier).select(null);
+    }
   }
 
   void _updateState(VoidCallback fn) => setState(fn);
@@ -216,6 +232,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         _activeTab.path = '/';
         _activeTab.snapshot = null;
         _activeTab.selectedPaths.clear();
+        _activeTab.selectionAnchorPath = null;
+        _activeTab.focusedIndex = null;
         _activeTab.localFilter = '';
         _activeTab.searchText = '';
         _lastPath = '/';
@@ -293,12 +311,18 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                 final showSplit =
                     inFiles && _splitViewOpen && constraints.maxWidth >= 960;
                 final activeServerId = ref.watch(activeServerIdProvider);
+                final splitServerId =
+                    ref.watch(secondaryPaneServerIdProvider) ?? kLocalServerId;
+                final splitPath = ref.watch(
+                  directoryPaneProvider(BrowserPaneId.secondary)
+                      .select((s) => s.path),
+                );
                 final secondaryPerms = showSplit
                     ? (ref
                               .watch(
                                 pathPermissionsProvider((
-                                  serverId: _splitServerId,
-                                  path: _splitPath,
+                                  serverId: splitServerId,
+                                  path: splitPath,
                                 )),
                               )
                               .value ??
@@ -309,7 +333,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                     activeServerId != null &&
                     canAcceptTransferInto(
                       srcServerId: activeServerId,
-                      dstServerId: _splitServerId,
+                      dstServerId: splitServerId,
                       isMove: false,
                       dstPerms: secondaryPerms,
                     );
@@ -319,7 +343,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                     perms.canMove &&
                     canAcceptTransferInto(
                       srcServerId: activeServerId,
-                      dstServerId: _splitServerId,
+                      dstServerId: splitServerId,
                       isMove: true,
                       dstPerms: secondaryPerms,
                     );
@@ -381,155 +405,154 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                       ),
                       const SizedBox(width: AppTheme.gutter),
                       Expanded(
-                        child: Listener(
-                          behavior: HitTestBehavior.translucent,
-                          onPointerDown: (event) {
-                            if (_splitScopeNode.hasFocus) {
-                              _shellFocus.requestFocus();
-                            }
-                            if (event.buttons == kBackMouseButton) {
-                              _navigateBack();
-                            } else if (event.buttons == kForwardMouseButton) {
-                              _navigateForward();
-                            }
-                          },
-                          child: AppTheme.frostedPanel(
-                            context,
-                            elevated: true,
-                            enableBlur: false,
-                            child: Column(
-                              children: [
-                                DesktopTabStrip(
-                                  tabs: _tabs,
-                                  activeTabIndex: _activeTabIndex,
-                                  onSwitchTab: _switchTab,
-                                  onCloseTab: _closeTab,
-                                  onNewTab: _openNewTab,
-                                  splitViewOpen: inFiles && _splitViewOpen,
-                                  onToggleSplitView: inFiles
-                                      ? () {
-                                          final next = !_splitViewOpen;
-                                          setState(() {
-                                            _splitViewOpen = next;
-                                            if (next) {
-                                              _inspectorOpen = false;
+                        child: FocusScope(
+                          node: _primaryScopeNode,
+                          child: Listener(
+                            behavior: HitTestBehavior.translucent,
+                            onPointerDown: (event) {
+                              if (_splitScopeNode.hasFocus) {
+                                _primaryViewportFocus.requestFocus();
+                              }
+                              if (event.buttons == kBackMouseButton) {
+                                _navigateBack();
+                              } else if (event.buttons == kForwardMouseButton) {
+                                _navigateForward();
+                              }
+                            },
+                            child: AppTheme.frostedPanel(
+                              context,
+                              elevated: true,
+                              enableBlur: false,
+                              child: Column(
+                                children: [
+                                  DesktopTabStrip(
+                                    tabs: _tabs,
+                                    activeTabIndex: _activeTabIndex,
+                                    onSwitchTab: _switchTab,
+                                    onCloseTab: _closeTab,
+                                    onNewTab: _openNewTab,
+                                    splitViewOpen: inFiles && _splitViewOpen,
+                                    onToggleSplitView: inFiles
+                                        ? () {
+                                            final next = !_splitViewOpen;
+                                            _setSplitViewOpen(next);
+                                            if (next &&
+                                                MediaQuery.sizeOf(context)
+                                                        .width <
+                                                    1560) {
+                                              ref
+                                                  .read(
+                                                    transferDrawerProvider
+                                                        .notifier,
+                                                  )
+                                                  .setOpen(false);
                                             }
-                                          });
-                                          if (next &&
-                                              MediaQuery.sizeOf(context).width <
-                                                  1560) {
-                                            ref
-                                                .read(
-                                                  transferDrawerProvider
-                                                      .notifier,
-                                                )
-                                                .setOpen(false);
                                           }
-                                        }
-                                      : null,
-                                ),
-                                const Divider(height: 1),
-                                _toolbar(context),
-                                const Divider(height: 1),
-                                if (inFiles && state.errorMessage != null)
-                                  BrowserErrorBanner(
-                                    rawError: state.errorMessage!,
-                                    requiresPassword: state.requiresPassword,
-                                    currentPath: state.path,
+                                        : null,
                                   ),
-                                Expanded(child: _content(context)),
-                                if (_section == DesktopContentSection.files &&
-                                    _selectedPaths.isNotEmpty) ...[
                                   const Divider(height: 1),
-                                  DesktopSelectionBar(
+                                  _toolbar(context),
+                                  const Divider(height: 1),
+                                  if (inFiles && state.errorMessage != null)
+                                    BrowserErrorBanner(
+                                      rawError: state.errorMessage!,
+                                      requiresPassword: state.requiresPassword,
+                                      currentPath: state.path,
+                                    ),
+                                  Expanded(child: _content(context)),
+                                  if (_section == DesktopContentSection.files &&
+                                      _selectedPaths.isNotEmpty) ...[
+                                    const Divider(height: 1),
+                                    DesktopSelectionBar(
+                                      selected: selected,
+                                      canRename: perms.canRename,
+                                      canMove: perms.canMove,
+                                      canDelete: perms.canDelete,
+                                      onCopy: () => _stageEntriesToClipboard(
+                                        selected,
+                                        isCut: false,
+                                      ),
+                                      onCopyTo: selected.isNotEmpty
+                                          ? () => unawaited(
+                                              _promptMoveEntry(
+                                                context,
+                                                selected.first,
+                                                isCopy: true,
+                                              ),
+                                            )
+                                          : null,
+                                      onCut: () => _stageEntriesToClipboard(
+                                        selected,
+                                        isCut: true,
+                                      ),
+                                      onMoveTo: selected.isNotEmpty
+                                          ? () => unawaited(
+                                              _promptMoveEntry(
+                                                context,
+                                                selected.first,
+                                              ),
+                                            )
+                                          : null,
+                                      onCopyToSplit:
+                                          canCopyToSplit && selected.isNotEmpty
+                                          ? () => unawaited(
+                                              _transferToSplitPane(
+                                                context,
+                                                selected,
+                                                isMove: false,
+                                              ),
+                                            )
+                                          : null,
+                                      onMoveToSplit:
+                                          canMoveToSplit && selected.isNotEmpty
+                                          ? () => unawaited(
+                                              _transferToSplitPane(
+                                                context,
+                                                selected,
+                                                isMove: true,
+                                              ),
+                                            )
+                                          : null,
+                                      onDownload: () => unawaited(
+                                        _batchDownload(context, ref, selected),
+                                      ),
+                                      onRename: (entry) =>
+                                          _promptRename(context, ref, entry),
+                                      onDelete: () => unawaited(
+                                        _confirmAndDelete(context, selected),
+                                      ),
+                                      onClear: _clearSelection,
+                                    ),
+                                  ],
+                                  const Divider(height: 1),
+                                  DesktopStatusBar(
+                                    state: state,
                                     selected: selected,
-                                    canRename: perms.canRename,
-                                    canMove: perms.canMove,
-                                    canDelete: perms.canDelete,
-                                    onCopy: () => _stageEntriesToClipboard(
-                                      selected,
-                                      isCut: false,
-                                    ),
-                                    onCopyTo: selected.isNotEmpty
-                                        ? () => unawaited(
-                                            _promptMoveEntry(
-                                              context,
-                                              selected.first,
-                                              isCopy: true,
-                                            ),
-                                          )
-                                        : null,
-                                    onCut: () => _stageEntriesToClipboard(
-                                      selected,
-                                      isCut: true,
-                                    ),
-                                    onMoveTo: selected.isNotEmpty
-                                        ? () => unawaited(
-                                            _promptMoveEntry(
-                                              context,
-                                              selected.first,
-                                            ),
-                                          )
-                                        : null,
-                                    onCopyToSplit:
-                                        canCopyToSplit && selected.isNotEmpty
-                                        ? () => unawaited(
-                                            _transferToSplitPane(
-                                              context,
-                                              selected,
-                                              isMove: false,
-                                            ),
-                                          )
-                                        : null,
-                                    onMoveToSplit:
-                                        canMoveToSplit && selected.isNotEmpty
-                                        ? () => unawaited(
-                                            _transferToSplitPane(
-                                              context,
-                                              selected,
-                                              isMove: true,
-                                            ),
-                                          )
-                                        : null,
-                                    onDownload: () => unawaited(
-                                      _batchDownload(context, ref, selected),
-                                    ),
-                                    onRename: (entry) =>
-                                        _promptRename(context, ref, entry),
-                                    onDelete: () => unawaited(
-                                      _confirmAndDelete(context, selected),
-                                    ),
-                                    onClear: _clearSelection,
+                                    speedLimitBps: _speedLimitBps,
+                                    customSummary: statusCustomSummary,
+                                    onOpenTransfers: () {
+                                      ref
+                                          .read(transferDrawerProvider.notifier)
+                                          .setOpen(true);
+                                      if (MediaQuery.sizeOf(context).width <
+                                              1560 &&
+                                          _splitViewOpen) {
+                                        _setSplitViewOpen(false);
+                                      }
+                                    },
+                                    onSelectSpeedLimit: (bps) async {
+                                      if (bps < 0) {
+                                        await _promptCustomSpeedLimit(context);
+                                        return;
+                                      }
+                                      setState(() => _speedLimitBps = bps);
+                                      await ref
+                                          .read(transferListProvider.notifier)
+                                          .setSpeedLimit(bps);
+                                    },
                                   ),
                                 ],
-                                const Divider(height: 1),
-                                DesktopStatusBar(
-                                  state: state,
-                                  selected: selected,
-                                  speedLimitBps: _speedLimitBps,
-                                  customSummary: statusCustomSummary,
-                                  onOpenTransfers: () {
-                                    ref
-                                        .read(transferDrawerProvider.notifier)
-                                        .setOpen(true);
-                                    if (MediaQuery.sizeOf(context).width <
-                                            1560 &&
-                                        _splitViewOpen) {
-                                      setState(() => _splitViewOpen = false);
-                                    }
-                                  },
-                                  onSelectSpeedLimit: (bps) async {
-                                    if (bps < 0) {
-                                      await _promptCustomSpeedLimit(context);
-                                      return;
-                                    }
-                                    setState(() => _speedLimitBps = bps);
-                                    await ref
-                                        .read(transferListProvider.notifier)
-                                        .setSpeedLimit(bps);
-                                  },
-                                ),
-                              ],
+                              ),
                             ),
                           ),
                         ),
@@ -547,7 +570,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                               ),
                               primaryPath: state.path,
                               showHiddenFiles: _showHiddenFiles,
-                              refreshTrigger: _splitRefreshTick,
                               focusScopeNode: _splitScopeNode,
                               onOpenEntry: (sid, entry) {
                                 if (sid == ref.read(activeServerIdProvider)) {
@@ -563,21 +585,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                   widget.onOpenEntry(entry);
                                 }
                               },
-                              onLocationChanged: (sid, path) {
-                                if (_splitServerId == sid &&
-                                    _splitPath == path) {
-                                  return;
-                                }
-                                if (mounted) {
-                                  setState(() {
-                                    _splitServerId = sid;
-                                    _splitPath = path;
-                                  });
-                                } else {
-                                  _splitServerId = sid;
-                                  _splitPath = path;
-                                }
-                              },
+                              onLocationChanged: (_, _) {},
                               onTransferToPrimary:
                                   ({
                                     required String srcServerId,
@@ -604,8 +612,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                     entriesByDir: entriesByDir,
                                     isMove: isMove,
                                   ),
-                              onClose: () =>
-                                  setState(() => _splitViewOpen = false),
+                              onClose: () => _setSplitViewOpen(false),
                             ),
                           ),
                         ),

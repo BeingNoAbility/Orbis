@@ -76,6 +76,7 @@ class ExternalMediaLaunchResult {
     this.positionMs,
     this.durationMs,
     this.endBy,
+    this.fallbackToChooser = false,
   });
 
   /// Parses the map returned by Android `openExternalUrlForResult` / `openLocalFileForResult`.
@@ -89,11 +90,13 @@ class ExternalMediaLaunchResult {
     final posMs = rawPos is num ? rawPos.toInt() : null;
     final durMs = rawDur is num ? rawDur.toInt() : null;
     final rawEnd = (map['endBy'] as String?)?.trim();
+    final fallback = map['fallbackToChooser'] == true;
     return ExternalMediaLaunchResult(
       launched: launched,
       positionMs: posMs != null && posMs >= 0 ? posMs : null,
       durationMs: durMs != null && durMs >= 0 ? durMs : null,
       endBy: rawEnd != null && rawEnd.isNotEmpty ? rawEnd : null,
+      fallbackToChooser: fallback,
     );
   }
 
@@ -108,6 +111,10 @@ class ExternalMediaLaunchResult {
 
   /// Optional player exit reason (e.g. `playback_completion` or `user`).
   final String? endBy;
+
+  /// True when a saved preferred Android player failed to launch (uninstalled
+  /// or denied) and Orbis automatically fell back to the OS chooser.
+  final bool fallbackToChooser;
 
   /// True when the external player reported normal end-of-file completion.
   bool get isCompleted => (endBy ?? '').toLowerCase() == 'playback_completion';
@@ -688,6 +695,61 @@ abstract final class NativeFileBridge {
   })?
   debugExternalCompanionsObserver;
 
+  /// Test-only hook to override Android installed external player discovery.
+  @visibleForTesting
+  static Future<List<ExternalPlayerPreference>> Function({
+    required bool isAudio,
+  })?
+  debugListAndroidExternalPlayers;
+
+  /// Test-only hook overriding [pickDirectoryOutcome] so widget tests can
+  /// deterministically simulate picked / cancelled / unavailable outcomes.
+  @visibleForTesting
+  static Future<NativePickerOutcome> Function({
+    required String title,
+    String? initialDirectory,
+  })?
+  debugDirectoryPickerOutcome;
+
+  /// Test-only hook to observe the preferred Android package/activity forwarded
+  /// into external launch calls without altering existing launcher test hooks.
+  @visibleForTesting
+  static void Function({String? preferredPackage, String? preferredActivity})?
+  debugExternalTargetObserver;
+
+  /// Lists compatible installed external video or audio players on Android
+  /// (powered by `PackageManager.queryIntentActivities` + Manifest `<queries>`).
+  static Future<List<ExternalPlayerPreference>> listAndroidExternalPlayers({
+    required bool isAudio,
+  }) async {
+    final testHook = debugListAndroidExternalPlayers;
+    if (testHook != null) {
+      return testHook(isAudio: isAudio);
+    }
+    if (kIsWeb || !Platform.isAndroid) {
+      return const <ExternalPlayerPreference>[];
+    }
+    try {
+      final raw = await _androidFileChannel.invokeListMethod<Object?>(
+        'listExternalMediaPlayers',
+        <String, Object>{'mimePrefix': isAudio ? 'audio' : 'video'},
+      );
+      if (raw == null || raw.isEmpty) {
+        return const <ExternalPlayerPreference>[];
+      }
+      final players = <ExternalPlayerPreference>[];
+      for (final item in raw) {
+        final parsed = ExternalPlayerPreference.fromJson(item);
+        if (parsed != null) {
+          players.add(parsed);
+        }
+      }
+      return List<ExternalPlayerPreference>.unmodifiable(players);
+    } catch (_) {
+      return const <ExternalPlayerPreference>[];
+    }
+  }
+
   static String _formatPotPlayerSeek(Duration d) {
     final totalSec = d.inSeconds.clamp(0, 359999);
     final h = totalSec ~/ 3600;
@@ -709,6 +771,8 @@ abstract final class NativeFileBridge {
         const <ExternalCompanionTrack>[],
     List<ExternalCompanionTrack> audioTracks = const <ExternalCompanionTrack>[],
     Duration? startPosition,
+    String? preferredPackage,
+    String? preferredActivity,
   }) async {
     final result = await openExternalMediaUrlForResult(
       url,
@@ -720,6 +784,8 @@ abstract final class NativeFileBridge {
       audioTracks: audioTracks,
       startPosition: startPosition,
       expectResult: false,
+      preferredPackage: preferredPackage,
+      preferredActivity: preferredActivity,
     );
     return result.launched;
   }
@@ -738,6 +804,8 @@ abstract final class NativeFileBridge {
     List<ExternalCompanionTrack> audioTracks = const <ExternalCompanionTrack>[],
     Duration? startPosition,
     bool expectResult = false,
+    String? preferredPackage,
+    String? preferredActivity,
   }) async {
     final trimmed = url.trim();
     if (kIsWeb || trimmed.isEmpty) {
@@ -746,6 +814,16 @@ abstract final class NativeFileBridge {
     final startPos = (startPosition != null && startPosition > Duration.zero)
         ? startPosition
         : null;
+    final cleanPkg = preferredPackage?.trim();
+    final cleanAct = preferredActivity?.trim();
+    debugExternalTargetObserver?.call(
+      preferredPackage: cleanPkg != null && cleanPkg.isNotEmpty
+          ? cleanPkg
+          : null,
+      preferredActivity: cleanAct != null && cleanAct.isNotEmpty
+          ? cleanAct
+          : null,
+    );
     debugExternalCompanionsObserver?.call(
       subtitleTracks: subtitleTracks,
       audioTracks: audioTracks,
@@ -786,6 +864,10 @@ abstract final class NativeFileBridge {
             'title': title,
             if (startPos != null) 'startPositionMs': startPos.inMilliseconds,
             'expectResult': expectResult,
+            if (cleanPkg != null && cleanPkg.isNotEmpty)
+              'preferredPackage': cleanPkg,
+            if (cleanAct != null && cleanAct.isNotEmpty)
+              'preferredActivity': cleanAct,
             if (headers.isNotEmpty) 'headers': headers,
             if (subtitleTracks.isNotEmpty)
               'subtitles': subtitleTracks
@@ -805,7 +887,10 @@ abstract final class NativeFileBridge {
           Uri.parse(trimmed),
           mode: LaunchMode.externalApplication,
         );
-        return ExternalMediaLaunchResult(launched: fallbackOk);
+        return ExternalMediaLaunchResult(
+          launched: fallbackOk,
+          fallbackToChooser: outcome.fallbackToChooser,
+        );
       }
 
       if (Platform.isLinux || Platform.isMacOS || Platform.isWindows) {
@@ -957,6 +1042,8 @@ abstract final class NativeFileBridge {
     String? mimeType,
     Duration? startPosition,
     bool expectResult = false,
+    String? preferredPackage,
+    String? preferredActivity,
   }) async {
     if (kIsWeb || localPath.trim().isEmpty) {
       return const ExternalMediaLaunchResult(launched: false);
@@ -964,6 +1051,16 @@ abstract final class NativeFileBridge {
     final startPos = (startPosition != null && startPosition > Duration.zero)
         ? startPosition
         : null;
+    final cleanPkg = preferredPackage?.trim();
+    final cleanAct = preferredActivity?.trim();
+    debugExternalTargetObserver?.call(
+      preferredPackage: cleanPkg != null && cleanPkg.isNotEmpty
+          ? cleanPkg
+          : null,
+      preferredActivity: cleanAct != null && cleanAct.isNotEmpty
+          ? cleanAct
+          : null,
+    );
     final resultHook = debugLocalMediaResultOpener;
     if (resultHook != null) {
       return resultHook(
@@ -987,11 +1084,20 @@ abstract final class NativeFileBridge {
             'mimeType': mimeType,
             if (startPos != null) 'startPositionMs': startPos.inMilliseconds,
             'expectResult': expectResult,
+            if (cleanPkg != null && cleanPkg.isNotEmpty)
+              'preferredPackage': cleanPkg,
+            if (cleanAct != null && cleanAct.isNotEmpty)
+              'preferredActivity': cleanAct,
           },
         );
         return ExternalMediaLaunchResult.fromMap(raw);
       }
-      final ok = await openWithNativeApp(localPath, mimeType: mimeType);
+      final ok = await openWithNativeApp(
+        localPath,
+        mimeType: mimeType,
+        preferredPackage: cleanPkg,
+        preferredActivity: cleanAct,
+      );
       return ExternalMediaLaunchResult(launched: ok);
     } catch (_) {
       return const ExternalMediaLaunchResult(launched: false);
@@ -1002,17 +1108,28 @@ abstract final class NativeFileBridge {
   static Future<bool> openWithNativeApp(
     String localPath, {
     String? mimeType,
+    String? preferredPackage,
+    String? preferredActivity,
   }) async {
     if (kIsWeb || localPath.trim().isEmpty) return false;
     final hook = debugNativeFileOpener;
     if (hook != null) {
       return hook(localPath, mimeType: mimeType);
     }
+    final cleanPkg = preferredPackage?.trim();
+    final cleanAct = preferredActivity?.trim();
     try {
       if (Platform.isAndroid) {
         final ok = await _androidFileChannel.invokeMethod<bool>(
           'openLocalFile',
-          <String, Object?>{'path': localPath, 'mimeType': mimeType},
+          <String, Object?>{
+            'path': localPath,
+            'mimeType': mimeType,
+            if (cleanPkg != null && cleanPkg.isNotEmpty)
+              'preferredPackage': cleanPkg,
+            if (cleanAct != null && cleanAct.isNotEmpty)
+              'preferredActivity': cleanAct,
+          },
         );
         if (ok == true) return true;
       }
@@ -1133,16 +1250,23 @@ abstract final class NativeFileBridge {
   static Future<NativePickerOutcome> pickSaveFileOutcome({
     required String suggestedName,
     String title = 'Save File As',
+    String? initialDirectory,
   }) async {
     if (kIsWeb) {
       return const NativePickerOutcome(status: NativePickerStatus.unavailable);
     }
+    final cleanInitDir = initialDirectory?.trim();
+    final hasInitDir = cleanInitDir != null && cleanInitDir.isNotEmpty;
     try {
       if (Platform.isWindows || Platform.isMacOS) {
         try {
           final out = await _channel.invokeMethod<String>(
             'pickSaveFile',
-            <String, Object>{'suggestedName': suggestedName, 'title': title},
+            <String, Object>{
+              'suggestedName': suggestedName,
+              'title': title,
+              if (hasInitDir) 'initialDirectory': cleanInitDir,
+            },
           );
           if (out == null || out.trim().isEmpty) {
             return const NativePickerOutcome(
@@ -1184,7 +1308,11 @@ abstract final class NativeFileBridge {
         try {
           final out = await _channel.invokeMethod<String>(
             'pickSaveFile',
-            <String, Object>{'suggestedName': suggestedName, 'title': title},
+            <String, Object>{
+              'suggestedName': suggestedName,
+              'title': title,
+              if (hasInitDir) 'initialDirectory': cleanInitDir,
+            },
           );
           if (out == null || out.trim().isEmpty) {
             return const NativePickerOutcome(
@@ -1198,12 +1326,15 @@ abstract final class NativeFileBridge {
         } on MissingPluginException {
           // Fall back to zenity in headless/test environments.
         }
+        final zenityFilename = hasInitDir
+            ? p.join(cleanInitDir, suggestedName)
+            : suggestedName;
         final res = await Process.run('zenity', <String>[
           '--file-selection',
           '--save',
           '--confirm-overwrite',
           '--title=$title',
-          '--filename=$suggestedName',
+          '--filename=$zenityFilename',
         ]);
         if (res.exitCode != 0) {
           return const NativePickerOutcome(
@@ -1228,10 +1359,12 @@ abstract final class NativeFileBridge {
   static Future<String?> pickSaveFilePath({
     required String suggestedName,
     String title = 'Save File As',
+    String? initialDirectory,
   }) async {
     final outcome = await pickSaveFileOutcome(
       suggestedName: suggestedName,
       title: title,
+      initialDirectory: initialDirectory,
     );
     return outcome.singlePath;
   }
@@ -1429,21 +1562,47 @@ abstract final class NativeFileBridge {
     return outcome.singlePath;
   }
 
-  /// Opens a native OS Folder-Picker dialog on Windows/macOS/Linux.
-  static Future<String?> pickDirectoryPath({
+  /// Opens a native OS Folder-Picker dialog on Windows/macOS/Linux, returning
+  /// a structured [NativePickerOutcome] so callers can distinguish user Cancel
+  /// from an unavailable picker in headless environments.
+  static Future<NativePickerOutcome> pickDirectoryOutcome({
     String title = 'Choose Folder',
+    String? initialDirectory,
   }) async {
-    if (kIsWeb) return null;
+    final testHook = debugDirectoryPickerOutcome;
+    if (testHook != null) {
+      return testHook(title: title, initialDirectory: initialDirectory);
+    }
+    if (kIsWeb) {
+      return const NativePickerOutcome(status: NativePickerStatus.unavailable);
+    }
+    final cleanInitDir = initialDirectory?.trim();
+    final hasInitDir = cleanInitDir != null && cleanInitDir.isNotEmpty;
     try {
       if (Platform.isWindows || Platform.isMacOS) {
         try {
           final out = await _channel.invokeMethod<String>(
             'pickDirectory',
-            <String, Object>{'title': title},
+            <String, Object>{
+              'title': title,
+              if (hasInitDir) 'initialDirectory': cleanInitDir,
+            },
           );
-          return (out == null || out.trim().isEmpty) ? null : out.trim();
+          if (out == null || out.trim().isEmpty) {
+            return const NativePickerOutcome(
+              status: NativePickerStatus.cancelled,
+            );
+          }
+          return NativePickerOutcome(
+            status: NativePickerStatus.picked,
+            paths: <String>[out.trim()],
+          );
         } on MissingPluginException {
-          if (!Platform.isMacOS) rethrow;
+          if (!Platform.isMacOS) {
+            return const NativePickerOutcome(
+              status: NativePickerStatus.unavailable,
+            );
+          }
         }
         final res = await Process.run('osascript', <String>[
           '-e',
@@ -1455,30 +1614,73 @@ abstract final class NativeFileBridge {
           '--',
           title,
         ]);
-        if (res.exitCode != 0) return null;
+        if (res.exitCode != 0) {
+          return const NativePickerOutcome(
+            status: NativePickerStatus.cancelled,
+          );
+        }
         final out = (res.stdout as String).trim();
-        return out.isEmpty ? null : out;
+        return out.isEmpty
+            ? const NativePickerOutcome(status: NativePickerStatus.cancelled)
+            : NativePickerOutcome(
+                status: NativePickerStatus.picked,
+                paths: <String>[out],
+              );
       }
       if (Platform.isLinux) {
         try {
           final out = await _channel.invokeMethod<String>(
             'pickDirectory',
-            <String, Object>{'title': title},
+            <String, Object>{
+              'title': title,
+              if (hasInitDir) 'initialDirectory': cleanInitDir,
+            },
           );
-          return (out == null || out.trim().isEmpty) ? null : out.trim();
+          if (out == null || out.trim().isEmpty) {
+            return const NativePickerOutcome(
+              status: NativePickerStatus.cancelled,
+            );
+          }
+          return NativePickerOutcome(
+            status: NativePickerStatus.picked,
+            paths: <String>[out.trim()],
+          );
         } on MissingPluginException {
           // Fall back to zenity in headless/test environments.
         }
-        final res = await Process.run('zenity', <String>[
+        final zenityArgs = <String>[
           '--file-selection',
           '--directory',
           '--title=$title',
-        ]);
-        if (res.exitCode != 0) return null;
+          if (hasInitDir) '--filename=$cleanInitDir/',
+        ];
+        final res = await Process.run('zenity', zenityArgs);
+        if (res.exitCode != 0) {
+          return const NativePickerOutcome(
+            status: NativePickerStatus.cancelled,
+          );
+        }
         final out = (res.stdout as String).trim();
-        return out.isEmpty ? null : out;
+        return out.isEmpty
+            ? const NativePickerOutcome(status: NativePickerStatus.cancelled)
+            : NativePickerOutcome(
+                status: NativePickerStatus.picked,
+                paths: <String>[out],
+              );
       }
     } catch (_) {}
-    return null;
+    return const NativePickerOutcome(status: NativePickerStatus.unavailable);
+  }
+
+  /// Opens a native OS Folder-Picker dialog on Windows/macOS/Linux.
+  static Future<String?> pickDirectoryPath({
+    String title = 'Choose Folder',
+    String? initialDirectory,
+  }) async {
+    final outcome = await pickDirectoryOutcome(
+      title: title,
+      initialDirectory: initialDirectory,
+    );
+    return outcome.singlePath;
   }
 }

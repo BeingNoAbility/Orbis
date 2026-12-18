@@ -299,6 +299,13 @@ abstract final class AppTheme {
         : const Color(0xFF0F172A).withValues(alpha: 0.08);
   }
 
+  /// High-contrast keyboard focus outline colour (WCAG 2.1 AA >= 3:1 UI border:
+  /// `#0B5ED7` 6.10:1 on light frosted white, `#38BDF8` 8.06:1 on dark `#182232`).
+  static Color focusBorder(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return isDark ? focusRing : const Color(0xFF0B5ED7);
+  }
+
   static final ThemeData _lightTheme = _build(Brightness.light);
   static final ThemeData _darkTheme = _build(Brightness.dark);
 
@@ -499,8 +506,8 @@ abstract final class AppTheme {
         linearTrackColor: scheme.surfaceContainerHighest,
       ),
       focusColor: isDark
-          ? focusRing.withValues(alpha: 0.42)
-          : const Color(0xFF0B5ED7).withValues(alpha: 0.38),
+          ? focusRing.withValues(alpha: 0.20)
+          : const Color(0xFF0B5ED7).withValues(alpha: 0.16),
       popupMenuTheme: PopupMenuThemeData(
         color: isDark
             ? const Color(0xFF172133).withValues(alpha: 0.95)

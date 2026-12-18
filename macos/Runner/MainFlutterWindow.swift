@@ -87,6 +87,15 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     NSApp.terminate(nil)
   }
 
+  private func applyInitialDirectory(_ args: [String: Any]?, to panel: NSSavePanel) {
+    guard let rawDir = args?["initialDirectory"] as? String, !rawDir.isEmpty else { return }
+    let dir = (rawDir as NSString).expandingTildeInPath
+    var isDir: ObjCBool = false
+    if FileManager.default.fileExists(atPath: dir, isDirectory: &isDir), isDir.boolValue {
+      panel.directoryURL = URL(fileURLWithPath: dir, isDirectory: true)
+    }
+  }
+
   private func setupWindowChannel(controller: FlutterViewController) {
     let channel = FlutterMethodChannel(
       name: "com.orbis.orbis/window_control",
@@ -136,6 +145,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
         if let title = args?["title"] as? String, !title.isEmpty {
           panel.title = title
         }
+        self.applyInitialDirectory(args, to: panel)
         if let suggested = args?["suggestedName"] as? String, !suggested.isEmpty {
           panel.nameFieldStringValue = suggested
         }
@@ -159,6 +169,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
         if let title = args?["title"] as? String, !title.isEmpty {
           panel.title = title
         }
+        self.applyInitialDirectory(args, to: panel)
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true

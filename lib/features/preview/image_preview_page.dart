@@ -3,13 +3,12 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/smart_external_opener.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
-import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/tv/tv_focus_kit.dart';
+import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// Swipeable, zoomable image gallery preview served through the loopback proxy.
@@ -227,22 +226,11 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
   Future<void> _downloadCurrent(FileEntry entry) async {
     final serverId = _effectiveServerId;
     if (serverId == null || !mounted) return;
-    final strings = ref.read(appStringsProvider);
-    final target = await NativeFileBridge.pickSaveFilePath(
-      title: strings.download,
-      suggestedName: entry.name,
-    );
-    if (target == null || target.trim().isEmpty || !mounted) return;
-    await ref
-        .read(transferListProvider.notifier)
-        .enqueueDownload(
-          serverId: serverId,
-          remotePath: entry.path,
-          localPath: target,
-        );
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(strings.l10n.queuedDownload(entry.name, target))),
+    await BrowserEntryActions.downloadEntries(
+      context,
+      ref,
+      entries: <FileEntry>[entry],
+      serverIdOverride: serverId,
     );
   }
 

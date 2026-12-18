@@ -1982,5 +1982,101 @@
         "type": "Object"
       }
     }
-  }
+  },
+  "dragMoveItemsTo": "Move {count} item(s) to {target}",
+  "@dragMoveItemsTo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "target": {
+        "type": "Object"
+      }
+    }
+  },
+  "dragCopyItemsTo": "Copy {count} item(s) to {target}",
+  "@dragCopyItemsTo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "target": {
+        "type": "Object"
+      }
+    }
+  },
+  "dragMoveSingleTo": "Move to {target}",
+  "@dragMoveSingleTo": {
+    "placeholders": {
+      "target": {
+        "type": "Object"
+      }
+    }
+  },
+  "dragCopySingleTo": "Copy to {target}",
+  "@dragCopySingleTo": {
+    "placeholders": {
+      "target": {
+        "type": "Object"
+      }
+    }
+  },
+  "dragMoveLabel": "Move",
+  "dragCopyLabel": "Copy",
+  "dragHoldCtrlToCopy": "Hold Ctrl to copy",
+  "dragHoldOptionToCopy": "Hold Option to copy",
+  "dragCannotDropHere": "Cannot drop here",
+  "siteActionsTooltip": "Site actions",
+  "localRootActionsTooltip": "Location actions",
+  "downloadDirectoryTitle": "Default Download Directory",
+  "downloadDirectorySubtitleAsk": "Ask where to save every time",
+  "downloadDirectorySubtitleAuto": "Save directly to {dir}",
+  "@downloadDirectorySubtitleAuto": {
+    "placeholders": {
+      "dir": {
+        "type": "Object"
+      }
+    }
+  },
+  "downloadModeAskEveryTime": "Ask every time",
+  "downloadModeDirectSave": "Save to default directory",
+  "downloadDirChange": "Change Folder",
+  "downloadDirResetDefault": "Reset to Default",
+  "downloadDirPlatformDefault": "Platform Default ({dir})",
+  "@downloadDirPlatformDefault": {
+    "placeholders": {
+      "dir": {
+        "type": "Object"
+      }
+    }
+  },
+  "downloadDirFallbackNotice": "Configured download folder \"{configured}\" is unavailable or read-only; saved to \"{fallback}\" instead.",
+  "@downloadDirFallbackNotice": {
+    "placeholders": {
+      "configured": {
+        "type": "Object"
+      },
+      "fallback": {
+        "type": "Object"
+      }
+    }
+  },
+  "downloadDirNeedAllFilesNotice": "Grant All-Files Access permission to choose a custom folder outside app storage.",
+  "chooseDefaultDownloadFolder": "Choose Default Download Folder",
+  "useThisFolder": "Use This Folder",
+  "defaultExternalVideoPlayer": "Default External Video Player",
+  "defaultExternalAudioPlayer": "Default External Audio Player",
+  "externalPlayerAskEveryTime": "Ask every time (System chooser)",
+  "externalPlayerNoAppsFound": "No compatible external players detected on this device.",
+  "externalPlayerUnavailableFallback": "Previous default player \"{name}\" is no longer available — switched back to system chooser.",
+  "@externalPlayerUnavailableFallback": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "externalPlayerChooseVideo": "Choose Default Video Player",
+  "externalPlayerChooseAudio": "Choose Default Audio Player",
+  "externalPlayerDetectedApps": "Installed Compatible Players"
 }

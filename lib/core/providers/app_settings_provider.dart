@@ -46,6 +46,75 @@ enum PlayerVerticalSwipeAction {
   off,
 }
 
+/// Controls whether file downloads prompt for a destination or save straight to
+/// the configured default download directory.
+enum DownloadDestinationMode {
+  /// Platform-smart default (Desktop asks every time; Mobile saves directly).
+  auto,
+
+  /// Always prompt for a destination file or directory before downloading.
+  askEveryTime,
+
+  /// Save directly into [AppSettingsState.defaultDownloadDir] (or platform default).
+  defaultDirectory,
+}
+
+/// Persisted Android preferred external media player identity (stored separately
+/// for video and audio so video-only players never break audio external opens).
+@immutable
+class ExternalPlayerPreference {
+  /// Creates an external player preference.
+  const ExternalPlayerPreference({
+    required this.packageName,
+    required this.label,
+    this.activityName = '',
+  });
+
+  /// Target Android application package name (e.g. `org.videolan.vlc`).
+  final String packageName;
+
+  /// Optional explicit Activity class name within [packageName].
+  final String activityName;
+
+  /// Human-readable application label shown in Settings and fallback toasts.
+  final String label;
+
+  /// True when a non-empty package name is configured.
+  bool get isConfigured => packageName.trim().isNotEmpty;
+
+  /// Serializes to a JSON-compatible map.
+  Map<String, Object?> toJson() => <String, Object?>{
+    'packageName': packageName,
+    'activityName': activityName,
+    'label': label,
+  };
+
+  /// Parses from a JSON map (`null` if missing or invalid).
+  static ExternalPlayerPreference? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final pkg = (raw['packageName'] as String?)?.trim() ?? '';
+    if (pkg.isEmpty) return null;
+    final act = (raw['activityName'] as String?)?.trim() ?? '';
+    final lbl = (raw['label'] as String?)?.trim() ?? '';
+    return ExternalPlayerPreference(
+      packageName: pkg,
+      activityName: act,
+      label: lbl.isEmpty ? pkg : lbl,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExternalPlayerPreference &&
+          packageName == other.packageName &&
+          activityName == other.activityName &&
+          label == other.label;
+
+  @override
+  int get hashCode => Object.hash(packageName, activityName, label);
+}
+
 /// Default customizable keyboard shortcut map (Player + File Manager).
 const Map<String, String> defaultAppShortcuts = <String, String>{
   // Player
@@ -128,6 +197,10 @@ class AppSettingsState {
     this.startupServerId,
     this.startupPath = '/',
     this.lastVisitedPath = '/',
+    this.downloadDestinationMode = DownloadDestinationMode.auto,
+    this.defaultDownloadDir = '',
+    this.androidExternalVideoPlayer,
+    this.androidExternalAudioPlayer,
   });
 
   /// Light / Dark / System theme mode.
@@ -261,6 +334,29 @@ class AppSettingsState {
   /// [StartupLocationMode.lastVisited].
   final String lastVisitedPath;
 
+  /// Download destination policy (`auto` / `askEveryTime` / `defaultDirectory`).
+  final DownloadDestinationMode downloadDestinationMode;
+
+  /// Optional custom default download directory path (`''` = platform default).
+  final String defaultDownloadDir;
+
+  /// Optional preferred Android external video player (`null` = system chooser).
+  final ExternalPlayerPreference? androidExternalVideoPlayer;
+
+  /// Optional preferred Android external audio player (`null` = system chooser).
+  final ExternalPlayerPreference? androidExternalAudioPlayer;
+
+  /// Resolves the effective [DownloadDestinationMode] for the active platform
+  /// (`auto` maps to `askEveryTime` on Desktop and `defaultDirectory` on Mobile).
+  DownloadDestinationMode effectiveDownloadMode({required bool isMobile}) {
+    if (downloadDestinationMode != DownloadDestinationMode.auto) {
+      return downloadDestinationMode;
+    }
+    return isMobile
+        ? DownloadDestinationMode.defaultDirectory
+        : DownloadDestinationMode.askEveryTime;
+  }
+
   /// Projects playback tunables into a [PlayerEngineConfig].
   PlayerEngineConfig get playerEngineConfig => PlayerEngineConfig(
     hwdecMode: hwdecMode,
@@ -335,6 +431,12 @@ class AppSettingsState {
     bool clearStartupServerId = false,
     String? startupPath,
     String? lastVisitedPath,
+    DownloadDestinationMode? downloadDestinationMode,
+    String? defaultDownloadDir,
+    ExternalPlayerPreference? androidExternalVideoPlayer,
+    bool clearAndroidExternalVideoPlayer = false,
+    ExternalPlayerPreference? androidExternalAudioPlayer,
+    bool clearAndroidExternalAudioPlayer = false,
   }) => AppSettingsState(
     themeMode: themeMode ?? this.themeMode,
     languagePreference: languagePreference ?? this.languagePreference,
@@ -386,6 +488,15 @@ class AppSettingsState {
         : (startupServerId ?? this.startupServerId),
     startupPath: startupPath ?? this.startupPath,
     lastVisitedPath: lastVisitedPath ?? this.lastVisitedPath,
+    downloadDestinationMode:
+        downloadDestinationMode ?? this.downloadDestinationMode,
+    defaultDownloadDir: defaultDownloadDir ?? this.defaultDownloadDir,
+    androidExternalVideoPlayer: clearAndroidExternalVideoPlayer
+        ? null
+        : (androidExternalVideoPlayer ?? this.androidExternalVideoPlayer),
+    androidExternalAudioPlayer: clearAndroidExternalAudioPlayer
+        ? null
+        : (androidExternalAudioPlayer ?? this.androidExternalAudioPlayer),
   );
 
   /// Serializes to JSON string.
@@ -431,6 +542,10 @@ class AppSettingsState {
     'startupServerId': startupServerId,
     'startupPath': startupPath,
     'lastVisitedPath': lastVisitedPath,
+    'downloadDestinationMode': downloadDestinationMode.name,
+    'defaultDownloadDir': defaultDownloadDir,
+    'androidExternalVideoPlayer': androidExternalVideoPlayer?.toJson(),
+    'androidExternalAudioPlayer': androidExternalAudioPlayer?.toJson(),
   });
 
   /// Deserializes from JSON string.
@@ -566,6 +681,17 @@ class AppSettingsState {
           (map['lastVisitedPath'] as String?)?.trim().isNotEmpty == true
           ? (map['lastVisitedPath'] as String).trim()
           : '/',
+      downloadDestinationMode: DownloadDestinationMode.values.firstWhere(
+        (v) => v.name == map['downloadDestinationMode'],
+        orElse: () => DownloadDestinationMode.auto,
+      ),
+      defaultDownloadDir: (map['defaultDownloadDir'] as String?)?.trim() ?? '',
+      androidExternalVideoPlayer: ExternalPlayerPreference.fromJson(
+        map['androidExternalVideoPlayer'],
+      ),
+      androidExternalAudioPlayer: ExternalPlayerPreference.fromJson(
+        map['androidExternalAudioPlayer'],
+      ),
     );
   }
 }
@@ -1082,6 +1208,65 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
       (cur) => cur.lastVisitedPath == trimmed
           ? cur
           : cur.copyWith(lastVisitedPath: trimmed),
+    );
+  }
+
+  /// Updates the download destination mode (`auto` / `askEveryTime` / `defaultDirectory`).
+  void setDownloadDestinationMode(DownloadDestinationMode mode) {
+    _applyMutation(
+      (cur) => cur.downloadDestinationMode == mode
+          ? cur
+          : cur.copyWith(downloadDestinationMode: mode),
+    );
+  }
+
+  /// Updates the custom default download directory (`''` restores platform default).
+  void setDefaultDownloadDir(String path) {
+    final trimmed = path.trim();
+    _applyMutation(
+      (cur) => cur.defaultDownloadDir == trimmed
+          ? cur
+          : cur.copyWith(defaultDownloadDir: trimmed),
+    );
+  }
+
+  /// Atomically updates download destination mode and/or directory.
+  void setDownloadDestination({
+    DownloadDestinationMode? mode,
+    String? directory,
+  }) {
+    final trimmedDir = directory?.trim();
+    _applyMutation(
+      (cur) => cur.copyWith(
+        downloadDestinationMode: mode,
+        defaultDownloadDir: trimmedDir,
+      ),
+    );
+  }
+
+  /// Persists the preferred Android external player for video or audio.
+  void setAndroidExternalPlayer({
+    required bool isAudio,
+    required ExternalPlayerPreference pref,
+  }) {
+    if (!pref.isConfigured) {
+      clearAndroidExternalPlayer(isAudio: isAudio);
+      return;
+    }
+    _applyMutation(
+      (cur) => isAudio
+          ? cur.copyWith(androidExternalAudioPlayer: pref)
+          : cur.copyWith(androidExternalVideoPlayer: pref),
+    );
+  }
+
+  /// Resets the preferred Android external player for video or audio back to
+  /// system chooser.
+  void clearAndroidExternalPlayer({required bool isAudio}) {
+    _applyMutation(
+      (cur) => isAudio
+          ? cur.copyWith(clearAndroidExternalAudioPlayer: true)
+          : cur.copyWith(clearAndroidExternalVideoPlayer: true),
     );
   }
 }

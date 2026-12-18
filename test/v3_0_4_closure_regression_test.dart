@@ -896,6 +896,24 @@ void main() {
   );
 
   group('v3.0.4 Closure: Single-Sourced Version Provider', () {
+    test('kAppFallbackVersion matches pubspec.yaml and rust/Cargo.toml semantic versions', () {
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      final pubspecMatch = RegExp(
+        r'^version:\s*([0-9]+\.[0-9]+\.[0-9]+)',
+        multiLine: true,
+      ).firstMatch(pubspec);
+      expect(pubspecMatch, isNotNull);
+      expect(kAppFallbackVersion, pubspecMatch!.group(1));
+
+      final cargoToml = File('rust/Cargo.toml').readAsStringSync();
+      final cargoMatch = RegExp(
+        r'^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"',
+        multiLine: true,
+      ).firstMatch(cargoToml);
+      expect(cargoMatch, isNotNull);
+      expect(kAppFallbackVersion, cargoMatch!.group(1));
+    });
+
     test('formatAppVersionLabel normalizes inputs and falls back cleanly', () {
       expect(formatAppVersionLabel('3.0.4'), 'v3.0.4');
       expect(formatAppVersionLabel('v3.0.4'), 'v3.0.4');
@@ -907,43 +925,67 @@ void main() {
       expect(formatAppVersionLabel(null), 'v$kAppFallbackVersion');
     });
 
-    test('appVersionProvider falls back to v3.0.4 when platform channel is absent and reads live metadata when available', () async {
-      // Default unmocked path in headless tests (no platform channel registered).
-      final defaultContainer = ProviderContainer();
-      addTearDown(defaultContainer.dispose);
-      expect(defaultContainer.read(appVersionLabelProvider), 'v3.0.4');
-      expect(await defaultContainer.read(appVersionProvider.future), 'v3.0.4');
-      expect(defaultContainer.read(appVersionLabelProvider), 'v3.0.4');
+    test(
+      'appVersionProvider falls back to v$kAppFallbackVersion when platform channel is absent and reads live metadata when available',
+      () async {
+        // Default unmocked path in headless tests (no platform channel registered).
+        final defaultContainer = ProviderContainer();
+        addTearDown(defaultContainer.dispose);
+        expect(
+          defaultContainer.read(appVersionLabelProvider),
+          'v$kAppFallbackVersion',
+        );
+        expect(
+          await defaultContainer.read(appVersionProvider.future),
+          'v$kAppFallbackVersion',
+        );
+        expect(
+          defaultContainer.read(appVersionLabelProvider),
+          'v$kAppFallbackVersion',
+        );
 
-      final fallbackContainer = ProviderContainer(
-        overrides: [
-          packageVersionReaderProvider.overrideWithValue(
-            () async => throw MissingPluginException('no channel in tests'),
-          ),
-        ],
-      );
-      addTearDown(fallbackContainer.dispose);
-      expect(fallbackContainer.read(appVersionLabelProvider), 'v3.0.4');
-      expect(await fallbackContainer.read(appVersionProvider.future), 'v3.0.4');
-      expect(fallbackContainer.read(appVersionLabelProvider), 'v3.0.4');
+        final fallbackContainer = ProviderContainer(
+          overrides: [
+            packageVersionReaderProvider.overrideWithValue(
+              () async => throw MissingPluginException('no channel in tests'),
+            ),
+          ],
+        );
+        addTearDown(fallbackContainer.dispose);
+        expect(
+          fallbackContainer.read(appVersionLabelProvider),
+          'v$kAppFallbackVersion',
+        );
+        expect(
+          await fallbackContainer.read(appVersionProvider.future),
+          'v$kAppFallbackVersion',
+        );
+        expect(
+          fallbackContainer.read(appVersionLabelProvider),
+          'v$kAppFallbackVersion',
+        );
 
-      final blankContainer = ProviderContainer(
-        overrides: [
-          packageVersionReaderProvider.overrideWithValue(() async => '  '),
-        ],
-      );
-      addTearDown(blankContainer.dispose);
-      expect(await blankContainer.read(appVersionProvider.future), 'v3.0.4');
+        final blankContainer = ProviderContainer(
+          overrides: [
+            packageVersionReaderProvider.overrideWithValue(() async => '  '),
+          ],
+        );
+        addTearDown(blankContainer.dispose);
+        expect(
+          await blankContainer.read(appVersionProvider.future),
+          'v$kAppFallbackVersion',
+        );
 
-      final liveContainer = ProviderContainer(
-        overrides: [
-          packageVersionReaderProvider.overrideWithValue(() async => '3.4.5'),
-        ],
-      );
-      addTearDown(liveContainer.dispose);
-      expect(await liveContainer.read(appVersionProvider.future), 'v3.4.5');
-      expect(liveContainer.read(appVersionLabelProvider), 'v3.4.5');
-    });
+        final liveContainer = ProviderContainer(
+          overrides: [
+            packageVersionReaderProvider.overrideWithValue(() async => '3.4.5'),
+          ],
+        );
+        addTearDown(liveContainer.dispose);
+        expect(await liveContainer.read(appVersionProvider.future), 'v3.4.5');
+        expect(liveContainer.read(appVersionLabelProvider), 'v3.4.5');
+      },
+    );
 
     testWidgets(
       'Mobile, Desktop, and TV Settings views all render version from shared provider',

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -28,8 +27,6 @@ import 'package:orbis/features/settings/settings_page.dart';
 import 'package:orbis/features/transfers/offline_download_dialog.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 /// Native Mobile shell (`< 900dp` on Android / iOS):
 /// - True **Files Home** root inside the Files tab (Local Storage + Cloud Sites
@@ -1456,22 +1453,22 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         ref.watch(libraryProvider).isFavorite(serverId, state.path);
 
     return SizedBox(
-      height: 44,
+      height: 48,
       child: Row(
         children: [
           Expanded(
             child: ListView(
               controller: _breadcrumbScrollController,
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
+              padding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
               children: [
                 ActionChip(
-                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.padded,
                   avatar: Icon(
                     serverId == kLocalServerId
                         ? Icons.smartphone_rounded
                         : Icons.home_outlined,
-                    size: 15,
+                    size: 16,
                     color: scheme.primary,
                   ),
                   label: Text(crumbParts.rootLabel ?? strings.home),
@@ -1486,7 +1483,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                     child: Icon(Icons.chevron_right_rounded, size: 16),
                   ),
                   ActionChip(
-                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
                     label: Text(
                       segments[i],
                       maxLines: 1,
@@ -1507,12 +1504,12 @@ class _MobileShellState extends ConsumerState<MobileShell> {
           ),
           if (canFavCurrentDir)
             Padding(
-              padding: const EdgeInsets.only(right: 6),
+              padding: const EdgeInsets.only(right: 4),
               child: IconButton(
                 tooltip: isCurrentDirFav
                     ? (strings.l10n.removeFolderFromFavorites)
                     : (strings.l10n.addFolderToFavorites),
-                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 icon: Icon(
                   isCurrentDirFav
                       ? Icons.star_rounded
@@ -1741,7 +1738,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                     onLongPress: () =>
                         setState(() => _selectedPaths.add(entry.path)),
                     child: Container(
-                      padding: const EdgeInsets.all(8),
+                      padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                         border: Border.all(
@@ -1790,22 +1787,78 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                               ),
                             ),
                           ),
-                          const SizedBox(height: 8),
-                          Text(
-                            entry.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(fontWeight: FontWeight.w600),
-                          ),
-                          Text(
-                            entry.isDir
-                                ? strings.folder
-                                : formatFileSize(entry.size),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(color: scheme.onSurfaceVariant),
+                          const SizedBox(height: 6),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      entry.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
+                                    Text(
+                                      entry.isDir
+                                          ? strings.folder
+                                          : formatFileSize(entry.size),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelSmall
+                                          ?.copyWith(
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (_selectedPaths.isEmpty)
+                                Builder(
+                                  builder: (btnCtx) => IconButton(
+                                    tooltip: strings.l10n.actions,
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                      minWidth: 44,
+                                      minHeight: 44,
+                                    ),
+                                    style: IconButton.styleFrom(
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    visualDensity: VisualDensity.standard,
+                                    iconSize: 18,
+                                    onPressed: () {
+                                      final box =
+                                          btnCtx.findRenderObject()
+                                              as RenderBox?;
+                                      final anchor = box?.localToGlobal(
+                                        Offset(box.size.width, box.size.height),
+                                      );
+                                      _openEntrySheet(
+                                        context,
+                                        strings,
+                                        entry,
+                                        anchorPosition: anchor,
+                                      );
+                                    },
+                                    icon: Icon(
+                                      Icons.more_vert_rounded,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         ],
                       ),
@@ -1871,107 +1924,17 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     );
   }
 
-  Future<String> _resolveMobileDownloadDir() async {
-    if (Platform.environment.containsKey('FLUTTER_TEST')) {
-      return Directory.systemTemp.path;
-    }
-    if (Platform.isAndroid) {
-      final hasAllFiles = ref.read(allFilesPermissionProvider).value ?? false;
-      if (hasAllFiles) {
-        try {
-          final publicDir = Directory('/storage/emulated/0/Download/Orbis');
-          if (!await publicDir.exists()) {
-            await publicDir.create(recursive: true);
-          }
-          return publicDir.path;
-        } catch (_) {
-          // Fall back to app external storage if public Download is unavailable.
-        }
-      }
-      try {
-        final ext = await getExternalStorageDirectory();
-        if (ext != null) {
-          final dl = Directory(p.join(ext.path, 'Downloads'));
-          if (!await dl.exists()) {
-            await dl.create(recursive: true);
-          }
-          return dl.path;
-        }
-      } catch (_) {}
-    }
-    try {
-      final docs = await getApplicationDocumentsDirectory();
-      return docs.path;
-    } catch (_) {
-      return Directory.systemTemp.path;
-    }
-  }
-
   Future<void> _enqueueDownload(FileEntry entry) =>
       _downloadEntries(<FileEntry>[entry]);
 
-  Future<void> _downloadEntries(List<FileEntry> entries) async {
-    final serverId = ref.read(activeServerIdProvider);
-    if (serverId == null || serverId == kLocalServerId || entries.isEmpty) {
-      return;
-    }
-    final strings = ref.read(appStringsProvider);
-    final downloadDir = await _resolveMobileDownloadDir();
-
-    final dirs = entries.where((e) => e.isDir).toList(growable: false);
-    final files = entries.where((e) => !e.isDir).toList(growable: false);
-    var queuedCount = 0;
-
-    for (final file in files) {
-      final localPath = p.join(downloadDir, file.name);
-      await ref
-          .read(transferListProvider.notifier)
-          .enqueueDownload(
-            serverId: serverId,
-            remotePath: file.path,
-            localPath: localPath,
-          );
-      queuedCount += 1;
-    }
-
-    if (dirs.isNotEmpty) {
-      // Group folders by real POSIX parent directory so search-mode multi-select
-      // resolves each folder cleanly and preserves nested directory trees via Rust.
-      final grouped = <String, List<String>>{};
-      for (final dir in dirs) {
-        final parent = p.posix.dirname(dir.path);
-        final normParent = (parent.isEmpty || parent == '.') ? '/' : parent;
-        grouped.putIfAbsent(normParent, () => <String>[]).add(dir.name);
-      }
-      for (final entry in grouped.entries) {
-        final queued = await ref
-            .read(browserProvider.notifier)
-            .transferItemsTo(
-              srcServerId: serverId,
-              srcDir: entry.key,
-              dstServerId: kLocalServerId,
-              dstDir: downloadDir,
-              names: entry.value,
-              isMove: false,
-            );
-        if (queued > 0) {
-          queuedCount += queued;
-        }
-      }
-    }
-
-    if (!mounted) return;
-    final displayDir = downloadDir.startsWith('/storage/emulated/0/')
-        ? downloadDir.substring('/storage/emulated/0/'.length)
-        : downloadDir;
-    final message = queuedCount > 0
-        ? (entries.length == 1 && files.length == 1
-              ? strings.l10n.queuedDownload(files.first.name, displayDir)
-              : '${strings.l10n.queuedFileSForDownload(queuedCount)} → $displayDir')
-        : strings.emptyFolder;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
-  }
+  Future<void> _downloadEntries(List<FileEntry> entries) =>
+      BrowserEntryActions.downloadEntries(
+        context,
+        ref,
+        entries: entries,
+        fallbackSrcDir: ref.read(browserProvider).path,
+        isMobileOverride: true,
+      );
 
   Future<void> _promptUploadMobile(BuildContext context) =>
       BrowserEntryActions.promptUpload(

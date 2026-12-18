@@ -46,6 +46,8 @@ class BreadcrumbBar extends StatefulWidget {
     this.isFavorite,
     this.onToggleFavorite,
     this.favoriteTooltip,
+    this.crumbBuilder,
+    this.touchTargets,
     super.key,
   });
 
@@ -85,6 +87,15 @@ class BreadcrumbBar extends StatefulWidget {
 
   /// Optional tooltip for the favorite star button.
   final String? favoriteTooltip;
+
+  /// Optional wrapper applied to each directory breadcrumb chip (root and path
+  /// segments, skipping [hubLabel]), e.g. Desktop drag-and-drop targets.
+  final Widget Function(BuildContext context, String targetPath, Widget child)?
+  crumbBuilder;
+
+  /// Controls 48×48dp touch targets for mobile/touch platforms.
+  /// Defaults to `true` on non-compact Android/iOS surfaces and `false` on Desktop.
+  final bool? touchTargets;
 
   @override
   State<BreadcrumbBar> createState() => _BreadcrumbBarState();
@@ -262,6 +273,11 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isZh = Localizations.maybeLocaleOf(context)?.languageCode == 'zh';
+    final useTouchTargets =
+        widget.touchTargets ??
+        (!widget.compact &&
+            (theme.platform == TargetPlatform.android ||
+                theme.platform == TargetPlatform.iOS));
     if (_editing && widget.allowEdit) {
       return KeyboardListener(
         focusNode: _escapeKeyNode,
@@ -272,7 +288,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
           }
         },
         child: SizedBox(
-          height: widget.compact ? 30 : 34,
+          height: useTouchTargets ? 48 : (widget.compact ? 30 : 34),
           child: TextField(
             controller: _controller,
             focusNode: _focusNode,
@@ -303,6 +319,10 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
         .split('/')
         .where((segment) => segment.isNotEmpty)
         .toList();
+    Widget wrapCrumb(String targetPath, Widget crumb) =>
+        widget.crumbBuilder != null
+        ? widget.crumbBuilder!(context, targetPath, crumb)
+        : crumb;
     final children = <Widget>[
       if (widget.hubLabel != null && widget.onOpenHub != null) ...[
         _Crumb(
@@ -310,6 +330,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
           icon: Icons.hub_outlined,
           onTap: widget.onOpenHub!,
           isLast: false,
+          touchTarget: useTouchTargets,
         ),
         Icon(
           Icons.chevron_right,
@@ -317,11 +338,15 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
           color: theme.colorScheme.onSurfaceVariant,
         ),
       ],
-      _Crumb(
-        label: widget.rootLabel,
-        icon: Icons.storage_outlined,
-        onTap: () => widget.onNavigate(root),
-        isLast: segments.isEmpty,
+      wrapCrumb(
+        root,
+        _Crumb(
+          label: widget.rootLabel,
+          icon: Icons.storage_outlined,
+          onTap: () => widget.onNavigate(root),
+          isLast: segments.isEmpty,
+          touchTarget: useTouchTargets,
+        ),
       ),
     ];
     var accumulated = root == '/' ? '' : root;
@@ -338,10 +363,14 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
           ),
         )
         ..add(
-          _Crumb(
-            label: segments[index],
-            onTap: () => widget.onNavigate(target),
-            isLast: isLast,
+          wrapCrumb(
+            target,
+            _Crumb(
+              label: segments[index],
+              onTap: () => widget.onNavigate(target),
+              isLast: isLast,
+              touchTarget: useTouchTargets,
+            ),
           ),
         );
     }
@@ -391,6 +420,12 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
         final showRefreshBtn =
             widget.onRefresh != null && constraints.maxWidth >= 112;
         final starred = widget.isFavorite ?? false;
+        final btnConstraints = useTouchTargets
+            ? const BoxConstraints(minWidth: 48, minHeight: 48)
+            : const BoxConstraints(minWidth: 28, minHeight: 28);
+        final btnDensity = useTouchTargets
+            ? VisualDensity.standard
+            : VisualDensity.compact;
         return Row(
           children: [
             Expanded(
@@ -407,7 +442,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
                 onPressed: widget.onToggleFavorite,
                 icon: Icon(
                   starred ? Icons.star_rounded : Icons.star_border_rounded,
-                  size: 16,
+                  size: useTouchTargets ? 20 : 16,
                   color: starred
                       ? (Theme.of(context).brightness == Brightness.dark
                             ? const Color(0xFFFBBF24)
@@ -420,44 +455,50 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
                         ? (AppStrings.l10nFor(isZh).removeFromFavorites)
                         : (AppStrings.l10nFor(isZh).favoriteFolder)),
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                visualDensity: VisualDensity.compact,
+                constraints: btnConstraints,
+                visualDensity: btnDensity,
               ),
             if (showEditBtn)
               IconButton(
                 onPressed: _startEditing,
-                icon: const Icon(Icons.edit_outlined, size: 15),
+                icon: Icon(
+                  Icons.edit_outlined,
+                  size: useTouchTargets ? 18 : 15,
+                ),
                 tooltip: AppStrings.l10nFor(isZh).editPath,
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                visualDensity: VisualDensity.compact,
+                constraints: btnConstraints,
+                visualDensity: btnDensity,
               ),
             if (showRefreshBtn)
               IconButton(
                 onPressed: widget.onRefresh,
-                icon: const Icon(Icons.refresh, size: 17),
+                icon: Icon(Icons.refresh, size: useTouchTargets ? 20 : 17),
                 tooltip: AppStrings.l10nFor(isZh).refresh,
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                visualDensity: VisualDensity.compact,
+                constraints: btnConstraints,
+                visualDensity: btnDensity,
               ),
           ],
         );
       },
     );
 
-    if (widget.compact) {
+    if (widget.compact && !useTouchTargets) {
       return SizedBox(height: 30, child: barContent);
     }
 
     return Container(
-      height: 34,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      decoration: BoxDecoration(
-        color: AppTheme.panelSurface(context).withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-        border: Border.all(color: AppTheme.hairline(context)),
-      ),
+      constraints: BoxConstraints(minHeight: useTouchTargets ? 50 : 34),
+      height: useTouchTargets ? null : 34,
+      padding: EdgeInsets.symmetric(horizontal: useTouchTargets ? 4 : 6),
+      decoration: widget.compact
+          ? null
+          : BoxDecoration(
+              color: AppTheme.panelSurface(context).withValues(alpha: 0.72),
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              border: Border.all(color: AppTheme.hairline(context)),
+            ),
       child: barContent,
     );
   }
@@ -469,40 +510,51 @@ class _Crumb extends StatelessWidget {
     required this.onTap,
     required this.isLast,
     this.icon,
+    this.touchTarget = false,
   });
 
   final String label;
   final VoidCallback onTap;
   final bool isLast;
   final IconData? icon;
+  final bool touchTarget;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final content = Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: touchTarget ? 10 : 6,
+        vertical: touchTarget ? 6 : 4,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 14, color: theme.colorScheme.onSurfaceVariant),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: isLast ? FontWeight.w600 : FontWeight.w400,
+              color: isLast
+                  ? theme.colorScheme.onSurface
+                  : theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
     return InkWell(
       borderRadius: BorderRadius.circular(AppTheme.radiusSm),
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 14, color: theme.colorScheme.onSurfaceVariant),
-              const SizedBox(width: 4),
-            ],
-            Text(
-              label,
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontWeight: isLast ? FontWeight.w600 : FontWeight.w400,
-                color: isLast
-                    ? theme.colorScheme.onSurface
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-      ),
+      child: touchTarget
+          ? ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              child: Center(child: content),
+            )
+          : content,
     );
   }
 }

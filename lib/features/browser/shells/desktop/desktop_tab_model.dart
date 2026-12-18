@@ -78,8 +78,11 @@ class DesktopBrowserTab {
   /// Per-tab selected entry paths.
   final Set<String> selectedPaths = <String>{};
 
-  /// Per-tab Shift-click selection anchor index.
-  int? lastAnchorIndex;
+  /// Per-tab Shift-click / Shift-arrow selection anchor entry path.
+  String? selectionAnchorPath;
+
+  /// Per-tab active virtual keyboard cursor index in visible entries.
+  int? focusedIndex;
 
   /// Per-tab typed navigation back history stack.
   final List<DesktopNavEntry> navBackStack = <DesktopNavEntry>[];

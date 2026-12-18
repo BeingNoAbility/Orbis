@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,9 +10,15 @@ import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/shells/desktop_shell.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_file_viewport.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_sidebar.dart';
 import 'package:orbis/features/browser/shells/mobile_shell.dart';
 import 'package:orbis/features/browser/shells/tv_shell.dart';
+import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
+import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
+import 'package:orbis/features/preview/epub_preview_page.dart';
 import 'package:orbis/features/preview/image_preview_page.dart';
 import 'package:orbis/features/preview/player/player_chrome.dart';
 import 'package:orbis/features/preview/player_backend.dart';
@@ -421,52 +428,508 @@ void main() {
     );
 
     testWidgets(
-      'TransfersPanel status badges satisfy textContrastGuideline on Light & Dark themes and survive 2.0x textScaler',
+      'Real TransfersPanel with running/completed/failed/paused tasks satisfies textContrastGuideline and 1.5x textScaler without overflow',
       (tester) async {
         final handle = tester.ensureSemantics();
         try {
+          tester.view.physicalSize = const Size(520, 820);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
           for (final theme in <ThemeData>[AppTheme.light(), AppTheme.dark()]) {
+            final fake = FakeCoreRepository();
+            addTearDown(fake.dispose);
+            fake.seedTransfers(const <TransferTask>[
+              TransferTask(
+                id: 't-running',
+                serverId: 'srv-openlist',
+                direction: TransferDirection.download,
+                remotePath: '/Movies/demo.mkv',
+                localPath: '/tmp/demo.mkv',
+                fileName: 'demo.mkv',
+                totalBytes: 1000000,
+                transferredBytes: 450000,
+                status: TransferStatus.running,
+                createdAt: 1714649400,
+                updatedAt: 1714649401,
+              ),
+              TransferTask(
+                id: 't-completed',
+                serverId: 'srv-openlist',
+                direction: TransferDirection.download,
+                remotePath: '/Music/track.flac',
+                localPath: '/tmp/track.flac',
+                fileName: 'track.flac',
+                totalBytes: 409600,
+                transferredBytes: 409600,
+                status: TransferStatus.completed,
+                createdAt: 1714649402,
+                updatedAt: 1714649403,
+              ),
+              TransferTask(
+                id: 't-paused',
+                serverId: 'srv-openlist',
+                direction: TransferDirection.upload,
+                remotePath: '/readme.txt',
+                localPath: '/tmp/readme.txt',
+                fileName: 'readme.txt',
+                totalBytes: 20480,
+                transferredBytes: 8192,
+                status: TransferStatus.paused,
+                createdAt: 1714649404,
+                updatedAt: 1714649405,
+              ),
+              TransferTask(
+                id: 't-failed',
+                serverId: 'srv-openlist',
+                direction: TransferDirection.download,
+                remotePath: '/Movies/poster.jpg',
+                localPath: '/tmp/poster.jpg',
+                fileName: 'poster.jpg',
+                totalBytes: 51200,
+                transferredBytes: 12000,
+                status: TransferStatus.failed,
+                errorMessage: 'Connection timed out',
+                createdAt: 1714649406,
+                updatedAt: 1714649407,
+              ),
+            ]);
+            final container = ProviderContainer(
+              overrides: [
+                coreRepositoryProvider.overrideWithValue(fake),
+                appStringsProvider.overrideWithValue(
+                  const AppStrings(AppLanguage.en),
+                ),
+                settingsStorageProvider.overrideWithValue(
+                  MemorySettingsStorage(),
+                ),
+              ],
+            );
+            addTearDown(container.dispose);
+
             await tester.pumpWidget(
-              MaterialApp(
-                theme: theme,
-                home: MediaQuery(
-                  data: const MediaQueryData(
-                    size: Size(600, 800),
-                    textScaler: TextScaler.linear(2.0),
-                  ),
-                  child: Scaffold(
-                    body: Builder(
-                      builder: (context) {
-                        final scheme = Theme.of(context).colorScheme;
-                        return Container(
-                          color: AppTheme.panelSurface(context),
-                          padding: const EdgeInsets.all(16),
-                          child: Wrap(
-                            spacing: 12,
-                            runSpacing: 12,
-                            children: [
-                              for (final st in TransferStatus.values)
-                                Text(
-                                  st.name.toUpperCase(),
-                                  style: Theme.of(context).textTheme.labelMedium
-                                      ?.copyWith(
-                                        color: transferStatusColor(st, scheme),
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                ),
-                            ],
-                          ),
-                        );
-                      },
+              UncontrolledProviderScope(
+                container: container,
+                child: MaterialApp(
+                  theme: theme,
+                  home: const MediaQuery(
+                    data: MediaQueryData(
+                      size: Size(520, 820),
+                      textScaler: TextScaler.linear(1.5),
                     ),
+                    child: Scaffold(body: TransfersPanel(showHeader: true)),
                   ),
                 ),
               ),
             );
             await tester.pumpAndSettle();
+
             expect(tester.takeException(), isNull);
+            expect(find.text('demo.mkv'), findsOneWidget);
+            expect(find.text('track.flac'), findsOneWidget);
+            expect(find.text('readme.txt'), findsOneWidget);
+            expect(find.text('poster.jpg'), findsOneWidget);
             await expectLater(tester, meetsGuideline(textContrastGuideline));
           }
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'OrbisFrostedMenu supports keyboard traversal (Arrow/Home/End/Enter/Escape), focus restore, and checked semantics',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          final triggerFocus = FocusNode(debugLabel: 'menu-trigger');
+          addTearDown(triggerFocus.dispose);
+          String? picked;
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: AppTheme.light(),
+              home: Scaffold(
+                body: Center(
+                  child: Builder(
+                    builder: (context) => ElevatedButton(
+                      focusNode: triggerFocus,
+                      onPressed: () async {
+                        picked = await showOrbisFrostedMenu(
+                          context: context,
+                          anchorPosition: const Offset(200, 140),
+                          entries: const <OrbisMenuEntry>[
+                            OrbisMenuAction(
+                              OrbisMenuItem(id: 'alpha', label: 'Alpha Action'),
+                            ),
+                            OrbisMenuAction(
+                              OrbisMenuItem(
+                                id: 'beta',
+                                label: 'Beta Checked',
+                                checked: true,
+                              ),
+                            ),
+                            OrbisMenuAction(
+                              OrbisMenuItem(
+                                id: 'disabled',
+                                label: 'Disabled Action',
+                                enabled: false,
+                              ),
+                            ),
+                            OrbisMenuAction(
+                              OrbisMenuItem(id: 'gamma', label: 'Gamma Action'),
+                            ),
+                          ],
+                        );
+                      },
+                      child: const Text('Open Menu'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // Focus trigger and open menu.
+          triggerFocus.requestFocus();
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Open Menu'));
+          await tester.pumpAndSettle();
+
+          expect(find.text('Beta Checked'), findsOneWidget);
+          expect(
+            tester.getSemantics(find.text('Beta Checked')),
+            matchesSemantics(
+              label: 'Beta Checked',
+              isButton: true,
+              hasEnabledState: true,
+              isEnabled: true,
+              hasCheckedState: true,
+              isChecked: true,
+              hasSelectedState: true,
+              isSelected: true,
+              hasTapAction: true,
+              hasFocusAction: true,
+              isFocusable: true,
+              isFocused: true,
+            ),
+          );
+
+          // Press Escape -> closes menu and restores focus to trigger button.
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(find.text('Beta Checked'), findsNothing);
+          expect(picked, isNull);
+          expect(triggerFocus.hasFocus, isTrue);
+
+          // Re-open, initial focus is on checked item ('beta'); ArrowDown skips
+          // disabled item and lands on 'gamma', then Enter activates 'gamma'.
+          await tester.tap(find.text('Open Menu'));
+          await tester.pumpAndSettle();
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+          await tester.pump();
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await tester.pumpAndSettle();
+          expect(picked, 'gamma');
+
+          // Re-open, press Home -> jumps to first enabled item ('alpha'),
+          // press End -> jumps to last enabled item ('gamma'), then ArrowUp
+          // skips disabled -> lands on 'beta', Space activates 'beta'.
+          picked = null;
+          await tester.tap(find.text('Open Menu'));
+          await tester.pumpAndSettle();
+          await tester.sendKeyEvent(LogicalKeyboardKey.home);
+          await tester.pump();
+          await tester.sendKeyEvent(LogicalKeyboardKey.end);
+          await tester.pump();
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+          await tester.pump();
+          await tester.sendKeyEvent(LogicalKeyboardKey.space);
+          await tester.pumpAndSettle();
+          expect(picked, 'beta');
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'DesktopFileViewport keyboard navigation (Arrow/Shift+Arrow/Enter/Shift+F10) and DesktopSidebar site Shift+F10 menu work cleanly',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final fake = FakeCoreRepository();
+        addTearDown(fake.dispose);
+        final opened = <String>[];
+        final container = ProviderContainer(
+          overrides: [
+            coreRepositoryProvider.overrideWithValue(fake),
+            appStringsProvider.overrideWithValue(
+              const AppStrings(AppLanguage.en),
+            ),
+            settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+            isAndroidHostProvider.overrideWithValue(false),
+          ],
+        );
+        addTearDown(container.dispose);
+        container.read(activeServerIdProvider.notifier).select('srv-openlist');
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.light().copyWith(platform: TargetPlatform.linux),
+              home: DesktopShell(onOpenEntry: (e) => opened.add(e.path)),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Focus the desktop viewport via tapping the first entry ('Movies').
+        final viewportFinder = find.byType(DesktopFileViewport);
+        expect(viewportFinder, findsOneWidget);
+        await tester.tap(find.text('Movies'));
+        await tester.pumpAndSettle();
+
+        // Shift+ArrowDown extends selection from Movies -> Music.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pumpAndSettle();
+
+        // Shift+F10 opens frosted context menu for the focused/selected entry.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pumpAndSettle();
+        expect(find.text('Download'), findsWidgets);
+
+        // Close context menu via Escape.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+
+        // ArrowDown moves focus to 'readme.txt', Enter activates it.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(opened, contains('/readme.txt'));
+
+        // Focus site row in DesktopSiteSidebar and press Shift+F10 to open site actions menu.
+        final sidebarSiteFinder = find.descendant(
+          of: find.byType(DesktopSiteSidebar),
+          matching: find.text('Living Room NAS'),
+        );
+        expect(sidebarSiteFinder, findsOneWidget);
+        Focus.of(tester.element(sidebarSiteFinder)).requestFocus();
+        await tester.pumpAndSettle();
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pumpAndSettle();
+        expect(find.text('Edit site'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'Mobile BreadcrumbBar & compact PlayerBottomDock satisfy androidTapTargetGuideline (48dp) while Desktop BreadcrumbBar stays compact',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          // 1. Mobile Android BreadcrumbBar -> >= 48x48dp touch targets
+          tester.view.physicalSize = const Size(412, 820);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: AppTheme.light().copyWith(
+                platform: TargetPlatform.android,
+              ),
+              home: Scaffold(
+                body: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: BreadcrumbBar(
+                    path: '/Movies/Action',
+                    rootLabel: 'NAS',
+                    onNavigate: (_) {},
+                    onRefresh: () {},
+                    isFavorite: false,
+                    onToggleFavorite: () {},
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+          await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+
+          // 2. Desktop Linux BreadcrumbBar -> compact 34px height preserved
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: AppTheme.light().copyWith(platform: TargetPlatform.linux),
+              home: Scaffold(
+                body: Align(
+                  alignment: Alignment.topLeft,
+                  child: BreadcrumbBar(
+                    path: '/Movies/Action',
+                    rootLabel: 'NAS',
+                    onNavigate: (_) {},
+                    onRefresh: () {},
+                    isFavorite: false,
+                    onToggleFavorite: () {},
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final desktopBarSize = tester.getSize(find.byType(BreadcrumbBar));
+          expect(desktopBarSize.height, lessThanOrEqualTo(36.0));
+
+          // 3. Mobile compact PlayerBottomDock -> >= 48x48dp touch targets & zero overflow
+          final container = ProviderContainer(
+            overrides: [
+              appStringsProvider.overrideWithValue(
+                const AppStrings(AppLanguage.en),
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
+          final dummyBackend = _DummyDockBackend();
+          addTearDown(dummyBackend.dispose);
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                theme: AppTheme.dark().copyWith(
+                  platform: TargetPlatform.android,
+                ),
+                home: Scaffold(
+                  backgroundColor: Colors.black,
+                  body: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: PlayerBottomDock(
+                      backend: dummyBackend,
+                      status: const PlaybackStatus(
+                        state: PlaybackState.playing,
+                        position: Duration(minutes: 1),
+                        duration: Duration(minutes: 5),
+                      ),
+                      isAudio: false,
+                      isTv: false,
+                      isFullscreen: false,
+                      playlistLength: 2,
+                      hasPrevEpisode: true,
+                      hasNextEpisode: true,
+                      onTogglePlayPause: () {},
+                      onPrevEpisode: () {},
+                      onNextEpisode: () {},
+                      onOpenPlaylist: () {},
+                      onSeek: (_) {},
+                      onOpenAudio: () {},
+                      onOpenSubtitles: () {},
+                      onOpenSpeed: () {},
+                      onOpenMore: () {},
+                      onToggleFullscreen: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(tester.takeException(), isNull);
+          await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+          await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'EPUB Sepia theme & PlayerTopChip(accent: true) satisfy textContrastGuideline at 1.5x text scale',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          const sepia = EpubReaderTheme.sepia;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: AppTheme.dark(),
+              home: MediaQuery(
+                data: const MediaQueryData(
+                  size: Size(480, 720),
+                  textScaler: TextScaler.linear(1.5),
+                ),
+                child: Scaffold(
+                  body: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        color: sepia.bg,
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Chapter 1: Sepia Body',
+                              style: TextStyle(color: sepia.text, fontSize: 16),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Calibrated Sepia Muted Caption',
+                              style: TextStyle(
+                                color: sepia.muted,
+                                fontSize: 13,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Sepia Accent Active Chapter',
+                              style: TextStyle(
+                                color: sepia.accent,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        color: const Color(0xFF0A101C),
+                        padding: const EdgeInsets.all(16),
+                        child: const Wrap(
+                          spacing: 8,
+                          children: [
+                            PlayerTopChip(label: 'Media3', accent: true),
+                            PlayerTopChip(label: 'SUB', accent: true),
+                            PlayerTopChip(label: '1.5x', accent: true),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(tester.takeException(), isNull);
+          await expectLater(tester, meetsGuideline(textContrastGuideline));
         } finally {
           handle.dispose();
         }

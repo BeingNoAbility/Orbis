@@ -8,6 +8,7 @@
 #include <cstring>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -78,8 +79,10 @@ std::wstring Utf8ToWide(const std::string& utf8) {
       CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
   if (needed <= 0) return L"";
   std::wstring wide(static_cast<size_t>(needed), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
-                      wide.data(), needed);
+  const int written = MultiByteToWideChar(
+      CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(),
+      needed);
+  if (written <= 0) return L"";
   return wide;
 }
 
@@ -92,6 +95,41 @@ std::optional<std::string> ReadShellItemPath(IShellItem* item) {
   std::string utf8 = Utf8FromUtf16(raw_path);
   CoTaskMemFree(raw_path);
   return utf8;
+}
+
+void ApplyInitialDirectory(IFileDialog* dialog,
+                           const std::string& initial_directory) {
+  if (!dialog || initial_directory.empty() ||
+      initial_directory.find('\0') != std::string::npos ||
+      initial_directory.find_first_not_of(" \t\r\n") == std::string::npos) {
+    return;
+  }
+  std::wstring wdir = Utf8ToWide(initial_directory);
+  if (wdir.empty()) return;
+  for (wchar_t& ch : wdir) {
+    if (ch == L'/') ch = L'\\';
+  }
+  // Canonicalize relative paths, `.`/`..` segments, and duplicate interior
+  // separators so SHCreateItemFromParsingName succeeds on any valid Win32 path.
+  const DWORD full_len = GetFullPathNameW(wdir.c_str(), 0, nullptr, nullptr);
+  if (full_len == 0) return;
+  std::wstring full(static_cast<size_t>(full_len), L'\0');
+  const DWORD written =
+      GetFullPathNameW(wdir.c_str(), full_len, full.data(), nullptr);
+  if (written == 0 || written >= full_len) return;
+  full.resize(static_cast<size_t>(written));
+  const DWORD attrs = GetFileAttributesW(full.c_str());
+  if (attrs == INVALID_FILE_ATTRIBUTES ||
+      (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+    return;
+  }
+  IShellItem* folder = nullptr;
+  if (SUCCEEDED(SHCreateItemFromParsingName(full.c_str(), nullptr,
+                                            IID_PPV_ARGS(&folder))) &&
+      folder != nullptr) {
+    dialog->SetFolder(folder);
+    folder->Release();
+  }
 }
 }  // namespace
 
@@ -169,7 +207,9 @@ void FlutterWindow::SetupWindowChannel() {
         } else if (call.method_name() == "pickSaveFile") {
           const std::string name = ReadStringArg(args, "suggestedName");
           const std::string title = ReadStringArg(args, "title");
-          auto chosen = PickSaveFile(name, title);
+          const std::string initial_dir =
+              ReadStringArg(args, "initialDirectory");
+          auto chosen = PickSaveFile(name, title, initial_dir);
           if (chosen.has_value()) {
             result->Success(flutter::EncodableValue(*chosen));
           } else {
@@ -187,7 +227,9 @@ void FlutterWindow::SetupWindowChannel() {
           result->Success(flutter::EncodableValue(list));
         } else if (call.method_name() == "pickDirectory") {
           const std::string title = ReadStringArg(args, "title");
-          auto chosen = PickDirectory(title);
+          const std::string initial_dir =
+              ReadStringArg(args, "initialDirectory");
+          auto chosen = PickDirectory(title, initial_dir);
           if (chosen.has_value()) {
             result->Success(flutter::EncodableValue(*chosen));
           } else {
@@ -289,7 +331,8 @@ bool FlutterWindow::RevealInFileManager(const std::string& path) {
 }
 
 std::optional<std::string> FlutterWindow::PickSaveFile(
-    const std::string& suggested_name, const std::string& title) {
+    const std::string& suggested_name, const std::string& title,
+    const std::string& initial_directory) {
   IFileSaveDialog* dialog = nullptr;
   HRESULT hr = CoCreateInstance(CLSID_FileSaveDialog, nullptr,
                                 CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
@@ -299,6 +342,7 @@ std::optional<std::string> FlutterWindow::PickSaveFile(
     const std::wstring wtitle = Utf8ToWide(title);
     dialog->SetTitle(wtitle.c_str());
   }
+  ApplyInitialDirectory(dialog, initial_directory);
   if (!suggested_name.empty()) {
     const std::wstring wname = Utf8ToWide(suggested_name);
     dialog->SetFileName(wname.c_str());
@@ -359,7 +403,7 @@ std::vector<std::string> FlutterWindow::PickOpenFiles(const std::string& title,
 }
 
 std::optional<std::string> FlutterWindow::PickDirectory(
-    const std::string& title) {
+    const std::string& title, const std::string& initial_directory) {
   IFileOpenDialog* dialog = nullptr;
   HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr,
                                 CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
@@ -373,6 +417,7 @@ std::optional<std::string> FlutterWindow::PickDirectory(
     const std::wstring wtitle = Utf8ToWide(title);
     dialog->SetTitle(wtitle.c_str());
   }
+  ApplyInitialDirectory(dialog, initial_directory);
   std::optional<std::string> result;
   if (SUCCEEDED(dialog->Show(GetHandle()))) {
     IShellItem* item = nullptr;

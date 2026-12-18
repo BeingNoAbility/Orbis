@@ -15,12 +15,33 @@ extension _DesktopShellToolbar on _DesktopShellState {
         FocusManager.instance.primaryFocus?.context
                 ?.findAncestorWidgetOfExactType<EditableText>() !=
             null;
-    if (editingText) return KeyEventResult.ignored;
+    if (editingText) {
+      if (event.logicalKey == LogicalKeyboardKey.escape &&
+          _searchFocus.hasFocus) {
+        _clearFilterState();
+        if (_narrowPrimarySearchOpen) {
+          _updateState(() => _narrowPrimarySearchOpen = false);
+        }
+        _primaryViewportFocus.requestFocus();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
 
     final notifier = ref.read(browserProvider.notifier);
     final shortcuts = ref.read(appSettingsProvider).shortcuts;
     bool hit(String id, String fallback) =>
         ShortcutMatcher.matchesEvent(event, shortcuts[id] ?? fallback);
+
+    // F6 toggles active keyboard focus between Primary and Split Secondary panes.
+    if (_splitViewOpen && event.logicalKey == LogicalKeyboardKey.f6) {
+      if (_splitScopeNode.hasFocus) {
+        _primaryViewportFocus.requestFocus();
+      } else {
+        _splitScopeNode.requestFocus();
+      }
+      return KeyEventResult.handled;
+    }
 
     if (hit('toggleTransfers', 'Ctrl+J')) {
       _toggleTransferDrawer();
@@ -29,7 +50,7 @@ extension _DesktopShellToolbar on _DesktopShellState {
     if (_splitViewOpen && _splitScopeNode.hasFocus) {
       // Secondary Split View pane owns its own scoped file shortcuts.
       if (hit('toggleSplitView', 'Ctrl+\\')) {
-        _updateState(() => _splitViewOpen = false);
+        _setSplitViewOpen(false);
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
@@ -81,10 +102,7 @@ extension _DesktopShellToolbar on _DesktopShellState {
       return KeyEventResult.handled;
     }
     if (hit('toggleSplitView', 'Ctrl+\\')) {
-      _updateState(() {
-        _splitViewOpen = !_splitViewOpen;
-        if (_splitViewOpen) _inspectorOpen = false;
-      });
+      _setSplitViewOpen(!_splitViewOpen);
       return KeyEventResult.handled;
     }
     if (hit('toggleViewMode', 'Ctrl+Shift+V')) {
@@ -164,7 +182,9 @@ extension _DesktopShellToolbar on _DesktopShellState {
       // WCAG 2.1.1 Keyboard: never hijack Enter when focus rests on a child button
       // or interactive control (only activate file open when the shell itself has focus).
       final primaryFocus = FocusManager.instance.primaryFocus;
-      if (primaryFocus == _shellFocus || primaryFocus == null) {
+      if (primaryFocus == _shellFocus ||
+          primaryFocus == _primaryViewportFocus ||
+          primaryFocus == null) {
         final picked = _selectedEntries(state);
         if (picked.length == 1) {
           _open(picked.first);
@@ -362,6 +382,25 @@ extension _DesktopShellToolbar on _DesktopShellState {
                         rootLabel: rootCrumbLabel,
                         onNavigate: notifier.navigateTo,
                         onRefresh: notifier.refresh,
+                        crumbBuilder: activeServerId == null
+                            ? null
+                            : (crumbCtx, targetPath, crumbChild) =>
+                                  DesktopBreadcrumbDropTarget(
+                                    dstServerId: activeServerId,
+                                    targetPath: targetPath,
+                                    evaluateDrop: (payload, dstDir) =>
+                                        _evaluatePrimaryDrop(payload, dstDir),
+                                    onAcceptDrop: (payload, dstDir, isMove) =>
+                                        unawaited(
+                                          _handleDropIntoPrimary(
+                                            context,
+                                            payload,
+                                            dstDir,
+                                            isMove: isMove,
+                                          ),
+                                        ),
+                                    child: crumbChild,
+                                  ),
                         isFavorite: isCurrentDirStarred,
                         favoriteTooltip: isCurrentDirStarred
                             ? (strings.l10n.removeFolderFromFavorites)
@@ -578,14 +617,10 @@ extension _DesktopShellToolbar on _DesktopShellState {
                     visualDensity: density,
                     onPressed: () {
                       final next = !_inspectorOpen;
-                      _updateState(() {
-                        _inspectorOpen = next;
-                        // Close Split View when explicitly opening Inspector so
-                        // the button always provides immediate visible feedback.
-                        if (next && _splitViewOpen) {
-                          _splitViewOpen = false;
-                        }
-                      });
+                      _updateState(() => _inspectorOpen = next);
+                      if (next && _splitViewOpen) {
+                        _setSplitViewOpen(false);
+                      }
                       if (next && MediaQuery.sizeOf(context).width < 1480) {
                         ref
                             .read(transferDrawerProvider.notifier)
@@ -797,12 +832,10 @@ extension _DesktopShellToolbar on _DesktopShellState {
                             notifier.sortBy(SortField.modifiedAt);
                           case 'inspector':
                             final next = !_inspectorOpen;
-                            _updateState(() {
-                              _inspectorOpen = next;
-                              if (next && _splitViewOpen) {
-                                _splitViewOpen = false;
-                              }
-                            });
+                            _updateState(() => _inspectorOpen = next);
+                            if (next && _splitViewOpen) {
+                              _setSplitViewOpen(false);
+                            }
                             if (next &&
                                 MediaQuery.sizeOf(context).width < 1480) {
                               ref

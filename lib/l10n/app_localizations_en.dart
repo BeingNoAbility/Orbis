@@ -3274,4 +3274,115 @@ class AppLocalizationsEn extends AppLocalizations {
   String anomalyDecoderFallbackTrackMedia3(Object codec, Object track) {
     return 'Audio codec ($codec) unsupported — switched to $track (switch to Media3 for native decoding)';
   }
+
+  @override
+  String dragMoveItemsTo(int count, Object target) {
+    return 'Move $count item(s) to $target';
+  }
+
+  @override
+  String dragCopyItemsTo(int count, Object target) {
+    return 'Copy $count item(s) to $target';
+  }
+
+  @override
+  String dragMoveSingleTo(Object target) {
+    return 'Move to $target';
+  }
+
+  @override
+  String dragCopySingleTo(Object target) {
+    return 'Copy to $target';
+  }
+
+  @override
+  String get dragMoveLabel => 'Move';
+
+  @override
+  String get dragCopyLabel => 'Copy';
+
+  @override
+  String get dragHoldCtrlToCopy => 'Hold Ctrl to copy';
+
+  @override
+  String get dragHoldOptionToCopy => 'Hold Option to copy';
+
+  @override
+  String get dragCannotDropHere => 'Cannot drop here';
+
+  @override
+  String get siteActionsTooltip => 'Site actions';
+
+  @override
+  String get localRootActionsTooltip => 'Location actions';
+
+  @override
+  String get downloadDirectoryTitle => 'Default Download Directory';
+
+  @override
+  String get downloadDirectorySubtitleAsk => 'Ask where to save every time';
+
+  @override
+  String downloadDirectorySubtitleAuto(Object dir) {
+    return 'Save directly to $dir';
+  }
+
+  @override
+  String get downloadModeAskEveryTime => 'Ask every time';
+
+  @override
+  String get downloadModeDirectSave => 'Save to default directory';
+
+  @override
+  String get downloadDirChange => 'Change Folder';
+
+  @override
+  String get downloadDirResetDefault => 'Reset to Default';
+
+  @override
+  String downloadDirPlatformDefault(Object dir) {
+    return 'Platform Default ($dir)';
+  }
+
+  @override
+  String downloadDirFallbackNotice(Object configured, Object fallback) {
+    return 'Configured download folder \"$configured\" is unavailable or read-only; saved to \"$fallback\" instead.';
+  }
+
+  @override
+  String get downloadDirNeedAllFilesNotice =>
+      'Grant All-Files Access permission to choose a custom folder outside app storage.';
+
+  @override
+  String get chooseDefaultDownloadFolder => 'Choose Default Download Folder';
+
+  @override
+  String get useThisFolder => 'Use This Folder';
+
+  @override
+  String get defaultExternalVideoPlayer => 'Default External Video Player';
+
+  @override
+  String get defaultExternalAudioPlayer => 'Default External Audio Player';
+
+  @override
+  String get externalPlayerAskEveryTime => 'Ask every time (System chooser)';
+
+  @override
+  String get externalPlayerNoAppsFound =>
+      'No compatible external players detected on this device.';
+
+  @override
+  String externalPlayerUnavailableFallback(Object name) {
+    return 'Previous default player \"$name\" is no longer available — switched back to system chooser.';
+  }
+
+  @override
+  String get externalPlayerChooseVideo => 'Choose Default Video Player';
+
+  @override
+  String get externalPlayerChooseAudio => 'Choose Default Audio Player';
+
+  @override
+  String get externalPlayerDetectedApps => 'Installed Compatible Players';
 }

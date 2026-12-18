@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/theme/app_theme.dart';
@@ -113,9 +115,10 @@ Future<String?> showOrbisFrostedMenu({
   double maxWidth = 276,
   bool preferAbove = false,
   bool alignRight = false,
-}) {
-  if (entries.isEmpty) return Future<String?>.value();
-  return showGeneralDialog<String>(
+}) async {
+  if (entries.isEmpty) return null;
+  final previousFocus = FocusManager.instance.primaryFocus;
+  final result = await showGeneralDialog<String>(
     context: context,
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
@@ -128,56 +131,12 @@ Future<String?> showOrbisFrostedMenu({
         anchor: anchorPosition,
         preferAbove: preferAbove,
         alignRight: alignRight,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            minWidth: minWidth,
-            maxWidth: maxWidth,
-            maxHeight: MediaQuery.sizeOf(dialogCtx).height * 0.74,
-          ),
-          child: AppTheme.frostedPanel(
-            dialogCtx,
-            borderRadius: AppTheme.radiusXl,
-            blurSigma: 20,
-            elevated: true,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final entry in entries)
-                    switch (entry) {
-                      OrbisMenuDivider() => Padding(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 4,
-                          horizontal: 6,
-                        ),
-                        child: Divider(
-                          height: 1,
-                          color: Theme.of(dialogCtx).colorScheme.outlineVariant
-                              .withValues(alpha: 0.45),
-                        ),
-                      ),
-                      OrbisMenuHeader(:final label) => Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 6, 10, 3),
-                        child: Text(
-                          label,
-                          style: Theme.of(dialogCtx).textTheme.labelSmall
-                              ?.copyWith(
-                                color: Theme.of(dialogCtx).colorScheme.primary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                        ),
-                      ),
-                      OrbisMenuAction(:final item) => _FrostedMenuRow(
-                        item: item,
-                        onTap: () => Navigator.of(dialogCtx).pop(item.id),
-                      ),
-                    },
-                ],
-              ),
-            ),
-          ),
+        child: _FrostedMenuHost(
+          entries: entries,
+          minWidth: minWidth,
+          maxWidth: maxWidth,
+          onSelect: (id) => Navigator.of(dialogCtx).pop(id),
+          onDismiss: () => Navigator.of(dialogCtx).pop(),
         ),
       );
     },
@@ -199,6 +158,233 @@ Future<String?> showOrbisFrostedMenu({
       );
     },
   );
+  if (result == null &&
+      previousFocus != null &&
+      previousFocus.context?.mounted == true &&
+      previousFocus.canRequestFocus) {
+    previousFocus.requestFocus();
+  }
+  return result;
+}
+
+class _FrostedMenuHost extends StatefulWidget {
+  const _FrostedMenuHost({
+    required this.entries,
+    required this.minWidth,
+    required this.maxWidth,
+    required this.onSelect,
+    required this.onDismiss,
+  });
+
+  final List<OrbisMenuEntry> entries;
+  final double minWidth;
+  final double maxWidth;
+  final ValueChanged<String> onSelect;
+  final VoidCallback onDismiss;
+
+  @override
+  State<_FrostedMenuHost> createState() => _FrostedMenuHostState();
+}
+
+class _FrostedMenuHostState extends State<_FrostedMenuHost> {
+  final FocusScopeNode _menuScopeNode = FocusScopeNode(
+    debugLabel: 'orbis-frosted-menu-scope',
+  );
+  final List<({OrbisMenuItem item, FocusNode node})> _enabledActions =
+      <({OrbisMenuItem item, FocusNode node})>[];
+  final Map<int, FocusNode> _nodeByEntryIndex = <int, FocusNode>{};
+  int _activeIndex = 0;
+  bool _completed = false;
+
+  void _completeSelect(String id) {
+    if (_completed) return;
+    _completed = true;
+    widget.onSelect(id);
+  }
+
+  void _completeDismiss() {
+    if (_completed) return;
+    _completed = true;
+    widget.onDismiss();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    var firstCheckedIdx = -1;
+    for (var i = 0; i < widget.entries.length; i++) {
+      final entry = widget.entries[i];
+      if (entry is OrbisMenuAction && entry.item.enabled) {
+        final node = FocusNode(debugLabel: 'orbis-menu-${entry.item.id}');
+        final actionIdx = _enabledActions.length;
+        if (firstCheckedIdx < 0 && entry.item.checked) {
+          firstCheckedIdx = actionIdx;
+        }
+        _enabledActions.add((item: entry.item, node: node));
+        _nodeByEntryIndex[i] = node;
+      }
+    }
+    _activeIndex = firstCheckedIdx >= 0 ? firstCheckedIdx : 0;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_enabledActions.isNotEmpty) {
+        _focusAction(_activeIndex);
+      } else {
+        _menuScopeNode.requestFocus();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    for (final a in _enabledActions) {
+      a.node.dispose();
+    }
+    _menuScopeNode.dispose();
+    super.dispose();
+  }
+
+  void _focusAction(int index) {
+    if (_enabledActions.isEmpty) return;
+    final next = index % _enabledActions.length;
+    final wrapped = next < 0 ? next + _enabledActions.length : next;
+    _activeIndex = wrapped;
+    final node = _enabledActions[wrapped].node;
+    node.requestFocus();
+    final ctx = node.context;
+    if (ctx != null && ctx.mounted) {
+      unawaited(
+        Scrollable.ensureVisible(
+          ctx,
+          duration: Duration.zero,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        ),
+      );
+      unawaited(
+        Scrollable.ensureVisible(
+          ctx,
+          duration: Duration.zero,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+        ),
+      );
+    }
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape && event is KeyDownEvent) {
+      _completeDismiss();
+      return KeyEventResult.handled;
+    }
+    if (_enabledActions.isEmpty) return KeyEventResult.ignored;
+
+    final focusedIdx = _enabledActions.indexWhere((a) => a.node.hasFocus);
+    final current = focusedIdx >= 0 ? focusedIdx : _activeIndex;
+
+    if (key == LogicalKeyboardKey.arrowDown) {
+      _focusAction(current + 1);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      _focusAction(current - 1);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.home) {
+      _focusAction(0);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.end) {
+      _focusAction(_enabledActions.length - 1);
+      return KeyEventResult.handled;
+    }
+    if (event is KeyDownEvent &&
+        (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter ||
+            key == LogicalKeyboardKey.space)) {
+      _completeSelect(_enabledActions[current].item.id);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      scopesRoute: true,
+      explicitChildNodes: true,
+      child: FocusScope(
+        node: _menuScopeNode,
+        autofocus: true,
+        child: Focus(
+          canRequestFocus: false,
+          onKeyEvent: _handleKeyEvent,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minWidth: widget.minWidth,
+              maxWidth: widget.maxWidth,
+              maxHeight: MediaQuery.sizeOf(context).height * 0.74,
+            ),
+            child: AppTheme.frostedPanel(
+              context,
+              borderRadius: AppTheme.radiusXl,
+              blurSigma: 20,
+              elevated: true,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < widget.entries.length; i++)
+                      switch (widget.entries[i]) {
+                        OrbisMenuDivider() => Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 4,
+                            horizontal: 6,
+                          ),
+                          child: Divider(
+                            height: 1,
+                            color: Theme.of(context).colorScheme.outlineVariant
+                                .withValues(alpha: 0.45),
+                          ),
+                        ),
+                        OrbisMenuHeader(:final label) => Padding(
+                          padding: const EdgeInsets.fromLTRB(10, 6, 10, 3),
+                          child: Text(
+                            label,
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: Theme.of(context).colorScheme.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                          ),
+                        ),
+                        OrbisMenuAction(:final item) => _FrostedMenuRow(
+                          item: item,
+                          focusNode: _nodeByEntryIndex[i],
+                          onFocusChanged: (hasFocus) {
+                            if (hasFocus) {
+                              final idx = _enabledActions.indexWhere(
+                                (a) => identical(a.node, _nodeByEntryIndex[i]),
+                              );
+                              if (idx >= 0) _activeIndex = idx;
+                            }
+                          },
+                          onTap: () => _completeSelect(item.id),
+                        ),
+                      },
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Option A unified anchored frosted-glass entry action popover for Mobile
@@ -505,14 +691,29 @@ class _QuickActionTileButton extends StatelessWidget {
   }
 }
 
-class _FrostedMenuRow extends StatelessWidget {
-  const _FrostedMenuRow({required this.item, required this.onTap});
+class _FrostedMenuRow extends StatefulWidget {
+  const _FrostedMenuRow({
+    required this.item,
+    required this.onTap,
+    this.focusNode,
+    this.onFocusChanged,
+  });
 
   final OrbisMenuItem item;
   final VoidCallback onTap;
+  final FocusNode? focusNode;
+  final ValueChanged<bool>? onFocusChanged;
+
+  @override
+  State<_FrostedMenuRow> createState() => _FrostedMenuRowState();
+}
+
+class _FrostedMenuRowState extends State<_FrostedMenuRow> {
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
+    final item = widget.item;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final baseColor = item.destructive ? scheme.error : scheme.onSurface;
@@ -520,63 +721,86 @@ class _FrostedMenuRow extends StatelessWidget {
         ? baseColor
         : baseColor.withValues(alpha: 0.38);
 
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-      child: InkWell(
+    return Semantics(
+      button: true,
+      enabled: item.enabled,
+      checked: item.checked ? true : null,
+      selected: item.checked,
+      child: Material(
+        color: _focused ? theme.focusColor : Colors.transparent,
         borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-        onTap: item.enabled ? onTap : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-          child: Row(
-            children: [
-              if (item.icon != null) ...[
-                Icon(item.icon, size: 17, color: effectiveColor),
-                const SizedBox(width: 10),
-              ],
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      item.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: effectiveColor,
-                        fontWeight: item.destructive || item.checked
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                      ),
-                    ),
-                    if (item.subtitle != null && item.subtitle!.isNotEmpty)
+        child: InkWell(
+          focusNode: widget.focusNode,
+          canRequestFocus: item.enabled,
+          onFocusChange: (hasFocus) {
+            if (_focused != hasFocus && mounted) {
+              setState(() => _focused = hasFocus);
+            }
+            widget.onFocusChanged?.call(hasFocus);
+          },
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          onTap: item.enabled ? widget.onTap : null,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7.5),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              border: Border.all(
+                color: _focused
+                    ? AppTheme.focusBorder(context)
+                    : Colors.transparent,
+                width: 1.8,
+              ),
+            ),
+            child: Row(
+              children: [
+                if (item.icon != null) ...[
+                  Icon(item.icon, size: 17, color: effectiveColor),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                       Text(
-                        item.subtitle!,
+                        item.label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                          fontSize: 11.5,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: effectiveColor,
+                          fontWeight: item.destructive || item.checked
+                              ? FontWeight.w600
+                              : FontWeight.w500,
                         ),
                       ),
-                  ],
-                ),
-              ),
-              if (item.trailingHint != null) ...[
-                const SizedBox(width: 10),
-                Text(
-                  item.trailingHint!,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
+                      if (item.subtitle != null && item.subtitle!.isNotEmpty)
+                        Text(
+                          item.subtitle!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                            fontSize: 11.5,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
+                if (item.trailingHint != null) ...[
+                  const SizedBox(width: 10),
+                  Text(
+                    item.trailingHint!,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+                if (item.checked) ...[
+                  const SizedBox(width: 8),
+                  Icon(Icons.check_rounded, size: 16, color: scheme.primary),
+                ],
               ],
-              if (item.checked) ...[
-                const SizedBox(width: 8),
-                Icon(Icons.check_rounded, size: 16, color: scheme.primary),
-              ],
-            ],
+            ),
           ),
         ),
       ),

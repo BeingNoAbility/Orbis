@@ -3156,4 +3156,113 @@ class AppLocalizationsZh extends AppLocalizations {
   String anomalyDecoderFallbackTrackMedia3(Object codec, Object track) {
     return '音频编码（$codec）不受支持，已自动切换至 $track（切换 Media3 可原生解码）';
   }
+
+  @override
+  String dragMoveItemsTo(int count, Object target) {
+    return '移动 $count 项至「$target」';
+  }
+
+  @override
+  String dragCopyItemsTo(int count, Object target) {
+    return '复制 $count 项至「$target」';
+  }
+
+  @override
+  String dragMoveSingleTo(Object target) {
+    return '移动至「$target」';
+  }
+
+  @override
+  String dragCopySingleTo(Object target) {
+    return '复制至「$target」';
+  }
+
+  @override
+  String get dragMoveLabel => '移动';
+
+  @override
+  String get dragCopyLabel => '复制';
+
+  @override
+  String get dragHoldCtrlToCopy => '按住 Ctrl 切换为复制';
+
+  @override
+  String get dragHoldOptionToCopy => '按住 Option 切换为复制';
+
+  @override
+  String get dragCannotDropHere => '无法放置到此位置';
+
+  @override
+  String get siteActionsTooltip => '站点操作';
+
+  @override
+  String get localRootActionsTooltip => '位置操作';
+
+  @override
+  String get downloadDirectoryTitle => '默认下载目录';
+
+  @override
+  String get downloadDirectorySubtitleAsk => '每次下载时询问保存位置';
+
+  @override
+  String downloadDirectorySubtitleAuto(Object dir) {
+    return '直接保存至：$dir';
+  }
+
+  @override
+  String get downloadModeAskEveryTime => '每次询问';
+
+  @override
+  String get downloadModeDirectSave => '直接保存到默认目录';
+
+  @override
+  String get downloadDirChange => '更改目录';
+
+  @override
+  String get downloadDirResetDefault => '恢复默认';
+
+  @override
+  String downloadDirPlatformDefault(Object dir) {
+    return '系统默认（$dir）';
+  }
+
+  @override
+  String downloadDirFallbackNotice(Object configured, Object fallback) {
+    return '默认下载目录「$configured」不可用或无写入权限，已自动回退至「$fallback」。';
+  }
+
+  @override
+  String get downloadDirNeedAllFilesNotice => '选择应用私有目录外的本机路径需要先授予「所有文件访问权限」。';
+
+  @override
+  String get chooseDefaultDownloadFolder => '选择默认下载目录';
+
+  @override
+  String get useThisFolder => '使用此目录';
+
+  @override
+  String get defaultExternalVideoPlayer => '默认外部视频播放器';
+
+  @override
+  String get defaultExternalAudioPlayer => '默认外部音频播放器';
+
+  @override
+  String get externalPlayerAskEveryTime => '每次询问（系统选择器）';
+
+  @override
+  String get externalPlayerNoAppsFound => '当前设备未检测到兼容的外部播放器。';
+
+  @override
+  String externalPlayerUnavailableFallback(Object name) {
+    return '原默认外部播放器「$name」不可用，已切换回系统选择。';
+  }
+
+  @override
+  String get externalPlayerChooseVideo => '选择默认外部视频播放器';
+
+  @override
+  String get externalPlayerChooseAudio => '选择默认外部音频播放器';
+
+  @override
+  String get externalPlayerDetectedApps => '已安装的兼容播放器';
 }

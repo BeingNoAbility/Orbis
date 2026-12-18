@@ -8,26 +8,26 @@
 
 ### 架构减法（按需收敛，零漂移）
 
-- [ ] **桌面双栏架构统一**：保持 `browserProvider` / `activeServerIdProvider` 向后兼容，抽取共享 `DirectoryPaneController` + `DesktopFileViewport`，消除主副栏平行演化漂移。
-- [ ] **冲突编排瘦身**：收敛 `promptUpload` 与批量传输中的重复冲突循环（必要时仅泛化 `probe_transfer_conflicts` 单一接口）。
+- [x] **桌面双栏架构统一**：保持 `browserProvider` / `activeServerIdProvider` 向后兼容，抽取共享 `DirectoryPaneController` + `DesktopFileViewport`，消除主副栏平行演化漂移。
+- [x] **冲突编排瘦身**：收敛 `promptUpload` 与批量传输中的重复冲突循环（必要时仅泛化 `probe_transfer_conflicts` 单一接口）。
 
 ### 文件管理器主业
 
-- [ ] **桌面端应用内原生拖拽交互**：纯 Flutter 支持列表项拖进子目录、面包屑与双栏分屏间拖拽传输（OS 外部拖入排入 `v3.2.0`）。
-- [ ] **可配置「默认下载目录」（桌面 + 手机）**：支持「每次询问」与「一键保存至默认目录」切换，减少桌面批量/单文件下载弹窗与解除移动端硬编码下载目录限制。
-- [ ] **桌面端 PDF 初始缩放比例优化**：宽屏桌面打开 PDF 时按文档纵横比采用更舒适的整页/适中阅读倍率，并补齐 macOS `Cmd` 快捷键与 `PageUp`/`PageDown` 翻页。
+- [x] **桌面端应用内原生拖拽交互**：纯 Flutter 支持列表项拖进子目录、面包屑与双栏分屏间拖拽传输（OS 外部拖入排入 `v3.2.0`）。
+- [x] **可配置「默认下载目录」（桌面 + 手机）**：支持「每次询问」与「一键保存至默认目录」切换，减少桌面批量/单文件下载弹窗与解除移动端硬编码下载目录限制。
+- [x] **桌面端 PDF 初始缩放比例优化**：宽屏桌面打开 PDF 时按文档纵横比采用更舒适的整页/适中阅读倍率，并补齐 macOS `Cmd` 快捷键与 `PageUp`/`PageDown` 翻页。
 
 ### 多端体验与外部联动
 
-- [ ] **Android 记住默认外部播放器**：补齐 `AndroidManifest.xml` `<queries>`，支持按音视频类型记住常用外部播放器（含 VLC `VideoPlayerActivity` / MX Player / mpvKt / Nova 显式适配），包卸载时自动回退系统 Chooser 并清空失效配置，同步接入手机与 TV 设置页。
-- [ ] **移动端海报网格单点更多入口（`⋮`）**：在手机海报网格卡片提供显式「更多（`⋮`）」操作按钮（多选态自动隐藏），降低长按发现门槛。
+- [x] **Android 记住默认外部播放器**：补齐 `AndroidManifest.xml` `<queries>`，支持按音视频类型记住常用外部播放器（含 VLC `VideoPlayerActivity` / MX Player / mpvKt / Nova 显式适配），包卸载时自动回退系统 Chooser 并清空失效配置，同步接入手机与 TV 设置页。
+- [x] **移动端海报网格单点更多入口（`⋮`）**：在手机海报网格卡片提供显式「更多（`⋮`）」操作按钮（多选态自动隐藏），降低长按发现门槛。
 
 ### 桌面键盘流与无障碍（WCAG 2.1 AA 聚焦落地）
 
-- [ ] **`OrbisFrostedMenu` 完整键盘支持**：补齐 `FocusScope` 初始聚焦、上下方向键遍历、`Esc` 关闭以及 `checked` / `selected` 读屏语义。
-- [ ] **桌面键盘导航与剩余细节对比度**：为桌面文件列表补充 `↑/↓`、`Shift+↑/↓`、`Enter`、`Shift+F10` 上下文菜单与侧边栏站点键盘菜单入口；校准 `ThemeData.focusColor`、EPUB Sepia 主题与 `PlayerTopChip(accent: true)` 对比度。
-- [ ] **移动端次级触控热区 ≥ 48×48dp**：提升移动端与触控平板的次级操作区（紧凑播放胶囊、面包屑芯片）至 48dp 标准（**仅限移动端/触控端，不强加于桌面紧凑控件**）。
-- [ ] **真实组件级无障碍回归测试（`1.5×` 字体缩放 + 移动端 48dp）**：将 `test/accessibility_wcag_test.dart` 中的假 `TransfersPanel` 容器替换为真实组件挂载，覆盖核心页面在 `1.5×` 字体缩放与移动端触控热区下的防回归校验。
+- [x] **`OrbisFrostedMenu` 完整键盘支持**：补齐 `FocusScope` 初始聚焦、上下方向键遍历、`Esc` 关闭以及 `checked` / `selected` 读屏语义。
+- [x] **桌面键盘导航与剩余细节对比度**：为桌面文件列表补充 `↑/↓`、`Shift+↑/↓`、`Enter`、`Shift+F10` 上下文菜单与侧边栏站点键盘菜单入口；校准 `ThemeData.focusColor`、EPUB Sepia 主题与 `PlayerTopChip(accent: true)` 对比度。
+- [x] **移动端次级触控热区 ≥ 48×48dp**：提升移动端与触控平板的次级操作区（紧凑播放胶囊、面包屑芯片）至 48dp 标准（**仅限移动端/触控端，不强加于桌面紧凑控件**）。
+- [x] **真实组件级无障碍回归测试（`1.5×` 字体缩放 + 移动端 48dp）**：将 `test/accessibility_wcag_test.dart` 中的假 `TransfersPanel` 容器替换为真实组件挂载，覆盖核心页面在 `1.5×` 字体缩放与移动端触控热区下的防回归校验。
 
 ---
 

@@ -4,9 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.app.UiModeManager
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.Uri
@@ -34,7 +36,6 @@ class MainActivity : FlutterActivity() {
         private const val REQ_PICK_FILES = 4101
         private const val REQ_ALL_FILES_ACCESS = 4102
         private const val REQ_LEGACY_STORAGE = 4103
-        private const val REQ_EXTERNAL_PLAYER = 4104
         private const val REQ_POST_NOTIFICATIONS = 4105
         private const val STALE_UPLOAD_MAX_AGE_MS = 12L * 60L * 60L * 1000L
         private const val MIN_FREE_SPACE_BYTES = 16L * 1024L * 1024L
@@ -169,7 +170,7 @@ class MainActivity : FlutterActivity() {
     private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingStoragePermResult: MethodChannel.Result? = null
-    private var pendingExternalPlayResult: MethodChannel.Result? = null
+    private val pendingExternalPlayTracker = PendingExternalPlayTracker<MethodChannel.Result>()
     private var notificationPermRequested: Boolean = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -295,6 +296,10 @@ class MainActivity : FlutterActivity() {
                     val mimeType = call.argument<String>("mimeType")
                     result.success(launchShareFile(path, mimeType))
                 }
+                "listExternalMediaPlayers" -> {
+                    val mimePrefix = call.argument<String>("mimePrefix") ?: "video"
+                    result.success(listExternalMediaPlayers(mimePrefix))
+                }
                 "openExternalUrl" -> {
                     val url = call.argument<String>("url") ?: ""
                     val mimeType = call.argument<String>("mimeType") ?: "video/*"
@@ -305,8 +310,19 @@ class MainActivity : FlutterActivity() {
                     val subtitles = call.argument<List<Map<String, Any?>>>("subtitles")
                     val startPositionMs = (call.argument<Number>("startPositionMs")?.toLong() ?: 0L)
                         .coerceAtLeast(0L)
+                    val preferredPackage = call.argument<String>("preferredPackage")
+                    val preferredActivity = call.argument<String>("preferredActivity")
                     result.success(
-                        launchExternalUrl(url, mimeType, title, headers, subtitles, startPositionMs),
+                        launchExternalUrl(
+                            url = url,
+                            mimeType = mimeType,
+                            title = title,
+                            headers = headers,
+                            subtitles = subtitles,
+                            startPositionMs = startPositionMs,
+                            preferredPackage = preferredPackage,
+                            preferredActivity = preferredActivity,
+                        ).launched,
                     )
                 }
                 "openExternalUrlForResult" -> {
@@ -320,6 +336,8 @@ class MainActivity : FlutterActivity() {
                     val startPositionMs = (call.argument<Number>("startPositionMs")?.toLong() ?: 0L)
                         .coerceAtLeast(0L)
                     val expectResult = call.argument<Boolean>("expectResult") ?: true
+                    val preferredPackage = call.argument<String>("preferredPackage")
+                    val preferredActivity = call.argument<String>("preferredActivity")
                     launchExternalUrlForResult(
                         url = url,
                         mimeType = mimeType,
@@ -328,6 +346,8 @@ class MainActivity : FlutterActivity() {
                         subtitles = subtitles,
                         startPositionMs = startPositionMs,
                         expectResult = expectResult,
+                        preferredPackage = preferredPackage,
+                        preferredActivity = preferredActivity,
                         result = result,
                     )
                 }
@@ -336,7 +356,17 @@ class MainActivity : FlutterActivity() {
                     val mimeType = call.argument<String>("mimeType")
                     val startPositionMs = (call.argument<Number>("startPositionMs")?.toLong() ?: 0L)
                         .coerceAtLeast(0L)
-                    result.success(launchOpenLocalFile(path, mimeType, startPositionMs))
+                    val preferredPackage = call.argument<String>("preferredPackage")
+                    val preferredActivity = call.argument<String>("preferredActivity")
+                    result.success(
+                        launchOpenLocalFile(
+                            localPath = path,
+                            explicitMime = mimeType,
+                            startPositionMs = startPositionMs,
+                            preferredPackage = preferredPackage,
+                            preferredActivity = preferredActivity,
+                        ).launched,
+                    )
                 }
                 "openLocalFileForResult" -> {
                     val path = call.argument<String>("path") ?: ""
@@ -344,11 +374,15 @@ class MainActivity : FlutterActivity() {
                     val startPositionMs = (call.argument<Number>("startPositionMs")?.toLong() ?: 0L)
                         .coerceAtLeast(0L)
                     val expectResult = call.argument<Boolean>("expectResult") ?: true
+                    val preferredPackage = call.argument<String>("preferredPackage")
+                    val preferredActivity = call.argument<String>("preferredActivity")
                     launchOpenLocalFileForResult(
                         localPath = path,
                         explicitMime = mimeType,
                         startPositionMs = startPositionMs,
                         expectResult = expectResult,
+                        preferredPackage = preferredPackage,
+                        preferredActivity = preferredActivity,
                         result = result,
                     )
                 }
@@ -602,6 +636,129 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun queryIntentActivitiesCompat(intent: Intent): List<ResolveInfo> {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.queryIntentActivities(
+                    intent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun resolveExplicitActivityCompat(intent: Intent): ResolveInfo? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.resolveActivity(
+                    intent,
+                    PackageManager.ResolveInfoFlags.of(0L),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.resolveActivity(intent, 0)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun listExternalMediaPlayers(mimePrefix: String): List<Map<String, String>> {
+        val prefix = if (mimePrefix.trim().lowercase() == "audio") "audio" else "video"
+        val isVideo = prefix == "video"
+        val probeIntents = listOf(
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(Uri.parse("http://example.com/media"), "$prefix/*")
+            },
+            Intent(Intent.ACTION_VIEW).apply {
+                type = "$prefix/*"
+            },
+        )
+        val rawCandidates = ArrayList<ExternalPlayerCandidate>()
+        for (probe in probeIntents) {
+            for (info in queryIntentActivitiesCompat(probe)) {
+                val actInfo = info.activityInfo ?: continue
+                if (!actInfo.exported) continue
+                val pkg = actInfo.packageName?.trim().orEmpty()
+                val act = actInfo.name?.trim().orEmpty()
+                if (pkg.isEmpty()) continue
+                val label = try {
+                    info.loadLabel(packageManager).toString().trim()
+                } catch (_: Throwable) {
+                    ""
+                }.ifEmpty {
+                    try {
+                        actInfo.applicationInfo?.loadLabel(packageManager)?.toString()?.trim().orEmpty()
+                    } catch (_: Throwable) {
+                        ""
+                    }
+                }.ifEmpty { pkg }
+                rawCandidates.add(
+                    ExternalPlayerCandidate(
+                        packageName = pkg,
+                        activityName = act,
+                        label = label,
+                    ),
+                )
+            }
+        }
+        val sorted = ExternalPlayerTargetResolver.dedupeAndSortPlayers(
+            candidates = rawCandidates,
+            ownPackageName = packageName,
+            isVideoQuery = isVideo,
+        )
+        return sorted.map { c ->
+            mapOf(
+                "packageName" to c.packageName,
+                "activityName" to c.activityName,
+                "label" to c.label,
+            )
+        }
+    }
+
+    private fun launchTargetedOrChooser(
+        intent: Intent,
+        chooserTitle: String,
+        mimeType: String,
+        preferredPackage: String?,
+        preferredActivity: String?,
+        starter: (Intent) -> Unit,
+    ): ExternalPlayerLaunchOutcome {
+        val target = ExternalPlayerTargetResolver.resolveTarget(
+            preferredPackage = preferredPackage,
+            preferredActivity = preferredActivity,
+            mimeType = mimeType,
+        ) { pkg, act ->
+            val probe = Intent(intent).apply {
+                component = ComponentName(pkg, act)
+            }
+            resolveExplicitActivityCompat(probe)?.activityInfo?.exported == true
+        }
+        return ExternalPlayerTargetResolver.launchWithChooserFallback(
+            target = target,
+            launchDirect = { resolved ->
+                if (resolved.activityName != null) {
+                    intent.setPackage(null)
+                    intent.component = ComponentName(resolved.packageName, resolved.activityName)
+                } else {
+                    intent.component = null
+                    intent.setPackage(resolved.packageName)
+                }
+                starter(intent)
+            },
+            clearTargetAndLaunchChooser = {
+                intent.component = null
+                intent.setPackage(null)
+                starter(Intent.createChooser(intent, chooserTitle))
+            },
+        )
+    }
+
     private fun launchExternalUrl(
         url: String,
         mimeType: String,
@@ -609,8 +766,12 @@ class MainActivity : FlutterActivity() {
         headers: Map<String, String>?,
         subtitles: List<Map<String, Any?>>? = null,
         startPositionMs: Long = 0L,
-    ): Boolean {
-        if (url.isBlank()) return false
+        preferredPackage: String? = null,
+        preferredActivity: String? = null,
+    ): ExternalPlayerLaunchOutcome {
+        if (url.isBlank()) {
+            return ExternalPlayerLaunchOutcome(launched = false, fallbackToChooser = false)
+        }
         return try {
             val intent = buildExternalUrlIntent(
                 url = url,
@@ -622,10 +783,16 @@ class MainActivity : FlutterActivity() {
                 expectResult = false,
             )
             val chooserTitle = title?.takeIf { it.isNotBlank() } ?: "Orbis"
-            startActivity(Intent.createChooser(intent, chooserTitle))
-            true
+            launchTargetedOrChooser(
+                intent = intent,
+                chooserTitle = chooserTitle,
+                mimeType = mimeType,
+                preferredPackage = preferredPackage,
+                preferredActivity = preferredActivity,
+                starter = ::startActivity,
+            )
         } catch (_: Exception) {
-            false
+            ExternalPlayerLaunchOutcome(launched = false, fallbackToChooser = false)
         }
     }
 
@@ -637,26 +804,35 @@ class MainActivity : FlutterActivity() {
         subtitles: List<Map<String, Any?>>? = null,
         startPositionMs: Long = 0L,
         expectResult: Boolean = true,
+        preferredPackage: String? = null,
+        preferredActivity: String? = null,
         result: MethodChannel.Result,
     ) {
         if (url.isBlank()) {
-            result.success(mapOf("launched" to false))
+            result.success(mapOf("launched" to false, "fallbackToChooser" to false))
             return
         }
         if (!expectResult) {
-            val ok = launchExternalUrl(url, mimeType, title, headers, subtitles, startPositionMs)
-            result.success(mapOf("launched" to ok))
+            val outcome = launchExternalUrl(
+                url = url,
+                mimeType = mimeType,
+                title = title,
+                headers = headers,
+                subtitles = subtitles,
+                startPositionMs = startPositionMs,
+                preferredPackage = preferredPackage,
+                preferredActivity = preferredActivity,
+            )
+            result.success(
+                mapOf(
+                    "launched" to outcome.launched,
+                    "fallbackToChooser" to outcome.fallbackToChooser,
+                ),
+            )
             return
         }
-        pendingExternalPlayResult?.let { stale ->
-            try {
-                stale.success(mapOf("launched" to true))
-            } catch (_: Throwable) {
-            }
-        }
-        pendingExternalPlayResult = result
-        try {
-            val intent = buildExternalUrlIntent(
+        val intent = try {
+            buildExternalUrlIntent(
                 url = url,
                 mimeType = mimeType,
                 title = title,
@@ -665,12 +841,25 @@ class MainActivity : FlutterActivity() {
                 startPositionMs = startPositionMs,
                 expectResult = true,
             )
-            val chooserTitle = title?.takeIf { it.isNotBlank() } ?: "Orbis"
-            @Suppress("DEPRECATION")
-            startActivityForResult(Intent.createChooser(intent, chooserTitle), REQ_EXTERNAL_PLAYER)
         } catch (_: Exception) {
-            pendingExternalPlayResult = null
-            result.success(mapOf("launched" to false))
+            result.success(mapOf("launched" to false, "fallbackToChooser" to false))
+            return
+        }
+        val chooserTitle = title?.takeIf { it.isNotBlank() } ?: "Orbis"
+        pendingExternalPlayTracker.beginLaunch(
+            callback = result,
+            deliver = { callback, payload -> callback.success(payload) },
+        ) { requestCode ->
+            launchTargetedOrChooser(
+                intent = intent,
+                chooserTitle = chooserTitle,
+                mimeType = mimeType,
+                preferredPackage = preferredPackage,
+                preferredActivity = preferredActivity,
+            ) { launchIntent ->
+                @Suppress("DEPRECATION")
+                startActivityForResult(launchIntent, requestCode)
+            }
         }
     }
 
@@ -678,10 +867,12 @@ class MainActivity : FlutterActivity() {
         localPath: String,
         explicitMime: String?,
         startPositionMs: Long = 0L,
-    ): Boolean {
+        preferredPackage: String? = null,
+        preferredActivity: String? = null,
+    ): ExternalPlayerLaunchOutcome {
         return try {
             val (file, uri, mime) = resolveLocalFileUriAndMime(localPath, explicitMime)
-                ?: return false
+                ?: return ExternalPlayerLaunchOutcome(launched = false, fallbackToChooser = false)
             val viewIntent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, mime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -693,10 +884,16 @@ class MainActivity : FlutterActivity() {
                     putExtra("from_start", false)
                 }
             }
-            startActivity(Intent.createChooser(viewIntent, file.name))
-            true
+            launchTargetedOrChooser(
+                intent = viewIntent,
+                chooserTitle = file.name,
+                mimeType = mime,
+                preferredPackage = preferredPackage,
+                preferredActivity = preferredActivity,
+                starter = ::startActivity,
+            )
         } catch (_: Exception) {
-            false
+            ExternalPlayerLaunchOutcome(launched = false, fallbackToChooser = false)
         }
     }
 
@@ -705,11 +902,24 @@ class MainActivity : FlutterActivity() {
         explicitMime: String?,
         startPositionMs: Long = 0L,
         expectResult: Boolean = true,
+        preferredPackage: String? = null,
+        preferredActivity: String? = null,
         result: MethodChannel.Result,
     ) {
         if (!expectResult) {
-            val ok = launchOpenLocalFile(localPath, explicitMime, startPositionMs)
-            result.success(mapOf("launched" to ok))
+            val outcome = launchOpenLocalFile(
+                localPath = localPath,
+                explicitMime = explicitMime,
+                startPositionMs = startPositionMs,
+                preferredPackage = preferredPackage,
+                preferredActivity = preferredActivity,
+            )
+            result.success(
+                mapOf(
+                    "launched" to outcome.launched,
+                    "fallbackToChooser" to outcome.fallbackToChooser,
+                ),
+            )
             return
         }
         val resolved = try {
@@ -718,34 +928,35 @@ class MainActivity : FlutterActivity() {
             null
         }
         if (resolved == null) {
-            result.success(mapOf("launched" to false))
+            result.success(mapOf("launched" to false, "fallbackToChooser" to false))
             return
         }
         val (file, uri, mime) = resolved
-        pendingExternalPlayResult?.let { stale ->
-            try {
-                stale.success(mapOf("launched" to true))
-            } catch (_: Throwable) {
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            putExtra("title", file.name)
+            putExtra("return_result", true)
+            if (startPositionMs > 0L) {
+                val posInt = startPositionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                putExtra("position", posInt)
+                putExtra("from_start", false)
             }
         }
-        pendingExternalPlayResult = result
-        try {
-            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, mime)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                putExtra("title", file.name)
-                putExtra("return_result", true)
-                if (startPositionMs > 0L) {
-                    val posInt = startPositionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                    putExtra("position", posInt)
-                    putExtra("from_start", false)
-                }
+        pendingExternalPlayTracker.beginLaunch(
+            callback = result,
+            deliver = { callback, payload -> callback.success(payload) },
+        ) { requestCode ->
+            launchTargetedOrChooser(
+                intent = viewIntent,
+                chooserTitle = file.name,
+                mimeType = mime,
+                preferredPackage = preferredPackage,
+                preferredActivity = preferredActivity,
+            ) { launchIntent ->
+                @Suppress("DEPRECATION")
+                startActivityForResult(launchIntent, requestCode)
             }
-            @Suppress("DEPRECATION")
-            startActivityForResult(Intent.createChooser(viewIntent, file.name), REQ_EXTERNAL_PLAYER)
-        } catch (_: Exception) {
-            pendingExternalPlayResult = null
-            result.success(mapOf("launched" to false))
         }
     }
 
@@ -807,8 +1018,8 @@ class MainActivity : FlutterActivity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        when (requestCode) {
-            REQ_PICK_FILES -> {
+        when {
+            requestCode == REQ_PICK_FILES -> {
                 val callback = pendingPickResult ?: return
                 pendingPickResult = null
                 if (resultCode != Activity.RESULT_OK || data == null) {
@@ -869,25 +1080,23 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             }
-            REQ_ALL_FILES_ACCESS -> {
+            requestCode == REQ_ALL_FILES_ACCESS -> {
                 val callback = pendingStoragePermResult ?: return
                 pendingStoragePermResult = null
                 callback.success(hasAllFilesAccess())
             }
-            REQ_EXTERNAL_PLAYER -> {
-                val callback = pendingExternalPlayResult ?: return
-                pendingExternalPlayResult = null
-                val payload = mutableMapOf<String, Any?>("launched" to true)
-                if (data != null) {
-                    // MX Player / Nova / mpv-android / mpvKt / JustPlayer / VLC conventions.
-                    val posMs = extractNonNegativeLongExtra(data, "position", "extra_position")
-                    val durMs = extractNonNegativeLongExtra(data, "duration", "extra_duration")
-                    val endBy = data.getStringExtra("end_by")?.trim()?.takeIf { it.isNotEmpty() }
-                    if (posMs != null) payload["positionMs"] = posMs
-                    if (durMs != null) payload["durationMs"] = durMs
-                    if (endBy != null) payload["endBy"] = endBy
+            pendingExternalPlayTracker.hasActiveRequest(requestCode) -> {
+                val posMs = extractNonNegativeLongExtra(data, "position", "extra_position")
+                val durMs = extractNonNegativeLongExtra(data, "duration", "extra_duration")
+                val endBy = data?.getStringExtra("end_by")?.trim()?.takeIf { it.isNotEmpty() }
+                pendingExternalPlayTracker.completeActivityResult(
+                    requestCode = requestCode,
+                    positionMs = posMs,
+                    durationMs = durMs,
+                    endBy = endBy,
+                ) { callback, payload ->
+                    callback.success(payload)
                 }
-                callback.success(payload)
             }
         }
     }
@@ -920,13 +1129,9 @@ class MainActivity : FlutterActivity() {
             }
         }
         pendingStoragePermResult = null
-        pendingExternalPlayResult?.let { stale ->
-            try {
-                stale.success(mapOf("launched" to true))
-            } catch (_: Throwable) {
-            }
+        pendingExternalPlayTracker.flushStale { callback, payload ->
+            callback.success(payload)
         }
-        pendingExternalPlayResult = null
         transferChannel?.setMethodCallHandler(null)
         transferChannel = null
         nativeFileChannel?.setMethodCallHandler(null)

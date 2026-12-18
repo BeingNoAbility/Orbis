@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,220 @@ import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:pdfrx/pdfrx.dart';
+
+/// Computes a comfortable initial zoom scale for a PDF page in [viewSize].
+///
+/// - On wide desktop viewports (`viewSize.width >= 900`), prevents `pdfrx`'s
+///   default cover/fit-width scaling from blowing up A4 portrait pages to
+///   250%–350%. Normal-aspect pages (`height / width <= 2.2`) open at
+///   `min(fitPageScale, 1.25)` so the entire page is comfortable at a glance;
+///   tall strip/receipt pages (`height / width > 2.2`) open at
+///   `min(fitWidthScale, 1.20)` so text remains legible instead of microscopic.
+/// - On narrow / mobile viewports (`viewSize.width < 900`), uses fit-width
+///   scaling for comfortable vertical scrolling.
+double computeDesktopPdfInitialScale({
+  required Size viewSize,
+  required double pageWidth,
+  required double pageHeight,
+  double pageMargin = 8.0,
+  double minScale = 0.1,
+  double maxScale = 8.0,
+}) {
+  if (viewSize.width <= 0 ||
+      viewSize.height <= 0 ||
+      pageWidth <= 0 ||
+      pageHeight <= 0) {
+    return 1.0;
+  }
+  final marginTwice = pageMargin * 2;
+  final fitWidth = viewSize.width / (pageWidth + marginTwice);
+  final fitHeight = viewSize.height / (pageHeight + marginTwice);
+  final fitPage = math.min(fitWidth, fitHeight);
+  final aspect = pageHeight / pageWidth;
+
+  final double raw;
+  if (viewSize.width >= 900) {
+    raw = aspect > 2.2 ? math.min(fitWidth, 1.20) : math.min(fitPage, 1.25);
+  } else {
+    raw = fitWidth;
+  }
+  final clampedMin = math.min(minScale, maxScale);
+  return raw.clamp(clampedMin, maxScale);
+}
+
+/// Adaptive `pdfrx` sizing delegate provider that opens Desktop PDFs at a
+/// comfortable centered reading zoom while keeping Mobile fit-width ergonomics
+/// and smooth window-resize adaptation.
+class OrbisPdfSizeDelegateProvider extends PdfViewerSizeDelegateProvider {
+  /// Creates the Orbis PDF size delegate provider.
+  const OrbisPdfSizeDelegateProvider({
+    this.minScale = 0.1,
+    this.maxScale = 8.0,
+    this.smartMaxScale = 1.25,
+    this.maxPagesVisible = 3.0,
+    this.onePassRenderingScaleThreshold = 200 / 72,
+  });
+
+  final double minScale;
+  final double maxScale;
+  final double smartMaxScale;
+  final double maxPagesVisible;
+  final double onePassRenderingScaleThreshold;
+
+  @override
+  PdfViewerSizeDelegate create() => _OrbisPdfSizeDelegate(
+    minScale: minScale,
+    maxScale: maxScale,
+    smartMaxScale: smartMaxScale,
+    maxPagesVisible: maxPagesVisible,
+    onePassRenderingScaleThreshold: onePassRenderingScaleThreshold,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OrbisPdfSizeDelegateProvider &&
+          other.minScale == minScale &&
+          other.maxScale == maxScale &&
+          other.smartMaxScale == smartMaxScale &&
+          other.maxPagesVisible == maxPagesVisible &&
+          other.onePassRenderingScaleThreshold ==
+              onePassRenderingScaleThreshold;
+
+  @override
+  int get hashCode => Object.hash(
+    minScale,
+    maxScale,
+    smartMaxScale,
+    maxPagesVisible,
+    onePassRenderingScaleThreshold,
+  );
+}
+
+class _OrbisPdfSizeDelegate implements PdfViewerSizeDelegate {
+  _OrbisPdfSizeDelegate({
+    required double minScale,
+    required double maxScale,
+    required double smartMaxScale,
+    required double maxPagesVisible,
+    required double onePassRenderingScaleThreshold,
+  }) : _maxScale = maxScale,
+       _inner = PdfViewerSizeDelegateSmart(
+         minScale: minScale,
+         maxScale: maxScale,
+         smartMaxScale: smartMaxScale,
+         maxPagesVisible: maxPagesVisible,
+         onePassRenderingScaleThreshold: onePassRenderingScaleThreshold,
+       );
+
+  final double _maxScale;
+  final PdfViewerSizeDelegateSmart _inner;
+  PdfViewerController? _controller;
+
+  @override
+  void init(PdfViewerController controller) {
+    _controller = controller;
+    _inner.init(controller);
+  }
+
+  @override
+  void dispose() {
+    _controller = null;
+    _inner.dispose();
+  }
+
+  @override
+  double get onePassRenderingScaleThreshold =>
+      _inner.onePassRenderingScaleThreshold;
+
+  @override
+  PdfViewerLayoutMetrics calculateMetrics({
+    required Size viewSize,
+    required PdfPageLayout? layout,
+    required int? pageNumber,
+    required double pageMargin,
+    required EdgeInsets? boundaryMargin,
+  }) => _inner.calculateMetrics(
+    viewSize: viewSize,
+    layout: layout,
+    pageNumber: pageNumber,
+    pageMargin: pageMargin,
+    boundaryMargin: boundaryMargin,
+  );
+
+  @override
+  void onLayoutInitialized({
+    required PdfViewerLayoutSnapshot state,
+    required int initialPageNumber,
+    required double coverScale,
+    required double? alternativeFitScale,
+    required PdfPageLayout layout,
+    required PdfDocument document,
+  }) {
+    final controller = _controller;
+    if (controller == null) return;
+    if (layout.pageLayouts.isEmpty) {
+      _inner.onLayoutInitialized(
+        state: state,
+        initialPageNumber: initialPageNumber,
+        coverScale: coverScale,
+        alternativeFitScale: alternativeFitScale,
+        layout: layout,
+        document: document,
+      );
+      return;
+    }
+
+    final pageIdx = (initialPageNumber - 1).clamp(
+      0,
+      layout.pageLayouts.length - 1,
+    );
+    final pageRect = layout.pageLayouts[pageIdx];
+    final zoom = computeDesktopPdfInitialScale(
+      viewSize: state.viewSize,
+      pageWidth: pageRect.width,
+      pageHeight: pageRect.height,
+      pageMargin: layout.margin,
+      minScale: state.minScale,
+      maxScale: _maxScale,
+    );
+
+    final scaledPageHeight = (pageRect.height + layout.margin * 2) * zoom;
+    final Offset anchor;
+    if (scaledPageHeight <= state.viewSize.height) {
+      anchor = pageRect.center;
+    } else {
+      final topOffset = (state.viewSize.height / 2 - layout.margin) / zoom;
+      anchor = Offset(pageRect.center.dx, pageRect.top + topOffset);
+    }
+
+    final matrix = controller.calcMatrixFor(
+      anchor,
+      zoom: zoom,
+      viewSize: state.viewSize,
+    );
+    unawaited(controller.goTo(matrix, duration: Duration.zero));
+  }
+
+  @override
+  void onLayoutUpdate({
+    required PdfViewerLayoutSnapshot oldState,
+    required PdfViewerLayoutSnapshot newState,
+    required double currentZoom,
+    required Rect oldVisibleRect,
+    required int? anchorPageNumber,
+    required bool isLayoutChanged,
+    required bool isViewSizeChanged,
+  }) => _inner.onLayoutUpdate(
+    oldState: oldState,
+    newState: newState,
+    currentZoom: currentZoom,
+    oldVisibleRect: oldVisibleRect,
+    anchorPageNumber: anchorPageNumber,
+    isLayoutChanged: isLayoutChanged,
+    isViewSizeChanged: isViewSizeChanged,
+  );
+}
 
 /// Cross-platform inline PDF reader backed by `pdfrx` (PDFium) streaming via
 /// HTTP Range requests over Orbis's zero-cache passthrough loopback proxy.
@@ -150,6 +365,47 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
     }
   }
 
+  void _fitCurrentPage() {
+    if (!_controller.isReady) return;
+    final total = _controller.pageCount;
+    final pageNum = (_controller.pageNumber ?? _pageNotifier.value.current)
+        .clamp(1, math.max(1, total))
+        .toInt();
+    final fitMatrix = _controller.calcMatrixForFit(pageNumber: pageNum);
+    if (fitMatrix != null) {
+      unawaited(_controller.goTo(fitMatrix));
+      return;
+    }
+    final fallbackZoom =
+        _controller.alternativeFitScale ?? _controller.minScale;
+    unawaited(_controller.setZoom(_controller.centerPosition, fallbackZoom));
+  }
+
+  void _zoomIn() {
+    if (_controller.isReady) unawaited(_controller.zoomUp());
+  }
+
+  void _zoomOut() {
+    if (_controller.isReady) unawaited(_controller.zoomDown());
+  }
+
+  void _stepPage(int delta) {
+    final page = _pageNotifier.value;
+    if (page.total <= 1) return;
+    final target = (page.current + delta).clamp(1, page.total);
+    if (target == page.current) return;
+    if (_controller.isReady) {
+      unawaited(_controller.goToPage(pageNumber: target));
+    }
+  }
+
+  bool get _hasEditableFocus {
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    if (ctx == null) return false;
+    return ctx.widget is EditableText ||
+        ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
@@ -160,21 +416,51 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.escape): () =>
             Navigator.of(context).maybePop(),
-        const SingleActivator(LogicalKeyboardKey.equal, control: true): () {
-          if (_controller.isReady) unawaited(_controller.zoomUp());
+        const SingleActivator(LogicalKeyboardKey.equal, control: true): _zoomIn,
+        const SingleActivator(
+          LogicalKeyboardKey.equal,
+          control: true,
+          shift: true,
+        ): _zoomIn,
+        const SingleActivator(LogicalKeyboardKey.add, control: true): _zoomIn,
+        const SingleActivator(
+          LogicalKeyboardKey.add,
+          control: true,
+          shift: true,
+        ): _zoomIn,
+        const SingleActivator(LogicalKeyboardKey.numpadAdd, control: true):
+            _zoomIn,
+        const SingleActivator(LogicalKeyboardKey.equal, meta: true): _zoomIn,
+        const SingleActivator(
+          LogicalKeyboardKey.equal,
+          meta: true,
+          shift: true,
+        ): _zoomIn,
+        const SingleActivator(LogicalKeyboardKey.add, meta: true): _zoomIn,
+        const SingleActivator(LogicalKeyboardKey.add, meta: true, shift: true):
+            _zoomIn,
+        const SingleActivator(LogicalKeyboardKey.numpadAdd, meta: true):
+            _zoomIn,
+        const SingleActivator(LogicalKeyboardKey.minus, control: true):
+            _zoomOut,
+        const SingleActivator(LogicalKeyboardKey.numpadSubtract, control: true):
+            _zoomOut,
+        const SingleActivator(LogicalKeyboardKey.minus, meta: true): _zoomOut,
+        const SingleActivator(LogicalKeyboardKey.numpadSubtract, meta: true):
+            _zoomOut,
+        const SingleActivator(LogicalKeyboardKey.digit0, control: true):
+            _fitCurrentPage,
+        const SingleActivator(LogicalKeyboardKey.numpad0, control: true):
+            _fitCurrentPage,
+        const SingleActivator(LogicalKeyboardKey.digit0, meta: true):
+            _fitCurrentPage,
+        const SingleActivator(LogicalKeyboardKey.numpad0, meta: true):
+            _fitCurrentPage,
+        const SingleActivator(LogicalKeyboardKey.pageUp): () {
+          if (!_hasEditableFocus) _stepPage(-1);
         },
-        const SingleActivator(LogicalKeyboardKey.minus, control: true): () {
-          if (_controller.isReady) unawaited(_controller.zoomDown());
-        },
-        const SingleActivator(LogicalKeyboardKey.digit0, control: true): () {
-          if (_controller.isReady) {
-            unawaited(
-              _controller.setZoom(
-                _controller.centerPosition,
-                _controller.minScale,
-              ),
-            );
-          }
+        const SingleActivator(LogicalKeyboardKey.pageDown): () {
+          if (!_hasEditableFocus) _stepPage(1);
         },
       },
       child: Focus(
@@ -219,16 +505,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
                         ),
                         IconButton(
                           tooltip: strings.l10n.fitPage,
-                          onPressed: () {
-                            if (_controller.isReady) {
-                              unawaited(
-                                _controller.setZoom(
-                                  _controller.centerPosition,
-                                  _controller.minScale,
-                                ),
-                              );
-                            }
-                          },
+                          onPressed: _fitCurrentPage,
                           icon: const Icon(Icons.fit_screen_rounded, size: 19),
                         ),
                         IconButton(
@@ -308,6 +585,8 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
                         preferRangeAccess: true,
                         useProgressiveLoading: true,
                         params: PdfViewerParams(
+                          sizeDelegateProvider:
+                              const OrbisPdfSizeDelegateProvider(),
                           onViewerReady: (document, controller) {
                             if (!mounted) return;
                             _pageNotifier.value = (
@@ -414,17 +693,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
                                                 tooltip: strings.l10n.fitPage,
                                                 visualDensity:
                                                     VisualDensity.compact,
-                                                onPressed: () {
-                                                  if (_controller.isReady) {
-                                                    unawaited(
-                                                      _controller.setZoom(
-                                                        _controller
-                                                            .centerPosition,
-                                                        _controller.minScale,
-                                                      ),
-                                                    );
-                                                  }
-                                                },
+                                                onPressed: _fitCurrentPage,
                                                 icon: const Icon(
                                                   Icons.fit_screen_rounded,
                                                   size: 18,

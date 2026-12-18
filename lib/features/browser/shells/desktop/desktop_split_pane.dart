@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -9,23 +8,22 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/platform/form_factor.dart';
-import 'package:orbis/core/platform/native_file_bridge.dart';
+import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/platform/shortcut_matcher.dart';
-import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
-import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_context_menus.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_drag_drop.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_file_viewport.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
-import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/folder_password_dialog.dart';
 import 'package:orbis/features/browser/widgets/openlist_2fa_dialog.dart';
@@ -34,19 +32,15 @@ import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/features/browser/widgets/orbis_share_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
-import 'package:path/path.dart' as p;
 
-/// Full-featured second file pane for Desktop Split View, aligned with the
-/// primary Explorer pane:
-/// - Independent Back/Forward navigation history (including Mouse X1/X2)
-/// - Editable [BreadcrumbBar], instant local filter & Enter server/local search
-/// - Details table ([DesktopSortHeader]) + Thumbnail Grid toggle + 200-item pagination
-/// - Full mouse/keyboard multi-select (`Click`, `Double-Click`, `Ctrl+Click`,
-///   `Shift+Click`, `Ctrl+A`, `Esc`) strictly scoped to visible entries
-/// - Direct cross-server file preview without mutating the primary pane's site
-/// - Complete row & blank-area context menus, New Folder, Upload File/Folder,
-///   Rename, Delete, Download, Share Link, Favorites, shared Clipboard (`Ctrl+C/X/V`),
-///   interactive conflict resolution, and symmetrical Left ↔ Right transfers
+final _secondaryPaneProvider = directoryPaneProvider(BrowserPaneId.secondary);
+final _secondaryPermsProvider = paneDirectoryPermissionsProvider(
+  BrowserPaneId.secondary,
+);
+
+/// Full-featured second file pane for Desktop Split View, powered directly by
+/// `directoryPaneProvider(BrowserPaneId.secondary)` and [DesktopFileViewport]
+/// so Primary and Secondary panes stay permanently in sync with zero drift.
 class DesktopSecondaryPane extends ConsumerStatefulWidget {
   /// Creates the secondary pane.
   const DesktopSecondaryPane({
@@ -97,7 +91,7 @@ class DesktopSecondaryPane extends ConsumerStatefulWidget {
   /// Opens a file entry from this pane without switching the primary pane's active server.
   final void Function(String serverId, FileEntry entry)? onOpenEntry;
 
-  /// Optional external refresh pulse triggered after Primary -> Secondary transfers.
+  /// Optional external refresh pulse (kept for backward compatibility).
   final ValueListenable<int>? refreshTrigger;
 
   /// Optional shared [FocusScopeNode] so [DesktopShell] yields shortcuts when this pane has focus.
@@ -114,44 +108,30 @@ class DesktopSecondaryPane extends ConsumerStatefulWidget {
 class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _searchCtrl = TextEditingController();
-  final FocusNode _paneFocus = FocusNode(debugLabel: 'desktop-split-pane');
+  final FocusNode _viewportFocus = FocusNode(
+    debugLabel: 'desktop-split-viewport',
+  );
   final FocusNode _searchFocus = FocusNode(debugLabel: 'desktop-split-search');
   late final FocusScopeNode _ownedScope;
   FocusScopeNode get _scopeNode => widget.focusScopeNode ?? _ownedScope;
 
-  static const int _pageSize = 200;
-
-  String _serverId = kLocalServerId;
-  String _path = '/';
-  List<FileEntry> _entries = const <FileEntry>[];
-  int _total = 0;
   final Set<String> _selectedPaths = <String>{};
   String? _selectionAnchorPath;
+  int? _focusedIndex;
   String? _lastTappedPath;
   DateTime? _lastTapAt;
   DateTime? _lastEntryMenuAt;
+  String? _lastTrackedPath;
 
-  SortField _sortField = SortField.name;
-  bool _ascending = true;
   DesktopViewMode _viewMode = DesktopViewMode.details;
   double _gridTileExtent = 168;
   bool _showHiddenFiles = false;
   bool _hasPaneFocus = false;
-
-  String _localFilter = '';
-  bool _isSearching = false;
-  String _searchKeyword = '';
-
-  int _page = 1;
-  bool _hasMore = false;
-  bool _loading = true;
-  bool _loadingMore = false;
-  int _loadGeneration = 0;
-  String? _error;
-  bool _requiresPassword = false;
-  bool _requires2fa = false;
+  bool _initialized = false;
   bool _twoFactorDialogOpen = false;
+  bool _passwordDialogOpen = false;
   bool _narrowSearchExpanded = false;
+  String _localFilter = '';
 
   final List<({String serverId, String path})> _backStack =
       <({String serverId, String path})>[];
@@ -171,17 +151,27 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         : ref.read(localRootsProvider);
     final servers =
         ref.read(serverListProvider).value ?? const <ServerConfig>[];
+    late final String initServerId;
+    late final String initPath;
     if (widget.primaryServerId == kLocalServerId && servers.isNotEmpty) {
-      _serverId = servers.first.id;
-      _path = '/';
+      initServerId = servers.first.id;
+      initPath = '/';
     } else {
-      _serverId = kLocalServerId;
-      _path = roots.isNotEmpty ? roots.first.path : '/';
+      initServerId = kLocalServerId;
+      initPath = roots.isNotEmpty ? roots.first.path : '/';
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onLocationChanged(_serverId, _path);
+
+    Future<void>.microtask(() async {
+      if (!mounted) return;
+      _lastTrackedPath = initPath;
+      widget.onLocationChanged(initServerId, initPath);
+      await ref
+          .read(_secondaryPaneProvider.notifier)
+          .openLocation(initServerId, initPath);
+      if (mounted && !_initialized) {
+        setState(() => _initialized = true);
+      }
     });
-    _load();
   }
 
   @override
@@ -198,7 +188,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     widget.refreshTrigger?.removeListener(_onExternalRefresh);
     _scrollController.dispose();
     _searchCtrl.dispose();
-    _paneFocus.dispose();
+    _viewportFocus.dispose();
     _searchFocus.dispose();
     _ownedScope.dispose();
     super.dispose();
@@ -206,28 +196,24 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
 
   void _onExternalRefresh() {
     if (!mounted) return;
-    unawaited(_load(refresh: true));
+    unawaited(ref.read(_secondaryPaneProvider.notifier).refresh());
   }
 
-  String get _sortKey => switch (_sortField) {
-    SortField.name => 'name',
-    SortField.size => 'size',
-    SortField.modifiedAt => 'modified_at',
-  };
-
+  String get _serverId =>
+      ref.read(secondaryPaneServerIdProvider) ?? kLocalServerId;
   bool get _isLocal => _serverId == kLocalServerId;
 
-  ServerConfig? _serverConfig(List<ServerConfig> servers) {
-    if (_isLocal) return null;
+  ServerConfig? _serverConfig(List<ServerConfig> servers, String serverId) {
+    if (serverId == kLocalServerId) return null;
     for (final s in servers) {
-      if (s.id == _serverId) return s;
+      if (s.id == serverId) return s;
     }
     return null;
   }
 
-  List<FileEntry> get _visibleEntries {
-    Iterable<FileEntry> list = _entries;
-    if (_isLocal && !_showHiddenFiles && !_isSearching) {
+  List<FileEntry> _visibleEntries(BrowserState state, String serverId) {
+    Iterable<FileEntry> list = state.entries;
+    if (serverId == kLocalServerId && !_showHiddenFiles && !state.isSearching) {
       list = list.where((e) => !e.name.startsWith('.'));
     }
     if (_localFilter.isEmpty) {
@@ -239,16 +225,22 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         .toList(growable: false);
   }
 
-  List<FileEntry> get _selectedEntries {
+  List<FileEntry> _selectedEntries(BrowserState state, String serverId) {
     if (_selectedPaths.isEmpty) return const <FileEntry>[];
-    return _visibleEntries
-        .where((e) => _selectedPaths.contains(e.path))
-        .toList(growable: false);
+    return _visibleEntries(
+      state,
+      serverId,
+    ).where((e) => _selectedPaths.contains(e.path)).toList(growable: false);
   }
 
-  void _pruneSelectionToVisible() {
+  void _pruneSelectionToVisible(BrowserState state, String serverId) {
+    final visible = _visibleEntries(state, serverId);
+    if (_focusedIndex != null &&
+        (_focusedIndex! < 0 || _focusedIndex! >= visible.length)) {
+      _focusedIndex = visible.isEmpty ? null : visible.length - 1;
+    }
     if (_selectedPaths.isEmpty) return;
-    final visibleSet = _visibleEntries.map((e) => e.path).toSet();
+    final visibleSet = visible.map((e) => e.path).toSet();
     _selectedPaths.retainWhere(visibleSet.contains);
     if (_selectionAnchorPath != null &&
         !visibleSet.contains(_selectionAnchorPath)) {
@@ -264,12 +256,15 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     });
   }
 
-  void _selectAll() {
-    final visible = _visibleEntries;
+  void _selectAll(BrowserState state, String serverId) {
+    final visible = _visibleEntries(state, serverId);
+    if (visible.isEmpty) return;
     setState(() {
       _selectedPaths
         ..clear()
         ..addAll(visible.map((e) => e.path));
+      _selectionAnchorPath = visible.first.path;
+      _focusedIndex ??= 0;
     });
   }
 
@@ -278,31 +273,36 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     String path, {
     bool recordHistory = true,
   }) {
-    if (recordHistory && (serverId != _serverId || path != _path)) {
-      _backStack.add((serverId: _serverId, path: _path));
+    final currentSid = _serverId;
+    final currentPath = ref.read(_secondaryPaneProvider).path;
+    if (recordHistory && (serverId != currentSid || path != currentPath)) {
+      _backStack.add((serverId: currentSid, path: currentPath));
       if (_backStack.length > 64) {
         _backStack.removeAt(0);
       }
       _forwardStack.clear();
     }
     setState(() {
-      _serverId = serverId;
-      _path = path;
       _localFilter = '';
-      _isSearching = false;
-      _searchKeyword = '';
       _searchCtrl.clear();
       _selectedPaths.clear();
       _selectionAnchorPath = null;
+      _focusedIndex = null;
     });
-    unawaited(_load());
+    _lastTrackedPath = path;
+    widget.onLocationChanged(serverId, path);
+    unawaited(
+      ref.read(_secondaryPaneProvider.notifier).openLocation(serverId, path),
+    );
   }
 
   void _goBack() {
+    final currentSid = _serverId;
+    final currentPath = ref.read(_secondaryPaneProvider).path;
     if (_backStack.isEmpty) {
       final atRoot = isAtEffectiveRootPath(
-        serverId: _serverId,
-        currentPath: _path,
+        serverId: currentSid,
+        currentPath: currentPath,
         localRoots: ref.read(localRootsProvider),
         isAndroid: ref.read(isAndroidHostProvider),
       );
@@ -310,185 +310,47 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       return;
     }
     final prev = _backStack.removeLast();
-    _forwardStack.add((serverId: _serverId, path: _path));
+    _forwardStack.add((serverId: currentSid, path: currentPath));
     _navigateToLocation(prev.serverId, prev.path, recordHistory: false);
   }
 
   void _goForward() {
     if (_forwardStack.isEmpty) return;
+    final currentSid = _serverId;
+    final currentPath = ref.read(_secondaryPaneProvider).path;
     final next = _forwardStack.removeLast();
-    _backStack.add((serverId: _serverId, path: _path));
+    _backStack.add((serverId: currentSid, path: currentPath));
     _navigateToLocation(next.serverId, next.path, recordHistory: false);
   }
 
   void _goUp() {
+    final currentSid = _serverId;
+    final currentPath = ref.read(_secondaryPaneProvider).path;
     final parent = resolveSafeParentPath(
-      serverId: _serverId,
-      currentPath: _path,
+      serverId: currentSid,
+      currentPath: currentPath,
       localRoots: ref.read(localRootsProvider),
       isAndroid: ref.read(isAndroidHostProvider),
     );
     if (parent == null) return;
-    _navigateToLocation(_serverId, parent);
-  }
-
-  Future<void> _load({bool refresh = false, String? password}) async {
-    final gen = ++_loadGeneration;
-    setState(() {
-      _loading = true;
-      _loadingMore = false;
-      _hasMore = false;
-      _page = 1;
-      _error = null;
-      _requiresPassword = false;
-      _requires2fa = false;
-      _isSearching = false;
-      _searchKeyword = '';
-      _selectedPaths.clear();
-      _selectionAnchorPath = null;
-    });
-    try {
-      final priorDirectThumbs = refresh
-          ? <String>[
-              for (final e in _entries)
-                if (e.thumbUrl != null && e.thumbUrl!.isNotEmpty) e.thumbUrl!,
-            ]
-          : const <String>[];
-      final page = await ref
-          .read(coreRepositoryProvider)
-          .listDirectory(
-            serverId: _serverId,
-            path: _path,
-            page: 1,
-            perPage: _pageSize,
-            refresh: refresh,
-            password: password,
-          );
-      if (!mounted || gen != _loadGeneration) return;
-      final sorted = await ref
-          .read(coreRepositoryProvider)
-          .sortFileEntriesAsync(
-            entries: page.entries,
-            sortBy: _sortKey,
-            ascending: _ascending,
-            locale: ref.read(sortLocaleProvider),
-          );
-      if (!mounted || gen != _loadGeneration) return;
-      setState(() {
-        _entries = sorted;
-        _total = page.total > sorted.length ? page.total : sorted.length;
-        _path = page.path;
-        _page = page.page;
-        _hasMore = page.hasMore;
-        _loading = false;
-      });
-      if (refresh) {
-        ref
-            .read(artworkCacheEpochProvider.notifier)
-            .invalidate(
-              serverId: _serverId,
-              dirPrefix: _path,
-              directUrls: <String>[
-                ...priorDirectThumbs,
-                for (final e in sorted)
-                  if (e.thumbUrl != null && e.thumbUrl!.isNotEmpty) e.thumbUrl!,
-              ],
-            );
-        ref.read(storageSpaceEpochProvider.notifier).bump(_serverId);
-        if (_serverId == kLocalServerId) {
-          ref.invalidate(localRootsProvider);
-        }
-      }
-      widget.onLocationChanged(_serverId, _path);
-    } catch (err) {
-      if (!mounted || gen != _loadGeneration) return;
-      final raw = err.toString();
-      final needsPwd = raw.contains('[PASSWORD_REQUIRED]');
-      final needs2fa = raw.contains('[TWO_FACTOR_REQUIRED]');
-      final strings = ref.read(appStringsProvider);
-      setState(() {
-        _error = formatCoreError(err, strings);
-        _requiresPassword = needsPwd;
-        _requires2fa = needs2fa;
-        _entries = const <FileEntry>[];
-        _total = 0;
-        _hasMore = false;
-        _loading = false;
-      });
-      if (needs2fa) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) unawaited(_promptTwoFactor());
-        });
-      } else if (needsPwd) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) unawaited(_promptFolderPassword());
-        });
-      }
-    }
-  }
-
-  Future<void> _silentReloadFromCache() async {
-    final gen = _loadGeneration;
-    final targetServerId = _serverId;
-    final targetPath = _path;
-    try {
-      final page = await ref
-          .read(coreRepositoryProvider)
-          .listDirectory(
-            serverId: targetServerId,
-            path: targetPath,
-            page: 1,
-            perPage: _pageSize,
-            refresh: false,
-          );
-      if (!mounted ||
-          gen != _loadGeneration ||
-          _serverId != targetServerId ||
-          _path != targetPath ||
-          _isSearching) {
-        return;
-      }
-      final sorted = await ref
-          .read(coreRepositoryProvider)
-          .sortFileEntriesAsync(
-            entries: page.entries,
-            sortBy: _sortKey,
-            ascending: _ascending,
-            locale: ref.read(sortLocaleProvider),
-          );
-      if (!mounted ||
-          gen != _loadGeneration ||
-          _serverId != targetServerId ||
-          _path != targetPath ||
-          _isSearching) {
-        return;
-      }
-      setState(() {
-        _entries = sorted;
-        _total = page.total > sorted.length ? page.total : sorted.length;
-        _page = page.page;
-        _hasMore = page.hasMore;
-        _pruneSelectionToVisible();
-      });
-    } catch (_) {
-      // Non-fatal background cache refresh.
-    }
+    _navigateToLocation(currentSid, parent);
   }
 
   Future<void> _promptTwoFactor() async {
-    if (_twoFactorDialogOpen || _isLocal) return;
+    final sid = _serverId;
+    if (_twoFactorDialogOpen || sid == kLocalServerId || !mounted) return;
     _twoFactorDialogOpen = true;
     try {
       final servers =
           ref.read(serverListProvider).value ?? const <ServerConfig>[];
-      final cfg = _serverConfig(servers);
+      final cfg = _serverConfig(servers, sid);
       final ok = await OpenList2faDialog.show(
         context,
-        serverId: _serverId,
-        siteName: cfg?.name ?? _serverId,
+        serverId: sid,
+        siteName: cfg?.name ?? sid,
       );
       if (ok && mounted) {
-        await _load(refresh: true);
+        await ref.read(_secondaryPaneProvider.notifier).refresh();
       }
     } finally {
       _twoFactorDialogOpen = false;
@@ -496,188 +358,51 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
   }
 
   Future<void> _promptFolderPassword() async {
-    final strings = ref.read(appStringsProvider);
-    final pwd = await FolderPasswordDialog.show(
-      context,
-      path: _path,
-      strings: strings,
-    );
-    if (pwd == null || pwd.isEmpty || !mounted) return;
-    await _load(refresh: true, password: pwd);
-  }
-
-  Future<void> _runDeepSearch(String rawQuery) async {
-    final keyword = rawQuery.trim();
-    if (keyword.isEmpty) {
-      await _clearSearchAndFilter();
-      return;
-    }
-    final gen = ++_loadGeneration;
-    setState(() {
-      _loading = true;
-      _loadingMore = false;
-      _hasMore = false;
-      _error = null;
-      _isSearching = true;
-      _searchKeyword = keyword;
-      _localFilter = '';
-      _selectedPaths.clear();
-      _selectionAnchorPath = null;
-    });
+    if (_passwordDialogOpen || !mounted) return;
+    _passwordDialogOpen = true;
     try {
-      final page = await ref
-          .read(coreRepositoryProvider)
-          .searchFiles(
-            serverId: _serverId,
-            parent: _path,
-            keyword: keyword,
-            page: 1,
-            perPage: _pageSize,
-          );
-      if (!mounted || gen != _loadGeneration) return;
-      final sorted = await ref
-          .read(coreRepositoryProvider)
-          .sortFileEntriesAsync(
-            entries: page.entries,
-            sortBy: _sortKey,
-            ascending: _ascending,
-            locale: ref.read(sortLocaleProvider),
-          );
-      if (!mounted || gen != _loadGeneration) return;
-      setState(() {
-        _entries = sorted;
-        _total = page.total > sorted.length ? page.total : sorted.length;
-        _page = page.page;
-        _hasMore = page.hasMore;
-        _loading = false;
-      });
-    } catch (err) {
-      if (!mounted || gen != _loadGeneration) return;
-      final raw = err.toString();
-      final needs2fa = raw.contains('[TWO_FACTOR_REQUIRED]');
       final strings = ref.read(appStringsProvider);
-      setState(() {
-        _error = formatCoreError(err, strings);
-        _requires2fa = needs2fa;
-        _entries = const <FileEntry>[];
-        _total = 0;
-        _hasMore = false;
-        _loading = false;
-      });
-      if (needs2fa) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) unawaited(_promptTwoFactor());
-        });
-      }
+      final pwd = await FolderPasswordDialog.show(
+        context,
+        path: ref.read(_secondaryPaneProvider).path,
+        strings: strings,
+      );
+      if (pwd == null || pwd.isEmpty || !mounted) return;
+      await ref.read(_secondaryPaneProvider.notifier).submitFolderPassword(pwd);
+    } finally {
+      _passwordDialogOpen = false;
     }
   }
 
   Future<void> _clearSearchAndFilter() async {
-    final wasSearching = _isSearching;
+    final wasSearching = ref.read(_secondaryPaneProvider).isSearching;
     _searchCtrl.clear();
-    setState(() {
-      _localFilter = '';
-      _isSearching = false;
-      _searchKeyword = '';
-    });
+    setState(() => _localFilter = '');
     if (wasSearching) {
-      await _load();
+      await ref.read(_secondaryPaneProvider.notifier).clearSearch();
     }
-  }
-
-  Future<void> _loadMore() async {
-    if (_loading || _loadingMore || !_hasMore) return;
-    final gen = _loadGeneration;
-    final nextPage = _page + 1;
-    setState(() => _loadingMore = true);
-    try {
-      final page = _isSearching
-          ? await ref
-                .read(coreRepositoryProvider)
-                .searchFiles(
-                  serverId: _serverId,
-                  parent: _path,
-                  keyword: _searchKeyword,
-                  page: nextPage,
-                  perPage: _pageSize,
-                )
-          : await ref
-                .read(coreRepositoryProvider)
-                .listDirectory(
-                  serverId: _serverId,
-                  path: _path,
-                  page: nextPage,
-                  perPage: _pageSize,
-                  refresh: false,
-                );
-      if (!mounted || gen != _loadGeneration) return;
-      final seen = <String>{for (final e in _entries) e.path};
-      final merged = <FileEntry>[
-        ..._entries,
-        for (final e in page.entries)
-          if (seen.add(e.path)) e,
-      ];
-      final sorted = await ref
-          .read(coreRepositoryProvider)
-          .sortFileEntriesAsync(
-            entries: merged,
-            sortBy: _sortKey,
-            ascending: _ascending,
-            locale: ref.read(sortLocaleProvider),
-          );
-      if (!mounted || gen != _loadGeneration) return;
-      setState(() {
-        _entries = sorted;
-        _total = page.total > sorted.length ? page.total : sorted.length;
-        _page = page.page;
-        _hasMore = page.hasMore && page.entries.isNotEmpty;
-        _loadingMore = false;
-      });
-    } catch (_) {
-      if (!mounted || gen != _loadGeneration) return;
-      setState(() => _loadingMore = false);
-    }
-  }
-
-  Future<void> _applySort(SortField field) async {
-    final nextAsc = _sortField == field ? !_ascending : true;
-    final gen = _loadGeneration;
-    setState(() {
-      _sortField = field;
-      _ascending = nextAsc;
-    });
-    final sorted = await ref
-        .read(coreRepositoryProvider)
-        .sortFileEntriesAsync(
-          entries: _entries,
-          sortBy: _sortKey,
-          ascending: nextAsc,
-          locale: ref.read(sortLocaleProvider),
-        );
-    if (!mounted || gen != _loadGeneration) return;
-    setState(() => _entries = sorted);
   }
 
   void _openEntry(FileEntry entry) {
+    final sid = _serverId;
     if (entry.isDir) {
-      _navigateToLocation(_serverId, entry.path);
+      _navigateToLocation(sid, entry.path);
       return;
     }
     if (widget.onOpenEntry != null) {
-      widget.onOpenEntry!(_serverId, entry);
+      widget.onOpenEntry!(sid, entry);
       return;
     }
-    BrowserEntryActions.openEntry(
-      context,
-      ref,
-      entry,
-      serverIdOverride: _serverId,
-    );
+    BrowserEntryActions.openEntry(context, ref, entry, serverIdOverride: sid);
   }
 
-  void _handleRowTap(int index, FileEntry entry) {
-    _paneFocus.requestFocus();
-    final visible = _visibleEntries;
+  void _handleRowTap(
+    BrowserState state,
+    String serverId,
+    int index,
+    FileEntry entry,
+  ) {
+    final visible = _visibleEntries(state, serverId);
     final keys = HardwareKeyboard.instance.logicalKeysPressed;
     final isCtrl =
         keys.contains(LogicalKeyboardKey.controlLeft) ||
@@ -701,6 +426,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
           for (var i = start; i <= end; i++) {
             _selectedPaths.add(visible[i].path);
           }
+          _focusedIndex = index;
         });
         return;
       }
@@ -712,6 +438,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
           _selectedPaths.add(entry.path);
         }
         _selectionAnchorPath = entry.path;
+        _focusedIndex = index;
       });
       return;
     }
@@ -719,7 +446,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     final isDoubleClick =
         _lastTappedPath == entry.path &&
         _lastTapAt != null &&
-        now.difference(_lastTapAt!).inMilliseconds <= 420;
+        now.difference(_lastTapAt!).inMilliseconds <= kDesktopDoubleClickMs;
     if (isDoubleClick) {
       _lastTappedPath = null;
       _lastTapAt = null;
@@ -734,6 +461,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         ..clear()
         ..add(entry.path);
       _selectionAnchorPath = entry.path;
+      _focusedIndex = index;
     });
   }
 
@@ -743,7 +471,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         .read(remoteClipboardProvider.notifier)
         .setEntries(
           serverId: _serverId,
-          fallbackDir: _path,
+          fallbackDir: ref.read(_secondaryPaneProvider).path,
           entries: targets,
           isCut: isCut,
         );
@@ -766,11 +494,11 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       context,
       ref,
       dstServerIdOverride: _serverId,
-      dstDirOverride: _path,
+      dstDirOverride: ref.read(_secondaryPaneProvider).path,
       openTransferDrawer: true,
     );
     if (ok && mounted) {
-      await _load(refresh: true);
+      await ref.read(_secondaryPaneProvider.notifier).refresh();
     }
   }
 
@@ -783,16 +511,16 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       label: strings.l10n.folderName,
     );
     if (name == null || name.isEmpty || !mounted) return;
-    final fullPath = _path == '/' ? '/$name' : '$_path/$name';
-    try {
-      await ref
-          .read(coreRepositoryProvider)
-          .createFolder(serverId: _serverId, path: fullPath);
-      if (mounted) await _load(refresh: true);
-    } catch (err) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(formatCoreError(err, strings))));
+    final ok = await ref
+        .read(_secondaryPaneProvider.notifier)
+        .createFolder(name);
+    if (!ok && mounted) {
+      final err = ref.read(_secondaryPaneProvider).errorMessage;
+      if (err != null) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(formatCoreError(err, strings))));
+      }
     }
   }
 
@@ -811,15 +539,16 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         !mounted) {
       return;
     }
-    try {
-      await ref
-          .read(coreRepositoryProvider)
-          .renameItem(serverId: _serverId, path: entry.path, newName: nextName);
-      if (mounted) await _load(refresh: true);
-    } catch (err) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(formatCoreError(err, strings))));
+    final ok = await ref
+        .read(_secondaryPaneProvider.notifier)
+        .rename(entry, nextName);
+    if (!ok && mounted) {
+      final err = ref.read(_secondaryPaneProvider).errorMessage;
+      if (err != null) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(formatCoreError(err, strings))));
+      }
     }
   }
 
@@ -833,31 +562,16 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       isLocal: _isLocal,
     );
     if (!confirmed || !mounted) return;
-    final grouped = <String, List<String>>{};
-    for (final entry in entries) {
-      final rawParent = entry.path.isNotEmpty
-          ? p.posix.dirname(entry.path)
-          : _path;
-      final parentDir = (rawParent.isEmpty || rawParent == '.')
-          ? '/'
-          : rawParent;
-      grouped.putIfAbsent(parentDir, () => <String>[]).add(entry.name);
-    }
-    try {
-      final repo = ref.read(coreRepositoryProvider);
-      for (final group in grouped.entries) {
-        await repo.deleteItems(
-          serverId: _serverId,
-          dirPath: group.key,
-          names: group.value,
-        );
-      }
+    final ok = await ref.read(_secondaryPaneProvider.notifier).delete(entries);
+    if (ok && mounted) {
       _clearSelection();
-      if (mounted) await _load(refresh: true);
-    } catch (err) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(formatCoreError(err, strings))));
+    } else if (!ok && mounted) {
+      final err = ref.read(_secondaryPaneProvider).errorMessage;
+      if (err != null) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(formatCoreError(err, strings))));
+      }
     }
   }
 
@@ -872,12 +586,12 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       targets: targets,
       isCopy: isCopy,
       srcServerIdOverride: _serverId,
-      srcDirOverride: _path,
+      srcDirOverride: ref.read(_secondaryPaneProvider).path,
       openTransferDrawer: true,
       onCompleted: () {
         if (mounted) {
           _clearSelection();
-          unawaited(_load(refresh: true));
+          unawaited(ref.read(_secondaryPaneProvider.notifier).refresh());
         }
       },
     );
@@ -888,16 +602,17 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     required bool isMove,
   }) async {
     if (targets.isEmpty) return;
+    final sid = _serverId;
     final grouped = BrowserEntryActions.groupEntriesByParentDir(
       targets,
-      fallbackDir: _path,
+      fallbackDir: ref.read(_secondaryPaneProvider).path,
     );
     var anyChanged = false;
     final batchTransfer = widget.onTransferGroupsToPrimary;
     if (batchTransfer != null) {
       if (!mounted) return;
       anyChanged = await batchTransfer(
-        srcServerId: _serverId,
+        srcServerId: sid,
         entriesByDir: grouped,
         isMove: isMove,
       );
@@ -905,7 +620,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       for (final group in grouped.entries) {
         if (!mounted) return;
         final changed = await widget.onTransferToPrimary(
-          srcServerId: _serverId,
+          srcServerId: sid,
           srcDir: group.key,
           names: group.value,
           isMove: isMove,
@@ -921,87 +636,106 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     if (anyChanged) {
       _clearSelection();
       if (isMove) {
-        await _load(refresh: true);
+        await ref.read(_secondaryPaneProvider.notifier).refresh();
       }
     }
   }
 
-  Future<void> _downloadEntries(List<FileEntry> entries) async {
-    if (_isLocal || entries.isEmpty) return;
-    final strings = ref.read(appStringsProvider);
-    final dirs = entries.where((e) => e.isDir).toList(growable: false);
-    final files = entries.where((e) => !e.isDir).toList(growable: false);
-    if (dirs.isEmpty && files.length == 1) {
-      final file = files.first;
-      final defaultPath =
-          '${Directory.systemTemp.path}${Platform.pathSeparator}${file.name}';
-      final outcome = await NativeFileBridge.pickSaveFileOutcome(
-        suggestedName: file.name,
-        title: strings.l10n.saveFileAs,
-      );
-      if (outcome.status == NativePickerStatus.cancelled) return;
-      var target = outcome.singlePath;
-      if (outcome.status == NativePickerStatus.unavailable && mounted) {
-        target = await showOrbisTextDialog(
-          context: context,
-          strings: strings,
-          title: strings.l10n.saveFileTo,
-          label: strings.l10n.destinationPath,
-          initial: defaultPath,
-        );
-      }
-      if (target == null || target.trim().isEmpty) return;
-      await ref
-          .read(transferListProvider.notifier)
-          .enqueueDownload(
-            serverId: _serverId,
-            remotePath: file.path,
-            localPath: target,
-          );
-      ref.read(transferDrawerProvider.notifier).setOpen(true);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(strings.l10n.queuedDownload(file.name, target))),
-      );
-      return;
-    }
+  DesktopDropDecision _evaluateSecondaryDrop(
+    DesktopDragPayload payload,
+    String dstDir,
+  ) {
+    final dstSid = _serverId;
+    final srcPerms = ref.read(
+      paneDirectoryPermissionsProvider(payload.sourcePane),
+    );
+    final AccountPermissions dstPerms = dstSid == kLocalServerId
+        ? (ref
+                  .read(
+                    pathPermissionsProvider((
+                      serverId: kLocalServerId,
+                      path: dstDir,
+                    )),
+                  )
+                  .value ??
+              ref.read(_secondaryPermsProvider))
+        : ref.read(_secondaryPermsProvider);
+    return evaluateDesktopDrop(
+      payload: payload,
+      dstServerId: dstSid,
+      dstDir: dstDir,
+      srcPerms: srcPerms,
+      dstPerms: dstPerms,
+      localRoots: ref.read(localRootsProvider),
+      isAndroid: ref.read(isAndroidHostProvider),
+      copyModifierPressed: isDesktopCopyModifierPressed(
+        platform: Theme.of(context).platform,
+      ),
+    );
+  }
 
-    final dirPath = await NativeFileBridge.pickDirectoryPath(
-      title: strings.l10n.chooseDownloadFolder,
-    );
-    if (dirPath == null || dirPath.trim().isEmpty || !mounted) return;
+  Future<void> _handleDropIntoSecondary(
+    DesktopDragPayload payload,
+    String dstDir, {
+    required bool isMove,
+  }) async {
+    final dstSid = _serverId;
+    if (payload.entries.isEmpty) return;
     final grouped = BrowserEntryActions.groupEntriesByParentDir(
-      entries,
-      fallbackDir: _path,
+      payload.entries,
+      fallbackDir: payload.fallbackSrcDir,
     );
-    if (!mounted) return;
+    final actionableEntries = <String, List<String>>{
+      for (final g in grouped.entries)
+        if (!(payload.srcServerId == dstSid &&
+            isMove &&
+            normalizeBoundaryPath(g.key) == normalizeBoundaryPath(dstDir)))
+          g.key: g.value,
+    };
+    if (actionableEntries.isEmpty || !mounted) return;
     final outcome =
         await BrowserEntryActions.transferGroupsWithConflictResolution(
           context,
           ref,
-          srcServerId: _serverId,
-          entriesByDir: grouped,
-          dstServerId: kLocalServerId,
-          dstDir: BrowserEntryActions.localOsPathToVirtual(dirPath),
-          isMove: false,
+          srcServerId: payload.srcServerId,
+          entriesByDir: actionableEntries,
+          dstServerId: dstSid,
+          dstDir: dstDir,
+          isMove: isMove,
           openTransferDrawer: true,
         );
     if (outcome.cancelled || outcome.hasError) return;
-    final executedCount = outcome.executedCount;
-    final skippedCount = outcome.skippedCount;
-    final queuedTasks = outcome.queuedTasks;
+    if (payload.sourcePane == BrowserPaneId.secondary && mounted) {
+      _clearSelection();
+    }
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          executedCount == 0 && skippedCount > 0
-              ? strings.l10n.conflictAllSkipped(skippedCount)
-              : strings.l10n.queuedFileSForDownload(
-                  queuedTasks > 0 ? queuedTasks : executedCount,
-                ),
+    final strings = ref.read(appStringsProvider);
+    if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(strings.l10n.conflictAllSkipped(outcome.skippedCount)),
         ),
-      ),
-    );
+      );
+      return;
+    }
+    if (outcome.executedCount > 0) {
+      final fromSelf = payload.sourcePane == BrowserPaneId.secondary;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            outcome.queuedTasks > 0
+                ? strings.l10n.queuedFileSForTransfer(outcome.queuedTasks)
+                : isMove
+                ? (fromSelf
+                      ? strings.l10n.movedItemSHere(outcome.executedCount)
+                      : strings.l10n.movedItemSToRight(outcome.executedCount))
+                : (fromSelf
+                      ? strings.l10n.copiedItemSHere(outcome.executedCount)
+                      : strings.l10n.copiedItemSToRight(outcome.executedCount)),
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _copyStreamLink(FileEntry entry) async {
@@ -1026,15 +760,16 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     required bool canCopyLeft,
     required bool canMoveLeft,
   }) async {
-    _paneFocus.requestFocus();
+    _viewportFocus.requestFocus();
     _lastEntryMenuAt = DateTime.now();
+    final sid = _serverId;
     final strings = ref.read(appStringsProvider);
     final action = await showDesktopEntryContextMenu(
       context: context,
       ref: ref,
       globalPosition: globalPosition,
       entry: entry,
-      serverIdOverride: _serverId,
+      serverIdOverride: sid,
       permissionsOverride: secondaryPerms,
       showInspect: false,
       canCopyToOtherPane: canCopyLeft,
@@ -1043,7 +778,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       moveToOtherLabel: strings.l10n.moveToLeftPane,
     );
     if (!context.mounted || action == null) return;
-    final selected = _selectedEntries;
+    final state = ref.read(_secondaryPaneProvider);
+    final selected = _selectedEntries(state, sid);
     final targets = selected.any((e) => e.path == entry.path)
         ? selected
         : <FileEntry>[entry];
@@ -1056,7 +792,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
           context,
           ref,
           entry,
-          serverIdOverride: _serverId,
+          serverIdOverride: sid,
           openTransferDrawerOnDownload: true,
         );
       case 'remote_copy':
@@ -1074,12 +810,19 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       case 'move_to_other_pane':
         await _transferToLeft(targets, isMove: true);
       case 'download':
-        await _downloadEntries(targets);
+        await BrowserEntryActions.downloadEntries(
+          context,
+          ref,
+          entries: targets,
+          serverIdOverride: sid,
+          fallbackSrcDir: state.path,
+          openTransferDrawer: true,
+        );
       case 'share_link':
         await showOrbisShareDialog(
           context: context,
           ref: ref,
-          serverId: _serverId,
+          serverId: sid,
           entry: entry,
         );
       case 'copy_link':
@@ -1087,7 +830,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       case 'pin':
         ref
             .read(libraryProvider.notifier)
-            .toggleFavorite(serverId: _serverId, entry: entry);
+            .toggleFavorite(serverId: sid, entry: entry);
       case 'rename':
         await _promptRename(entry);
       case 'delete':
@@ -1100,11 +843,13 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     Offset globalPosition,
     AccountPermissions secondaryPerms,
   ) async {
-    _paneFocus.requestFocus();
+    _viewportFocus.requestFocus();
     final last = _lastEntryMenuAt;
     if (last != null && DateTime.now().difference(last).inMilliseconds < 250) {
       return;
     }
+    final sid = _serverId;
+    final state = ref.read(_secondaryPaneProvider);
     final settings = ref.read(appSettingsProvider);
     final caps = PlatformCapabilities.resolve(
       formFactor: AppFormFactor.desktop,
@@ -1115,14 +860,14 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       ref: ref,
       globalPosition: globalPosition,
       viewMode: _viewMode,
-      supportsUploadFolder: !_isLocal && !caps.isTouchPrimary,
-      serverIdOverride: _serverId,
+      supportsUploadFolder: sid != kLocalServerId && !caps.isTouchPrimary,
+      serverIdOverride: sid,
       permissionsOverride: secondaryPerms,
     );
     if (!context.mounted || action == null) return;
     switch (action) {
       case 'refresh':
-        await _load(refresh: true);
+        await ref.read(_secondaryPaneProvider.notifier).refresh();
       case 'remote_paste':
         await _pasteClipboard();
       case 'new_folder':
@@ -1131,8 +876,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         await BrowserEntryActions.promptUpload(
           context,
           ref,
-          currentDir: _path,
-          serverIdOverride: _serverId,
+          currentDir: state.path,
+          serverIdOverride: sid,
           allowManualPathFallback: true,
           openTransferDrawer: true,
         );
@@ -1140,8 +885,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         await BrowserEntryActions.promptUploadFolder(
           context,
           ref,
-          currentDir: _path,
-          serverIdOverride: _serverId,
+          currentDir: state.path,
+          serverIdOverride: sid,
           openTransferDrawer: true,
         );
       case 'toggle_view':
@@ -1155,13 +900,15 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
             .read(appSettingsProvider.notifier)
             .setGridInlinePreview(!settings.gridInlinePreview);
       case 'select_all':
-        _selectAll();
+        _selectAll(state, sid);
     }
   }
 
   KeyEventResult _handlePaneKeyEvent(
     BuildContext context,
     KeyEvent event,
+    BrowserState state,
+    String serverId,
     AccountPermissions perms,
   ) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -1173,16 +920,14 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                 ?.findAncestorWidgetOfExactType<EditableText>() !=
             null;
     if (editingText) {
-      if (event.logicalKey == LogicalKeyboardKey.escape) {
-        if (_searchFocus.hasFocus) {
-          unawaited(_clearSearchAndFilter());
-          if (_narrowSearchExpanded) {
-            setState(() => _narrowSearchExpanded = false);
-          }
-          _paneFocus.requestFocus();
-          return KeyEventResult.handled;
+      if (event.logicalKey == LogicalKeyboardKey.escape &&
+          _searchFocus.hasFocus) {
+        unawaited(_clearSearchAndFilter());
+        if (_narrowSearchExpanded) {
+          setState(() => _narrowSearchExpanded = false);
         }
-        return KeyEventResult.ignored;
+        _viewportFocus.requestFocus();
+        return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
     }
@@ -1196,7 +941,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         _clearSelection();
         return KeyEventResult.handled;
       }
-      if (_localFilter.isNotEmpty || _isSearching) {
+      if (_localFilter.isNotEmpty || state.isSearching) {
         unawaited(_clearSearchAndFilter());
         return KeyEventResult.handled;
       }
@@ -1213,7 +958,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       return KeyEventResult.handled;
     }
     if (hit('refresh', 'F5')) {
-      unawaited(_load(refresh: true));
+      unawaited(ref.read(_secondaryPaneProvider.notifier).refresh());
       return KeyEventResult.handled;
     }
     if (hit('focusSearch', 'Ctrl+F')) {
@@ -1228,22 +973,22 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       return KeyEventResult.handled;
     }
     if (hit('selectAll', 'Ctrl+A')) {
-      _selectAll();
+      _selectAll(state, serverId);
       return KeyEventResult.handled;
     }
     if (hit('copy', 'Ctrl+C') && _selectedPaths.isNotEmpty) {
-      _stageToClipboard(_selectedEntries, isCut: false);
+      _stageToClipboard(_selectedEntries(state, serverId), isCut: false);
       return KeyEventResult.handled;
     }
     if (hit('cut', 'Ctrl+X') && _selectedPaths.isNotEmpty && perms.canMove) {
-      _stageToClipboard(_selectedEntries, isCut: true);
+      _stageToClipboard(_selectedEntries(state, serverId), isCut: true);
       return KeyEventResult.handled;
     }
     if (hit('paste', 'Ctrl+V')) {
       final clip = ref.read(remoteClipboardProvider);
       if (canPasteRemoteClipboard(
         clip: clip,
-        activeServerId: _serverId,
+        activeServerId: serverId,
         activePerms: perms,
       )) {
         unawaited(_pasteClipboard());
@@ -1255,14 +1000,14 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       return KeyEventResult.handled;
     }
     if (hit('rename', 'F2') && perms.canRename) {
-      final picked = _selectedEntries;
+      final picked = _selectedEntries(state, serverId);
       if (picked.length == 1) {
         unawaited(_promptRename(picked.first));
       }
       return KeyEventResult.handled;
     }
     if (hit('delete', 'Delete') && perms.canDelete) {
-      final picked = _selectedEntries;
+      final picked = _selectedEntries(state, serverId);
       if (picked.isNotEmpty) {
         unawaited(_confirmAndDelete(picked));
       }
@@ -1272,23 +1017,13 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       _goUp();
       return KeyEventResult.handled;
     }
-    if (event.logicalKey == LogicalKeyboardKey.enter ||
-        event.logicalKey == LogicalKeyboardKey.numpadEnter) {
-      final primaryFocus = FocusManager.instance.primaryFocus;
-      if (primaryFocus == _paneFocus || primaryFocus == null) {
-        final picked = _selectedEntries;
-        if (picked.length == 1) {
-          _openEntry(picked.first);
-          return KeyEventResult.handled;
-        }
-      }
-    }
     return KeyEventResult.ignored;
   }
 
   Future<void> _showGridSortMenu(
     BuildContext btnCtx,
     AppStrings strings,
+    BrowserState state,
   ) async {
     final box = btnCtx.findRenderObject() as RenderBox?;
     final anchor = box == null
@@ -1311,9 +1046,9 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
               id: field.name,
               label: label,
               icon: icon,
-              checked: _sortField == field,
-              trailingHint: _sortField == field
-                  ? (_ascending ? '↑' : '↓')
+              checked: state.sortField == field,
+              trailingHint: state.sortField == field
+                  ? (state.ascending ? '↑' : '↓')
                   : null,
             ),
           ),
@@ -1322,7 +1057,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     if (picked == null) return;
     for (final field in SortField.values) {
       if (field.name == picked) {
-        unawaited(_applySort(field));
+        ref.read(_secondaryPaneProvider.notifier).sortBy(field);
         break;
       }
     }
@@ -1331,15 +1066,18 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
   Future<void> _showPaneOverflowMenu(
     BuildContext btnCtx,
     AppStrings strings, {
+    required String serverId,
+    required BrowserState state,
     required AccountPermissions secondaryPerms,
     required bool isTouchPrimary,
   }) async {
+    final isLocal = serverId == kLocalServerId;
     final box = btnCtx.findRenderObject() as RenderBox?;
     final anchor = box == null
         ? const Offset(900, 56)
         : box.localToGlobal(Offset(box.size.width, box.size.height));
     final entries = <OrbisMenuEntry>[
-      if (_isLocal)
+      if (isLocal)
         OrbisMenuAction(
           OrbisMenuItem(
             id: 'toggle_hidden',
@@ -1362,7 +1100,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
               : Icons.grid_view_outlined,
         ),
       ),
-      if (!_isLocal)
+      if (!isLocal)
         OrbisMenuAction(
           OrbisMenuItem(
             id: 'upload',
@@ -1371,7 +1109,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
             enabled: secondaryPerms.canWrite,
           ),
         ),
-      if (!_isLocal && !isTouchPrimary)
+      if (!isLocal && !isTouchPrimary)
         OrbisMenuAction(
           OrbisMenuItem(
             id: 'upload_folder',
@@ -1402,7 +1140,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       case 'toggle_hidden':
         setState(() {
           _showHiddenFiles = !_showHiddenFiles;
-          _pruneSelectionToVisible();
+          _pruneSelectionToVisible(state, serverId);
         });
       case 'toggle_view':
         setState(() {
@@ -1414,8 +1152,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         await BrowserEntryActions.promptUpload(
           context,
           ref,
-          currentDir: _path,
-          serverIdOverride: _serverId,
+          currentDir: state.path,
+          serverIdOverride: serverId,
           allowManualPathFallback: true,
           openTransferDrawer: true,
         );
@@ -1423,8 +1161,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         await BrowserEntryActions.promptUploadFolder(
           context,
           ref,
-          currentDir: _path,
-          serverIdOverride: _serverId,
+          currentDir: state.path,
+          serverIdOverride: serverId,
           openTransferDrawer: true,
         );
       case 'new_folder':
@@ -1434,14 +1172,25 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<AsyncValue<DirUpdatedEvent>>(dirUpdatesStreamProvider, (
-      previous,
-      next,
-    ) {
-      final event = next.value;
-      if (event == null) return;
-      if (!_isSearching && event.serverId == _serverId && event.path == _path) {
-        unawaited(_silentReloadFromCache());
+    ref.listen<BrowserState>(_secondaryPaneProvider, (prev, next) {
+      final sid = _serverId;
+      if (_lastTrackedPath != next.path) {
+        _lastTrackedPath = next.path;
+        _selectedPaths.clear();
+        _selectionAnchorPath = null;
+        _focusedIndex = null;
+        widget.onLocationChanged(sid, next.path);
+      } else {
+        _pruneSelectionToVisible(next, sid);
+      }
+      if (next.requires2fa && prev?.requires2fa != true) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_promptTwoFactor());
+        });
+      } else if (next.requiresPassword && prev?.requiresPassword != true) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_promptFolderPassword());
+        });
       }
     });
     ref.listen<AsyncValue<List<ServerConfig>>>(serverListProvider, (
@@ -1453,7 +1202,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       final validIds = <String>{kLocalServerId, for (final s in list) s.id};
       _backStack.removeWhere((e) => !validIds.contains(e.serverId));
       _forwardStack.removeWhere((e) => !validIds.contains(e.serverId));
-      if (!_isLocal && !validIds.contains(_serverId)) {
+      final sid = ref.read(secondaryPaneServerIdProvider);
+      if (sid != null && sid != kLocalServerId && !validIds.contains(sid)) {
         final visibleRoots = ref.read(visibleLocalRootsProvider);
         final localRoots = visibleRoots.isNotEmpty
             ? visibleRoots.map((e) => e.root).toList(growable: false)
@@ -1468,6 +1218,10 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final strings = ref.watch(appStringsProvider);
+    final state = ref.watch(_secondaryPaneProvider);
+    final notifier = ref.read(_secondaryPaneProvider.notifier);
+    final serverId = ref.watch(secondaryPaneServerIdProvider) ?? kLocalServerId;
+    final isLocal = serverId == kLocalServerId;
     final servers =
         ref.watch(serverListProvider).value ?? const <ServerConfig>[];
     final visibleRoots = ref.watch(visibleLocalRootsProvider);
@@ -1476,22 +1230,18 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         : ref.watch(localRootsProvider);
     final isAndroidHost = ref.watch(isAndroidHostProvider);
     final effectiveRootPath = resolveEffectiveRootPath(
-      serverId: _serverId,
-      currentPath: _path,
+      serverId: serverId,
+      currentPath: state.path,
       localRoots: roots,
       isAndroid: isAndroidHost,
     );
     final atEffectiveRoot = isAtEffectiveRootPath(
-      serverId: _serverId,
-      currentPath: _path,
+      serverId: serverId,
+      currentPath: state.path,
       localRoots: roots,
       isAndroid: isAndroidHost,
     );
-    final secondaryPerms =
-        ref
-            .watch(pathPermissionsProvider((serverId: _serverId, path: _path)))
-            .value ??
-        loadingReadOnlyPermissions;
+    final secondaryPerms = ref.watch(_secondaryPermsProvider);
     final primaryId = widget.primaryServerId;
     final primaryPerms = primaryId != null
         ? (ref
@@ -1507,7 +1257,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     final canCopyLeft =
         primaryId != null &&
         canAcceptTransferInto(
-          srcServerId: _serverId,
+          srcServerId: serverId,
           dstServerId: primaryId,
           isMove: false,
           dstPerms: primaryPerms,
@@ -1516,7 +1266,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         primaryId != null &&
         secondaryPerms.canMove &&
         canAcceptTransferInto(
-          srcServerId: _serverId,
+          srcServerId: serverId,
           dstServerId: primaryId,
           isMove: true,
           dstPerms: primaryPerms,
@@ -1529,19 +1279,25 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     final density = caps.isTouchPrimary
         ? VisualDensity.standard
         : VisualDensity.compact;
-    final activeCfg = _serverConfig(servers);
+    final activeCfg = _serverConfig(servers, serverId);
     final supportsDeepSearch =
-        _isLocal || activeCfg?.serverType == ServerType.openList;
-    final rootCrumbLabel = _isLocal
+        isLocal || activeCfg?.serverType == ServerType.openList;
+    final rootCrumbLabel = isLocal
         ? strings.l10n.local
         : (activeCfg?.name ?? strings.l10n.home);
-    final visible = _visibleEntries;
-    final selected = _selectedEntries;
+    final visible = _visibleEntries(state, serverId);
+    final selected = _selectedEntries(state, serverId);
     final selectedBytes = selected.fold<int>(
       0,
       (sum, e) => sum + (e.isDir ? 0 : e.size),
     );
-    final showLoadMore = _localFilter.isEmpty && _hasMore;
+    final showLoadMore = _localFilter.isEmpty && state.hasMore;
+    final effectiveTotal = state.total > state.entries.length
+        ? state.total
+        : state.entries.length;
+    final effectiveState = !_initialized
+        ? state.copyWith(isLoading: true)
+        : state;
 
     return FocusScope(
       node: _scopeNode,
@@ -1549,17 +1305,25 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         if (_hasPaneFocus != focused && mounted) {
           setState(() => _hasPaneFocus = focused);
         }
+        if (focused && _scopeNode.hasPrimaryFocus) {
+          _viewportFocus.requestFocus();
+        }
       },
       child: Focus(
-        focusNode: _paneFocus,
+        canRequestFocus: false,
         skipTraversal: true,
-        onKeyEvent: (node, event) =>
-            _handlePaneKeyEvent(context, event, secondaryPerms),
+        onKeyEvent: (node, event) => _handlePaneKeyEvent(
+          context,
+          event,
+          state,
+          serverId,
+          secondaryPerms,
+        ),
         child: Listener(
           behavior: HitTestBehavior.translucent,
           onPointerDown: (event) {
             if (!_scopeNode.hasFocus) {
-              _paneFocus.requestFocus();
+              _viewportFocus.requestFocus();
             }
             if (event.buttons == kBackMouseButton) {
               _goBack();
@@ -1572,7 +1336,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
               borderRadius: BorderRadius.circular(AppTheme.radiusLg),
               border: _hasPaneFocus
                   ? Border.all(
-                      color: scheme.primary.withValues(alpha: 0.45),
+                      color: AppTheme.focusBorder(context)
+                          .withValues(alpha: 0.6),
                       width: 1.5,
                     )
                   : null,
@@ -1598,7 +1363,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                         children: [
                           Expanded(
                             child: OrbisStorageSelector(
-                              activeServerId: _serverId,
+                              activeServerId: serverId,
                               isReadOnly: false,
                               compact: true,
                               expand: true,
@@ -1647,6 +1412,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                                   _showPaneOverflowMenu(
                                     btnCtx,
                                     strings,
+                                    serverId: serverId,
+                                    state: state,
                                     secondaryPerms: secondaryPerms,
                                     isTouchPrimary: caps.isTouchPrimary,
                                   ),
@@ -1655,7 +1422,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                               ),
                             )
                           else ...[
-                            if (_isLocal)
+                            if (isLocal)
                               IconButton(
                                 tooltip: _showHiddenFiles
                                     ? strings.l10n.hideDotfiles
@@ -1665,7 +1432,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                                 onPressed: () {
                                   setState(() {
                                     _showHiddenFiles = !_showHiddenFiles;
-                                    _pruneSelectionToVisible();
+                                    _pruneSelectionToVisible(state, serverId);
                                   });
                                 },
                                 icon: Icon(
@@ -1694,7 +1461,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                                     : Icons.grid_view_outlined,
                               ),
                             ),
-                            if (!_isLocal)
+                            if (!isLocal)
                               IconButton(
                                 tooltip: secondaryPerms.canWrite
                                     ? strings.uploadFile
@@ -1706,8 +1473,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                                         BrowserEntryActions.promptUpload(
                                           context,
                                           ref,
-                                          currentDir: _path,
-                                          serverIdOverride: _serverId,
+                                          currentDir: state.path,
+                                          serverIdOverride: serverId,
                                           allowManualPathFallback: true,
                                           openTransferDrawer: true,
                                         ),
@@ -1715,7 +1482,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                                     : null,
                                 icon: const Icon(Icons.upload_file_outlined),
                               ),
-                            if (!_isLocal && !caps.isTouchPrimary)
+                            if (!isLocal && !caps.isTouchPrimary)
                               IconButton(
                                 tooltip: secondaryPerms.canWrite
                                     ? strings.l10n.uploadFolder
@@ -1727,8 +1494,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                                         BrowserEntryActions.promptUploadFolder(
                                           context,
                                           ref,
-                                          currentDir: _path,
-                                          serverIdOverride: _serverId,
+                                          currentDir: state.path,
+                                          serverIdOverride: serverId,
                                           openTransferDrawer: true,
                                         ),
                                       )
@@ -1776,7 +1543,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                       final showNarrowSearchOnly =
                           narrowBar &&
                           (_narrowSearchExpanded ||
-                              _isSearching ||
+                              state.isSearching ||
                               _localFilter.isNotEmpty);
                       final searchField = TextField(
                         controller: _searchCtrl,
@@ -1787,15 +1554,17 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                               ? strings.l10n.filterPageEnterToSearch
                               : strings.l10n.filterCurrentFolder,
                           prefixIcon: Icon(
-                            _isSearching ? Icons.travel_explore : Icons.search,
+                            state.isSearching
+                                ? Icons.travel_explore
+                                : Icons.search,
                             size: 15,
-                            color: _isSearching ? scheme.primary : null,
+                            color: state.isSearching ? scheme.primary : null,
                           ),
                           contentPadding: const EdgeInsets.symmetric(
                             vertical: 2,
                           ),
                           suffixIcon:
-                              (_isSearching ||
+                              (state.isSearching ||
                                   _localFilter.isNotEmpty ||
                                   showNarrowSearchOnly)
                               ? IconButton(
@@ -1816,11 +1585,12 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                         ),
                         onChanged: (val) => setState(() {
                           _localFilter = val.trim();
-                          _pruneSelectionToVisible();
+                          _pruneSelectionToVisible(state, serverId);
                         }),
                         onSubmitted: (query) {
                           if (supportsDeepSearch) {
-                            unawaited(_runDeepSearch(query));
+                            setState(() => _localFilter = '');
+                            unawaited(notifier.search(query));
                           }
                         },
                       );
@@ -1841,7 +1611,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                                 visualDensity: density,
                                 iconSize: 17,
                                 onPressed: () =>
-                                    _showGridSortMenu(btnCtx, strings),
+                                    _showGridSortMenu(btnCtx, strings, state),
                                 icon: const Icon(Icons.sort_rounded),
                               ),
                             ),
@@ -1880,14 +1650,30 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                           Expanded(
                             flex: 3,
                             child: BreadcrumbBar(
-                              path: _path,
+                              path: state.path,
                               rootPath: effectiveRootPath,
                               rootLabel: rootCrumbLabel,
                               compact: true,
                               allowEdit: true,
                               onNavigate: (nextPath) =>
-                                  _navigateToLocation(_serverId, nextPath),
-                              onRefresh: () => _load(refresh: true),
+                                  _navigateToLocation(serverId, nextPath),
+                              onRefresh: () => unawaited(notifier.refresh()),
+                              crumbBuilder: (crumbCtx, targetPath, crumb) =>
+                                  DesktopBreadcrumbDropTarget(
+                                    dstServerId: serverId,
+                                    targetPath: targetPath,
+                                    evaluateDrop: (payload, dstDir) =>
+                                        _evaluateSecondaryDrop(payload, dstDir),
+                                    onAcceptDrop: (payload, dstDir, isMove) =>
+                                        unawaited(
+                                          _handleDropIntoSecondary(
+                                            payload,
+                                            dstDir,
+                                            isMove: isMove,
+                                          ),
+                                        ),
+                                    child: crumb,
+                                  ),
                             ),
                           ),
                           if (narrowBar)
@@ -1925,7 +1711,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                               visualDensity: density,
                               iconSize: 17,
                               onPressed: () =>
-                                  _showGridSortMenu(btnCtx, strings),
+                                  _showGridSortMenu(btnCtx, strings, state),
                               icon: const Icon(Icons.sort_rounded),
                             ),
                           ),
@@ -1936,133 +1722,70 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                 ),
                 const Divider(height: 1),
 
-                // Main Content Area
+                // Main Content Area (shared DesktopFileViewport)
                 Expanded(
-                  child: _loading
-                      ? const Center(child: CircularProgressIndicator())
-                      : _error != null
-                      ? Center(
-                          child: SingleChildScrollView(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  _error!,
-                                  textAlign: TextAlign.center,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: scheme.error,
-                                  ),
-                                ),
-                                const SizedBox(height: 10),
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  alignment: WrapAlignment.center,
-                                  children: [
-                                    if (_requires2fa)
-                                      FilledButton.icon(
-                                        onPressed: () =>
-                                            unawaited(_promptTwoFactor()),
-                                        icon: const Icon(
-                                          Icons.verified_user_outlined,
-                                          size: 16,
-                                        ),
-                                        label: Text(
-                                          strings.l10n.verifyTwoFactorAction,
-                                        ),
-                                      ),
-                                    if (_requiresPassword)
-                                      FilledButton.icon(
-                                        onPressed: () =>
-                                            unawaited(_promptFolderPassword()),
-                                        icon: const Icon(
-                                          Icons.lock_open_rounded,
-                                          size: 16,
-                                        ),
-                                        label: Text(strings.l10n.unlock),
-                                      ),
-                                    OutlinedButton.icon(
-                                      onPressed: () =>
-                                          unawaited(_load(refresh: true)),
-                                      icon: const Icon(
-                                        Icons.refresh_rounded,
-                                        size: 16,
-                                      ),
-                                      label: Text(strings.l10n.retry),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        )
-                      : LayoutBuilder(
-                          builder: (context, constraints) {
-                            final maxExtra = (constraints.maxWidth - 200).clamp(
-                              140.0,
-                              320.0,
-                            );
-                            final sizeW = (maxExtra * 0.42).clamp(64.0, 112.0);
-                            final modW = (maxExtra * 0.58).clamp(96.0, 168.0);
-                            return Column(
-                              children: [
-                                if (_viewMode == DesktopViewMode.details) ...[
-                                  DesktopSortHeader(
-                                    field: _sortField,
-                                    ascending: _ascending,
-                                    sizeWidth: sizeW,
-                                    modifiedWidth: modW,
-                                    onSort: (f) => unawaited(_applySort(f)),
-                                  ),
-                                  const Divider(height: 1),
-                                ],
-                                Expanded(
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.translucent,
-                                    onSecondaryTapDown: (details) =>
-                                        _showBlankContextMenu(
-                                          context,
-                                          details.globalPosition,
-                                          secondaryPerms,
-                                        ),
-                                    child: visible.isEmpty
-                                        ? Center(
-                                            child: Text(
-                                              strings.emptyFolder,
-                                              style: theme.textTheme.bodyMedium
-                                                  ?.copyWith(
-                                                    color:
-                                                        scheme.onSurfaceVariant,
-                                                  ),
-                                            ),
-                                          )
-                                        : _viewMode == DesktopViewMode.details
-                                        ? _buildDetailsList(
-                                            visible,
-                                            strings: strings,
-                                            secondaryPerms: secondaryPerms,
-                                            canCopyLeft: canCopyLeft,
-                                            canMoveLeft: canMoveLeft,
-                                            sizeColW: sizeW,
-                                            modColW: modW,
-                                            showLoadMore: showLoadMore,
-                                            touchFriendly: caps.isTouchPrimary,
-                                          )
-                                        : _buildGridView(
-                                            visible,
-                                            strings: strings,
-                                            secondaryPerms: secondaryPerms,
-                                            canCopyLeft: canCopyLeft,
-                                            canMoveLeft: canMoveLeft,
-                                            showLoadMore: showLoadMore,
-                                          ),
-                                  ),
-                                ),
-                              ],
-                            );
-                          },
+                  child: DesktopFileViewport(
+                    paneId: BrowserPaneId.secondary,
+                    serverId: serverId,
+                    state: effectiveState,
+                    visibleEntries: visible,
+                    selectedPaths: _selectedPaths,
+                    focusedIndex: _focusedIndex,
+                    viewMode: _viewMode,
+                    scrollController: _scrollController,
+                    viewportFocusNode: _viewportFocus,
+                    gridTileExtent: _gridTileExtent,
+                    onGridTileExtentChanged: (next) =>
+                        setState(() => _gridTileExtent = next),
+                    showLoadMore: showLoadMore,
+                    showInlineErrorState: true,
+                    onRetry: () => unawaited(notifier.refresh()),
+                    onUnlockPassword: () => unawaited(_promptFolderPassword()),
+                    onVerify2fa: () => unawaited(_promptTwoFactor()),
+                    directoryPermissions: secondaryPerms,
+                    onSort: notifier.sortBy,
+                    onLoadMore: () => unawaited(notifier.loadMore()),
+                    onItemTap: (index, entry) =>
+                        _handleRowTap(state, serverId, index, entry),
+                    onItemActivate: _openEntry,
+                    onItemContextMenu: (pos, entry) => unawaited(
+                      _showEntryContextMenu(
+                        context,
+                        pos,
+                        entry,
+                        secondaryPerms,
+                        canCopyLeft: canCopyLeft,
+                        canMoveLeft: canMoveLeft,
+                      ),
+                    ),
+                    onBlankContextMenu: (pos) => unawaited(
+                      _showBlankContextMenu(context, pos, secondaryPerms),
+                    ),
+                    onKeyboardMoveFocus:
+                        (nextIndex, {required bool extendSelection}) {
+                          final update = computeDesktopKeyboardNavigation(
+                            visibleEntries: visible,
+                            currentSelectedPaths: _selectedPaths,
+                            currentFocusedIndex: _focusedIndex,
+                            currentAnchorPath: _selectionAnchorPath,
+                            nextIndex: nextIndex,
+                            extendSelection: extendSelection,
+                          );
+                          setState(() {
+                            _selectedPaths
+                              ..clear()
+                              ..addAll(update.selectedPaths);
+                            _focusedIndex = update.focusedIndex;
+                            _selectionAnchorPath = update.anchorPath;
+                          });
+                        },
+                    onAcceptDrop: (payload, dstDir, isMove) =>
+                        _handleDropIntoSecondary(
+                          payload,
+                          dstDir,
+                          isMove: isMove,
                         ),
+                  ),
                 ),
 
                 // Contextual bottom selection action bar (aligned with Primary Pane)
@@ -2070,7 +1793,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                   const Divider(height: 1),
                   DesktopSelectionBar(
                     selected: selected,
-                    isLocalOverride: _isLocal,
+                    isLocalOverride: isLocal,
                     canRename: secondaryPerms.canRename,
                     canMove: secondaryPerms.canMove,
                     canDelete: secondaryPerms.canDelete,
@@ -2092,7 +1815,16 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                     copyToSplitLabel: strings.l10n.copyLeft,
                     moveToSplitLabel: strings.l10n.moveLeft,
                     copyToSplitIcon: Icons.arrow_back_rounded,
-                    onDownload: () => unawaited(_downloadEntries(selected)),
+                    onDownload: () => unawaited(
+                      BrowserEntryActions.downloadEntries(
+                        context,
+                        ref,
+                        entries: selected,
+                        serverIdOverride: serverId,
+                        fallbackSrcDir: state.path,
+                        openTransferDrawer: true,
+                      ),
+                    ),
                     onRename: (entry) => unawaited(_promptRename(entry)),
                     onDelete: () => unawaited(_confirmAndDelete(selected)),
                     onClear: _clearSelection,
@@ -2109,8 +1841,11 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                     children: [
                       Flexible(
                         child: Text(
-                          _total > _entries.length
-                              ? strings.l10n.loadedOf(_entries.length, _total)
+                          effectiveTotal > state.entries.length
+                              ? strings.l10n.loadedOf(
+                                  state.entries.length,
+                                  effectiveTotal,
+                                )
                               : strings.l10n.items(visible.length),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -2143,164 +1878,6 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                 ),
               ],
             ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDetailsList(
-    List<FileEntry> visible, {
-    required AppStrings strings,
-    required AccountPermissions secondaryPerms,
-    required bool canCopyLeft,
-    required bool canMoveLeft,
-    required double sizeColW,
-    required double modColW,
-    required bool showLoadMore,
-    required bool touchFriendly,
-  }) {
-    final rowExtent = (touchFriendly ? 50.0 : AppTheme.desktopRowHeight) + 4.0;
-    return NotificationListener<ScrollNotification>(
-      onNotification: (notification) {
-        if (showLoadMore &&
-            !_loadingMore &&
-            notification.metrics.extentAfter < 500) {
-          unawaited(_loadMore());
-        }
-        return false;
-      },
-      child: Scrollbar(
-        controller: _scrollController,
-        interactive: true,
-        child: ListView.builder(
-          controller: _scrollController,
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          itemCount: visible.length + (showLoadMore ? 1 : 0),
-          itemExtent: rowExtent,
-          itemBuilder: (ctx, idx) {
-            if (idx >= visible.length) {
-              return DesktopLoadMoreRow(
-                isLoading: _loadingMore,
-                onLoadMore: () => unawaited(_loadMore()),
-              );
-            }
-            final entry = visible[idx];
-            final isSelected = _selectedPaths.contains(entry.path);
-            return GestureDetector(
-              onSecondaryTapDown: (details) => _showEntryContextMenu(
-                context,
-                details.globalPosition,
-                entry,
-                secondaryPerms,
-                canCopyLeft: canCopyLeft,
-                canMoveLeft: canMoveLeft,
-              ),
-              child: FileListTile(
-                entry: entry,
-                strings: strings,
-                tabular: true,
-                touchFriendly: touchFriendly,
-                sizeColumnWidth: sizeColW,
-                modifiedColumnWidth: modColW,
-                selected: isSelected,
-                onTap: () => _handleRowTap(idx, entry),
-                onActivate: () => _openEntry(entry),
-                onMorePressed: (pos) => _showEntryContextMenu(
-                  context,
-                  pos,
-                  entry,
-                  secondaryPerms,
-                  canCopyLeft: canCopyLeft,
-                  canMoveLeft: canMoveLeft,
-                ),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  Widget _buildGridView(
-    List<FileEntry> visible, {
-    required AppStrings strings,
-    required AccountPermissions secondaryPerms,
-    required bool canCopyLeft,
-    required bool canMoveLeft,
-    required bool showLoadMore,
-  }) {
-    return NotificationListener<ScrollNotification>(
-      onNotification: (notification) {
-        if (showLoadMore &&
-            !_loadingMore &&
-            notification.metrics.extentAfter < 600) {
-          unawaited(_loadMore());
-        }
-        return false;
-      },
-      child: Listener(
-        onPointerSignal: (signal) {
-          if (signal is PointerScrollEvent) {
-            final keys = HardwareKeyboard.instance.logicalKeysPressed;
-            final ctrlOrMeta =
-                keys.contains(LogicalKeyboardKey.controlLeft) ||
-                keys.contains(LogicalKeyboardKey.controlRight) ||
-                keys.contains(LogicalKeyboardKey.metaLeft) ||
-                keys.contains(LogicalKeyboardKey.metaRight);
-            if (ctrlOrMeta) {
-              setState(() {
-                _gridTileExtent =
-                    (_gridTileExtent - signal.scrollDelta.dy * 0.25).clamp(
-                      128,
-                      248,
-                    );
-              });
-            }
-          }
-        },
-        child: Scrollbar(
-          controller: _scrollController,
-          interactive: true,
-          child: GridView.builder(
-            controller: _scrollController,
-            padding: const EdgeInsets.all(12),
-            gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: _gridTileExtent,
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 0.72,
-            ),
-            itemCount: visible.length + (showLoadMore ? 1 : 0),
-            itemBuilder: (context, index) {
-              if (index >= visible.length) {
-                return Center(
-                  child: _loadingMore
-                      ? const CircularProgressIndicator(strokeWidth: 2)
-                      : OutlinedButton.icon(
-                          onPressed: () => unawaited(_loadMore()),
-                          icon: const Icon(Icons.expand_more_rounded, size: 18),
-                          label: Text(strings.l10n.loadMore),
-                        ),
-                );
-              }
-              final entry = visible[index];
-              final isSelected = _selectedPaths.contains(entry.path);
-              return DesktopGridFileCard(
-                entry: entry,
-                serverId: _serverId,
-                selected: isSelected,
-                onTap: () => _handleRowTap(index, entry),
-                onSecondaryTapDown: (details) => _showEntryContextMenu(
-                  context,
-                  details.globalPosition,
-                  entry,
-                  secondaryPerms,
-                  canCopyLeft: canCopyLeft,
-                  canMoveLeft: canMoveLeft,
-                ),
-              );
-            },
           ),
         ),
       ),

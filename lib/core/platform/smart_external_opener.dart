@@ -142,6 +142,7 @@ abstract final class SmartExternalOpener {
         positionMs: targetPosMs,
         durationMs: effectiveDurationMs > 0 ? effectiveDurationMs : null,
         endBy: result.endBy,
+        fallbackToChooser: result.fallbackToChooser,
       );
     } catch (_) {
       return result;
@@ -167,6 +168,7 @@ abstract final class SmartExternalOpener {
     final zh = strings.isZh;
     final repo = ref.read(coreRepositoryProvider);
     final revNotifier = ref.read(playbackProgressRevisionProvider.notifier);
+    final settingsNotifier = ref.read(appSettingsProvider.notifier);
     final appSettings = ref.read(appSettingsProvider);
     final customPlayer = appSettings.externalPlayerPath;
     final customCacheDir = appSettings.tempCacheDir;
@@ -193,6 +195,25 @@ abstract final class SmartExternalOpener {
       }
 
       final isMedia = _isStreamingMedia(entry, target);
+      final isAudio =
+          entry.fileType == FileType.audio ||
+          target.mimeType.toLowerCase().startsWith('audio/');
+      final preferredAndroidPlayer = isMedia
+          ? (isAudio
+                ? appSettings.androidExternalAudioPlayer
+                : appSettings.androidExternalVideoPlayer)
+          : null;
+
+      void handleFallbackClearIfNeeded(ExternalMediaLaunchResult res) {
+        if (res.fallbackToChooser && preferredAndroidPlayer != null) {
+          settingsNotifier.clearAndroidExternalPlayer(isAudio: isAudio);
+          notify(
+            AppStrings.l10nFor(
+              zh,
+            ).externalPlayerUnavailableFallback(preferredAndroidPlayer.label),
+          );
+        }
+      }
 
       // 1. Local file -> direct OS open (zero download).
       if (target.isLocal) {
@@ -212,7 +233,10 @@ abstract final class SmartExternalOpener {
             mimeType: target.mimeType,
             startPosition: resume.startPosition,
             expectResult: syncProgress,
+            preferredPackage: preferredAndroidPlayer?.packageName,
+            preferredActivity: preferredAndroidPlayer?.activityName,
           );
+          handleFallbackClearIfNeeded(launchResult);
           if (!launchResult.launched && context.mounted) {
             notify(AppStrings.l10nFor(zh).couldNotOpenWithA(entry.name));
             return launchResult;
@@ -294,7 +318,10 @@ abstract final class SmartExternalOpener {
                 audioTracks: companions.audios,
                 startPosition: resume.startPosition,
                 expectResult: syncProgress,
+                preferredPackage: preferredAndroidPlayer?.packageName,
+                preferredActivity: preferredAndroidPlayer?.activityName,
               );
+          handleFallbackClearIfNeeded(launchResult);
           if (!launchResult.launched && context.mounted) {
             return await _showStreamFallbackDialog(
               context: context,
@@ -311,6 +338,8 @@ abstract final class SmartExternalOpener {
               startPosition: resume.startPosition,
               fallbackDurationMs: resume.fallbackDurationMs,
               syncProgress: syncProgress,
+              preferredAndroidPlayer: preferredAndroidPlayer,
+              isAudio: isAudio,
               reason: AppStrings.l10nFor(zh).couldNotLaunchAnExternal,
             );
           }
@@ -359,6 +388,8 @@ abstract final class SmartExternalOpener {
           startPosition: resume.startPosition,
           fallbackDurationMs: resume.fallbackDurationMs,
           syncProgress: syncProgress,
+          preferredAndroidPlayer: preferredAndroidPlayer,
+          isAudio: isAudio,
           reason: target.requiresAuth
               ? (AppStrings.l10nFor(zh)
                     .thisStreamRequiresAuthenticationRaw(target.providerLabel))
@@ -423,7 +454,7 @@ abstract final class SmartExternalOpener {
         }
       }
 
-      final ok = await _downloadAndOpenLocal(
+      return await _downloadAndOpenLocal(
         context: context,
         ref: ref,
         serverId: serverId,
@@ -431,8 +462,8 @@ abstract final class SmartExternalOpener {
         mimeType: target.mimeType,
         openTransferDrawerOnDownload: openTransferDrawerOnDownload,
         notify: notify,
+        settingsNotifier: settingsNotifier,
       );
-      return ExternalMediaLaunchResult(launched: ok);
     } catch (error) {
       if (context.mounted) {
         notify(error.toString());
@@ -670,9 +701,12 @@ abstract final class SmartExternalOpener {
     Duration? startPosition,
     int fallbackDurationMs = 0,
     bool syncProgress = true,
+    ExternalPlayerPreference? preferredAndroidPlayer,
+    bool isAudio = false,
   }) async {
     final strings = ref.read(appStringsProvider);
     final zh = strings.isZh;
+    final settingsNotifier = ref.read(appSettingsProvider.notifier);
     final sizeText = (entry.size > 0 ? entry.size : target.size) > 0
         ? '（${formatFileSize(entry.size > 0 ? entry.size : target.size)}）'
         : '';
@@ -771,7 +805,16 @@ abstract final class SmartExternalOpener {
         audioTracks: companions.audios,
         startPosition: startPosition,
         expectResult: syncProgress,
+        preferredPackage: preferredAndroidPlayer?.packageName,
+        preferredActivity: preferredAndroidPlayer?.activityName,
       );
+      if (launchResult.fallbackToChooser && preferredAndroidPlayer != null) {
+        settingsNotifier.clearAndroidExternalPlayer(isAudio: isAudio);
+        notify(
+          AppStrings.l10nFor(zh)
+              .externalPlayerUnavailableFallback(preferredAndroidPlayer.label),
+        );
+      }
       if (!launchResult.launched) {
         notify(AppStrings.l10nFor(zh).couldNotLaunchExternalPlayer);
         return launchResult;
@@ -799,7 +842,16 @@ abstract final class SmartExternalOpener {
         audioTracks: companions.audios,
         startPosition: startPosition,
         expectResult: syncProgress,
+        preferredPackage: preferredAndroidPlayer?.packageName,
+        preferredActivity: preferredAndroidPlayer?.activityName,
       );
+      if (launchResult.fallbackToChooser && preferredAndroidPlayer != null) {
+        settingsNotifier.clearAndroidExternalPlayer(isAudio: isAudio);
+        notify(
+          AppStrings.l10nFor(zh)
+              .externalPlayerUnavailableFallback(preferredAndroidPlayer.label),
+        );
+      }
       if (!launchResult.launched) {
         notify(AppStrings.l10nFor(zh).couldNotLaunchExternalPlayer2);
         return launchResult;
@@ -817,7 +869,7 @@ abstract final class SmartExternalOpener {
       );
     }
     if (action == 'download') {
-      final ok = await _downloadAndOpenLocal(
+      final launchResult = await _downloadAndOpenLocal(
         context: context,
         ref: ref,
         serverId: serverId,
@@ -825,13 +877,32 @@ abstract final class SmartExternalOpener {
         mimeType: target.mimeType,
         openTransferDrawerOnDownload: openTransferDrawerOnDownload,
         notify: notify,
+        isMedia: true,
+        isAudio: isAudio,
+        preferredAndroidPlayer: preferredAndroidPlayer,
+        startPosition: startPosition,
+        syncProgress: syncProgress,
+        settingsNotifier: settingsNotifier,
       );
-      return ExternalMediaLaunchResult(launched: ok);
+      if (launchResult.launched) {
+        return _handleExternalProgressReturn(
+          repo: repo,
+          revNotifier: revNotifier,
+          serverId: serverId,
+          entry: entry,
+          result: launchResult,
+          syncEnabled: syncProgress,
+          fallbackDurationMs: fallbackDurationMs,
+          zh: zh,
+          notify: notify,
+        );
+      }
+      return launchResult;
     }
     return const ExternalMediaLaunchResult(launched: false);
   }
 
-  static Future<bool> _downloadAndOpenLocal({
+  static Future<ExternalMediaLaunchResult> _downloadAndOpenLocal({
     required BuildContext context,
     required WidgetRef ref,
     required String serverId,
@@ -839,6 +910,12 @@ abstract final class SmartExternalOpener {
     required String mimeType,
     required bool openTransferDrawerOnDownload,
     required ValueChanged<String> notify,
+    bool isMedia = false,
+    bool isAudio = false,
+    ExternalPlayerPreference? preferredAndroidPlayer,
+    Duration? startPosition,
+    bool syncProgress = false,
+    required AppSettingsNotifier settingsNotifier,
   }) async {
     final zh = ref.read(appStringsProvider).isZh;
     if (openTransferDrawerOnDownload) {
@@ -850,6 +927,27 @@ abstract final class SmartExternalOpener {
       serverId: serverId,
       entry: entry,
     );
+    if (isMedia) {
+      final res = await NativeFileBridge.openLocalFileForResult(
+        localPath,
+        mimeType: mimeType,
+        startPosition: startPosition,
+        expectResult: syncProgress,
+        preferredPackage: preferredAndroidPlayer?.packageName,
+        preferredActivity: preferredAndroidPlayer?.activityName,
+      );
+      if (res.fallbackToChooser && preferredAndroidPlayer != null) {
+        settingsNotifier.clearAndroidExternalPlayer(isAudio: isAudio);
+        notify(
+          AppStrings.l10nFor(zh)
+              .externalPlayerUnavailableFallback(preferredAndroidPlayer.label),
+        );
+      }
+      if (!res.launched && context.mounted) {
+        notify(AppStrings.l10nFor(zh).couldNotOpenInA(entry.name));
+      }
+      return res;
+    }
     final ok = await NativeFileBridge.openWithNativeApp(
       localPath,
       mimeType: mimeType,
@@ -857,7 +955,7 @@ abstract final class SmartExternalOpener {
     if (!ok && context.mounted) {
       notify(AppStrings.l10nFor(zh).couldNotOpenInA(entry.name));
     }
-    return ok;
+    return ExternalMediaLaunchResult(launched: ok);
   }
 }
 

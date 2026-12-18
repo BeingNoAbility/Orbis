@@ -42,7 +42,7 @@ extension _DesktopShellTabs on _DesktopShellState {
         _updateState(() => _inspectorOpen = false);
       }
       if (width < 1560 && _splitViewOpen) {
-        _updateState(() => _splitViewOpen = false);
+        _setSplitViewOpen(false);
       }
     }
   }
@@ -208,12 +208,23 @@ extension _DesktopShellTabs on _DesktopShellState {
     if (state.path != _lastPath) {
       _lastPath = state.path;
       _activeTab.selectedPaths.clear();
-      _activeTab.lastAnchorIndex = null;
+      _activeTab.selectionAnchorPath = null;
+      _activeTab.focusedIndex = null;
       return;
     }
+    final visible = _visibleEntries(state);
+    if (_activeTab.focusedIndex != null &&
+        (_activeTab.focusedIndex! < 0 ||
+            _activeTab.focusedIndex! >= visible.length)) {
+      _activeTab.focusedIndex = visible.isEmpty ? null : visible.length - 1;
+    }
     if (_activeTab.selectedPaths.isEmpty) return;
-    final valid = _visibleEntries(state).map((e) => e.path).toSet();
+    final valid = visible.map((e) => e.path).toSet();
     _activeTab.selectedPaths.removeWhere((p) => !valid.contains(p));
+    if (_activeTab.selectionAnchorPath != null &&
+        !valid.contains(_activeTab.selectionAnchorPath)) {
+      _activeTab.selectionAnchorPath = null;
+    }
   }
 
   List<FileEntry> _selectedEntries(BrowserState state) {
@@ -234,17 +245,23 @@ extension _DesktopShellTabs on _DesktopShellState {
         keys.contains(LogicalKeyboardKey.shiftLeft) ||
         keys.contains(LogicalKeyboardKey.shiftRight);
 
-    if (shift && _activeTab.lastAnchorIndex != null) {
+    if (shift && _activeTab.selectionAnchorPath != null) {
       final visible = _visibleEntries(state);
-      final anchor = _activeTab.lastAnchorIndex!;
-      final start = (anchor < index ? anchor : index).clamp(0, visible.length);
-      final end = (anchor > index ? anchor : index).clamp(0, visible.length);
-      _updateState(() {
-        for (var i = start; i <= end && i < visible.length; i++) {
-          _selectedPaths.add(visible[i].path);
-        }
-      });
-      return;
+      final anchorIdx = visible.indexWhere(
+        (e) => e.path == _activeTab.selectionAnchorPath,
+      );
+      if (anchorIdx >= 0) {
+        final start = anchorIdx < index ? anchorIdx : index;
+        final end = anchorIdx > index ? anchorIdx : index;
+        _updateState(() {
+          if (!ctrlOrMeta) _selectedPaths.clear();
+          for (var i = start; i <= end && i < visible.length; i++) {
+            _selectedPaths.add(visible[i].path);
+          }
+          _activeTab.focusedIndex = index;
+        });
+        return;
+      }
     }
 
     if (ctrlOrMeta) {
@@ -252,7 +269,8 @@ extension _DesktopShellTabs on _DesktopShellState {
         if (!_selectedPaths.add(entry.path)) {
           _selectedPaths.remove(entry.path);
         }
-        _activeTab.lastAnchorIndex = index;
+        _activeTab.selectionAnchorPath = entry.path;
+        _activeTab.focusedIndex = index;
       });
       return;
     }
@@ -271,7 +289,7 @@ extension _DesktopShellTabs on _DesktopShellState {
     final isDoubleClick =
         _lastTappedPath == entry.path &&
         _lastTapAt != null &&
-        now.difference(_lastTapAt!).inMilliseconds <= 380;
+        now.difference(_lastTapAt!).inMilliseconds <= kDesktopDoubleClickMs;
     if (isDoubleClick) {
       _lastTappedPath = null;
       _lastTapAt = null;
@@ -284,7 +302,8 @@ extension _DesktopShellTabs on _DesktopShellState {
       _selectedPaths
         ..clear()
         ..add(entry.path);
-      _activeTab.lastAnchorIndex = index;
+      _activeTab.selectionAnchorPath = entry.path;
+      _activeTab.focusedIndex = index;
     });
   }
 
@@ -295,15 +314,18 @@ extension _DesktopShellTabs on _DesktopShellState {
       _selectedPaths
         ..clear()
         ..addAll(visible.map((e) => e.path));
-      _activeTab.lastAnchorIndex = 0;
+      _activeTab.selectionAnchorPath = visible.first.path;
+      _activeTab.focusedIndex ??= 0;
     });
   }
 
   void _clearSelection() {
-    if (_selectedPaths.isEmpty) return;
+    if (_selectedPaths.isEmpty && _activeTab.selectionAnchorPath == null) {
+      return;
+    }
     _updateState(() {
       _selectedPaths.clear();
-      _activeTab.lastAnchorIndex = null;
+      _activeTab.selectionAnchorPath = null;
     });
   }
 
@@ -375,7 +397,8 @@ extension _DesktopShellTabs on _DesktopShellState {
       _updateState(() {
         tab.section = resolvedTarget.section;
         tab.selectedPaths.clear();
-        tab.lastAnchorIndex = null;
+        tab.selectionAnchorPath = null;
+        tab.focusedIndex = null;
         if (resolvedTarget.section == DesktopContentSection.files) {
           tab.path = resolvedTarget.path;
           if (resolvedTarget.serverId != null) {
@@ -513,12 +536,17 @@ extension _DesktopShellTabs on _DesktopShellState {
     final strings = ref.read(appStringsProvider);
     final activeServerId = ref.read(activeServerIdProvider);
     final perms = ref.read(activeDirectoryPermissionsProvider);
+    final splitServerId =
+        ref.read(secondaryPaneServerIdProvider) ?? kLocalServerId;
+    final splitPath = ref
+        .read(directoryPaneProvider(BrowserPaneId.secondary))
+        .path;
     final secondaryPerms = _splitViewOpen
         ? (ref
                   .read(
                     pathPermissionsProvider((
-                      serverId: _splitServerId,
-                      path: _splitPath,
+                      serverId: splitServerId,
+                      path: splitPath,
                     )),
                   )
                   .value ??
@@ -529,7 +557,7 @@ extension _DesktopShellTabs on _DesktopShellState {
         activeServerId != null &&
         canAcceptTransferInto(
           srcServerId: activeServerId,
-          dstServerId: _splitServerId,
+          dstServerId: splitServerId,
           isMove: false,
           dstPerms: secondaryPerms,
         );
@@ -539,7 +567,7 @@ extension _DesktopShellTabs on _DesktopShellState {
         perms.canMove &&
         canAcceptTransferInto(
           srcServerId: activeServerId,
-          dstServerId: _splitServerId,
+          dstServerId: splitServerId,
           isMove: true,
           dstPerms: secondaryPerms,
         );

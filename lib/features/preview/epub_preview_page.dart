@@ -12,7 +12,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
-import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/preview/epub_parser.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -28,6 +27,7 @@ enum EpubReaderTheme {
     text: Color(0xFF1A1D24),
     muted: Color(0xFF64748B),
     quoteBg: Color(0xFFF1F5F9),
+    accent: Color(0xFF0B5ED7),
     isDark: false,
   ),
 
@@ -36,8 +36,9 @@ enum EpubReaderTheme {
     bg: Color(0xFFF6EFE2),
     panel: Color(0xFFEDE2CE),
     text: Color(0xFF3A2E20),
-    muted: Color(0xFF7B6750),
+    muted: Color(0xFF63513D),
     quoteBg: Color(0xFFEBE0CB),
+    accent: Color(0xFF8A4311),
     isDark: false,
   ),
 
@@ -48,6 +49,7 @@ enum EpubReaderTheme {
     text: Color(0xFFE2E8F0),
     muted: Color(0xFF94A3B8),
     quoteBg: Color(0xFF1E293B),
+    accent: Color(0xFF38BDF8),
     isDark: true,
   );
 
@@ -57,6 +59,7 @@ enum EpubReaderTheme {
     required this.text,
     required this.muted,
     required this.quoteBg,
+    required this.accent,
     required this.isDark,
   });
 
@@ -65,6 +68,7 @@ enum EpubReaderTheme {
   final Color text;
   final Color muted;
   final Color quoteBg;
+  final Color accent;
   final bool isDark;
 }
 
@@ -512,7 +516,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                       leading: Text(
                         '${idx + 1}',
                         style: TextStyle(
-                          color: active ? AppTheme.seed : palette.muted,
+                          color: active ? palette.accent : palette.muted,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -521,16 +525,16 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: active ? AppTheme.seed : palette.text,
+                          color: active ? palette.accent : palette.text,
                           fontWeight: active
                               ? FontWeight.w700
                               : FontWeight.w400,
                         ),
                       ),
                       trailing: active
-                          ? const Icon(
+                          ? Icon(
                               Icons.bookmark_rounded,
-                              color: AppTheme.seed,
+                              color: palette.accent,
                               size: 18,
                             )
                           : null,
@@ -767,8 +771,8 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                   decoration: BoxDecoration(
                     color: palette.quoteBg,
                     borderRadius: BorderRadius.circular(8),
-                    border: const Border(
-                      left: BorderSide(color: AppTheme.seed, width: 3.5),
+                    border: Border(
+                      left: BorderSide(color: palette.accent, width: 3.5),
                     ),
                   ),
                   child: Text(
@@ -822,7 +826,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
               value: progress,
               minHeight: 2.5,
               backgroundColor: palette.muted.withValues(alpha: 0.16),
-              valueColor: const AlwaysStoppedAnimation<Color>(AppTheme.seed),
+              valueColor: AlwaysStoppedAnimation<Color>(palette.accent),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),

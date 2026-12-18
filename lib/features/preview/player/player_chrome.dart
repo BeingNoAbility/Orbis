@@ -587,6 +587,11 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
               // Mobile single-row clean dock: transport lives in
               // PlayerCenterTransportOverlay while secondary tools live in
               // the More sheet — zero wrapping or crowding.
+              final platform = Theme.of(context).platform;
+              final touchTarget =
+                  !widget.isTv &&
+                  (platform == TargetPlatform.android ||
+                      platform == TargetPlatform.iOS);
               final compactPills = <Widget>[
                 if (widget.playlistLength > 1)
                   PlayerDockPill(
@@ -594,6 +599,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                     icon: Icons.playlist_play_rounded,
                     label: strings.episodes,
                     compact: true,
+                    touchTarget: touchTarget,
                     onTap: widget.onOpenPlaylist,
                     onFocusActivity: () => onDockFocused('episodes'),
                     onDirectionalKey: (e) => dockKeyHandler('episodes', e),
@@ -604,6 +610,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                     icon: Icons.subtitles_outlined,
                     label: strings.subtitles,
                     compact: true,
+                    touchTarget: touchTarget,
                     active: widget.status.activeSubtitleTrackId != null,
                     onTap: widget.onOpenSubtitles,
                     onFocusActivity: () => onDockFocused('subtitles'),
@@ -614,6 +621,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                   icon: Icons.audiotrack_outlined,
                   label: strings.audioTrack,
                   compact: true,
+                  touchTarget: touchTarget,
                   active: widget.status.audioTracks.length > 1,
                   onTap: widget.onOpenAudio,
                   onFocusActivity: () => onDockFocused('audio'),
@@ -624,6 +632,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                   icon: Icons.speed_rounded,
                   label: '${formatPlayerRate(widget.status.rate)}x',
                   compact: true,
+                  touchTarget: touchTarget,
                   active: widget.status.rate != 1.0,
                   onTap: widget.onOpenSpeed,
                   onFocusActivity: () => onDockFocused('speed'),
@@ -634,6 +643,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                   icon: Icons.tune_rounded,
                   label: strings.l10n.more,
                   compact: true,
+                  touchTarget: touchTarget,
                   onTap: widget.onOpenMore,
                   onFocusActivity: () => onDockFocused('more'),
                   onDirectionalKey: (e) => dockKeyHandler('more', e),
@@ -663,6 +673,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                           : Icons.fullscreen_rounded,
                       label: '',
                       compact: true,
+                      touchTarget: touchTarget,
                       active: widget.isFullscreen,
                       tooltip: widget.isFullscreen
                           ? strings.exitFullscreen
@@ -680,6 +691,12 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
               // Right: [Episodes] [Subtitles] [Audio] [Speed] [Engine] [More] [Fullscreen]
               // Unified deterministic horizontal traversal spans BOTH clusters!
               final tightWide = constraints.maxWidth < 940;
+              final platform = Theme.of(context).platform;
+              final wideMobileTouch =
+                  !widget.isTv &&
+                  tightWide &&
+                  (platform == TargetPlatform.android ||
+                      platform == TargetPlatform.iOS);
               final pillGap = tightWide ? 4.0 : 7.0;
               final leftCluster = <Widget>[
                 if (widget.playlistLength > 1) ...[
@@ -737,6 +754,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                   playing: playing,
                   label: playing ? strings.l10n.pause : strings.l10n.playAction,
                   compact: tightWide,
+                  touchTarget: wideMobileTouch,
                   focusNode: _playNode,
                   onTap: widget.onTogglePlayPause,
                   onFocusChange: (focused) {
@@ -1143,14 +1161,20 @@ class PlayerTopChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
       decoration: BoxDecoration(
         color: accent
-            ? AppTheme.accent.withValues(alpha: 0.25)
+            ? const Color(0xFF0369A1).withValues(alpha: 0.55)
             : Colors.white.withValues(alpha: 0.12),
+        border: accent
+            ? Border.all(
+                color: const Color(0xFF38BDF8).withValues(alpha: 0.45),
+                width: 0.8,
+              )
+            : null,
         borderRadius: BorderRadius.circular(AppTheme.radiusSm),
       ),
       child: Text(
         label,
         style: TextStyle(
-          color: accent ? AppTheme.accent : Colors.white70,
+          color: accent ? const Color(0xFFE0F2FE) : Colors.white70,
           fontSize: 10.5,
           fontWeight: FontWeight.w600,
         ),
@@ -1167,6 +1191,7 @@ class _PlayerPlayPauseButton extends StatefulWidget {
     required this.label,
     required this.onTap,
     this.compact = false,
+    this.touchTarget = false,
     this.focusNode,
     this.onFocusChange,
     this.onDirectionalKey,
@@ -1176,6 +1201,7 @@ class _PlayerPlayPauseButton extends StatefulWidget {
   final String label;
   final VoidCallback onTap;
   final bool compact;
+  final bool touchTarget;
   final FocusNode? focusNode;
   final ValueChanged<bool>? onFocusChange;
   final KeyEventResult Function(KeyEvent event)? onDirectionalKey;
@@ -1189,6 +1215,56 @@ class _PlayerPlayPauseButtonState extends State<_PlayerPlayPauseButton> {
 
   @override
   Widget build(BuildContext context) {
+    final visualButton = Material(
+      // Visually separate resting brand fill from high-contrast D-pad focus
+      // (white border + bright highlight) so TV users always know where focus is.
+      color: _focused
+          ? const Color(0xFF1D9BF0)
+          : AppTheme.seed.withValues(alpha: 0.72),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        side: BorderSide(
+          color: _focused ? Colors.white : Colors.white.withValues(alpha: 0.18),
+          width: 2.0,
+        ),
+      ),
+      elevation: _focused ? 4 : 0,
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: widget.compact ? 9 : 14,
+          vertical: widget.compact ? 5 : 7,
+        ),
+        child: Icon(
+          widget.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+          color: Colors.white,
+          size: widget.compact ? 21 : 24,
+        ),
+      ),
+    );
+
+    final interactive = widget.touchTarget
+        ? Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              canRequestFocus: false,
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              onTap: widget.onTap,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                child: Center(widthFactor: 1.0, child: visualButton),
+              ),
+            ),
+          )
+        : Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              canRequestFocus: false,
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              onTap: widget.onTap,
+              child: visualButton,
+            ),
+          );
+
     return Semantics(
       button: true,
       label: widget.label,
@@ -1212,41 +1288,7 @@ class _PlayerPlayPauseButtonState extends State<_PlayerPlayPauseButton> {
             }
             return KeyEventResult.ignored;
           },
-          child: Material(
-            // Visually separate resting brand fill from high-contrast D-pad focus
-            // (white border + bright highlight) so TV users always know where focus is.
-            color: _focused
-                ? const Color(0xFF1D9BF0)
-                : AppTheme.seed.withValues(alpha: 0.72),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              side: BorderSide(
-                color: _focused
-                    ? Colors.white
-                    : Colors.white.withValues(alpha: 0.18),
-                width: 2.0,
-              ),
-            ),
-            elevation: _focused ? 4 : 0,
-            child: InkWell(
-              canRequestFocus: false,
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              onTap: widget.onTap,
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: widget.compact ? 9 : 14,
-                  vertical: widget.compact ? 5 : 7,
-                ),
-                child: Icon(
-                  widget.playing
-                      ? Icons.pause_rounded
-                      : Icons.play_arrow_rounded,
-                  color: Colors.white,
-                  size: widget.compact ? 21 : 24,
-                ),
-              ),
-            ),
-          ),
+          child: interactive,
         ),
       ),
     );
@@ -1264,6 +1306,7 @@ class PlayerDockPill extends StatefulWidget {
     this.focusNode,
     this.active = false,
     this.compact = false,
+    this.touchTarget = false,
     this.tooltip,
     this.onFocusActivity,
     this.onDirectionalKey,
@@ -1276,6 +1319,10 @@ class PlayerDockPill extends StatefulWidget {
   final FocusNode? focusNode;
   final bool active;
   final bool compact;
+
+  /// When `true` (Android/iOS mobile touch), guarantees an outer `48×48` dp
+  /// interactive and semantic tap box around the compact visual pill.
+  final bool touchTarget;
   final String? tooltip;
   final VoidCallback? onFocusActivity;
   final KeyEventResult Function(KeyEvent event)? onDirectionalKey;
@@ -1291,6 +1338,90 @@ class _PlayerDockPillState extends State<PlayerDockPill> {
   Widget build(BuildContext context) {
     final highlighted = _focused || widget.active;
     final iconOnly = widget.label.isEmpty;
+    final visualPill = AnimatedContainer(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 110),
+      padding: EdgeInsets.symmetric(
+        horizontal: widget.compact ? 6 : 10,
+        vertical: widget.compact ? 5 : 7,
+      ),
+      decoration: BoxDecoration(
+        // Distinct focus vs active styling: active pills use a soft brand tint,
+        // while D-pad focused pills show an unmistakable bright white border & lift.
+        color: _focused
+            ? Colors.white.withValues(alpha: 0.22)
+            : widget.active
+            ? AppTheme.seed.withValues(alpha: 0.26)
+            : Colors.white.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        border: Border.all(
+          color: _focused
+              ? Colors.white
+              : widget.active
+              ? AppTheme.focusRing.withValues(alpha: 0.50)
+              : Colors.white.withValues(alpha: 0.14),
+          width: 2.0,
+        ),
+        boxShadow: _focused
+            ? <BoxShadow>[
+                BoxShadow(
+                  color: AppTheme.focusRing.withValues(alpha: 0.55),
+                  blurRadius: 12,
+                ),
+              ]
+            : null,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            widget.icon,
+            size: widget.compact ? 14 : 16,
+            color: _focused
+                ? Colors.white
+                : highlighted
+                ? AppTheme.focusRing
+                : Colors.white70,
+          ),
+          if (widget.label.isNotEmpty) ...[
+            SizedBox(width: widget.compact ? 2.5 : 5),
+            Text(
+              widget.label,
+              style: TextStyle(
+                color: highlighted ? Colors.white : Colors.white70,
+                fontSize: widget.compact ? 11.0 : 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+
+    final interactive = widget.touchTarget
+        ? Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              canRequestFocus: false,
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              onTap: widget.onTap,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                child: Center(widthFactor: 1.0, child: visualPill),
+              ),
+            ),
+          )
+        : Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              canRequestFocus: false,
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              onTap: widget.onTap,
+              child: visualPill,
+            ),
+          );
+
     final pill = Semantics(
       button: true,
       selected: widget.active,
@@ -1313,74 +1444,7 @@ class _PlayerDockPillState extends State<PlayerDockPill> {
           }
           return KeyEventResult.ignored;
         },
-        child: Material(
-          // Distinct focus vs active styling: active pills use a soft brand tint,
-          // while D-pad focused pills show an unmistakable bright white border & lift.
-          color: _focused
-              ? Colors.white.withValues(alpha: 0.22)
-              : widget.active
-              ? AppTheme.seed.withValues(alpha: 0.26)
-              : Colors.white.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-          child: InkWell(
-            canRequestFocus: false,
-            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            onTap: widget.onTap,
-            child: AnimatedContainer(
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : const Duration(milliseconds: 110),
-              padding: EdgeInsets.symmetric(
-                horizontal: widget.compact ? 5 : 10,
-                vertical: widget.compact ? 5 : 7,
-              ),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                border: Border.all(
-                  color: _focused
-                      ? Colors.white
-                      : widget.active
-                      ? AppTheme.focusRing.withValues(alpha: 0.50)
-                      : Colors.white.withValues(alpha: 0.14),
-                  width: 2.0,
-                ),
-                boxShadow: _focused
-                    ? <BoxShadow>[
-                        BoxShadow(
-                          color: AppTheme.focusRing.withValues(alpha: 0.55),
-                          blurRadius: 12,
-                        ),
-                      ]
-                    : null,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    widget.icon,
-                    size: widget.compact ? 14 : 16,
-                    color: _focused
-                        ? Colors.white
-                        : highlighted
-                        ? AppTheme.focusRing
-                        : Colors.white70,
-                  ),
-                  if (widget.label.isNotEmpty) ...[
-                    SizedBox(width: widget.compact ? 2.5 : 5),
-                    Text(
-                      widget.label,
-                      style: TextStyle(
-                        color: highlighted ? Colors.white : Colors.white70,
-                        fontSize: widget.compact ? 11.0 : 12.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ),
+        child: interactive,
       ),
     );
     return widget.tooltip != null

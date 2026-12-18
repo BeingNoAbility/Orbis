@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
@@ -7,6 +9,8 @@ import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:path/path.dart' as p;
+
+export 'package:orbis/core/providers/server_provider.dart' show BrowserPaneId;
 
 /// How the file list is ordered.
 enum SortField { name, size, modifiedAt }
@@ -255,24 +259,34 @@ class BrowserState {
   }
 }
 
-/// Drives the browser: navigation, pagination, SWR live refresh, sorting, search and mutations.
-class BrowserNotifier extends Notifier<BrowserState> {
+/// Drives one independent browser pane (primary or Desktop split secondary):
+/// navigation, pagination, SWR live refresh, sorting, search and mutations.
+class DirectoryPaneNotifier extends Notifier<BrowserState> {
+  /// Creates a directory controller bound to [paneId].
+  DirectoryPaneNotifier(this.paneId);
+
+  /// Owning pane identifier (`primary` or `secondary`).
+  final BrowserPaneId paneId;
+
   static const int _pageSize = 200;
   int _loadGeneration = 0;
   bool _suppressNextServerReload = false;
 
-  /// Suppresses the automatic root reload for the next `activeServerIdProvider`
-  /// change when a caller (e.g. desktop tab switch) is restoring a cached snapshot.
+  bool get _isPrimary => paneId == BrowserPaneId.primary;
+
+  /// Suppresses the automatic root reload for the next `paneServerIdProvider`
+  /// change when a caller (e.g. desktop tab switch or atomic location jump)
+  /// is restoring a cached snapshot or explicitly loading a target path.
   void suppressNextServerAutoLoad() {
     _suppressNextServerReload = true;
   }
 
   @override
   BrowserState build() {
-    // Auto-load the root directory whenever the active site hydrates (`null -> id`)
+    // Auto-load the root directory whenever this pane's site hydrates (`null -> id`)
     // or switches (`siteA -> siteB`, e.g. after adding/deleting a site) so stale
     // entries from the previous site never linger beneath a new site's breadcrumb.
-    ref.listen<String?>(activeServerIdProvider, (previous, next) {
+    ref.listen<String?>(paneServerIdProvider(paneId), (previous, next) {
       if (previous == next) return;
       if (_suppressNextServerReload) {
         _suppressNextServerReload = false;
@@ -308,10 +322,10 @@ class BrowserNotifier extends Notifier<BrowserState> {
       Future<void>.microtask(() {
         // Only auto-load root if the caller did not already initiate an explicit
         // target-path navigation (e.g. local root `/home/demo` or typed history Back)
-        // synchronously right after switching `activeServerIdProvider`.
+        // synchronously right after switching this pane's server ID.
         if (ref.mounted &&
             _loadGeneration == genAtSwitch &&
-            ref.read(activeServerIdProvider) == next) {
+            ref.read(paneServerIdProvider(paneId)) == next) {
           load(path: defaultPath);
         }
       });
@@ -322,10 +336,10 @@ class BrowserNotifier extends Notifier<BrowserState> {
     ) {
       final event = next.value;
       if (event == null) return;
-      if (event.total < 0) {
+      if (_isPrimary && event.total < 0) {
         // Mutation-driven directory update (upload, cross-site transfer, move/copy):
         // invalidate affected folder covers/thumbnails (including child folders)
-        // and refresh storage capacity for the mutated server.
+        // and refresh storage capacity for the mutated server once (primary-owned).
         ref
             .read(artworkCacheEpochProvider.notifier)
             .invalidate(serverId: event.serverId, dirPrefix: event.path);
@@ -337,25 +351,46 @@ class BrowserNotifier extends Notifier<BrowserState> {
         _silentReloadFromCache();
       }
     });
-    final savedSettings = ref.read(appSettingsProvider);
-    final initialSortField = SortField.values.firstWhere(
-      (f) => f.name == savedSettings.browserSortField,
-      orElse: () => SortField.name,
-    );
-    // Kick off the initial load without blocking the synchronous build,
-    // unless an explicit load()/search() was already initiated before this microtask.
-    Future<void>.microtask(() {
-      if (ref.mounted && _loadGeneration == 0) {
-        load();
-      }
-    });
-    return BrowserState(
-      sortField: initialSortField,
-      ascending: savedSettings.browserSortAscending,
-    );
+    if (_isPrimary) {
+      final savedSettings = ref.read(appSettingsProvider);
+      final initialSortField = SortField.values.firstWhere(
+        (f) => f.name == savedSettings.browserSortField,
+        orElse: () => SortField.name,
+      );
+      // Kick off the initial load without blocking the synchronous build,
+      // unless an explicit load()/search() was already initiated before this microtask.
+      Future<void>.microtask(() {
+        if (ref.mounted && _loadGeneration == 0) {
+          load();
+        }
+      });
+      return BrowserState(
+        sortField: initialSortField,
+        ascending: savedSettings.browserSortAscending,
+      );
+    }
+    return const BrowserState();
   }
 
-  String? get _serverId => ref.read(activeServerIdProvider);
+  String? get _serverId => ref.read(paneServerIdProvider(paneId));
+
+  /// Atomically switches this pane's active server (when needed) and loads [path]
+  /// without triggering an intermediate root-directory fetch.
+  Future<void> openLocation(
+    String serverId,
+    String path, {
+    bool refresh = false,
+  }) async {
+    if (_serverId != serverId) {
+      suppressNextServerAutoLoad();
+      if (_isPrimary) {
+        ref.read(activeServerIdProvider.notifier).select(serverId);
+      } else {
+        ref.read(secondaryPaneServerIdProvider.notifier).select(serverId);
+      }
+    }
+    await load(path: path, refresh: refresh);
+  }
 
   Future<void> _silentReloadFromCache() async {
     final serverId = _serverId;
@@ -480,7 +515,9 @@ class BrowserNotifier extends Notifier<BrowserState> {
           ref.invalidate(localRootsProvider);
         }
       }
-      ref.read(appSettingsProvider.notifier).setLastVisitedPath(page.path);
+      if (_isPrimary) {
+        ref.read(appSettingsProvider.notifier).setLastVisitedPath(page.path);
+      }
     } catch (error) {
       if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
         return;
@@ -540,7 +577,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
         entries: sorted,
         page: page.page,
         total: page.total,
-        hasMore: page.hasMore,
+        hasMore: page.hasMore && page.entries.isNotEmpty,
         isLoadingMore: false,
       );
     } catch (error) {
@@ -659,9 +696,11 @@ class BrowserNotifier extends Notifier<BrowserState> {
     final ascending = state.sortField == field ? !state.ascending : true;
     final gen = _loadGeneration;
     state = state.copyWith(sortField: field, ascending: ascending);
-    ref
-        .read(appSettingsProvider.notifier)
-        .setBrowserSort(field: field.name, ascending: ascending);
+    if (_isPrimary) {
+      ref
+          .read(appSettingsProvider.notifier)
+          .setBrowserSort(field: field.name, ascending: ascending);
+    }
     final entriesSnapshot = state.entries;
     _sortedAsync(entriesSnapshot, field: field, ascending: ascending)
         .then((sorted) {
@@ -733,6 +772,10 @@ class BrowserNotifier extends Notifier<BrowserState> {
       );
       if (!ref.mounted) return true;
       await refresh();
+      await _refreshOppositePaneIfAffected(
+        serverId: serverId,
+        affectedDirs: <String>[state.path],
+      );
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
@@ -754,7 +797,17 @@ class BrowserNotifier extends Notifier<BrowserState> {
         newName: trimmed,
       );
       if (!ref.mounted) return true;
+      final parentDir = entry.path.isNotEmpty
+          ? p.posix.dirname(entry.path)
+          : state.path;
       await refresh();
+      await _refreshOppositePaneIfAffected(
+        serverId: serverId,
+        affectedDirs: <String>[
+          state.path,
+          (parentDir.isEmpty || parentDir == '.') ? '/' : parentDir,
+        ],
+      );
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
@@ -769,7 +822,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
     required String dstDir,
     required List<String> names,
   }) async {
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = _serverId;
     if (serverId == null || names.isEmpty) return false;
     try {
       await ref
@@ -782,6 +835,10 @@ class BrowserNotifier extends Notifier<BrowserState> {
           );
       if (!ref.mounted) return true;
       await refresh();
+      await _refreshOppositePaneIfAffected(
+        serverId: serverId,
+        affectedDirs: <String>[dstDir],
+      );
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
@@ -796,7 +853,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
     required String dstDir,
     required List<String> names,
   }) async {
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = _serverId;
     if (serverId == null || names.isEmpty) return false;
     try {
       await ref
@@ -809,6 +866,10 @@ class BrowserNotifier extends Notifier<BrowserState> {
           );
       if (!ref.mounted) return true;
       await refresh();
+      await _refreshOppositePaneIfAffected(
+        serverId: serverId,
+        affectedDirs: <String>[srcDir, dstDir],
+      );
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
@@ -861,6 +922,18 @@ class BrowserNotifier extends Notifier<BrowserState> {
         if (srcServerId == _serverId || dstServerId == _serverId) {
           await refresh();
         }
+        // Keep the opposite split pane synchronized after instant transfers
+        // without relying on imperative refresh ticks.
+        await _refreshOppositePaneIfAffected(
+          serverId: dstServerId,
+          affectedDirs: <String>[dstDir],
+        );
+        if (isMove) {
+          await _refreshOppositePaneIfAffected(
+            serverId: srcServerId,
+            affectedDirs: <String>[srcDir],
+          );
+        }
       }
       return tasks.length;
     } catch (error) {
@@ -899,6 +972,16 @@ class BrowserNotifier extends Notifier<BrowserState> {
         await ref.read(transferListProvider.notifier).reload();
       } else {
         await refresh();
+        await _refreshOppositePaneIfAffected(
+          serverId: dstServerId,
+          affectedDirs: <String>[dstDir],
+        );
+        if (isMove) {
+          await _refreshOppositePaneIfAffected(
+            serverId: srcServerId,
+            affectedDirs: <String>[srcDir],
+          );
+        }
       }
       return tasks.length;
     } catch (error) {
@@ -912,7 +995,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
   /// transparently supporting Same-Site, Local <-> Remote, and Cross-Site Relay.
   Future<bool> pasteFromClipboard() async {
     final clip = ref.read(remoteClipboardProvider);
-    final dstServerId = ref.read(activeServerIdProvider);
+    final dstServerId = _serverId;
     if (clip == null || dstServerId == null) {
       return false;
     }
@@ -969,11 +1052,38 @@ class BrowserNotifier extends Notifier<BrowserState> {
       }
       if (!ref.mounted) return true;
       await refresh();
+      await _refreshOppositePaneIfAffected(
+        serverId: serverId,
+        affectedDirs: grouped.keys,
+      );
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
       state = state.copyWith(errorMessage: error.toString());
       return false;
+    }
+  }
+
+  /// Synchronizes the opposite split pane whenever a mutation in this pane
+  /// touches the directory currently displayed there.
+  Future<void> _refreshOppositePaneIfAffected({
+    required String serverId,
+    required Iterable<String> affectedDirs,
+  }) async {
+    if (!ref.mounted) return;
+    final otherPane = _isPrimary
+        ? BrowserPaneId.secondary
+        : BrowserPaneId.primary;
+    final otherServerId = ref.read(paneServerIdProvider(otherPane));
+    if (otherServerId == null || otherServerId != serverId) return;
+    final otherState = ref.read(directoryPaneProvider(otherPane));
+    if (otherState.isSearching) return;
+    final otherNorm = normalizeBoundaryPath(otherState.path);
+    final matches = affectedDirs.any(
+      (dir) => normalizeBoundaryPath(dir) == otherNorm,
+    );
+    if (matches) {
+      await ref.read(directoryPaneProvider(otherPane).notifier).refresh();
     }
   }
 
@@ -1018,33 +1128,48 @@ class BrowserNotifier extends Notifier<BrowserState> {
   }
 }
 
-/// The browser state.
-final browserProvider = NotifierProvider<BrowserNotifier, BrowserState>(
-  BrowserNotifier.new,
-);
+/// Backward-compatible alias for [DirectoryPaneNotifier].
+typedef BrowserNotifier = DirectoryPaneNotifier;
+
+/// Independent directory state family keyed by [BrowserPaneId].
+final directoryPaneProvider =
+    NotifierProvider.family<DirectoryPaneNotifier, BrowserState, BrowserPaneId>(
+      DirectoryPaneNotifier.new,
+    );
+
+/// Primary browser state (100% source-compatible alias to `directoryPaneProvider(primary)`).
+final browserProvider = directoryPaneProvider(BrowserPaneId.primary);
+
+/// Synchronous effective permissions for the currently viewed directory of [paneId].
+final paneDirectoryPermissionsProvider =
+    Provider.family<AccountPermissions, BrowserPaneId>((ref, paneId) {
+      final serverId = ref.watch(paneServerIdProvider(paneId));
+      if (serverId == null) return defaultAccountPermissions;
+      if (serverId == kLocalServerId) {
+        final currentPath = ref.watch(
+          directoryPaneProvider(paneId).select((s) => s.path),
+        );
+        return ref
+                .watch(
+                  pathPermissionsProvider((
+                    serverId: kLocalServerId,
+                    path: currentPath,
+                  )),
+                )
+                .value ??
+            loadingReadOnlyPermissions;
+      }
+      return ref.watch(serverPermissionsProvider(serverId)).value ??
+          loadingReadOnlyPermissions;
+    });
 
 /// Synchronous effective permissions for the currently viewed directory.
 ///
 /// Mirrors [activeServerPermissionsProvider] for remote sites and reflects real
 /// host filesystem writability when browsing local storage (`kLocalServerId`).
-final activeDirectoryPermissionsProvider = Provider<AccountPermissions>((ref) {
-  final activeId = ref.watch(activeServerIdProvider);
-  if (activeId == null) return defaultAccountPermissions;
-  if (activeId == kLocalServerId) {
-    final currentPath = ref.watch(browserProvider.select((s) => s.path));
-    return ref
-            .watch(
-              pathPermissionsProvider((
-                serverId: kLocalServerId,
-                path: currentPath,
-              )),
-            )
-            .value ??
-        loadingReadOnlyPermissions;
-  }
-  return ref.watch(serverPermissionsProvider(activeId)).value ??
-      loadingReadOnlyPermissions;
-});
+final activeDirectoryPermissionsProvider = Provider<AccountPermissions>(
+  (ref) => ref.watch(paneDirectoryPermissionsProvider(BrowserPaneId.primary)),
+);
 
 /// True if pasting [clip] into [activeServerId] is allowed under [activePerms].
 bool canPasteRemoteClipboard({

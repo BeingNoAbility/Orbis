@@ -691,10 +691,16 @@ static void show_native_gtk_chooser(MyApplication* self,
                                     GtkFileChooserAction action,
                                     const gchar* title,
                                     const gchar* suggested_name,
-                                    gboolean multiple) {
+                                    gboolean multiple,
+                                    const gchar* initial_directory = nullptr) {
   GtkFileChooserNative* native = gtk_file_chooser_native_new(
       title != nullptr ? title : "Orbis", self->main_window, action, nullptr,
       nullptr);
+  if (initial_directory != nullptr && initial_directory[0] != '\0' &&
+      g_file_test(initial_directory, G_FILE_TEST_IS_DIR)) {
+    gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(native),
+                                        initial_directory);
+  }
   if (action == GTK_FILE_CHOOSER_ACTION_SAVE && suggested_name != nullptr &&
       suggested_name[0] != '\0') {
     gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(native), suggested_name);
@@ -815,6 +821,7 @@ static void window_control_method_call_cb(FlMethodChannel* channel,
     FlValue* args = fl_method_call_get_args(method_call);
     const gchar* title = nullptr;
     const gchar* suggested = nullptr;
+    const gchar* initial_dir = nullptr;
     if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
       FlValue* t = fl_value_lookup_string(args, "title");
       if (t != nullptr && fl_value_get_type(t) == FL_VALUE_TYPE_STRING) {
@@ -824,9 +831,13 @@ static void window_control_method_call_cb(FlMethodChannel* channel,
       if (s != nullptr && fl_value_get_type(s) == FL_VALUE_TYPE_STRING) {
         suggested = fl_value_get_string(s);
       }
+      FlValue* d = fl_value_lookup_string(args, "initialDirectory");
+      if (d != nullptr && fl_value_get_type(d) == FL_VALUE_TYPE_STRING) {
+        initial_dir = fl_value_get_string(d);
+      }
     }
     show_native_gtk_chooser(self, method_call, GTK_FILE_CHOOSER_ACTION_SAVE,
-                            title, suggested, FALSE);
+                            title, suggested, FALSE, initial_dir);
     return;
   } else if (g_strcmp0(method, "pickOpenFiles") == 0) {
     FlValue* args = fl_method_call_get_args(method_call);
@@ -848,15 +859,20 @@ static void window_control_method_call_cb(FlMethodChannel* channel,
   } else if (g_strcmp0(method, "pickDirectory") == 0) {
     FlValue* args = fl_method_call_get_args(method_call);
     const gchar* title = nullptr;
+    const gchar* initial_dir = nullptr;
     if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
       FlValue* t = fl_value_lookup_string(args, "title");
       if (t != nullptr && fl_value_get_type(t) == FL_VALUE_TYPE_STRING) {
         title = fl_value_get_string(t);
       }
+      FlValue* d = fl_value_lookup_string(args, "initialDirectory");
+      if (d != nullptr && fl_value_get_type(d) == FL_VALUE_TYPE_STRING) {
+        initial_dir = fl_value_get_string(d);
+      }
     }
     show_native_gtk_chooser(self, method_call,
                             GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, title,
-                            nullptr, FALSE);
+                            nullptr, FALSE, initial_dir);
     return;
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());

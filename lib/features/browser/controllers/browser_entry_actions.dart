@@ -7,8 +7,10 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/smart_external_opener.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
@@ -22,6 +24,7 @@ import 'package:orbis/features/browser/widgets/orbis_destination_picker_dialog.d
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 /// Result of a conflict-checked copy / move / paste / upload operation.
 class TransferConflictOutcome {
@@ -50,6 +53,38 @@ class TransferConflictOutcome {
   final bool hasError;
 }
 
+/// Resolved target directory for a direct-to-default download, indicating
+/// whether a read-only or disconnected custom folder fell back to the OS default.
+class ResolvedDownloadDirectory {
+  /// Creates a resolved download directory result.
+  const ResolvedDownloadDirectory({
+    required this.dirPath,
+    required this.usedFallback,
+    this.configuredDir = '',
+  });
+
+  /// Effective writable host directory path.
+  final String dirPath;
+
+  /// True when [configuredDir] failed writability checks and fell back to [dirPath].
+  final bool usedFallback;
+
+  /// User-configured directory that failed validation (empty when not applicable).
+  final String configuredDir;
+}
+
+class _BatchConflictResolutionPlan {
+  const _BatchConflictResolutionPlan({
+    required this.cancelled,
+    required this.skippedCount,
+    required this.groups,
+  });
+
+  final bool cancelled;
+  final int skippedCount;
+  final List<({String srcDir, List<ResolvedTransferItem> items})> groups;
+}
+
 /// Shared browser file-action controller unifying Desktop, Mobile, and TV
 /// folder/file operations, OpenList password-protected directory unlocking,
 /// and entry preview dispatch (eliminating duplicated shell boilerplate and
@@ -57,6 +92,12 @@ class TransferConflictOutcome {
 abstract final class BrowserEntryActions {
   static bool _passwordDialogOpen = false;
   static bool _twoFactorDialogOpen = false;
+
+  /// Optional test hook overriding real filesystem writability probing in
+  /// [verifyDirectoryWritable] so unit tests can deterministically exercise
+  /// read-only / unplugged-drive fallback without touching host storage.
+  @visibleForTesting
+  static Future<bool> Function(String dirPath)? directoryWriteProbeOverride;
 
   /// Prompts for a new folder name and creates it in the active directory.
   static Future<void> promptNewFolder(
@@ -117,37 +158,21 @@ abstract final class BrowserEntryActions {
     );
   }
 
-  /// Resolves destination filename collisions interactively across ALL parent
-  /// directory groups in [entriesByDir] BEFORE executing any group's transfer,
-  /// so clicking Cancel mid-conflict leaves zero directories moved/copied.
-  static Future<TransferConflictOutcome> transferGroupsWithConflictResolution(
+  /// Shared 4-phase interactive conflict resolution pipeline used by both
+  /// multi-group transfers ([transferGroupsWithConflictResolution]) and
+  /// multi-file uploads ([promptUpload]).
+  static Future<_BatchConflictResolutionPlan> _resolveBatchConflicts(
     BuildContext context,
     WidgetRef ref, {
     required String srcServerId,
-    required Map<String, List<String>> entriesByDir,
+    required List<MapEntry<String, List<String>>> nonEmptyGroups,
     required String dstServerId,
     required String dstDir,
-    required bool isMove,
-    bool openTransferDrawer = false,
+    required bool caseInsensitiveDst,
+    bool inspectSourceMetadataForIntraBatchDups = true,
   }) async {
-    final nonEmptyGroups = entriesByDir.entries
-        .map((e) => MapEntry(e.key, e.value.toSet().toList(growable: false)))
-        .where((e) => e.value.isNotEmpty)
-        .toList(growable: false);
-    if (nonEmptyGroups.isEmpty) {
-      return const TransferConflictOutcome(
-        cancelled: false,
-        executedCount: 0,
-        skippedCount: 0,
-        queuedTasks: 0,
-        hasError: false,
-      );
-    }
     final repo = ref.read(coreRepositoryProvider);
     final strings = ref.read(appStringsProvider);
-    final caseInsensitiveDst =
-        dstServerId == kLocalServerId &&
-        (Platform.isWindows || Platform.isMacOS);
     String dstKey(String name) =>
         caseInsensitiveDst ? name.toLowerCase() : name;
 
@@ -237,26 +262,28 @@ abstract final class BrowserEntryActions {
     final synthesizedConflictKeys = <(String, String)>{};
     if (intraBatchDups.isNotEmpty) {
       final srcEntriesByDir = <String, Map<String, FileEntry>>{};
-      final dirsToInspect = <String>{
-        for (final dup in intraBatchDups) ...<String>[
-          dup.srcDir,
-          dup.firstSrcDir,
-        ],
-      };
-      for (final dir in dirsToInspect) {
-        try {
-          final page = await repo.listDirectory(
-            serverId: srcServerId,
-            path: dir,
-            page: 1,
-            perPage: 500,
-            refresh: false,
-          );
-          srcEntriesByDir[dir] = <String, FileEntry>{
-            for (final e in page.entries) e.name: e,
-          };
-        } catch (_) {
-          srcEntriesByDir[dir] = const <String, FileEntry>{};
+      if (inspectSourceMetadataForIntraBatchDups) {
+        final dirsToInspect = <String>{
+          for (final dup in intraBatchDups) ...<String>[
+            dup.srcDir,
+            dup.firstSrcDir,
+          ],
+        };
+        for (final dir in dirsToInspect) {
+          try {
+            final page = await repo.listDirectory(
+              serverId: srcServerId,
+              path: dir,
+              page: 1,
+              perPage: 500,
+              refresh: false,
+            );
+            srcEntriesByDir[dir] = <String, FileEntry>{
+              for (final e in page.entries) e.name: e,
+            };
+          } catch (_) {
+            srcEntriesByDir[dir] = const <String, FileEntry>{};
+          }
         }
       }
       for (final dup in intraBatchDups) {
@@ -293,7 +320,7 @@ abstract final class BrowserEntryActions {
       }
     }
 
-    // Phase 2: Resolve ALL conflicts interactively before transferring any group.
+    // Phase 2: Resolve ALL conflicts interactively before executing any group.
     final plannedByGroup =
         <({String srcDir, List<ResolvedTransferItem> items})>[];
     var skippedCount = 0;
@@ -322,12 +349,10 @@ abstract final class BrowserEntryActions {
           chosen = applyAllAction;
         } else {
           if (!context.mounted) {
-            return const TransferConflictOutcome(
+            return const _BatchConflictResolutionPlan(
               cancelled: true,
-              executedCount: 0,
               skippedCount: 0,
-              queuedTasks: 0,
-              hasError: false,
+              groups: <({String srcDir, List<ResolvedTransferItem> items})>[],
             );
           }
           final decision = await showOrbisConflictDialog(
@@ -338,12 +363,10 @@ abstract final class BrowserEntryActions {
             totalConflicts: totalConflicts,
           );
           if (decision == null) {
-            return const TransferConflictOutcome(
+            return const _BatchConflictResolutionPlan(
               cancelled: true,
-              executedCount: 0,
               skippedCount: 0,
-              queuedTasks: 0,
-              hasError: false,
+              groups: <({String srcDir, List<ResolvedTransferItem> items})>[],
             );
           }
           chosen = decision.action;
@@ -401,11 +424,66 @@ abstract final class BrowserEntryActions {
       }
     }
 
-    if (plannedByGroup.isEmpty) {
+    return _BatchConflictResolutionPlan(
+      cancelled: false,
+      skippedCount: skippedCount,
+      groups: plannedByGroup,
+    );
+  }
+
+  /// Resolves destination filename collisions interactively across ALL parent
+  /// directory groups in [entriesByDir] BEFORE executing any group's transfer,
+  /// so clicking Cancel mid-conflict leaves zero directories moved/copied.
+  static Future<TransferConflictOutcome> transferGroupsWithConflictResolution(
+    BuildContext context,
+    WidgetRef ref, {
+    required String srcServerId,
+    required Map<String, List<String>> entriesByDir,
+    required String dstServerId,
+    required String dstDir,
+    required bool isMove,
+    bool openTransferDrawer = false,
+  }) async {
+    final nonEmptyGroups = entriesByDir.entries
+        .map((e) => MapEntry(e.key, e.value.toSet().toList(growable: false)))
+        .where((e) => e.value.isNotEmpty)
+        .toList(growable: false);
+    if (nonEmptyGroups.isEmpty) {
+      return const TransferConflictOutcome(
+        cancelled: false,
+        executedCount: 0,
+        skippedCount: 0,
+        queuedTasks: 0,
+        hasError: false,
+      );
+    }
+    final caseInsensitiveDst =
+        dstServerId == kLocalServerId &&
+        (Platform.isWindows || Platform.isMacOS);
+
+    final plan = await _resolveBatchConflicts(
+      context,
+      ref,
+      srcServerId: srcServerId,
+      nonEmptyGroups: nonEmptyGroups,
+      dstServerId: dstServerId,
+      dstDir: dstDir,
+      caseInsensitiveDst: caseInsensitiveDst,
+    );
+    if (plan.cancelled) {
+      return const TransferConflictOutcome(
+        cancelled: true,
+        executedCount: 0,
+        skippedCount: 0,
+        queuedTasks: 0,
+        hasError: false,
+      );
+    }
+    if (plan.groups.isEmpty) {
       return TransferConflictOutcome(
         cancelled: false,
         executedCount: 0,
-        skippedCount: skippedCount,
+        skippedCount: plan.skippedCount,
         queuedTasks: 0,
         hasError: false,
       );
@@ -414,15 +492,15 @@ abstract final class BrowserEntryActions {
     // Phase 3: Execute every planned group now that all conflicts are resolved.
     var executedCount = 0;
     var queuedTasks = 0;
-    for (final plan in plannedByGroup) {
+    for (final groupPlan in plan.groups) {
       final queued = await ref
           .read(browserProvider.notifier)
           .transferResolvedItemsTo(
             srcServerId: srcServerId,
-            srcDir: plan.srcDir,
+            srcDir: groupPlan.srcDir,
             dstServerId: dstServerId,
             dstDir: dstDir,
-            items: plan.items,
+            items: groupPlan.items,
             isMove: isMove,
           );
       if (queued < 0) {
@@ -432,12 +510,12 @@ abstract final class BrowserEntryActions {
         return TransferConflictOutcome(
           cancelled: false,
           executedCount: executedCount,
-          skippedCount: skippedCount,
+          skippedCount: plan.skippedCount,
           queuedTasks: queuedTasks,
           hasError: true,
         );
       }
-      executedCount += plan.items.length;
+      executedCount += groupPlan.items.length;
       queuedTasks += queued;
     }
     if (openTransferDrawer && queuedTasks > 0) {
@@ -446,7 +524,7 @@ abstract final class BrowserEntryActions {
     return TransferConflictOutcome(
       cancelled: false,
       executedCount: executedCount,
-      skippedCount: skippedCount,
+      skippedCount: plan.skippedCount,
       queuedTasks: queuedTasks,
       hasError: false,
     );
@@ -656,6 +734,41 @@ abstract final class BrowserEntryActions {
     }
     if (stack.isEmpty) return '/';
     return '/${stack.join('/')}';
+  }
+
+  /// Converts an Orbis canonical local virtual path (e.g. `/C:/Users/Alice/Downloads`
+  /// or `/__unc__/nas01/share/Downloads`) back to a host OS filesystem path suitable
+  /// for `dart:io` `Directory`/`File` probes and native OS file dialogs.
+  ///
+  /// POSIX paths (including Linux/macOS/Android `/storage/emulated/0/...`) are
+  /// returned normalized unchanged.
+  static String localVirtualPathToOs(
+    String rawPath, {
+    bool? isWindowsOverride,
+  }) {
+    final trimmed = rawPath.trim();
+    if (trimmed.isEmpty) return '';
+    final isWin = isWindowsOverride ?? (!kIsWeb && Platform.isWindows);
+    final segments = trimmed
+        .replaceAll('\\', '/')
+        .split('/')
+        .where((s) => s.isNotEmpty)
+        .toList(growable: false);
+    if (segments.isEmpty) return trimmed;
+    if (segments.first == '__unc__' && segments.length >= 3) {
+      return isWin ? '\\\\${segments.sublist(1).join('\\')}' : trimmed;
+    }
+    if (_isWindowsDriveSegment(segments.first)) {
+      if (isWin || trimmed.startsWith('/')) {
+        if (segments.length == 1) {
+          return isWin ? '${segments.first}\\' : '${segments.first}/';
+        }
+        return isWin
+            ? '${segments.first}\\${segments.sublist(1).join('\\')}'
+            : '${segments.first}/${segments.sublist(1).join('/')}';
+      }
+    }
+    return trimmed;
   }
 
   /// Splits a host OS local file or folder path into `(srcDir, name)` in
@@ -954,199 +1067,390 @@ abstract final class BrowserEntryActions {
     // Group selected files by local parent directory (preserving Windows UNC
     // `\\server\share` & `\\?\UNC\` shares via Orbis's `/__unc__/` virtual prefix)
     // so `probeTransferConflicts` compares real source metadata against destination.
-    final grouped = <String, List<({String localPath, String name})>>{};
+    final groupedNames = <String, List<String>>{};
+    final localPathByKey = <(String, String), String>{};
     for (final raw in cleanPaths) {
       final split = splitLocalPathForUpload(raw);
       if (split == null) continue;
-      grouped
-          .putIfAbsent(
-            split.srcDir,
-            () => <({String localPath, String name})>[],
-          )
-          .add((localPath: raw, name: split.name));
-    }
-    if (grouped.isEmpty) return;
-    final allNames = <String>[
-      for (final g in grouped.values)
-        for (final f in g) f.name,
-    ];
-    final repo = ref.read(coreRepositoryProvider);
-    final conflictByKey = <(String, String), TransferConflictInfo>{};
-    for (final entry in grouped.entries) {
-      try {
-        final hits = await repo.probeTransferConflicts(
-          srcServerId: kLocalServerId,
-          srcDir: entry.key,
-          dstServerId: serverId,
-          dstDir: currentDir,
-          names: entry.value.map((e) => e.name).toList(growable: false),
-        );
-        for (final hit in hits) {
-          conflictByKey[(entry.key, hit.name)] = hit;
-        }
-      } catch (_) {
-        // Non-fatal preflight probe failure: proceed with upload.
+      final list = groupedNames.putIfAbsent(split.srcDir, () => <String>[]);
+      if (!list.contains(split.name)) {
+        list.add(split.name);
+        localPathByKey[(split.srcDir, split.name)] = raw;
       }
     }
+    if (groupedNames.isEmpty) return;
 
-    final seenUploadNames = <String>{};
-    var hasDuplicateUploadNames = false;
-    for (final entry in grouped.entries) {
-      for (final file in entry.value) {
-        if (!seenUploadNames.add(file.name)) {
-          hasDuplicateUploadNames = true;
-        }
-      }
-    }
-
-    final existingDstNames = <String>{};
-    var dstListingComplete = false;
-    if (hasDuplicateUploadNames ||
-        (grouped.length > 1 && conflictByKey.isNotEmpty)) {
-      try {
-        final page = await repo.listDirectory(
-          serverId: serverId,
-          path: currentDir,
-          page: 1,
-          perPage: 500,
-          refresh: true,
-        );
-        dstListingComplete = !page.hasMore;
-        for (final e in page.entries) {
-          existingDstNames.add(e.name);
-        }
-      } catch (_) {
-        // Fall back cleanly to on-demand probe verification when bumping names.
-      }
-    }
-
-    final occupiedDstNames = <String>{...existingDstNames};
-    final firstUploadByName = <String, ({String srcDir, String localPath})>{};
-    final synthesizedUploadConflicts = <(String, String)>{};
-    for (final entry in grouped.entries) {
-      for (final file in entry.value) {
-        if (conflictByKey.containsKey((entry.key, file.name))) {
-          occupiedDstNames.add(file.name);
-          continue;
-        }
-        final first = firstUploadByName[file.name];
-        if (first != null) {
-          final suggested = _suggestUniqueName(
-            file.name,
-            isDir: false,
-            occupied: occupiedDstNames,
-          );
-          conflictByKey[(entry.key, file.name)] = TransferConflictInfo(
-            name: file.name,
-            isSameLocation: false,
-            srcIsDir: false,
-            srcSize: 0,
-            srcModifiedAt: 0,
-            dstIsDir: false,
-            dstSize: 0,
-            dstModifiedAt: 0,
-            suggestedRename: suggested,
-          );
-          synthesizedUploadConflicts.add((entry.key, file.name));
-        } else {
-          firstUploadByName[file.name] = (
-            srcDir: entry.key,
-            localPath: file.localPath,
-          );
-          occupiedDstNames.add(file.name);
-        }
-      }
-    }
-
-    // Collect ALL conflict resolutions BEFORE enqueueing any upload so clicking
-    // Cancel on any conflict cancels the entire batch cleanly with 0 files queued.
-    var conflictIdx = 0;
-    final totalConflicts = conflictByKey.length;
-    ConflictAction? applyAllAction;
-    var skippedCount = 0;
-    final plannedUploads = <({String localPath, String remotePath})>[];
-
-    for (final entry in grouped.entries) {
-      for (final file in entry.value) {
-        final conflict = conflictByKey[(entry.key, file.name)];
-        var targetName = file.name;
-        if (conflict != null) {
-          conflictIdx += 1;
-          ConflictAction chosen;
-          if (applyAllAction != null) {
-            chosen = applyAllAction;
-          } else {
-            if (!context.mounted) return;
-            final decision = await showOrbisConflictDialog(
-              context: context,
-              strings: strings,
-              conflict: conflict,
-              currentIndex: conflictIdx,
-              totalConflicts: totalConflicts,
-            );
-            if (decision == null) return;
-            chosen = decision.action;
-            if (decision.applyToAll) {
-              applyAllAction = chosen;
-            }
-          }
-          if (chosen == ConflictAction.skip) {
-            skippedCount += 1;
-            continue;
-          }
-          if (chosen == ConflictAction.keepBoth) {
-            targetName = await _resolveAvailableDstName(
-              repo: repo,
-              srcServerId: kLocalServerId,
-              srcDir: entry.key,
-              dstServerId: serverId,
-              dstDir: currentDir,
-              suggested: conflict.suggestedRename,
-              isDir: false,
-              occupied: occupiedDstNames,
-              dstListingComplete: dstListingComplete,
-              verifyInitialIfIncomplete: synthesizedUploadConflicts.contains((
-                entry.key,
-                file.name,
-              )),
-            );
-          }
-        }
-        occupiedDstNames.add(targetName);
-        final remotePath = currentDir == '/'
-            ? '/$targetName'
-            : '$currentDir/$targetName';
-        plannedUploads.add((localPath: file.localPath, remotePath: remotePath));
-      }
-    }
+    final plan = await _resolveBatchConflicts(
+      context,
+      ref,
+      srcServerId: kLocalServerId,
+      nonEmptyGroups: groupedNames.entries.toList(growable: false),
+      dstServerId: serverId,
+      dstDir: currentDir,
+      caseInsensitiveDst: false,
+      inspectSourceMetadataForIntraBatchDups: false,
+    );
+    if (plan.cancelled) return;
 
     var queuedCount = 0;
-    for (final upload in plannedUploads) {
-      await ref
-          .read(transferListProvider.notifier)
-          .enqueueUpload(
-            serverId: serverId,
-            localPath: upload.localPath,
-            remotePath: upload.remotePath,
-          );
-      queuedCount += 1;
+    for (final group in plan.groups) {
+      for (final item in group.items) {
+        final localPath = localPathByKey[(group.srcDir, item.srcName)];
+        if (localPath == null) continue;
+        final remotePath = currentDir == '/'
+            ? '/${item.dstName}'
+            : '$currentDir/${item.dstName}';
+        await ref
+            .read(transferListProvider.notifier)
+            .enqueueUpload(
+              serverId: serverId,
+              localPath: localPath,
+              remotePath: remotePath,
+            );
+        queuedCount += 1;
+      }
     }
 
     if (queuedCount > 0 && openTransferDrawer) {
       ref.read(transferDrawerProvider.notifier).setOpen(true);
     }
     if (!context.mounted) return;
-    if (queuedCount == 0 && skippedCount > 0) {
+    if (queuedCount == 0 && plan.skippedCount > 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(strings.l10n.conflictAllSkipped(skippedCount))),
+        SnackBar(
+          content: Text(strings.l10n.conflictAllSkipped(plan.skippedCount)),
+        ),
       );
       return;
     }
-    if (allNames.isNotEmpty && queuedCount > 0) {
+    if (queuedCount > 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(strings.l10n.queuedFileSForUpload(queuedCount))),
       );
     }
+  }
+
+  /// Resolves the platform-default host download directory (used when
+  /// [AppSettingsState.defaultDownloadDir] is empty or fails writability check).
+  static Future<String> resolvePlatformDefaultDownloadDir({
+    required List<LocalRootEntry> localRoots,
+    required bool isAndroid,
+    required bool hasAllFilesPermission,
+    bool? isWindowsOverride,
+  }) async {
+    final inFlutterTest = Platform.environment.containsKey('FLUTTER_TEST');
+    if (isAndroid) {
+      if (hasAllFilesPermission) {
+        return '$kAndroidInternalStorageRoot/Download/Orbis';
+      }
+      if (!inFlutterTest) {
+        try {
+          final ext = await getExternalStorageDirectory();
+          if (ext != null) {
+            return p.join(ext.path, 'Downloads');
+          }
+        } catch (_) {}
+        try {
+          final docs = await getApplicationDocumentsDirectory();
+          return docs.path;
+        } catch (_) {
+          return Directory.systemTemp.path;
+        }
+      }
+      return Directory.systemTemp.path;
+    }
+    if (!inFlutterTest && Platform.isIOS) {
+      try {
+        final docs = await getApplicationDocumentsDirectory();
+        return docs.path;
+      } catch (_) {
+        return Directory.systemTemp.path;
+      }
+    }
+    for (final root in localRoots) {
+      if (root.kind == 'downloads' && root.path.trim().isNotEmpty) {
+        return localVirtualPathToOs(
+          root.path.trim(),
+          isWindowsOverride: isWindowsOverride,
+        );
+      }
+    }
+    if (inFlutterTest) {
+      return Directory.systemTemp.path;
+    }
+    final isWin = isWindowsOverride ?? Platform.isWindows;
+    final home = isWin
+        ? (Platform.environment['USERPROFILE'] ?? '')
+        : (Platform.environment['HOME'] ?? '');
+    if (home.isNotEmpty) {
+      return p.join(home, 'Downloads');
+    }
+    return Directory.systemTemp.path;
+  }
+
+  /// Performs a real-disk writability probe (creating the directory if missing
+  /// and writing + deleting a temporary `.orbis_write_probe` sentinel file).
+  static Future<bool> verifyDirectoryWritable(
+    String dirPath, {
+    required bool isAndroid,
+    required bool hasAllFilesPermission,
+  }) async {
+    final trimmed = localVirtualPathToOs(dirPath.trim());
+    if (trimmed.isEmpty) return false;
+    final override = directoryWriteProbeOverride;
+    if (override != null) {
+      return override(trimmed);
+    }
+    if (isAndroid && !hasAllFilesPermission) {
+      final norm = normalizeBoundaryPath(trimmed);
+      final isAppPrivate = norm.contains('/Android/data/');
+      if (!isAppPrivate &&
+          (isPathWithinBoundary(norm, kAndroidInternalStorageRoot) ||
+              norm.startsWith('/storage/'))) {
+        return false;
+      }
+    }
+    try {
+      final dir = Directory(trimmed);
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      final probe = File(
+        p.join(
+          dir.path,
+          '.orbis_write_probe_${DateTime.now().microsecondsSinceEpoch}',
+        ),
+      );
+      await probe.writeAsBytes(const <int>[0x4f], flush: true);
+      if (await probe.exists()) {
+        await probe.delete();
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Resolves the effective writable download directory from user settings,
+  /// transparently falling back to the platform default when a custom folder
+  /// has been deleted, unmounted, or lost write permissions.
+  static Future<ResolvedDownloadDirectory> resolveDownloadDirectory(
+    WidgetRef ref, {
+    bool? isAndroidOverride,
+  }) async {
+    final settings = ref.read(appSettingsProvider);
+    final bool isAndroid = isAndroidOverride ?? ref.read(isAndroidHostProvider);
+    final bool hasAllFiles =
+        ref.read(allFilesPermissionProvider).value ?? !isAndroid;
+    final localRoots = ref.read(localRootsProvider);
+    final platformDefault = await resolvePlatformDefaultDownloadDir(
+      localRoots: localRoots,
+      isAndroid: isAndroid,
+      hasAllFilesPermission: hasAllFiles,
+    );
+    final configured = localVirtualPathToOs(settings.defaultDownloadDir.trim());
+    if (configured.isEmpty) {
+      if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+        try {
+          await Directory(platformDefault).create(recursive: true);
+        } catch (_) {}
+      }
+      return ResolvedDownloadDirectory(
+        dirPath: platformDefault,
+        usedFallback: false,
+      );
+    }
+    final writable = await verifyDirectoryWritable(
+      configured,
+      isAndroid: isAndroid,
+      hasAllFilesPermission: hasAllFiles,
+    );
+    if (writable) {
+      return ResolvedDownloadDirectory(
+        dirPath: configured,
+        usedFallback: false,
+        configuredDir: configured,
+      );
+    }
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      try {
+        await Directory(platformDefault).create(recursive: true);
+      } catch (_) {}
+    }
+    return ResolvedDownloadDirectory(
+      dirPath: platformDefault,
+      usedFallback: true,
+      configuredDir: configured,
+    );
+  }
+
+  /// Unified download orchestrator shared across Desktop Primary, Desktop Split
+  /// Secondary, Mobile Files, and Image Preview:
+  /// - Respects [AppSettingsState.downloadDestinationMode] (`auto` / `askEveryTime` / `defaultDirectory`)
+  ///   and [AppSettingsState.defaultDownloadDir] with automatic writability fallback.
+  /// - Protects Windows drive & UNC paths via [localOsPathToVirtual].
+  /// - Runs interactive conflict resolution (Overwrite / Skip / Keep both) before queueing.
+  static Future<void> downloadEntries(
+    BuildContext context,
+    WidgetRef ref, {
+    required List<FileEntry> entries,
+    String? serverIdOverride,
+    String? fallbackSrcDir,
+    bool openTransferDrawer = false,
+    bool? isMobileOverride,
+  }) async {
+    final serverId = serverIdOverride ?? ref.read(activeServerIdProvider);
+    if (serverId == null || serverId == kLocalServerId || entries.isEmpty) {
+      return;
+    }
+    final strings = ref.read(appStringsProvider);
+    final isAndroidHost = ref.read(isAndroidHostProvider);
+    final isMobilePlatform =
+        isMobileOverride ?? (isAndroidHost || (!kIsWeb && Platform.isIOS));
+    final settings = ref.read(appSettingsProvider);
+    final effectiveMode = settings.effectiveDownloadMode(
+      isMobile: isMobilePlatform,
+    );
+    final srcFallback = fallbackSrcDir ?? ref.read(browserProvider).path;
+
+    Future<void> runFolderTransferDownload(String targetOsDir) async {
+      if (!context.mounted) return;
+      final grouped = groupEntriesByParentDir(
+        entries,
+        fallbackDir: srcFallback,
+      );
+      final outcome = await transferGroupsWithConflictResolution(
+        context,
+        ref,
+        srcServerId: serverId,
+        entriesByDir: grouped,
+        dstServerId: kLocalServerId,
+        dstDir: localOsPathToVirtual(targetOsDir),
+        isMove: false,
+        openTransferDrawer: openTransferDrawer,
+      );
+      if (outcome.cancelled || outcome.hasError || !context.mounted) return;
+      if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              strings.l10n.conflictAllSkipped(outcome.skippedCount),
+            ),
+          ),
+        );
+        return;
+      }
+      final count = outcome.queuedTasks > 0
+          ? outcome.queuedTasks
+          : outcome.executedCount;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            entries.length == 1 && !entries.first.isDir && count == 1
+                ? strings.l10n.queuedDownload(
+                    entries.first.name,
+                    p.join(targetOsDir, entries.first.name),
+                  )
+                : count > 0
+                ? strings.l10n.queuedFileSForDownload(count)
+                : strings.emptyFolder,
+          ),
+        ),
+      );
+    }
+
+    if (effectiveMode == DownloadDestinationMode.defaultDirectory) {
+      final resolved = await resolveDownloadDirectory(
+        ref,
+        isAndroidOverride: isAndroidHost,
+      );
+      if (resolved.usedFallback && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              strings.l10n.downloadDirFallbackNotice(
+                resolved.configuredDir,
+                resolved.dirPath,
+              ),
+            ),
+          ),
+        );
+      }
+      await runFolderTransferDownload(resolved.dirPath);
+      return;
+    }
+
+    // askEveryTime mode
+    if (isMobilePlatform) {
+      final resolved = await resolveDownloadDirectory(
+        ref,
+        isAndroidOverride: isAndroidHost,
+      );
+      if (!context.mounted) return;
+      final choice = await showOrbisDestinationPickerDialog(
+        context: context,
+        ref: ref,
+        currentServerId: kLocalServerId,
+        currentPath: resolved.dirPath,
+        isMove: false,
+        localOnly: true,
+        titleOverride: strings.l10n.chooseDownloadFolder,
+        confirmLabelOverride: strings.l10n.useThisFolder,
+      );
+      if (choice == null || !context.mounted) return;
+      await runFolderTransferDownload(choice.dirPath);
+      return;
+    }
+
+    final dirs = entries.where((e) => e.isDir).toList(growable: false);
+    final files = entries.where((e) => !e.isDir).toList(growable: false);
+    if (dirs.isEmpty && files.length == 1) {
+      final file = files.first;
+      final initDir = localVirtualPathToOs(settings.defaultDownloadDir.trim());
+      final defaultPath = initDir.isNotEmpty
+          ? p.join(initDir, file.name)
+          : '${Directory.systemTemp.path}${Platform.pathSeparator}${file.name}';
+      final outcome = await NativeFileBridge.pickSaveFileOutcome(
+        suggestedName: file.name,
+        title: strings.l10n.saveFileAs,
+        initialDirectory: initDir.isNotEmpty ? initDir : null,
+      );
+      if (outcome.status == NativePickerStatus.cancelled) return;
+      var target = outcome.singlePath;
+      if (outcome.status == NativePickerStatus.unavailable && context.mounted) {
+        target = await showOrbisTextDialog(
+          context: context,
+          strings: strings,
+          title: strings.l10n.saveFileTo,
+          label: strings.l10n.destinationPath,
+          initial: defaultPath,
+        );
+      }
+      if (target == null || target.trim().isEmpty) return;
+      await ref
+          .read(transferListProvider.notifier)
+          .enqueueDownload(
+            serverId: serverId,
+            remotePath: file.path,
+            localPath: target,
+          );
+      if (openTransferDrawer) {
+        ref.read(transferDrawerProvider.notifier).setOpen(true);
+      }
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(strings.l10n.queuedDownload(file.name, target))),
+      );
+      return;
+    }
+
+    final initDir = localVirtualPathToOs(settings.defaultDownloadDir.trim());
+    final dirPath = await NativeFileBridge.pickDirectoryPath(
+      title: strings.l10n.chooseDownloadFolder,
+      initialDirectory: initDir.isNotEmpty ? initDir : null,
+    );
+    if (dirPath == null || dirPath.trim().isEmpty || !context.mounted) return;
+    await runFolderTransferDownload(dirPath);
   }
 
   /// Opens the native directory picker on Desktop and queues a local folder

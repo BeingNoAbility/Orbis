@@ -5762,6 +5762,192 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Audio codec ({codec}) unsupported — switched to {track} (switch to Media3 for native decoding)'**
   String anomalyDecoderFallbackTrackMedia3(Object codec, Object track);
+
+  /// No description provided for @dragMoveItemsTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Move {count} item(s) to {target}'**
+  String dragMoveItemsTo(int count, Object target);
+
+  /// No description provided for @dragCopyItemsTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy {count} item(s) to {target}'**
+  String dragCopyItemsTo(int count, Object target);
+
+  /// No description provided for @dragMoveSingleTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Move to {target}'**
+  String dragMoveSingleTo(Object target);
+
+  /// No description provided for @dragCopySingleTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy to {target}'**
+  String dragCopySingleTo(Object target);
+
+  /// No description provided for @dragMoveLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Move'**
+  String get dragMoveLabel;
+
+  /// No description provided for @dragCopyLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy'**
+  String get dragCopyLabel;
+
+  /// No description provided for @dragHoldCtrlToCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'Hold Ctrl to copy'**
+  String get dragHoldCtrlToCopy;
+
+  /// No description provided for @dragHoldOptionToCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'Hold Option to copy'**
+  String get dragHoldOptionToCopy;
+
+  /// No description provided for @dragCannotDropHere.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot drop here'**
+  String get dragCannotDropHere;
+
+  /// No description provided for @siteActionsTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Site actions'**
+  String get siteActionsTooltip;
+
+  /// No description provided for @localRootActionsTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Location actions'**
+  String get localRootActionsTooltip;
+
+  /// No description provided for @downloadDirectoryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Default Download Directory'**
+  String get downloadDirectoryTitle;
+
+  /// No description provided for @downloadDirectorySubtitleAsk.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask where to save every time'**
+  String get downloadDirectorySubtitleAsk;
+
+  /// No description provided for @downloadDirectorySubtitleAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Save directly to {dir}'**
+  String downloadDirectorySubtitleAuto(Object dir);
+
+  /// No description provided for @downloadModeAskEveryTime.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask every time'**
+  String get downloadModeAskEveryTime;
+
+  /// No description provided for @downloadModeDirectSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save to default directory'**
+  String get downloadModeDirectSave;
+
+  /// No description provided for @downloadDirChange.
+  ///
+  /// In en, this message translates to:
+  /// **'Change Folder'**
+  String get downloadDirChange;
+
+  /// No description provided for @downloadDirResetDefault.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset to Default'**
+  String get downloadDirResetDefault;
+
+  /// No description provided for @downloadDirPlatformDefault.
+  ///
+  /// In en, this message translates to:
+  /// **'Platform Default ({dir})'**
+  String downloadDirPlatformDefault(Object dir);
+
+  /// No description provided for @downloadDirFallbackNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Configured download folder \"{configured}\" is unavailable or read-only; saved to \"{fallback}\" instead.'**
+  String downloadDirFallbackNotice(Object configured, Object fallback);
+
+  /// No description provided for @downloadDirNeedAllFilesNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Grant All-Files Access permission to choose a custom folder outside app storage.'**
+  String get downloadDirNeedAllFilesNotice;
+
+  /// No description provided for @chooseDefaultDownloadFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose Default Download Folder'**
+  String get chooseDefaultDownloadFolder;
+
+  /// No description provided for @useThisFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Use This Folder'**
+  String get useThisFolder;
+
+  /// No description provided for @defaultExternalVideoPlayer.
+  ///
+  /// In en, this message translates to:
+  /// **'Default External Video Player'**
+  String get defaultExternalVideoPlayer;
+
+  /// No description provided for @defaultExternalAudioPlayer.
+  ///
+  /// In en, this message translates to:
+  /// **'Default External Audio Player'**
+  String get defaultExternalAudioPlayer;
+
+  /// No description provided for @externalPlayerAskEveryTime.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask every time (System chooser)'**
+  String get externalPlayerAskEveryTime;
+
+  /// No description provided for @externalPlayerNoAppsFound.
+  ///
+  /// In en, this message translates to:
+  /// **'No compatible external players detected on this device.'**
+  String get externalPlayerNoAppsFound;
+
+  /// No description provided for @externalPlayerUnavailableFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous default player \"{name}\" is no longer available — switched back to system chooser.'**
+  String externalPlayerUnavailableFallback(Object name);
+
+  /// No description provided for @externalPlayerChooseVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose Default Video Player'**
+  String get externalPlayerChooseVideo;
+
+  /// No description provided for @externalPlayerChooseAudio.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose Default Audio Player'**
+  String get externalPlayerChooseAudio;
+
+  /// No description provided for @externalPlayerDetectedApps.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed Compatible Players'**
+  String get externalPlayerDetectedApps;
 }
 
 class _AppLocalizationsDelegate

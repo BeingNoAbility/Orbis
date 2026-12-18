@@ -1,16 +1,22 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/shortcut_matcher.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
+import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/core/tv/tv_focus_kit.dart';
+import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
+import 'package:orbis/features/browser/widgets/orbis_destination_picker_dialog.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/preview/player_backend.dart';
@@ -850,6 +856,209 @@ List<Widget> buildCommonPlaybackTuningTiles({
   ];
 }
 
+/// Shared configurable Default Download Directory & mode tile (Desktop + Mobile).
+///
+/// Renders as a clean single-row summary tile that expands inline on tap
+/// (matching [InlineAccordionSelector]) to switch between "Ask every time" and
+/// "Save to default directory", pick a custom folder, or reset to platform default.
+class DefaultDownloadDirSettingsTile extends ConsumerStatefulWidget {
+  /// Creates the tile.
+  const DefaultDownloadDirSettingsTile({super.key});
+
+  @override
+  ConsumerState<DefaultDownloadDirSettingsTile> createState() =>
+      _DefaultDownloadDirSettingsTileState();
+}
+
+class _DefaultDownloadDirSettingsTileState
+    extends ConsumerState<DefaultDownloadDirSettingsTile> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = ref.watch(appSettingsProvider);
+    final notifier = ref.read(appSettingsProvider.notifier);
+    final strings = ref.watch(appStringsProvider);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final platform = theme.platform;
+    final isMobileOs =
+        !kIsWeb &&
+        (platform == TargetPlatform.android || platform == TargetPlatform.iOS);
+    final effectiveMode = settings.effectiveDownloadMode(isMobile: isMobileOs);
+    final localRoots = ref.watch(localRootsProvider);
+    final hasAllFiles =
+        ref.watch(allFilesPermissionProvider).value ?? !isMobileOs;
+
+    final platformDefaultLabel = () {
+      if (platform == TargetPlatform.android) {
+        return hasAllFiles
+            ? '$kAndroidInternalStorageRoot/Download/Orbis'
+            : 'Android/data/.../Downloads';
+      }
+      for (final r in localRoots) {
+        if (r.kind == 'downloads' && r.path.trim().isNotEmpty) {
+          return BrowserEntryActions.localVirtualPathToOs(r.path.trim());
+        }
+      }
+      return '~/Downloads';
+    }();
+    final configuredDir = BrowserEntryActions.localVirtualPathToOs(
+      settings.defaultDownloadDir.trim(),
+    );
+    final displayDir = configuredDir.isNotEmpty
+        ? configuredDir
+        : strings.l10n.downloadDirPlatformDefault(platformDefaultLabel);
+
+    Future<void> pickDownloadDir() async {
+      if (isMobileOs) {
+        final resolved = await BrowserEntryActions.resolveDownloadDirectory(
+          ref,
+          isAndroidOverride: platform == TargetPlatform.android,
+        );
+        if (!context.mounted) return;
+        final choice = await showOrbisDestinationPickerDialog(
+          context: context,
+          ref: ref,
+          currentServerId: kLocalServerId,
+          currentPath: configuredDir.isNotEmpty
+              ? BrowserEntryActions.localOsPathToVirtual(configuredDir)
+              : BrowserEntryActions.localOsPathToVirtual(resolved.dirPath),
+          isMove: false,
+          localOnly: true,
+          titleOverride: strings.l10n.chooseDefaultDownloadFolder,
+          confirmLabelOverride: strings.l10n.useThisFolder,
+        );
+        if (choice == null || choice.dirPath.trim().isEmpty) return;
+        notifier.setDownloadDestination(
+          mode: settings.downloadDestinationMode == DownloadDestinationMode.auto
+              ? DownloadDestinationMode.defaultDirectory
+              : null,
+          directory: BrowserEntryActions.localVirtualPathToOs(
+            choice.dirPath.trim(),
+          ),
+        );
+        return;
+      }
+
+      final outcome = await NativeFileBridge.pickDirectoryOutcome(
+        title: strings.l10n.chooseDefaultDownloadFolder,
+        initialDirectory: configuredDir.isNotEmpty ? configuredDir : null,
+      );
+      if (outcome.status == NativePickerStatus.cancelled) return;
+      var picked = outcome.singlePath;
+      if (outcome.status == NativePickerStatus.unavailable && context.mounted) {
+        picked = await showOrbisTextDialog(
+          context: context,
+          strings: strings,
+          title: strings.l10n.chooseDefaultDownloadFolder,
+          label: strings.l10n.localFolderPath,
+          initial: configuredDir.isNotEmpty
+              ? configuredDir
+              : platformDefaultLabel,
+        );
+      }
+      if (picked != null && picked.trim().isNotEmpty) {
+        notifier.setDownloadDestination(
+          mode: settings.downloadDestinationMode == DownloadDestinationMode.auto
+              ? DownloadDestinationMode.defaultDirectory
+              : null,
+          directory: picked.trim(),
+        );
+      }
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          leading: const Icon(Icons.download_for_offline_outlined),
+          title: Text(
+            strings.l10n.downloadDirectoryTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Text(
+            effectiveMode == DownloadDestinationMode.askEveryTime
+                ? strings.l10n.downloadDirectorySubtitleAsk
+                : strings.l10n.downloadDirectorySubtitleAuto(displayDir),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: Icon(
+            _expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+            size: 20,
+            color: scheme.onSurfaceVariant,
+          ),
+          onTap: () => setState(() => _expanded = !_expanded),
+        ),
+        if (_expanded)
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final leftPad = (isMobileOs || constraints.maxWidth < 460)
+                  ? 16.0
+                  : 56.0;
+              return Padding(
+                padding: EdgeInsets.fromLTRB(leftPad, 0, 16, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    OrbisSegmentedPill<DownloadDestinationMode>(
+                      expand: true,
+                      selected: effectiveMode,
+                      compact: !isMobileOs,
+                      options: <OrbisSegmentOption<DownloadDestinationMode>>[
+                        OrbisSegmentOption<DownloadDestinationMode>(
+                          value: DownloadDestinationMode.askEveryTime,
+                          label: strings.l10n.downloadModeAskEveryTime,
+                        ),
+                        OrbisSegmentOption<DownloadDestinationMode>(
+                          value: DownloadDestinationMode.defaultDirectory,
+                          label: strings.l10n.downloadModeDirectSave,
+                        ),
+                      ],
+                      onChanged: notifier.setDownloadDestinationMode,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      displayDir,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: () => unawaited(pickDownloadDir()),
+                          icon: const Icon(Icons.folder_open_rounded, size: 16),
+                          label: Text(strings.l10n.downloadDirChange),
+                        ),
+                        if (configuredDir.isNotEmpty)
+                          TextButton.icon(
+                            onPressed: () => notifier.setDefaultDownloadDir(''),
+                            icon: const Icon(Icons.restore_rounded, size: 16),
+                            label: Text(strings.l10n.downloadDirResetDefault),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+}
+
 /// Shared unified cache directory selector & granular cache manager (Desktop + Mobile).
 class TempCacheDirSettingsTile extends ConsumerWidget {
   /// Creates the tile.
@@ -868,10 +1077,13 @@ class TempCacheDirSettingsTile extends ConsumerWidget {
         (platform == TargetPlatform.android || platform == TargetPlatform.iOS);
 
     Future<void> pickCacheDir() async {
-      var picked = await NativeFileBridge.pickDirectoryPath(
+      final outcome = await NativeFileBridge.pickDirectoryOutcome(
         title: strings.l10n.chooseAppCacheDirectory,
+        initialDirectory: currentPath,
       );
-      if (picked == null && context.mounted) {
+      if (outcome.status == NativePickerStatus.cancelled) return;
+      var picked = outcome.singlePath;
+      if (outcome.status == NativePickerStatus.unavailable && context.mounted) {
         picked = await showOrbisTextDialog(
           context: context,
           strings: strings,
@@ -1769,6 +1981,694 @@ class _CacheCategoryCheckTile extends StatelessWidget {
                         visualDensity: VisualDensity.compact,
                       ),
                     ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Android-only settings tiles for choosing a persistent default external video
+/// and audio player (or reverting to "Ask every time" system chooser).
+class AndroidExternalPlayersSettingsTiles extends ConsumerWidget {
+  /// Creates the video & audio external player tiles.
+  const AndroidExternalPlayersSettingsTiles({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(appSettingsProvider);
+    final strings = ref.watch(appStringsProvider);
+    final videoPref = settings.androidExternalVideoPlayer;
+    final audioPref = settings.androidExternalAudioPlayer;
+    final videoSubtitle = videoPref != null
+        ? videoPref.label
+        : strings.l10n.externalPlayerAskEveryTime;
+    final audioSubtitle = audioPref != null
+        ? audioPref.label
+        : strings.l10n.externalPlayerAskEveryTime;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          leading: const Icon(Icons.smart_display_outlined),
+          title: Text(
+            strings.l10n.defaultExternalVideoPlayer,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Text(
+            videoSubtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+          onTap: () => unawaited(
+            showAndroidExternalPlayerPickerDialog(context, ref, isAudio: false),
+          ),
+        ),
+        const Divider(height: 1),
+        ListTile(
+          leading: const Icon(Icons.music_note_outlined),
+          title: Text(
+            strings.l10n.defaultExternalAudioPlayer,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Text(
+            audioSubtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+          onTap: () => unawaited(
+            showAndroidExternalPlayerPickerDialog(context, ref, isAudio: true),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Opens a picker dialog listing installed compatible Android external video or
+/// audio players alongside "Ask every time (System chooser)".
+///
+/// Automatically renders a 10-foot D-pad modal when on Android TV (or when
+/// [isTvOverride] is `true`), and a frosted dialog on Android phones/tablets.
+Future<void> showAndroidExternalPlayerPickerDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  required bool isAudio,
+  bool? isTvOverride,
+}) async {
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => _AndroidExternalPlayerPickerDialog(
+      isAudio: isAudio,
+      isTvOverride: isTvOverride,
+    ),
+  );
+}
+
+class _AndroidExternalPlayerPickerDialog extends ConsumerStatefulWidget {
+  const _AndroidExternalPlayerPickerDialog({
+    required this.isAudio,
+    this.isTvOverride,
+  });
+
+  final bool isAudio;
+  final bool? isTvOverride;
+
+  @override
+  ConsumerState<_AndroidExternalPlayerPickerDialog> createState() =>
+      _AndroidExternalPlayerPickerDialogState();
+}
+
+class _AndroidExternalPlayerPickerDialogState
+    extends ConsumerState<_AndroidExternalPlayerPickerDialog> {
+  bool _loading = true;
+  List<ExternalPlayerPreference> _players = const <ExternalPlayerPreference>[];
+  final List<FocusNode> _tvOptionNodes = <FocusNode>[];
+  final FocusNode _tvCancelNode = FocusNode(debugLabel: 'tv-ext-player-cancel');
+  bool _tvInitialFocused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadPlayers());
+  }
+
+  @override
+  void dispose() {
+    for (final n in _tvOptionNodes) {
+      n.dispose();
+    }
+    _tvCancelNode.dispose();
+    super.dispose();
+  }
+
+  void _syncTvOptionNodes(int count) {
+    while (_tvOptionNodes.length < count) {
+      _tvOptionNodes.add(
+        FocusNode(debugLabel: 'tv-ext-player-opt-${_tvOptionNodes.length}'),
+      );
+    }
+    while (_tvOptionNodes.length > count) {
+      _tvOptionNodes.removeLast().dispose();
+    }
+  }
+
+  Future<void> _loadPlayers() async {
+    List<ExternalPlayerPreference> found = const <ExternalPlayerPreference>[];
+    try {
+      found = await NativeFileBridge.listAndroidExternalPlayers(
+        isAudio: widget.isAudio,
+      );
+    } catch (_) {
+      found = const <ExternalPlayerPreference>[];
+    }
+    if (!mounted) return;
+    setState(() {
+      _players = found;
+      _loading = false;
+    });
+    _focusInitialTvOption();
+  }
+
+  void _focusInitialTvOption() {
+    if (_tvInitialFocused) return;
+    _tvInitialFocused = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _tvOptionNodes.isEmpty) return;
+      final current = _currentPreference();
+      final options = _resolvedOptions(current);
+      var targetIdx = 0;
+      if (current != null) {
+        final idx = options.indexWhere(
+          (p) => p != null && p.packageName == current.packageName,
+        );
+        if (idx >= 0) targetIdx = idx;
+      }
+      final safe = targetIdx.clamp(0, _tvOptionNodes.length - 1);
+      if (_tvOptionNodes[safe].context != null) {
+        TvLinearFocusHelper.focusAndReveal(_tvOptionNodes[safe]);
+      }
+    });
+  }
+
+  ExternalPlayerPreference? _currentPreference() {
+    final settings = ref.read(appSettingsProvider);
+    return widget.isAudio
+        ? settings.androidExternalAudioPlayer
+        : settings.androidExternalVideoPlayer;
+  }
+
+  /// Option index 0 is always `null` ("Ask every time"), followed by detected
+  /// installed players (plus any currently saved preference not in the query
+  /// result so the user can always see and clear it).
+  List<ExternalPlayerPreference?> _resolvedOptions(
+    ExternalPlayerPreference? current,
+  ) {
+    final items = <ExternalPlayerPreference?>[null, ..._players];
+    if (current != null &&
+        !_players.any((p) => p.packageName == current.packageName)) {
+      items.add(current);
+    }
+    return items;
+  }
+
+  void _selectOption(ExternalPlayerPreference? choice) {
+    final notifier = ref.read(appSettingsProvider.notifier);
+    if (choice == null) {
+      notifier.clearAndroidExternalPlayer(isAudio: widget.isAudio);
+    } else {
+      notifier.setAndroidExternalPlayer(isAudio: widget.isAudio, pref: choice);
+    }
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = ref.watch(appStringsProvider);
+    final settings = ref.watch(appSettingsProvider);
+    final current = widget.isAudio
+        ? settings.androidExternalAudioPlayer
+        : settings.androidExternalVideoPlayer;
+    final isTv =
+        widget.isTvOverride ??
+        (const bool.fromEnvironment('ORBIS_FORCE_TV') ||
+            ref.watch(nativeAndroidTvProvider));
+    final title = widget.isAudio
+        ? strings.l10n.externalPlayerChooseAudio
+        : strings.l10n.externalPlayerChooseVideo;
+    final headerIcon = widget.isAudio
+        ? Icons.music_note_rounded
+        : Icons.smart_display_rounded;
+    final options = _resolvedOptions(current);
+
+    if (isTv) {
+      return _buildTvDialog(
+        context,
+        strings: strings,
+        title: title,
+        headerIcon: headerIcon,
+        current: current,
+        options: options,
+      );
+    }
+
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return OrbisFrostedDialog(
+      maxWidth: 480,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                ),
+                child: Icon(headerIcon, size: 19, color: scheme.primary),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      strings.l10n.externalPlayerDetectedApps,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: strings.l10n.close,
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Flexible(
+            child: _loading
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 28),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                : SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < options.length; i++) ...[
+                          if (i > 0) const SizedBox(height: 6),
+                          _ExternalPlayerOptionTile(
+                            icon: options[i] == null
+                                ? Icons.apps_outlined
+                                : (widget.isAudio
+                                      ? Icons.audiotrack_rounded
+                                      : Icons.play_circle_outline_rounded),
+                            title: options[i] == null
+                                ? strings.l10n.externalPlayerAskEveryTime
+                                : options[i]!.label,
+                            subtitle: options[i]?.packageName,
+                            selected: options[i] == null
+                                ? current == null
+                                : current?.packageName ==
+                                      options[i]!.packageName,
+                            onTap: () => _selectOption(options[i]),
+                          ),
+                        ],
+                        if (_players.isEmpty) ...[
+                          const SizedBox(height: 10),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            child: Text(
+                              strings.l10n.externalPlayerNoAppsFound,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 14),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(strings.cancel),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTvDialog(
+    BuildContext context, {
+    required AppStrings strings,
+    required String title,
+    required IconData headerIcon,
+    required ExternalPlayerPreference? current,
+    required List<ExternalPlayerPreference?> options,
+  }) {
+    _syncTvOptionNodes(options.length);
+    return Theme(
+      data: AppTheme.dark(),
+      child: Dialog(
+        backgroundColor: const Color(0xFF141B29),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 600, maxHeight: 490),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 20, 24, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: AppTheme.focusRing.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(
+                        headerIcon,
+                        size: 20,
+                        color: AppTheme.focusRing,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            strings.l10n.externalPlayerDetectedApps,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xFFCBD5E1),
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Flexible(
+                  child: _loading
+                      ? const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 32),
+                          child: Center(child: CircularProgressIndicator()),
+                        )
+                      : SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (var i = 0; i < options.length; i++) ...[
+                                if (i > 0) const SizedBox(height: 8),
+                                _buildTvOptionRow(
+                                  index: i,
+                                  option: options[i],
+                                  selected: options[i] == null
+                                      ? current == null
+                                      : current?.packageName ==
+                                            options[i]!.packageName,
+                                  totalCount: options.length,
+                                  strings: strings,
+                                ),
+                              ],
+                              if (_players.isEmpty) ...[
+                                const SizedBox(height: 10),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                  ),
+                                  child: Text(
+                                    strings.l10n.externalPlayerNoAppsFound,
+                                    style: const TextStyle(
+                                      color: Color(0xFF94A3B8),
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                ),
+                const SizedBox(height: 14),
+                Divider(height: 1, color: Colors.white.withValues(alpha: 0.10)),
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TvFocusableSurface(
+                    focusNode: _tvCancelNode,
+                    height: 44,
+                    borderRadius: 12,
+                    borderWidth: 2.2,
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    backgroundColor: Colors.white.withValues(alpha: 0.08),
+                    focusedBackgroundColor: AppTheme.focusRing.withValues(
+                      alpha: 0.28,
+                    ),
+                    borderColor: Colors.white.withValues(alpha: 0.16),
+                    focusedBorderColor: Colors.white,
+                    clampLeft: true,
+                    clampRight: true,
+                    clampDown: true,
+                    onMoveUp: () {
+                      if (!_loading &&
+                          _tvOptionNodes.isNotEmpty &&
+                          _tvOptionNodes.last.context != null) {
+                        TvLinearFocusHelper.focusAndReveal(_tvOptionNodes.last);
+                      }
+                    },
+                    onPressed: () => Navigator.of(context).pop(),
+                    builder: (context, focused) => Center(
+                      widthFactor: 1.0,
+                      child: Text(
+                        strings.cancel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTvOptionRow({
+    required int index,
+    required ExternalPlayerPreference? option,
+    required bool selected,
+    required int totalCount,
+    required AppStrings strings,
+  }) {
+    final label = option == null
+        ? strings.l10n.externalPlayerAskEveryTime
+        : option.label;
+    final sub = option?.packageName;
+    final icon = option == null
+        ? Icons.apps_outlined
+        : (widget.isAudio
+              ? Icons.audiotrack_rounded
+              : Icons.play_circle_outline_rounded);
+
+    return TvFocusableSurface(
+      focusNode: _tvOptionNodes[index],
+      autofocus: index == 0,
+      selected: selected,
+      checked: selected,
+      borderRadius: 14,
+      borderWidth: 2.2,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      backgroundColor: const Color(0xFF0B1220),
+      focusedBackgroundColor: const Color(0xFF1A2B49),
+      borderColor: selected
+          ? AppTheme.focusRing.withValues(alpha: 0.45)
+          : Colors.white.withValues(alpha: 0.14),
+      focusedBorderColor: Colors.white,
+      focusedGlow: true,
+      clampLeft: true,
+      clampRight: true,
+      clampUp: index == 0,
+      onMoveUp: index > 0
+          ? () => TvLinearFocusHelper.focusAndReveal(_tvOptionNodes[index - 1])
+          : null,
+      onMoveDown: () {
+        if (index < totalCount - 1) {
+          TvLinearFocusHelper.focusAndReveal(_tvOptionNodes[index + 1]);
+        } else {
+          TvLinearFocusHelper.focusAndReveal(_tvCancelNode);
+        }
+      },
+      onPressed: () => _selectOption(option),
+      builder: (context, focused) => Row(
+        children: [
+          Icon(
+            icon,
+            size: 20,
+            color: focused ? Colors.white : AppTheme.focusRing,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (sub != null && sub.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    sub,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: focused ? Colors.white70 : const Color(0xFF94A3B8),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Icon(
+            selected
+                ? Icons.radio_button_checked_rounded
+                : Icons.radio_button_off_rounded,
+            size: 22,
+            color: selected ? AppTheme.focusRing : Colors.white38,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ExternalPlayerOptionTile extends StatelessWidget {
+  const _ExternalPlayerOptionTile({
+    required this.icon,
+    required this.title,
+    required this.selected,
+    required this.onTap,
+    this.subtitle,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        selected: selected,
+        checked: selected,
+        child: Material(
+          color: selected
+              ? scheme.primary.withValues(alpha: 0.12)
+              : AppTheme.panelSurface(context).withValues(alpha: 0.65),
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            onTap: onTap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                border: Border.all(
+                  color: selected
+                      ? scheme.primary.withValues(alpha: 0.45)
+                      : AppTheme.hairline(context),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(icon, size: 19, color: scheme.primary),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (subtitle != null && subtitle!.isNotEmpty) ...[
+                          const SizedBox(height: 1),
+                          Text(
+                            subtitle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Icon(
+                    selected
+                        ? Icons.check_circle_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    size: 20,
+                    color: selected
+                        ? scheme.primary
+                        : scheme.onSurfaceVariant.withValues(alpha: 0.5),
                   ),
                 ],
               ),

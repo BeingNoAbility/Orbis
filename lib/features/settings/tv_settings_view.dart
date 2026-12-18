@@ -144,6 +144,48 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
             !settings.externalPlayerSyncProgress,
           ),
         ),
+        _TvSettingOptionSpec(
+          icon: Icons.smart_display_outlined,
+          title: strings.l10n.defaultExternalVideoPlayer,
+          subtitle: strings.l10n.externalPlayerDetectedApps,
+          valueLabel:
+              settings.androidExternalVideoPlayer?.label ??
+              strings.l10n.externalPlayerAskEveryTime,
+          highlighted: settings.androidExternalVideoPlayer != null,
+          onTap: () async {
+            final restoreNode = _optionNode(0, 4);
+            await showAndroidExternalPlayerPickerDialog(
+              context,
+              ref,
+              isAudio: false,
+              isTvOverride: true,
+            );
+            if (mounted && restoreNode.context != null) {
+              TvLinearFocusHelper.focusAndReveal(restoreNode);
+            }
+          },
+        ),
+        _TvSettingOptionSpec(
+          icon: Icons.music_note_outlined,
+          title: strings.l10n.defaultExternalAudioPlayer,
+          subtitle: strings.l10n.externalPlayerDetectedApps,
+          valueLabel:
+              settings.androidExternalAudioPlayer?.label ??
+              strings.l10n.externalPlayerAskEveryTime,
+          highlighted: settings.androidExternalAudioPlayer != null,
+          onTap: () async {
+            final restoreNode = _optionNode(0, 5);
+            await showAndroidExternalPlayerPickerDialog(
+              context,
+              ref,
+              isAudio: true,
+              isTvOverride: true,
+            );
+            if (mounted && restoreNode.context != null) {
+              TvLinearFocusHelper.focusAndReveal(restoreNode);
+            }
+          },
+        ),
       ],
       if (_selectedCategory == 1) ...[
         _TvSettingOptionSpec(
@@ -553,25 +595,30 @@ class _TvOptionCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 16),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              color: highlighted || focused
-                  ? AppTheme.focusRing.withValues(alpha: 0.22)
-                  : Colors.white.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 240),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
                 color: highlighted || focused
-                    ? AppTheme.focusRing.withValues(alpha: 0.6)
-                    : Colors.white.withValues(alpha: 0.12),
+                    ? AppTheme.focusRing.withValues(alpha: 0.22)
+                    : Colors.white.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: highlighted || focused
+                      ? AppTheme.focusRing.withValues(alpha: 0.6)
+                      : Colors.white.withValues(alpha: 0.12),
+                ),
               ),
-            ),
-            child: Text(
-              valueLabel,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
+              child: Text(
+                valueLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ),

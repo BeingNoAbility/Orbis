@@ -160,6 +160,8 @@ class DesktopSettingsView extends ConsumerWidget {
                   onChanged: settingsNotifier.setGridInlinePreview,
                 ),
                 const Divider(height: 1),
+                const DefaultDownloadDirSettingsTile(),
+                const Divider(height: 1),
                 const TempCacheDirSettingsTile(),
                 if (capabilities.supportsSystemTray) ...[
                   const Divider(height: 1),
@@ -375,6 +377,8 @@ class DesktopSettingsView extends ConsumerWidget {
                     value: settings.externalPlayerSyncProgress,
                     onChanged: settingsNotifier.setExternalPlayerSyncProgress,
                   ),
+                  const Divider(height: 1),
+                  const AndroidExternalPlayersSettingsTiles(),
                 ],
                 if (!isMedia3Only) ...[
                   const Divider(height: 1),

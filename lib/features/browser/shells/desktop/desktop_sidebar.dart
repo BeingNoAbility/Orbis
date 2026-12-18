@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -463,116 +464,24 @@ class DesktopSiteSidebar extends ConsumerWidget {
               : (strings.l10n.localEngineStopped))
         : (isReadOnly ? '$proto · ${strings.l10n.ro}' : proto);
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: GestureDetector(
-        onSecondaryTapDown: (details) =>
-            _showSiteContextMenu(context, ref, details.globalPosition, server),
-        child: Material(
-          color: selected
-              ? scheme.primary.withValues(alpha: 0.14)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            onTap: () {
-              if (onOpenLocation != null) {
-                onOpenLocation!(server.id, '/');
-                return;
-              }
-              onSelectSection?.call(DesktopContentSection.files);
-              ref.read(activeServerIdProvider.notifier).select(server.id);
-              ref.read(browserProvider.notifier).navigateTo('/');
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: selected
-                  ? BoxDecoration(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                      border: Border.all(
-                        color: scheme.primary.withValues(alpha: 0.28),
-                      ),
-                    )
-                  : null,
-              child: Row(
-                children: [
-                  Container(
-                    width: 3,
-                    height: 20,
-                    decoration: BoxDecoration(
-                      color: selected ? scheme.primary : Colors.transparent,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Icon(
-                        isLocalSidecar
-                            ? Icons.hub_rounded
-                            : switch (server.serverType) {
-                                ServerType.openList => Icons.cloud_outlined,
-                                ServerType.webDav => Icons.dns_outlined,
-                              },
-                        size: 18,
-                        color: selected
-                            ? scheme.primary
-                            : scheme.onSurfaceVariant,
-                      ),
-                      if (sidecarDotColor != null)
-                        Positioned(
-                          right: -2,
-                          bottom: -2,
-                          child: Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              color: sidecarDotColor,
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: theme.scaffoldBackgroundColor,
-                                width: 1.2,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          server.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: selected
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                          ),
-                        ),
-                        Text(
-                          subtitleText,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: sidecarState?.isRunning == true
-                                ? (theme.brightness == Brightness.dark
-                                      ? const Color(0xFF34D399)
-                                      : const Color(0xFF047857))
-                                : scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+    return _SidebarSiteRow(
+      server: server,
+      selected: selected,
+      isLocalSidecar: isLocalSidecar,
+      sidecarState: sidecarState,
+      sidecarDotColor: sidecarDotColor,
+      subtitleText: subtitleText,
+      actionsTooltip: strings.l10n.siteActionsTooltip,
+      onTap: () {
+        if (onOpenLocation != null) {
+          onOpenLocation!(server.id, '/');
+          return;
+        }
+        onSelectSection?.call(DesktopContentSection.files);
+        ref.read(activeServerIdProvider.notifier).select(server.id);
+        ref.read(browserProvider.notifier).navigateTo('/');
+      },
+      onContextMenu: (pos) => _showSiteContextMenu(context, ref, pos, server),
     );
   }
 
@@ -724,6 +633,223 @@ class DesktopSiteSidebar extends ConsumerWidget {
   }
 }
 
+class _SidebarSiteRow extends StatefulWidget {
+  const _SidebarSiteRow({
+    required this.server,
+    required this.selected,
+    required this.isLocalSidecar,
+    required this.sidecarState,
+    required this.sidecarDotColor,
+    required this.subtitleText,
+    required this.actionsTooltip,
+    required this.onTap,
+    required this.onContextMenu,
+  });
+
+  final ServerConfig server;
+  final bool selected;
+  final bool isLocalSidecar;
+  final LocalOpenListState? sidecarState;
+  final Color? sidecarDotColor;
+  final String subtitleText;
+  final String actionsTooltip;
+  final VoidCallback onTap;
+  final ValueChanged<Offset> onContextMenu;
+
+  @override
+  State<_SidebarSiteRow> createState() => _SidebarSiteRowState();
+}
+
+class _SidebarSiteRowState extends State<_SidebarSiteRow> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  Offset _rowMenuAnchor(BuildContext ctx) {
+    final box = ctx.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return const Offset(220, 160);
+    return box.localToGlobal(Offset(box.size.width - 8, box.size.height * 0.7));
+  }
+
+  KeyEventResult _handleKey(BuildContext ctx, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final isContextKey =
+        key == LogicalKeyboardKey.contextMenu ||
+        (key == LogicalKeyboardKey.f10 &&
+            HardwareKeyboard.instance.isShiftPressed);
+    if (isContextKey) {
+      widget.onContextMenu(_rowMenuAnchor(ctx));
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final showMenuBtn = _hovered || _focused;
+    return Semantics(
+      selected: widget.selected,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Builder(
+          builder: (rowCtx) => Focus(
+            canRequestFocus: false,
+            onFocusChange: (focused) {
+              if (_focused != focused && mounted) {
+                setState(() => _focused = focused);
+              }
+            },
+            onKeyEvent: (_, event) => _handleKey(rowCtx, event),
+            child: MouseRegion(
+              onEnter: (_) => setState(() => _hovered = true),
+              onExit: (_) => setState(() => _hovered = false),
+              child: GestureDetector(
+                onSecondaryTapDown: (details) =>
+                    widget.onContextMenu(details.globalPosition),
+                child: Material(
+                  color: widget.selected
+                      ? scheme.primary.withValues(alpha: 0.14)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                    onTap: widget.onTap,
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(9, 7, 3, 7),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                        border: Border.all(
+                          color: _focused
+                              ? AppTheme.focusBorder(context)
+                              : widget.selected
+                              ? scheme.primary.withValues(alpha: 0.28)
+                              : Colors.transparent,
+                          width: 1.8,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 3,
+                            height: 20,
+                            decoration: BoxDecoration(
+                              color: widget.selected
+                                  ? scheme.primary
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Icon(
+                                widget.isLocalSidecar
+                                    ? Icons.hub_rounded
+                                    : switch (widget.server.serverType) {
+                                        ServerType.openList =>
+                                          Icons.cloud_outlined,
+                                        ServerType.webDav => Icons.dns_outlined,
+                                      },
+                                size: 18,
+                                color: widget.selected
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              if (widget.sidecarDotColor != null)
+                                Positioned(
+                                  right: -2,
+                                  bottom: -2,
+                                  child: Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: BoxDecoration(
+                                      color: widget.sidecarDotColor,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: theme.scaffoldBackgroundColor,
+                                        width: 1.2,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  widget.server.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: widget.selected
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                  ),
+                                ),
+                                Text(
+                                  widget.subtitleText,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color:
+                                        widget.sidecarState?.isRunning == true
+                                        ? (theme.brightness == Brightness.dark
+                                              ? const Color(0xFF34D399)
+                                              : const Color(0xFF047857))
+                                        : scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (showMenuBtn)
+                            Builder(
+                              builder: (btnCtx) => IconButton(
+                                tooltip: widget.actionsTooltip,
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 24,
+                                  minHeight: 24,
+                                ),
+                                iconSize: 16,
+                                color: scheme.onSurfaceVariant,
+                                onPressed: () {
+                                  final box =
+                                      btnCtx.findRenderObject() as RenderBox?;
+                                  final anchor = box != null
+                                      ? box.localToGlobal(
+                                          Offset(
+                                            box.size.width,
+                                            box.size.height,
+                                          ),
+                                        )
+                                      : _rowMenuAnchor(rowCtx);
+                                  widget.onContextMenu(anchor);
+                                },
+                                icon: const Icon(Icons.more_vert_rounded),
+                              ),
+                            )
+                          else
+                            const SizedBox(width: 24, height: 24),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SidebarLocalRootRow extends StatefulWidget {
   const _SidebarLocalRootRow({
     required this.label,
@@ -758,65 +884,105 @@ class _SidebarLocalRootRowState extends State<_SidebarLocalRootRow> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final showRemove = _hovered || _focused;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
-      child: Focus(
-        canRequestFocus: false,
-        onFocusChange: (focused) => setState(() => _focused = focused),
-        child: MouseRegion(
-          onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() => _hovered = false),
-          child: GestureDetector(
-            onSecondaryTapDown: (d) => widget.onContextMenu(d.globalPosition),
-            child: Material(
-              color: widget.selected
-                  ? scheme.primary.withValues(alpha: 0.14)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                onTap: widget.onTap,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
-                  child: Row(
-                    children: [
-                      Icon(
-                        widget.icon,
-                        size: 18,
-                        color: widget.selected
-                            ? scheme.primary
-                            : scheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          widget.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: widget.selected
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                          ),
+    return Semantics(
+      selected: widget.selected,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 2),
+        child: Builder(
+          builder: (rowCtx) => Focus(
+            canRequestFocus: false,
+            onFocusChange: (focused) {
+              if (_focused != focused && mounted) {
+                setState(() => _focused = focused);
+              }
+            },
+            onKeyEvent: (_, event) {
+              if (event is! KeyDownEvent) return KeyEventResult.ignored;
+              final key = event.logicalKey;
+              final isContextKey =
+                  key == LogicalKeyboardKey.contextMenu ||
+                  (key == LogicalKeyboardKey.f10 &&
+                      HardwareKeyboard.instance.isShiftPressed);
+              if (isContextKey) {
+                final box = rowCtx.findRenderObject() as RenderBox?;
+                final anchor = box != null
+                    ? box.localToGlobal(
+                        Offset(box.size.width - 8, box.size.height * 0.7),
+                      )
+                    : const Offset(220, 220);
+                widget.onContextMenu(anchor);
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            child: MouseRegion(
+              onEnter: (_) => setState(() => _hovered = true),
+              onExit: (_) => setState(() => _hovered = false),
+              child: GestureDetector(
+                onSecondaryTapDown: (d) =>
+                    widget.onContextMenu(d.globalPosition),
+                child: Material(
+                  color: widget.selected
+                      ? scheme.primary.withValues(alpha: 0.14)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                    onTap: widget.onTap,
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(9, 5, 3, 5),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                        border: Border.all(
+                          color: _focused
+                              ? AppTheme.focusBorder(context)
+                              : widget.selected
+                              ? scheme.primary.withValues(alpha: 0.28)
+                              : Colors.transparent,
+                          width: 1.8,
                         ),
                       ),
-                      if (showRemove)
-                        IconButton(
-                          tooltip: widget.removeTooltip,
-                          visualDensity: VisualDensity.compact,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 22,
-                            minHeight: 22,
+                      child: Row(
+                        children: [
+                          Icon(
+                            widget.icon,
+                            size: 18,
+                            color: widget.selected
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
                           ),
-                          iconSize: 14,
-                          color: scheme.onSurfaceVariant,
-                          onPressed: widget.onRemove,
-                          icon: const Icon(Icons.close_rounded),
-                        )
-                      else
-                        const SizedBox(width: 22, height: 22),
-                    ],
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              widget.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: widget.selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          if (showRemove)
+                            IconButton(
+                              tooltip: widget.removeTooltip,
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 22,
+                                minHeight: 22,
+                              ),
+                              iconSize: 14,
+                              color: scheme.onSurfaceVariant,
+                              onPressed: widget.onRemove,
+                              icon: const Icon(Icons.close_rounded),
+                            )
+                          else
+                            const SizedBox(width: 22, height: 22),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),

@@ -14,6 +14,16 @@ import 'package:orbis/src/rust/models.dart';
 /// Virtual server ID matching Rust `LOCAL_SERVER_ID` for first-class local storage.
 const String kLocalServerId = '__local__';
 
+/// Identifies an independent file-browser pane (primary Explorer / Mobile / TV
+/// pane vs. Desktop Split View secondary pane).
+enum BrowserPaneId {
+  /// Primary browser pane (shared across Desktop primary tab, Mobile, and TV).
+  primary,
+
+  /// Secondary right-hand pane used in Desktop Split View.
+  secondary,
+}
+
 /// All configured sites, with passwords transparently migrated to OS Keychain
 /// (`SecretStore`) and hydrated into Rust's in-memory secret map (`setServerSecret`).
 class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
@@ -420,6 +430,36 @@ final activeServerIdProvider =
       ActiveServerIdNotifier.new,
     );
 
+/// Id of the site currently browsed in Desktop Split View's secondary pane
+/// (`null` when split view is closed or uninitialized).
+class SecondaryPaneServerIdNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  /// Selects a site for the secondary pane without mutating `lastActiveServerId`.
+  void select(String? serverId) {
+    if (state == serverId) return;
+    state = serverId;
+  }
+}
+
+/// Currently selected site in Desktop Split View's secondary pane.
+final secondaryPaneServerIdProvider =
+    NotifierProvider<SecondaryPaneServerIdNotifier, String?>(
+      SecondaryPaneServerIdNotifier.new,
+    );
+
+/// Active server ID scoped to [paneId] (`primary` reads [activeServerIdProvider],
+/// `secondary` reads [secondaryPaneServerIdProvider]).
+final paneServerIdProvider = Provider.family<String?, BrowserPaneId>((
+  ref,
+  paneId,
+) {
+  return paneId == BrowserPaneId.primary
+      ? ref.watch(activeServerIdProvider)
+      : ref.watch(secondaryPaneServerIdProvider);
+});
+
 /// The full configuration of the selected site, if any.
 final activeServerProvider = Provider<ServerConfig?>((ref) {
   final id = ref.watch(activeServerIdProvider);
@@ -529,7 +569,9 @@ final pathPermissionsProvider = FutureProvider.autoDispose
       final hasAllFiles = ref.watch(
         allFilesPermissionProvider.select((v) => v.value),
       );
-      if (hasAllFiles == false) {
+      final isAppPrivate = normalizeBoundaryPath(target.path)
+          .contains('/Android/data/');
+      if (hasAllFiles == false && !isAppPrivate) {
         return loadingReadOnlyPermissions;
       }
       try {

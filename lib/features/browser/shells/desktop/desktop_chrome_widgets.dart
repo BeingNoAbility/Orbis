@@ -412,6 +412,8 @@ class DesktopGridFileCard extends ConsumerWidget {
     required this.onTap,
     required this.onSecondaryTapDown,
     this.serverId,
+    this.focused = false,
+    this.canRequestFocus = true,
     super.key,
   });
 
@@ -424,6 +426,12 @@ class DesktopGridFileCard extends ConsumerWidget {
   /// Whether selected.
   final bool selected;
 
+  /// Whether this card holds the virtual keyboard focus cursor.
+  final bool focused;
+
+  /// When false, excludes this card from Tab traversal (Composite Listbox mode).
+  final bool canRequestFocus;
+
   /// Tap callback.
   final VoidCallback onTap;
 
@@ -434,24 +442,36 @@ class DesktopGridFileCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Semantics(
+    final card = Semantics(
       selected: selected,
+      focused: focused ? true : null,
       child: GestureDetector(
         onSecondaryTapDown: onSecondaryTapDown,
         child: Material(
           color: selected
               ? scheme.primary.withValues(alpha: 0.16)
+              : focused
+              ? theme.focusColor
               : AppTheme.panelSurface(context),
           borderRadius: BorderRadius.circular(AppTheme.radiusLg),
           child: InkWell(
             onTap: onTap,
+            canRequestFocus: canRequestFocus,
             borderRadius: BorderRadius.circular(AppTheme.radiusLg),
             child: Container(
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(AppTheme.radiusLg),
                 border: Border.all(
-                  color: selected ? scheme.primary : AppTheme.hairline(context),
-                  width: selected ? 1.5 : 1,
+                  color: focused
+                      ? AppTheme.focusBorder(context)
+                      : selected
+                      ? scheme.primary
+                      : AppTheme.hairline(context),
+                  width: focused
+                      ? 2
+                      : selected
+                      ? 1.5
+                      : 1,
                 ),
               ),
               child: Column(
@@ -529,6 +549,7 @@ class DesktopGridFileCard extends ConsumerWidget {
         ),
       ),
     );
+    return canRequestFocus ? card : ExcludeFocus(child: card);
   }
 }
 

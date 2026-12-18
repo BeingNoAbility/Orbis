@@ -2,7 +2,7 @@ name: orbis
 description: "Orbis — High-Performance OpenList & WebDAV Client"
 publish_to: 'none'
 
-version: 3.0.4+10
+version: 3.1.0+11
 
 environment:
   sdk: ^3.14.0
