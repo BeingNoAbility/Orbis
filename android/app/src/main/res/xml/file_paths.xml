@@ -7,4 +7,7 @@
     <external-cache-path name="external_cache" path="." />
     <external-files-path name="external_files" path="." />
     <external-path name="external_storage" path="." />
+    <!-- Allow sharing/opening files on removable SD cards & USB OTG volumes (/storage/<UUID>)
+         without exposing app-private internal databases under /data/data/. -->
+    <root-path name="removable_storage" path="storage/" />
 </paths>

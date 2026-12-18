@@ -1,8 +1,11 @@
+import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/core/platform/android_platform_bridge.dart';
+import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/security/secret_store.dart';
@@ -23,6 +26,10 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
     try {
       var hexKey = await secretStore.readPassword(_folderVaultKeySlot);
       if (hexKey == null || hexKey.length != 64) {
+        // Never fabricate an ephemeral RAM-only vault key when no persistent
+        // OS Keychain is available — sealing rows with a volatile key would
+        // render saved folder passwords permanently unreadable after restart.
+        if (!secretStore.isPersistent) return;
         final rng = Random.secure();
         final buf = StringBuffer();
         for (var i = 0; i < 32; i++) {
@@ -32,6 +39,9 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
         await secretStore.writePassword(_folderVaultKeySlot, hexKey);
       }
       await repository.setFolderVaultKey(hexKey);
+    } on TransientSecretStoreException {
+      // Transient Keystore/Keychain lock or timeout: NEVER regenerate and
+      // overwrite the persisted folder vault key.
     } catch (_) {
       // Non-fatal: DB falls back to reading existing rows if key hydration fails.
     }
@@ -84,14 +94,24 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
       rawServers.map((server) async {
         // Hydrate persisted OpenList JWT session token and optional TOTP secret first
         // so subsequent provider construction immediately reuses the 2FA session.
-        final savedToken = await secretStore.readAuthToken(server.id);
+        String? savedToken;
+        try {
+          savedToken = await secretStore.readAuthToken(server.id);
+        } on TransientSecretStoreException {
+          savedToken = null;
+        }
         if (savedToken != null && savedToken.isNotEmpty) {
           await repository.setServerAuthToken(
             serverId: server.id,
             token: savedToken,
           );
         }
-        final savedTotp = await secretStore.readTotpSecret(server.id);
+        String? savedTotp;
+        try {
+          savedTotp = await secretStore.readTotpSecret(server.id);
+        } on TransientSecretStoreException {
+          savedTotp = null;
+        }
         if (savedTotp != null && savedTotp.isNotEmpty) {
           await repository.setServerTotpSecret(
             serverId: server.id,
@@ -116,7 +136,12 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
           }
           return server;
         }
-        final secret = await secretStore.readPassword(server.id);
+        String? secret;
+        try {
+          secret = await secretStore.readPassword(server.id);
+        } on TransientSecretStoreException {
+          secret = null;
+        }
         if (secret != null && secret.isNotEmpty) {
           await repository.setServerSecret(
             serverId: server.id,
@@ -185,10 +210,38 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
     String? authToken,
     String? totpSecret,
     bool clearTotpSecret = false,
+    bool clearAuthToken = false,
+    bool preservePasswordWhenEmpty = false,
   }) async {
     final repository = ref.read(coreRepositoryProvider);
     final secretStore = ref.read(secretStoreProvider);
     final rawPassword = config.password;
+    final previousList = state.value ?? const <ServerConfig>[];
+    ServerConfig? previousServer;
+    for (final s in previousList) {
+      if (s.id == config.id && config.id.isNotEmpty) {
+        previousServer = s;
+        break;
+      }
+    }
+    String? previousPassword;
+    var previousPasswordReadFailed = false;
+    if (previousServer != null) {
+      try {
+        previousPassword = await secretStore.readPassword(previousServer.id);
+      } catch (_) {
+        previousPasswordReadFailed = true;
+        previousPassword = previousServer.password;
+      }
+    }
+    final credentialsChanged =
+        previousServer != null &&
+        (previousServer.baseUrl.trim() != config.baseUrl.trim() ||
+            previousServer.username.trim() != config.username.trim() ||
+            previousServer.serverType != config.serverType ||
+            (!preservePasswordWhenEmpty &&
+                !previousPasswordReadFailed &&
+                (previousPassword ?? '') != rawPassword));
 
     // Never write plaintext passwords to SQLite first; upsert scrubbed metadata
     // to obtain/preserve the normalized site ID.
@@ -207,12 +260,13 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
           _withPassword(stored, rawPassword),
         );
       }
-    } else {
+    } else if (!preservePasswordWhenEmpty) {
       await secretStore.deletePassword(stored.id);
       await repository.clearServerSecret(stored.id);
     }
 
-    // Persist & hydrate optional OpenList 2FA JWT session token.
+    // Persist & hydrate optional OpenList 2FA JWT session token; purge stale
+    // JWT whenever credentials/URL/type changed or caller explicitly requests reset.
     final cleanToken = authToken?.trim();
     if (cleanToken != null && cleanToken.isNotEmpty) {
       await secretStore.writeAuthToken(stored.id, cleanToken);
@@ -220,7 +274,9 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
         serverId: stored.id,
         token: cleanToken,
       );
-    } else if (config.serverType != ServerType.openList) {
+    } else if (clearAuthToken ||
+        credentialsChanged ||
+        config.serverType != ServerType.openList) {
       await secretStore.deleteAuthToken(stored.id);
       await repository.setServerAuthToken(serverId: stored.id, token: '');
     }
@@ -261,7 +317,7 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
     );
     // Bump session epoch so derived permissions & capacity refresh without
     // creating a Riverpod 3 circular invalidation edge back to serverListProvider.
-    ref.read(_serverSessionEpochProvider.notifier).bump(stored.id);
+    ref.read(serverSessionEpochProvider.notifier).bump(stored.id);
     if (wasNew || ref.read(activeServerIdProvider) == null) {
       ref.read(activeServerIdProvider.notifier).select(stored.id);
     }
@@ -303,7 +359,7 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
       await secretStore.writeAuthToken(serverId, token);
     }
     if (!ref.mounted) return;
-    ref.read(_serverSessionEpochProvider.notifier).bump(serverId);
+    ref.read(serverSessionEpochProvider.notifier).bump(serverId);
   }
 
   /// Deletes a site and purges its password, JWT, and TOTP secret from Rust RAM & OS keychain.
@@ -401,20 +457,21 @@ const AccountPermissions defaultAccountPermissions = AccountPermissions(
 
 /// Per-server monotonic revision bumped whenever credentials or a 2FA JWT
 /// session changes so derived providers ([serverPermissionsProvider],
-/// [storageSpaceProvider]) refresh cleanly without creating a Riverpod 3
-/// circular dependency with [serverListProvider].
-class _ServerSessionEpochNotifier extends Notifier<Map<String, int>> {
+/// [storageSpaceProvider], [offlineDownloadToolsProvider]) refresh cleanly.
+class ServerSessionEpochNotifier extends Notifier<Map<String, int>> {
   @override
   Map<String, int> build() => const <String, int>{};
 
+  /// Advances the session epoch for [serverId].
   void bump(String serverId) {
     state = <String, int>{...state, serverId: (state[serverId] ?? 0) + 1};
   }
 }
 
-final _serverSessionEpochProvider =
-    NotifierProvider<_ServerSessionEpochNotifier, Map<String, int>>(
-      _ServerSessionEpochNotifier.new,
+/// Public per-server session epoch watched by permissions, storage space, and offline tools.
+final serverSessionEpochProvider =
+    NotifierProvider<ServerSessionEpochNotifier, Map<String, int>>(
+      ServerSessionEpochNotifier.new,
     );
 
 /// Lightweight per-server storage-space refresh revision bumped on explicit
@@ -441,7 +498,7 @@ final storageSpaceEpochProvider =
 /// hydrated into Rust RAM before probing `/api/me` or WebDAV `OPTIONS`.
 final serverPermissionsProvider =
     FutureProvider.family<AccountPermissions, String>((ref, serverId) async {
-      ref.watch(_serverSessionEpochProvider.select((m) => m[serverId] ?? 0));
+      ref.watch(serverSessionEpochProvider.select((m) => m[serverId] ?? 0));
       try {
         if (serverId != kLocalServerId) {
           await ref.watch(serverListProvider.future);
@@ -456,34 +513,33 @@ final serverPermissionsProvider =
 
 /// Resolves effective permissions for `(serverId, path)`.
 ///
-/// For remote sites (`OpenList` / `WebDAV`) this delegates to account-level
-/// [serverPermissionsProvider]; for host local storage (`kLocalServerId`) it
-/// inspects the target host directory's writability.
-final pathPermissionsProvider =
-    FutureProvider.family<AccountPermissions, ({String serverId, String path})>(
-      (ref, target) async {
-        if (target.serverId != kLocalServerId) {
-          return ref.watch(serverPermissionsProvider(target.serverId).future);
-        }
-        // Re-evaluate local directory writability whenever Android's
-        // All-Files Access permission transitions (denied -> granted), so
-        // `/storage/emulated/0` never remains stuck showing a stale read-only
-        // badge after the user grants storage access in System Settings.
-        final hasAllFiles = ref.watch(
-          allFilesPermissionProvider.select((v) => v.value),
-        );
-        if (hasAllFiles == false) {
-          return loadingReadOnlyPermissions;
-        }
-        try {
-          return await ref
-              .read(coreRepositoryProvider)
-              .getServerPermissions(target.serverId, path: target.path);
-        } catch (_) {
-          return defaultAccountPermissions;
-        }
-      },
-    );
+/// Auto-disposed so browsing thousands of folders never leaks unbounded family entries.
+final pathPermissionsProvider = FutureProvider.autoDispose
+    .family<AccountPermissions, ({String serverId, String path})>((
+      ref,
+      target,
+    ) async {
+      if (target.serverId != kLocalServerId) {
+        return ref.watch(serverPermissionsProvider(target.serverId).future);
+      }
+      // Re-evaluate local directory writability whenever Android's
+      // All-Files Access permission transitions (denied -> granted), so
+      // `/storage/emulated/0` never remains stuck showing a stale read-only
+      // badge after the user grants storage access in System Settings.
+      final hasAllFiles = ref.watch(
+        allFilesPermissionProvider.select((v) => v.value),
+      );
+      if (hasAllFiles == false) {
+        return loadingReadOnlyPermissions;
+      }
+      try {
+        return await ref
+            .read(coreRepositoryProvider)
+            .getServerPermissions(target.serverId, path: target.path);
+      } catch (_) {
+        return defaultAccountPermissions;
+      }
+    });
 
 /// Returns true if transferring items from [srcServerId] into [dstServerId]
 /// (with effective permissions [dstPerms]) is permitted.
@@ -521,7 +577,9 @@ final isLocalStorageActiveProvider = Provider<bool>(
 );
 
 /// Discovered local folders and mounted drives/volumes on the host OS.
+/// Watches Android full-storage permission changes so volumes refresh automatically on grant.
 final localRootsProvider = Provider<List<LocalRootEntry>>((ref) {
+  ref.watch(allFilesPermissionProvider.select((v) => v.value));
   try {
     return ref.watch(coreRepositoryProvider).listLocalRoots();
   } catch (_) {
@@ -542,6 +600,11 @@ class ManagedLocalRootEntry {
   final bool isDefault;
 }
 
+String _localRootDedupeKey(String path) {
+  final norm = normalizeBoundaryPath(path);
+  return (!kIsWeb && Platform.isWindows) ? norm.toLowerCase() : norm;
+}
+
 /// Single source of truth for user-visible local storage locations across
 /// Sidebar, All Locations Hub, Split Pane, and Destination Picker.
 final visibleLocalRootsProvider = Provider<List<ManagedLocalRootEntry>>((ref) {
@@ -549,25 +612,33 @@ final visibleLocalRootsProvider = Provider<List<ManagedLocalRootEntry>>((ref) {
   final (hiddenLocalRoots, customLocalRoots) = ref.watch(
     appSettingsProvider.select((s) => (s.hiddenLocalRoots, s.customLocalRoots)),
   );
-  final hiddenSet = hiddenLocalRoots.toSet();
-  final defaultPaths = defaultRoots.map((r) => r.path).toSet();
-  final visibleDefaults = defaultRoots
-      .where((r) => !hiddenSet.contains(r.path))
-      .map((r) => ManagedLocalRootEntry(root: r, isDefault: true));
-  final customEntries = customLocalRoots
-      .where((p) => !defaultPaths.contains(p))
-      .map((p) {
-        final normalized = p.replaceAll('\\', '/');
-        final parts = normalized
-            .split('/')
-            .where((s) => s.isNotEmpty)
-            .toList(growable: false);
-        final name = parts.isEmpty ? p : parts.last;
-        return ManagedLocalRootEntry(
-          root: LocalRootEntry(name: name, path: p, kind: 'folder'),
-          isDefault: false,
-        );
-      });
+  final hiddenSet = hiddenLocalRoots.map(_localRootDedupeKey).toSet();
+  final seenKeys = <String>{};
+  final visibleDefaults = <ManagedLocalRootEntry>[];
+  for (final r in defaultRoots) {
+    final key = _localRootDedupeKey(r.path);
+    seenKeys.add(key);
+    if (!hiddenSet.contains(key)) {
+      visibleDefaults.add(ManagedLocalRootEntry(root: r, isDefault: true));
+    }
+  }
+  final customEntries = <ManagedLocalRootEntry>[];
+  for (final rawPath in customLocalRoots) {
+    final normPath = normalizeBoundaryPath(rawPath);
+    final key = _localRootDedupeKey(normPath);
+    if (!seenKeys.add(key)) continue;
+    final parts = normPath
+        .split('/')
+        .where((s) => s.isNotEmpty)
+        .toList(growable: false);
+    final name = parts.isEmpty ? normPath : parts.last;
+    customEntries.add(
+      ManagedLocalRootEntry(
+        root: LocalRootEntry(name: name, path: normPath, kind: 'folder'),
+        isDefault: false,
+      ),
+    );
+  }
   return List<ManagedLocalRootEntry>.unmodifiable(<ManagedLocalRootEntry>[
     ...visibleDefaults,
     ...customEntries,
@@ -579,9 +650,10 @@ final hiddenDefaultLocalRootsProvider = Provider<List<LocalRootEntry>>((ref) {
   final defaultRoots = ref.watch(localRootsProvider);
   final hiddenSet = ref
       .watch(appSettingsProvider.select((s) => s.hiddenLocalRoots))
+      .map(_localRootDedupeKey)
       .toSet();
   return List<LocalRootEntry>.unmodifiable(
-    defaultRoots.where((r) => hiddenSet.contains(r.path)),
+    defaultRoots.where((r) => hiddenSet.contains(_localRootDedupeKey(r.path))),
   );
 });
 
@@ -609,13 +681,14 @@ class AllFilesPermissionNotifier extends AsyncNotifier<bool> {
 
 /// Resolves storage capacity (`total_bytes`, `used_bytes`, `free_bytes`) for a
 /// local volume, OpenList site, or WebDAV site (`null` when unsupported or unavailable).
-final storageSpaceProvider =
-    FutureProvider.family<StorageSpaceInfo?, ({String serverId, String path})>((
+/// Auto-disposed so browsing many folders never leaks unbounded family entries.
+final storageSpaceProvider = FutureProvider.autoDispose
+    .family<StorageSpaceInfo?, ({String serverId, String path})>((
       ref,
       target,
     ) async {
       ref.watch(
-        _serverSessionEpochProvider.select((m) => m[target.serverId] ?? 0),
+        serverSessionEpochProvider.select((m) => m[target.serverId] ?? 0),
       );
       ref.watch(
         storageSpaceEpochProvider.select((m) => m[target.serverId] ?? 0),

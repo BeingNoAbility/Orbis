@@ -182,44 +182,75 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
     }
   }
 
-  (String, Color, IconData) _phaseBadge(SidecarPhase phase, bool zh) {
+  (String, Color, IconData) _phaseBadge(
+    SidecarPhase phase,
+    bool zh,
+    Brightness brightness,
+  ) {
+    final isDark = brightness == Brightness.dark;
     return switch (phase) {
       SidecarPhase.running => (
         AppStrings.l10nFor(zh).running,
-        const Color(0xFF10B981),
+        isDark ? const Color(0xFF34D399) : const Color(0xFF065F46),
         Icons.check_circle_rounded,
       ),
       SidecarPhase.starting => (
         AppStrings.l10nFor(zh).starting,
-        const Color(0xFFF59E0B),
+        isDark ? const Color(0xFFFBBF24) : const Color(0xFF92400E),
         Icons.hourglass_top_rounded,
       ),
       SidecarPhase.downloading => (
         AppStrings.l10nFor(zh).downloading,
-        AppTheme.seed,
+        isDark ? const Color(0xFF60A5FA) : const Color(0xFF1D4ED8),
         Icons.downloading_rounded,
       ),
       SidecarPhase.extracting => (
         AppStrings.l10nFor(zh).extracting,
-        AppTheme.accent,
+        isDark ? const Color(0xFF22D3EE) : const Color(0xFF155E75),
         Icons.unarchive_outlined,
       ),
       SidecarPhase.stopped => (
         AppStrings.l10nFor(zh).stopped,
-        Colors.blueGrey,
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
         Icons.pause_circle_outline_rounded,
       ),
       SidecarPhase.error => (
         AppStrings.l10nFor(zh).error,
-        Colors.redAccent,
+        isDark ? const Color(0xFFF87171) : const Color(0xFFB91C1C),
         Icons.error_outline_rounded,
       ),
       SidecarPhase.notInstalled => (
         AppStrings.l10nFor(zh).notInstalled,
-        Colors.blueGrey,
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
         Icons.cloud_download_outlined,
       ),
     };
+  }
+
+  Future<void> _toggleQrIncludePassword(
+    bool next,
+    LocalOpenListNotifier notifier,
+    AppStrings strings,
+  ) async {
+    if (next &&
+        (_cachedAdminPassword == null || _cachedAdminPassword!.isEmpty)) {
+      final fetched = await notifier.readManagedAdminPassword();
+      if (!mounted) return;
+      if (fetched == null || fetched.isEmpty) {
+        setState(() {
+          _qrIncludePassword = false;
+          _notice = strings.l10n.noSavedAdminPasswordHint;
+        });
+        return;
+      }
+      setState(() {
+        _cachedAdminPassword = fetched;
+        _qrIncludePassword = true;
+        _notice = null;
+      });
+      return;
+    }
+    setState(() => _qrIncludePassword = next);
   }
 
   @override
@@ -238,7 +269,11 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
       _controllersSeeded = true;
     }
 
-    final (phaseLabel, phaseColor, phaseIcon) = _phaseBadge(status.phase, zh);
+    final (phaseLabel, phaseColor, phaseIcon) = _phaseBadge(
+      status.phase,
+      zh,
+      theme.brightness,
+    );
     final downloadFrac =
         status.phase == SidecarPhase.downloading &&
             status.downloadTotalBytes > 0
@@ -566,14 +601,19 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                     ),
                     SizedBox(
                       width: 96,
-                      child: TextField(
-                        controller: _portCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          contentPadding: EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
+                      child: Semantics(
+                        label: AppStrings.l10nFor(zh).localListeningPort,
+                        textField: true,
+                        child: TextField(
+                          controller: _portCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            hintText: '5244',
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
                           ),
                         ),
                       ),
@@ -582,7 +622,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                     OutlinedButton(
                       onPressed: sidecar.busy
                           ? null
-                          : () {
+                          : () async {
                               final parsed = int.tryParse(
                                 _portCtrl.text.trim(),
                               );
@@ -595,9 +635,17 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                 });
                                 return;
                               }
-                              unawaited(
-                                notifier.updateConfig(preferredPort: parsed),
+                              await notifier.updateConfig(
+                                preferredPort: parsed,
                               );
+                              if (!mounted) return;
+                              final updated = ref.read(localOpenListProvider);
+                              setState(() {
+                                _portCtrl.text = '${updated.status.port}';
+                                if (updated.error == null) {
+                                  _notice = null;
+                                }
+                              });
                             },
                       child: Text(AppStrings.l10nFor(zh).apply),
                     ),
@@ -674,23 +722,39 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                               ),
                             ),
                             const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Checkbox(
-                                  visualDensity: VisualDensity.compact,
-                                  value: _qrIncludePassword,
-                                  onChanged: (v) => setState(
-                                    () => _qrIncludePassword = v ?? false,
+                            MergeSemantics(
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () => unawaited(
+                                  _toggleQrIncludePassword(
+                                    !_qrIncludePassword,
+                                    notifier,
+                                    strings,
                                   ),
                                 ),
-                                Expanded(
-                                  child: Text(
-                                    AppStrings.l10nFor(zh)
-                                        .includeAdminPasswordInQr,
-                                    style: theme.textTheme.labelSmall,
-                                  ),
+                                child: Row(
+                                  children: [
+                                    Checkbox(
+                                      visualDensity: VisualDensity.compact,
+                                      value: _qrIncludePassword,
+                                      onChanged: (v) => unawaited(
+                                        _toggleQrIncludePassword(
+                                          v ?? false,
+                                          notifier,
+                                          strings,
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: Text(
+                                        AppStrings.l10nFor(zh)
+                                            .includeAdminPasswordInQr,
+                                        style: theme.textTheme.labelSmall,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ],
+                              ),
                             ),
                             OutlinedButton.icon(
                               onPressed: () async {
@@ -867,18 +931,33 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                       const SizedBox(height: 10),
                       Row(
                         children: [
-                          Checkbox(
-                            visualDensity: VisualDensity.compact,
-                            value: _uninstallRemoveData,
-                            onChanged: (v) => setState(
-                              () => _uninstallRemoveData = v ?? false,
-                            ),
-                          ),
                           Expanded(
-                            child: Text(
-                              AppStrings.l10nFor(zh)
-                                  .alsoDeleteOpenlistDataDirectory,
-                              style: theme.textTheme.bodySmall,
+                            child: MergeSemantics(
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () => setState(
+                                  () => _uninstallRemoveData =
+                                      !_uninstallRemoveData,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Checkbox(
+                                      visualDensity: VisualDensity.compact,
+                                      value: _uninstallRemoveData,
+                                      onChanged: (v) => setState(
+                                        () => _uninstallRemoveData = v ?? false,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: Text(
+                                        AppStrings.l10nFor(zh)
+                                            .alsoDeleteOpenlistDataDirectory,
+                                        style: theme.textTheme.bodySmall,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
                           TextButton.icon(

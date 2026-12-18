@@ -64,7 +64,12 @@ extension _DesktopShellToolbar on _DesktopShellState {
       return KeyEventResult.handled;
     }
     if (hit('focusSearch', 'Ctrl+F')) {
-      _searchFocus.requestFocus();
+      if (!_narrowPrimarySearchOpen) {
+        _updateState(() => _narrowPrimarySearchOpen = true);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _searchFocus.requestFocus();
+      });
       return KeyEventResult.handled;
     }
     if (hit('toggleInspector', 'Ctrl+I')) {
@@ -141,7 +146,13 @@ extension _DesktopShellToolbar on _DesktopShellState {
     }
     if (hit('goUp', 'Backspace')) {
       _clearFilterState();
-      if (!state.isAtRoot) {
+      final atRoot = isAtEffectiveRootPath(
+        serverId: ref.read(activeServerIdProvider),
+        currentPath: state.path,
+        localRoots: ref.read(localRootsProvider),
+        isAndroid: ref.read(isAndroidHostProvider),
+      );
+      if (!atRoot) {
         notifier.goUp();
       } else {
         _openSection(DesktopContentSection.hub);
@@ -193,372 +204,620 @@ extension _DesktopShellToolbar on _DesktopShellState {
         : (activeServer?.name ?? (strings.l10n.home));
     final inFiles = _section == DesktopContentSection.files;
     final activeServerId = ref.watch(activeServerIdProvider);
+    final isAndroidHost = ref.watch(isAndroidHostProvider);
+    final localRoots = ref.watch(localRootsProvider);
+    final effectiveRootPath = resolveEffectiveRootPath(
+      serverId: activeServerId,
+      currentPath: state.path,
+      localRoots: localRoots,
+      isAndroid: isAndroidHost,
+    );
+    final atEffectiveRoot = isAtEffectiveRootPath(
+      serverId: activeServerId,
+      currentPath: state.path,
+      localRoots: localRoots,
+      isAndroid: isAndroidHost,
+    );
     final pathSegments = state.path
         .split('/')
         .where((s) => s.isNotEmpty)
         .toList(growable: false);
     final canFavoriteCurrentDir =
-        inFiles && activeServerId != null && pathSegments.isNotEmpty;
+        inFiles &&
+        activeServerId != null &&
+        !atEffectiveRoot &&
+        pathSegments.isNotEmpty;
     final isCurrentDirStarred =
         canFavoriteCurrentDir &&
         ref.watch(libraryProvider).isFavorite(activeServerId, state.path);
     final canGoBack =
-        _activeTab.navBackStack.isNotEmpty || !inFiles || !state.isAtRoot;
+        _activeTab.navBackStack.isNotEmpty || !inFiles || !atEffectiveRoot;
     final canGoForward = _activeTab.navForwardStack.isNotEmpty;
+    final hasOfflineTools =
+        ref.watch(activeOfflineToolsProvider).isNotEmpty && perms.canOfflineDl;
+    final isGridView = ref.watch(browserGridViewProvider);
 
     return Container(
       height: caps.isTouchPrimary ? 60 : 54,
       padding: const EdgeInsets.symmetric(horizontal: 12),
       color: AppTheme.chromeSurface(context),
-      child: Row(
-        children: [
-          IconButton(
-            tooltip: strings.l10n.backAltLeft,
-            visualDensity: density,
-            onPressed: canGoBack ? _navigateBack : null,
-            icon: Icon(Icons.arrow_back_rounded, size: iconSize),
-          ),
-          IconButton(
-            tooltip: strings.l10n.forwardAltRight,
-            visualDensity: density,
-            onPressed: canGoForward ? _navigateForward : null,
-            icon: Icon(Icons.arrow_forward_rounded, size: iconSize),
-          ),
-          if (inFiles)
-            IconButton(
-              tooltip: state.isAtRoot
-                  ? (strings.l10n.allLocations2)
-                  : strings.backToParent,
-              visualDensity: density,
-              onPressed: state.isAtRoot
-                  ? () => _openSection(DesktopContentSection.hub)
-                  : notifier.goUp,
-              icon: Icon(Icons.arrow_upward, size: iconSize),
-            ),
-          const SizedBox(width: 4),
-          Expanded(
-            flex: 3,
-            child: inFiles
-                ? BreadcrumbBar(
-                    path: state.path,
-                    hubLabel: strings.l10n.all2,
-                    onOpenHub: () => _openSection(DesktopContentSection.hub),
-                    rootLabel: rootCrumbLabel,
-                    onNavigate: notifier.navigateTo,
-                    onRefresh: notifier.refresh,
-                    isFavorite: isCurrentDirStarred,
-                    favoriteTooltip: isCurrentDirStarred
-                        ? (strings.l10n.removeFolderFromFavorites)
-                        : (strings.l10n.addFolderToFavorites2),
-                    onToggleFavorite: canFavoriteCurrentDir
-                        ? () {
-                            final folderEntry = FileEntry(
-                              name: pathSegments.last,
-                              path: state.path,
-                              isDir: true,
-                              size: 0,
-                              modifiedAt:
-                                  DateTime.now().millisecondsSinceEpoch ~/ 1000,
-                              fileType: FileType.directory,
-                            );
-                            ref
-                                .read(libraryProvider.notifier)
-                                .toggleFavorite(
-                                  serverId: activeServerId,
-                                  entry: folderEntry,
-                                );
-                          }
-                        : null,
-                  )
-                : Row(
-                    children: [
-                      Icon(
-                        switch (_section) {
-                          DesktopContentSection.hub => Icons.apps_rounded,
-                          DesktopContentSection.favorites => Icons.star_rounded,
-                          DesktopContentSection.history =>
-                            Icons.history_rounded,
-                          DesktopContentSection.files => Icons.folder_outlined,
-                        },
-                        size: 17,
-                        color: scheme.primary,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        switch (_section) {
-                          DesktopContentSection.hub =>
-                            strings.l10n.allLocations,
-                          DesktopContentSection.favorites =>
-                            strings.l10n.favorites3,
-                          DesktopContentSection.history =>
-                            strings.l10n.recentHistory,
-                          DesktopContentSection.files => rootCrumbLabel,
-                        },
-                        style: Theme.of(context).textTheme.titleSmall
-                            ?.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                    ],
-                  ),
-          ),
-          if (inFiles && perms.isReadOnly) ...[
-            const SizedBox(width: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                color: scheme.secondaryContainer.withValues(alpha: 0.72),
-                borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-              ),
-              child: Text(
-                strings.l10n.readOnly,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: scheme.onSecondaryContainer,
-                  fontWeight: FontWeight.w600,
+      child: LayoutBuilder(
+        builder: (context, toolbarConstraints) {
+          final isTightToolbar = toolbarConstraints.maxWidth < 600;
+          final isUltraTight = toolbarConstraints.maxWidth < 430;
+          final showExpandedNarrowSearch =
+              inFiles && isUltraTight && _narrowPrimarySearchOpen;
+          final activeServerForSearch = ref.watch(activeServerProvider);
+          final supportsDeepSearch =
+              isLocal ||
+              activeServerForSearch?.serverType == ServerType.openList;
+          Widget buildSearchField({required bool closeOnClear}) {
+            return TextField(
+              controller: _search,
+              focusNode: _searchFocus,
+              decoration: InputDecoration(
+                hintText: supportsDeepSearch
+                    ? (strings.l10n.filterPageEnterToSearch)
+                    : (strings.l10n.filterCurrentFolder),
+                prefixIcon: Icon(
+                  state.isSearching ? Icons.travel_explore : Icons.search,
+                  size: 16,
+                  color: state.isSearching ? scheme.primary : null,
                 ),
-              ),
-            ),
-          ],
-          if (inFiles) ...[
-            const SizedBox(width: 8),
-            Flexible(
-              flex: 2,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: 248,
-                  minWidth: 120,
-                  maxHeight: caps.isTouchPrimary ? 40 : 34,
-                ),
-                child: Builder(
-                  builder: (context) {
-                    final activeServer = ref.watch(activeServerProvider);
-                    final supportsDeepSearch =
-                        isLocal ||
-                        activeServer?.serverType == ServerType.openList;
-                    return TextField(
-                      controller: _search,
-                      focusNode: _searchFocus,
-                      decoration: InputDecoration(
-                        hintText: supportsDeepSearch
-                            ? (strings.l10n.filterPageEnterToSearch)
-                            : (strings.l10n.filterCurrentFolder),
-                        prefixIcon: Icon(
-                          state.isSearching
-                              ? Icons.travel_explore
-                              : Icons.search,
-                          size: 16,
-                          color: state.isSearching ? scheme.primary : null,
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(vertical: 4),
-                        suffixIcon:
-                            (state.isSearching ||
-                                _activeTab.localFilter.isNotEmpty)
-                            ? Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (supportsDeepSearch &&
-                                      _activeTab.localFilter.isNotEmpty &&
-                                      !state.isSearching)
-                                    IconButton(
-                                      tooltip:
-                                          strings.l10n.searchEntireServerEnter,
-                                      iconSize: 16,
-                                      visualDensity: VisualDensity.compact,
-                                      onPressed: () =>
-                                          notifier.search(_search.text.trim()),
-                                      icon: const Icon(
-                                        Icons.keyboard_return_rounded,
-                                      ),
-                                    ),
-                                  IconButton(
-                                    tooltip: strings.l10n.clearSearch,
-                                    iconSize: 16,
-                                    visualDensity: VisualDensity.compact,
-                                    onPressed: () {
-                                      _search.clear();
-                                      _updateState(() {
-                                        _activeTab.localFilter = '';
-                                        _activeTab.searchText = '';
-                                      });
-                                      notifier.clearSearch();
-                                    },
-                                    icon: const Icon(Icons.close),
-                                  ),
-                                ],
-                              )
-                            : null,
-                      ),
-                      onChanged: (value) => _updateState(() {
-                        _activeTab.localFilter = value.trim();
-                        _activeTab.searchText = value;
-                      }),
-                      onSubmitted: (query) {
-                        if (supportsDeepSearch) {
-                          notifier.search(query);
-                        }
-                      },
-                    );
-                  },
-                ),
-              ),
-            ),
-            const SizedBox(width: 4),
-            if (isLocal)
-              IconButton(
-                tooltip: _showHiddenFiles
-                    ? (strings.l10n.hideDotfiles)
-                    : (strings.l10n.showHiddenDotfiles),
-                visualDensity: density,
-                onPressed: () =>
-                    _updateState(() => _showHiddenFiles = !_showHiddenFiles),
-                icon: Icon(
-                  _showHiddenFiles
-                      ? Icons.visibility_outlined
-                      : Icons.visibility_off_outlined,
-                  size: iconSize,
-                  color: _showHiddenFiles ? scheme.primary : null,
-                ),
-              ),
-            if (ref.watch(browserGridViewProvider))
-              Builder(
-                builder: (btnCtx) => IconButton(
-                  tooltip: strings.l10n.sortOrderTooltip,
-                  visualDensity: density,
-                  onPressed: () async {
-                    final box = btnCtx.findRenderObject() as RenderBox?;
-                    final anchor = box == null
-                        ? const Offset(900, 92)
-                        : box.localToGlobal(
-                            Offset(box.size.width, box.size.height),
-                          );
-                    final picked = await showOrbisFrostedMenu(
-                      context: context,
-                      anchorPosition: anchor,
-                      minWidth: 184,
-                      maxWidth: 232,
-                      alignRight: true,
-                      entries: <OrbisMenuEntry>[
-                        for (final (field, label, icon)
-                            in <(SortField, String, IconData)>[
-                              (
-                                SortField.name,
-                                strings.sortName,
-                                Icons.sort_by_alpha_rounded,
-                              ),
-                              (
-                                SortField.size,
-                                strings.sortSize,
-                                Icons.data_usage_rounded,
-                              ),
-                              (
-                                SortField.modifiedAt,
-                                strings.sortModified,
-                                Icons.schedule_rounded,
-                              ),
-                            ])
-                          OrbisMenuAction(
-                            OrbisMenuItem(
-                              id: field.name,
-                              label: label,
-                              icon: icon,
-                              checked: state.sortField == field,
-                              trailingHint: state.sortField == field
-                                  ? (state.ascending ? '↑' : '↓')
-                                  : null,
+                contentPadding: const EdgeInsets.symmetric(vertical: 4),
+                suffixIcon:
+                    (closeOnClear ||
+                        state.isSearching ||
+                        _activeTab.localFilter.isNotEmpty)
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (supportsDeepSearch &&
+                              _activeTab.localFilter.isNotEmpty &&
+                              !state.isSearching)
+                            IconButton(
+                              tooltip: strings.l10n.searchEntireServerEnter,
+                              iconSize: 16,
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () =>
+                                  notifier.search(_search.text.trim()),
+                              icon: const Icon(Icons.keyboard_return_rounded),
                             ),
+                          IconButton(
+                            tooltip: strings.l10n.clearSearch,
+                            iconSize: 16,
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              _search.clear();
+                              _updateState(() {
+                                _activeTab.localFilter = '';
+                                _activeTab.searchText = '';
+                                if (closeOnClear) {
+                                  _narrowPrimarySearchOpen = false;
+                                }
+                              });
+                              notifier.clearSearch();
+                            },
+                            icon: const Icon(Icons.close),
                           ),
-                      ],
-                    );
-                    if (picked == null) return;
-                    for (final field in SortField.values) {
-                      if (field.name == picked) {
-                        notifier.sortBy(field);
-                        break;
-                      }
-                    }
-                  },
-                  icon: Icon(Icons.sort_rounded, size: iconSize),
-                ),
-              ),
-            IconButton(
-              tooltip: ref.watch(browserGridViewProvider)
-                  ? strings.switchToList
-                  : strings.switchToGrid,
-              visualDensity: density,
-              onPressed: _toggleViewMode,
-              icon: Icon(
-                ref.watch(browserGridViewProvider)
-                    ? Icons.view_list_outlined
-                    : Icons.grid_view_outlined,
-                size: iconSize,
-              ),
-            ),
-            IconButton(
-              tooltip: strings.inspectorPane,
-              visualDensity: density,
-              onPressed: () {
-                final next = !_inspectorOpen;
-                _updateState(() => _inspectorOpen = next);
-                if (next && MediaQuery.sizeOf(context).width < 1480) {
-                  ref.read(transferDrawerProvider.notifier).setOpen(false);
-                }
-              },
-              icon: Icon(
-                _inspectorOpen ? Icons.info : Icons.info_outline,
-                size: iconSize,
-                color: _inspectorOpen ? scheme.primary : null,
-              ),
-            ),
-            if (ref.watch(activeOfflineToolsProvider).isNotEmpty &&
-                perms.canOfflineDl)
-              IconButton(
-                tooltip: strings.l10n.cloudOfflineDownload,
-                visualDensity: density,
-                onPressed: () => showOfflineDownloadDialog(
-                  context: context,
-                  ref: ref,
-                  targetPath: state.path,
-                ),
-                icon: Icon(Icons.cloud_download_outlined, size: iconSize),
-              ),
-            IconButton(
-              tooltip: perms.canWrite
-                  ? strings.uploadFile
-                  : (strings.l10n.readOnlyAccount),
-              visualDensity: density,
-              onPressed: perms.canWrite
-                  ? () => _promptUpload(context, ref, state.path)
-                  : null,
-              icon: Icon(Icons.upload_file_outlined, size: iconSize),
-            ),
-            if (!isLocal && !caps.isTouchPrimary)
-              IconButton(
-                tooltip: perms.canWrite
-                    ? strings.l10n.uploadFolder
-                    : (strings.l10n.readOnlyAccount),
-                visualDensity: density,
-                onPressed: perms.canWrite
-                    ? () => unawaited(
-                        BrowserEntryActions.promptUploadFolder(
-                          context,
-                          ref,
-                          currentDir: state.path,
-                          openTransferDrawer: true,
-                        ),
+                        ],
                       )
                     : null,
-                icon: Icon(Icons.drive_folder_upload_outlined, size: iconSize),
               ),
-            IconButton(
-              tooltip: perms.canWrite
-                  ? strings.newFolder
-                  : (strings.l10n.readOnlyAccount2),
-              visualDensity: density,
-              onPressed: perms.canWrite
-                  ? () => _promptNewFolder(context, ref)
-                  : null,
-              icon: Icon(Icons.create_new_folder_outlined, size: iconSize),
-            ),
-          ],
-        ],
+              onChanged: (value) => _updateState(() {
+                _activeTab.localFilter = value.trim();
+                _activeTab.searchText = value;
+              }),
+              onSubmitted: (query) {
+                if (supportsDeepSearch) {
+                  notifier.search(query);
+                }
+              },
+            );
+          }
+
+          return Row(
+            children: [
+              IconButton(
+                tooltip: strings.l10n.backAltLeft,
+                visualDensity: density,
+                onPressed: canGoBack ? _navigateBack : null,
+                icon: Icon(Icons.arrow_back_rounded, size: iconSize),
+              ),
+              if (!isUltraTight)
+                IconButton(
+                  tooltip: strings.l10n.forwardAltRight,
+                  visualDensity: density,
+                  onPressed: canGoForward ? _navigateForward : null,
+                  icon: Icon(Icons.arrow_forward_rounded, size: iconSize),
+                ),
+              if (inFiles && !showExpandedNarrowSearch)
+                IconButton(
+                  tooltip: atEffectiveRoot
+                      ? (strings.l10n.allLocations2)
+                      : strings.backToParent,
+                  visualDensity: density,
+                  onPressed: atEffectiveRoot
+                      ? () => _openSection(DesktopContentSection.hub)
+                      : notifier.goUp,
+                  icon: Icon(Icons.arrow_upward, size: iconSize),
+                ),
+              const SizedBox(width: 4),
+              Expanded(
+                flex: 3,
+                child: showExpandedNarrowSearch
+                    ? ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: caps.isTouchPrimary ? 40 : 34,
+                        ),
+                        child: buildSearchField(closeOnClear: true),
+                      )
+                    : inFiles
+                    ? BreadcrumbBar(
+                        path: state.path,
+                        rootPath: effectiveRootPath,
+                        hubLabel: strings.l10n.all2,
+                        onOpenHub: () =>
+                            _openSection(DesktopContentSection.hub),
+                        rootLabel: rootCrumbLabel,
+                        onNavigate: notifier.navigateTo,
+                        onRefresh: notifier.refresh,
+                        isFavorite: isCurrentDirStarred,
+                        favoriteTooltip: isCurrentDirStarred
+                            ? (strings.l10n.removeFolderFromFavorites)
+                            : (strings.l10n.addFolderToFavorites2),
+                        onToggleFavorite: canFavoriteCurrentDir
+                            ? () {
+                                final folderEntry = FileEntry(
+                                  name: pathSegments.last,
+                                  path: state.path,
+                                  isDir: true,
+                                  size: 0,
+                                  modifiedAt:
+                                      DateTime.now().millisecondsSinceEpoch ~/
+                                      1000,
+                                  fileType: FileType.directory,
+                                );
+                                ref
+                                    .read(libraryProvider.notifier)
+                                    .toggleFavorite(
+                                      serverId: activeServerId,
+                                      entry: folderEntry,
+                                    );
+                              }
+                            : null,
+                      )
+                    : Row(
+                        children: [
+                          Icon(
+                            switch (_section) {
+                              DesktopContentSection.hub => Icons.apps_rounded,
+                              DesktopContentSection.favorites =>
+                                Icons.star_rounded,
+                              DesktopContentSection.history =>
+                                Icons.history_rounded,
+                              DesktopContentSection.files =>
+                                Icons.folder_outlined,
+                            },
+                            size: 17,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              switch (_section) {
+                                DesktopContentSection.hub =>
+                                  strings.l10n.allLocations,
+                                DesktopContentSection.favorites =>
+                                  strings.l10n.favorites3,
+                                DesktopContentSection.history =>
+                                  strings.l10n.recentHistory,
+                                DesktopContentSection.files => rootCrumbLabel,
+                              },
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+              if (inFiles && perms.isReadOnly && !isTightToolbar) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.secondaryContainer.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                  ),
+                  child: Text(
+                    strings.l10n.readOnly,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: scheme.onSecondaryContainer,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+              if (inFiles) ...[
+                if (!isUltraTight) ...[
+                  const SizedBox(width: 8),
+                  Flexible(
+                    flex: 2,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: isTightToolbar ? 168 : 248,
+                        minWidth: isTightToolbar ? 88 : 120,
+                        maxHeight: caps.isTouchPrimary ? 40 : 34,
+                      ),
+                      child: buildSearchField(closeOnClear: false),
+                    ),
+                  ),
+                ] else if (!showExpandedNarrowSearch)
+                  IconButton(
+                    tooltip: strings.l10n.search2,
+                    visualDensity: density,
+                    onPressed: () {
+                      _updateState(() => _narrowPrimarySearchOpen = true);
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted) _searchFocus.requestFocus();
+                      });
+                    },
+                    icon: Icon(
+                      state.isSearching || _activeTab.localFilter.isNotEmpty
+                          ? Icons.travel_explore
+                          : Icons.search,
+                      size: iconSize,
+                      color:
+                          state.isSearching || _activeTab.localFilter.isNotEmpty
+                          ? scheme.primary
+                          : null,
+                    ),
+                  ),
+                const SizedBox(width: 4),
+                if (!isTightToolbar) ...[
+                  if (isLocal)
+                    IconButton(
+                      tooltip: _showHiddenFiles
+                          ? (strings.l10n.hideDotfiles)
+                          : (strings.l10n.showHiddenDotfiles),
+                      visualDensity: density,
+                      onPressed: () => _updateState(
+                        () => _showHiddenFiles = !_showHiddenFiles,
+                      ),
+                      icon: Icon(
+                        _showHiddenFiles
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                        size: iconSize,
+                        color: _showHiddenFiles ? scheme.primary : null,
+                      ),
+                    ),
+                  if (isGridView)
+                    Builder(
+                      builder: (btnCtx) => IconButton(
+                        tooltip: strings.l10n.sortOrderTooltip,
+                        visualDensity: density,
+                        onPressed: () async {
+                          final box = btnCtx.findRenderObject() as RenderBox?;
+                          final anchor = box == null
+                              ? const Offset(900, 92)
+                              : box.localToGlobal(
+                                  Offset(box.size.width, box.size.height),
+                                );
+                          final picked = await showOrbisFrostedMenu(
+                            context: context,
+                            anchorPosition: anchor,
+                            minWidth: 184,
+                            maxWidth: 232,
+                            alignRight: true,
+                            entries: <OrbisMenuEntry>[
+                              for (final (field, label, icon)
+                                  in <(SortField, String, IconData)>[
+                                    (
+                                      SortField.name,
+                                      strings.sortName,
+                                      Icons.sort_by_alpha_rounded,
+                                    ),
+                                    (
+                                      SortField.size,
+                                      strings.sortSize,
+                                      Icons.data_usage_rounded,
+                                    ),
+                                    (
+                                      SortField.modifiedAt,
+                                      strings.sortModified,
+                                      Icons.schedule_rounded,
+                                    ),
+                                  ])
+                                OrbisMenuAction(
+                                  OrbisMenuItem(
+                                    id: field.name,
+                                    label: label,
+                                    icon: icon,
+                                    checked: state.sortField == field,
+                                    trailingHint: state.sortField == field
+                                        ? (state.ascending ? '↑' : '↓')
+                                        : null,
+                                  ),
+                                ),
+                            ],
+                          );
+                          if (picked == null) return;
+                          for (final field in SortField.values) {
+                            if (field.name == picked) {
+                              notifier.sortBy(field);
+                              break;
+                            }
+                          }
+                        },
+                        icon: Icon(Icons.sort_rounded, size: iconSize),
+                      ),
+                    ),
+                ],
+                IconButton(
+                  tooltip: isGridView
+                      ? strings.switchToList
+                      : strings.switchToGrid,
+                  visualDensity: density,
+                  onPressed: _toggleViewMode,
+                  icon: Icon(
+                    isGridView
+                        ? Icons.view_list_outlined
+                        : Icons.grid_view_outlined,
+                    size: iconSize,
+                  ),
+                ),
+                if (!isTightToolbar) ...[
+                  IconButton(
+                    tooltip: strings.inspectorPane,
+                    visualDensity: density,
+                    onPressed: () {
+                      final next = !_inspectorOpen;
+                      _updateState(() {
+                        _inspectorOpen = next;
+                        // Close Split View when explicitly opening Inspector so
+                        // the button always provides immediate visible feedback.
+                        if (next && _splitViewOpen) {
+                          _splitViewOpen = false;
+                        }
+                      });
+                      if (next && MediaQuery.sizeOf(context).width < 1480) {
+                        ref
+                            .read(transferDrawerProvider.notifier)
+                            .setOpen(false);
+                      }
+                    },
+                    icon: Icon(
+                      _inspectorOpen ? Icons.info : Icons.info_outline,
+                      size: iconSize,
+                      color: _inspectorOpen ? scheme.primary : null,
+                    ),
+                  ),
+                  if (hasOfflineTools)
+                    IconButton(
+                      tooltip: strings.l10n.cloudOfflineDownload,
+                      visualDensity: density,
+                      onPressed: () => showOfflineDownloadDialog(
+                        context: context,
+                        ref: ref,
+                        targetPath: state.path,
+                        serverId: activeServerId,
+                      ),
+                      icon: Icon(Icons.cloud_download_outlined, size: iconSize),
+                    ),
+                  if (!isLocal)
+                    IconButton(
+                      tooltip: perms.canWrite
+                          ? strings.uploadFile
+                          : (strings.l10n.readOnlyAccount),
+                      visualDensity: density,
+                      onPressed: perms.canWrite
+                          ? () => _promptUpload(context, ref, state.path)
+                          : null,
+                      icon: Icon(Icons.upload_file_outlined, size: iconSize),
+                    ),
+                  if (!isLocal && !caps.isTouchPrimary)
+                    IconButton(
+                      tooltip: perms.canWrite
+                          ? strings.l10n.uploadFolder
+                          : (strings.l10n.readOnlyAccount),
+                      visualDensity: density,
+                      onPressed: perms.canWrite
+                          ? () => unawaited(
+                              BrowserEntryActions.promptUploadFolder(
+                                context,
+                                ref,
+                                currentDir: state.path,
+                                openTransferDrawer: true,
+                              ),
+                            )
+                          : null,
+                      icon: Icon(
+                        Icons.drive_folder_upload_outlined,
+                        size: iconSize,
+                      ),
+                    ),
+                  IconButton(
+                    tooltip: perms.canWrite
+                        ? strings.newFolder
+                        : (strings.l10n.readOnlyAccount2),
+                    visualDensity: density,
+                    onPressed: perms.canWrite
+                        ? () => _promptNewFolder(context, ref)
+                        : null,
+                    icon: Icon(
+                      Icons.create_new_folder_outlined,
+                      size: iconSize,
+                    ),
+                  ),
+                ] else
+                  Builder(
+                    builder: (btnCtx) => IconButton(
+                      tooltip: strings.l10n.moreActions,
+                      visualDensity: density,
+                      onPressed: () async {
+                        final box = btnCtx.findRenderObject() as RenderBox?;
+                        final anchor = box == null
+                            ? const Offset(360, 92)
+                            : box.localToGlobal(
+                                Offset(box.size.width, box.size.height),
+                              );
+                        final picked = await showOrbisFrostedMenu(
+                          context: context,
+                          anchorPosition: anchor,
+                          alignRight: true,
+                          minWidth: 196,
+                          maxWidth: 248,
+                          entries: <OrbisMenuEntry>[
+                            if (perms.canWrite)
+                              OrbisMenuAction(
+                                OrbisMenuItem(
+                                  id: 'new_folder',
+                                  label: strings.newFolder,
+                                  icon: Icons.create_new_folder_outlined,
+                                ),
+                              ),
+                            if (!isLocal && perms.canWrite)
+                              OrbisMenuAction(
+                                OrbisMenuItem(
+                                  id: 'upload',
+                                  label: strings.uploadFile,
+                                  icon: Icons.upload_file_outlined,
+                                ),
+                              ),
+                            if (!isLocal &&
+                                !caps.isTouchPrimary &&
+                                perms.canWrite)
+                              OrbisMenuAction(
+                                OrbisMenuItem(
+                                  id: 'upload_folder',
+                                  label: strings.l10n.uploadFolder,
+                                  icon: Icons.drive_folder_upload_outlined,
+                                ),
+                              ),
+                            if (hasOfflineTools)
+                              OrbisMenuAction(
+                                OrbisMenuItem(
+                                  id: 'offline_dl',
+                                  label: strings.l10n.cloudOfflineDownload,
+                                  icon: Icons.cloud_download_outlined,
+                                ),
+                              ),
+                            if (isLocal)
+                              OrbisMenuAction(
+                                OrbisMenuItem(
+                                  id: 'toggle_hidden',
+                                  label: _showHiddenFiles
+                                      ? strings.l10n.hideDotfiles
+                                      : strings.l10n.showHiddenDotfiles,
+                                  icon: _showHiddenFiles
+                                      ? Icons.visibility_outlined
+                                      : Icons.visibility_off_outlined,
+                                ),
+                              ),
+                            if (isGridView) ...[
+                              const OrbisMenuDivider(),
+                              for (final (field, label, icon)
+                                  in <(SortField, String, IconData)>[
+                                    (
+                                      SortField.name,
+                                      strings.sortName,
+                                      Icons.sort_by_alpha_rounded,
+                                    ),
+                                    (
+                                      SortField.size,
+                                      strings.sortSize,
+                                      Icons.data_usage_rounded,
+                                    ),
+                                    (
+                                      SortField.modifiedAt,
+                                      strings.sortModified,
+                                      Icons.schedule_rounded,
+                                    ),
+                                  ])
+                                OrbisMenuAction(
+                                  OrbisMenuItem(
+                                    id: 'sort_${field.name}',
+                                    label: label,
+                                    icon: icon,
+                                    checked: state.sortField == field,
+                                    trailingHint: state.sortField == field
+                                        ? (state.ascending ? '↑' : '↓')
+                                        : null,
+                                  ),
+                                ),
+                            ],
+                            const OrbisMenuDivider(),
+                            OrbisMenuAction(
+                              OrbisMenuItem(
+                                id: 'inspector',
+                                label: strings.inspectorPane,
+                                icon: _inspectorOpen
+                                    ? Icons.info
+                                    : Icons.info_outline,
+                                checked: _inspectorOpen,
+                              ),
+                            ),
+                          ],
+                        );
+                        if (picked == null || !context.mounted) return;
+                        switch (picked) {
+                          case 'new_folder':
+                            await _promptNewFolder(context, ref);
+                          case 'upload':
+                            await _promptUpload(context, ref, state.path);
+                          case 'upload_folder':
+                            await BrowserEntryActions.promptUploadFolder(
+                              context,
+                              ref,
+                              currentDir: state.path,
+                              openTransferDrawer: true,
+                            );
+                          case 'offline_dl':
+                            await showOfflineDownloadDialog(
+                              context: context,
+                              ref: ref,
+                              targetPath: state.path,
+                              serverId: activeServerId,
+                            );
+                          case 'toggle_hidden':
+                            _updateState(
+                              () => _showHiddenFiles = !_showHiddenFiles,
+                            );
+                          case 'sort_name':
+                            notifier.sortBy(SortField.name);
+                          case 'sort_size':
+                            notifier.sortBy(SortField.size);
+                          case 'sort_modifiedAt':
+                            notifier.sortBy(SortField.modifiedAt);
+                          case 'inspector':
+                            final next = !_inspectorOpen;
+                            _updateState(() {
+                              _inspectorOpen = next;
+                              if (next && _splitViewOpen) {
+                                _splitViewOpen = false;
+                              }
+                            });
+                            if (next &&
+                                MediaQuery.sizeOf(context).width < 1480) {
+                              ref
+                                  .read(transferDrawerProvider.notifier)
+                                  .setOpen(false);
+                            }
+                        }
+                      },
+                      icon: Icon(Icons.more_horiz_rounded, size: iconSize),
+                    ),
+                  ),
+              ],
+            ],
+          );
+        },
       ),
     );
   }

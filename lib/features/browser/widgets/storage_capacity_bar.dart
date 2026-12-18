@@ -60,7 +60,9 @@ class StorageCapacityBar extends ConsumerWidget {
           child: LinearProgressIndicator(
             value: ratio,
             minHeight: compact ? 3.5 : 4.5,
-            backgroundColor: scheme.outlineVariant.withValues(alpha: 0.35),
+            backgroundColor: theme.brightness == Brightness.dark
+                ? scheme.outlineVariant.withValues(alpha: 0.45)
+                : const Color(0xFF7B8794),
             valueColor: AlwaysStoppedAnimation<Color>(barColor),
           ),
         ),

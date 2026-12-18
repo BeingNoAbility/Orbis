@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Preferred playback engine.
 enum PlayerEnginePreference {
@@ -211,11 +212,14 @@ List<MediaTrackInfo> appendExternalSubtitleTrack(
   if (current.any((t) => t.id == uri)) {
     return current;
   }
+  final trimmedTitle = title?.trim();
   return <MediaTrackInfo>[
     ...current,
     MediaTrackInfo(
       id: uri,
-      title: title ?? 'External subtitle',
+      title: (trimmedTitle != null && trimmedTitle.isNotEmpty)
+          ? trimmedTitle
+          : null,
       language: language,
       isExternal: true,
       uri: uri,
@@ -263,8 +267,10 @@ class PlaybackWarning {
   /// Creates a structured playback warning.
   const PlaybackWarning({
     required this.code,
-    required this.message,
+    this.message = '',
     this.codec,
+    this.fallbackTrack,
+    this.suggestMedia3 = false,
     this.suggestExternal = true,
   });
 
@@ -277,6 +283,12 @@ class PlaybackWarning {
   /// Optional cleaned or raw codec identifier (e.g. `WMV3`, `Dolby Vision`).
   final String? codec;
 
+  /// Target fallback track metadata when [code] is [PlaybackWarningCode.decoderFallback].
+  final MediaTrackInfo? fallbackTrack;
+
+  /// True when switching to Media3 on Android offers native decoding for [codec].
+  final bool suggestMedia3;
+
   /// True when offering a one-click external player handoff makes sense.
   final bool suggestExternal;
 
@@ -287,10 +299,19 @@ class PlaybackWarning {
           other.code == code &&
           other.message == message &&
           other.codec == codec &&
+          other.fallbackTrack == fallbackTrack &&
+          other.suggestMedia3 == suggestMedia3 &&
           other.suggestExternal == suggestExternal;
 
   @override
-  int get hashCode => Object.hash(code, message, codec, suggestExternal);
+  int get hashCode => Object.hash(
+    code,
+    message,
+    codec,
+    fallbackTrack,
+    suggestMedia3,
+    suggestExternal,
+  );
 }
 
 /// Video scaling/aspect fill mode.
@@ -336,20 +357,37 @@ class MediaTrackInfo {
   /// Source URI for external tracks.
   final String? uri;
 
-  /// Concise display label for track picker sheets.
-  String get displayLabel {
+  /// Concise localized display label for track picker sheets and HUD.
+  String localizedDisplayLabel(AppLocalizations l10n) {
     final parts = <String>[
-      if (title != null && title!.trim().isNotEmpty) title!.trim(),
+      if (title != null && title!.trim().isNotEmpty)
+        title!.trim()
+      else if (isExternal)
+        l10n.externalSubtitle,
       if (language != null && language!.trim().isNotEmpty)
         language!.trim().toUpperCase(),
       if (codec != null && codec!.trim().isNotEmpty)
         codec!.trim().toUpperCase(),
     ];
     if (parts.isEmpty) {
-      return 'Track $id';
+      return l10n.trackLabel(id);
     }
     return parts.join(' · ');
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MediaTrackInfo &&
+          other.id == id &&
+          other.title == title &&
+          other.language == language &&
+          other.codec == codec &&
+          other.isExternal == isExternal &&
+          other.uri == uri;
+
+  @override
+  int get hashCode => Object.hash(id, title, language, codec, isExternal, uri);
 }
 
 /// Snapshot of a player.

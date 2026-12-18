@@ -63,6 +63,73 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
     _scrollController.jumpTo(target);
   }
 
+  static String? _decodeUtf16IfDetected(List<int> bytes) {
+    if (bytes.length < 2) return null;
+    // UTF-16LE BOM (FF FE)
+    if (bytes[0] == 0xFF && bytes[1] == 0xFE) {
+      return _decodeUtf16Units(bytes, start: 2, littleEndian: true);
+    }
+    // UTF-16BE BOM (FE FF)
+    if (bytes[0] == 0xFE && bytes[1] == 0xFF) {
+      return _decodeUtf16Units(bytes, start: 2, littleEndian: false);
+    }
+    // BOM-less UTF-16 heuristic for ASCII-dominant UTF-16 text (e.g. Windows
+    // logs): high fraction of NUL bytes concentrated strictly in odd or even
+    // byte lanes while the opposite lane holds printable ASCII.
+    final sample = bytes.length > 512 ? 512 : (bytes.length & ~1);
+    if (sample >= 8) {
+      var evenNuls = 0;
+      var oddNuls = 0;
+      var evenPrintable = 0;
+      var oddPrintable = 0;
+      final pairs = sample ~/ 2;
+      for (var i = 0; i < sample; i += 2) {
+        final b0 = bytes[i];
+        final b1 = bytes[i + 1];
+        if (b0 == 0) evenNuls++;
+        if (b1 == 0) oddNuls++;
+        if (b0 == 0x09 ||
+            b0 == 0x0A ||
+            b0 == 0x0D ||
+            (b0 >= 0x20 && b0 <= 0x7E)) {
+          evenPrintable++;
+        }
+        if (b1 == 0x09 ||
+            b1 == 0x0A ||
+            b1 == 0x0D ||
+            (b1 >= 0x20 && b1 <= 0x7E)) {
+          oddPrintable++;
+        }
+      }
+      if (oddNuls >= (pairs * 0.6) &&
+          evenNuls == 0 &&
+          evenPrintable >= (pairs * 0.6)) {
+        return _decodeUtf16Units(bytes, start: 0, littleEndian: true);
+      }
+      if (evenNuls >= (pairs * 0.6) &&
+          oddNuls == 0 &&
+          oddPrintable >= (pairs * 0.6)) {
+        return _decodeUtf16Units(bytes, start: 0, littleEndian: false);
+      }
+    }
+    return null;
+  }
+
+  static String _decodeUtf16Units(
+    List<int> bytes, {
+    required int start,
+    required bool littleEndian,
+  }) {
+    final len = (bytes.length - start) ~/ 2;
+    final units = List<int>.filled(len, 0);
+    for (var i = 0; i < len; i++) {
+      final lo = bytes[start + i * 2];
+      final hi = bytes[start + i * 2 + 1];
+      units[i] = littleEndian ? (lo | (hi << 8)) : ((lo << 8) | hi);
+    }
+    return String.fromCharCodes(units);
+  }
+
   static bool _containsBinaryBytes(List<int> bytes) {
     final sample = bytes.length > 4096 ? 4096 : bytes.length;
     var nulCount = 0;
@@ -75,29 +142,65 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
     return false;
   }
 
+  /// Decodes raw preview bytes to text, returning `null` when binary data is
+  /// detected. Supports UTF-8 (with optional BOM) and UTF-16LE/BE before
+  /// applying binary NUL rejection.
+  static String? decodeTextPreviewBytes(List<int> bytes) {
+    final utf16 = _decodeUtf16IfDetected(bytes);
+    if (utf16 != null) return utf16;
+    if (_containsBinaryBytes(bytes)) return null;
+    final start =
+        (bytes.length >= 3 &&
+            bytes[0] == 0xEF &&
+            bytes[1] == 0xBB &&
+            bytes[2] == 0xBF)
+        ? 3
+        : 0;
+    return utf8.decode(
+      start == 0 ? bytes : bytes.sublist(start),
+      allowMalformed: true,
+    );
+  }
+
   Future<void> _load() async {
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
-      setState(() => _error = 'No server selected');
+      setState(
+        () => _error = ref.read(appStringsProvider).l10n.noServerSelectedError,
+      );
       return;
     }
     try {
-      final url = await ref
+      final rawUrl = await ref
           .read(coreRepositoryProvider)
           .resolvePassthroughUrl(serverId: serverId, path: widget.remotePath);
-      final response = await readPreviewBytes(url);
+      final parsed = Uri.tryParse(rawUrl);
+      final fetchUrl =
+          (parsed != null &&
+              (parsed.host == '127.0.0.1' || parsed.host == 'localhost') &&
+              parsed.path.startsWith('/stream/'))
+          ? parsed
+                .replace(
+                  queryParameters: <String, String>{
+                    ...parsed.queryParameters,
+                    'decode_text': '1',
+                  },
+                )
+                .toString()
+          : rawUrl;
+      final response = await readPreviewBytes(fetchUrl);
       final bytes = response.length > maxTextPreviewBytes
           ? response.sublist(0, maxTextPreviewBytes)
           : response;
       if (!mounted) return;
-      if (_containsBinaryBytes(bytes)) {
+      final decoded = decodeTextPreviewBytes(bytes);
+      if (decoded == null) {
         setState(() {
           _looksBinary = true;
           _lines = const <String>[];
         });
         return;
       }
-      final decoded = utf8.decode(bytes, allowMalformed: true);
       final lines = const LineSplitter().convert(decoded);
       setState(() {
         _lines = lines;

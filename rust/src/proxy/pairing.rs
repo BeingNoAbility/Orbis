@@ -57,6 +57,7 @@ struct PairingState {
     token: String,
     pin: String,
     created_at: Instant,
+    pin_lock: Arc<Mutex<()>>,
     failed_attempts: Arc<AtomicUsize>,
     consumed: Arc<AtomicBool>,
     received: Arc<Mutex<Option<ServerConfig>>>,
@@ -68,6 +69,7 @@ pub struct PairingServer {
     addr: SocketAddr,
     token: String,
     pin: String,
+    created_at: Instant,
     received: Arc<Mutex<Option<ServerConfig>>>,
     notify: Arc<Notify>,
     shutdown: Arc<AtomicBool>,
@@ -98,10 +100,12 @@ impl PairingServer {
 
         let received = Arc::new(Mutex::new(None));
         let notify = Arc::new(Notify::new());
+        let created_at = Instant::now();
         let state = PairingState {
             token: token.clone(),
             pin: pin.clone(),
-            created_at: Instant::now(),
+            created_at,
+            pin_lock: Arc::new(Mutex::new(())),
             failed_attempts: Arc::new(AtomicUsize::new(0)),
             consumed: Arc::new(AtomicBool::new(false)),
             received: Arc::clone(&received),
@@ -120,6 +124,7 @@ impl PairingServer {
             addr,
             token,
             pin,
+            created_at,
             received,
             notify,
             shutdown: Arc::new(AtomicBool::new(false)),
@@ -155,17 +160,30 @@ impl PairingServer {
         format!("http://{lan_host}:{}/pair/{}", self.addr.port(), self.token)
     }
 
-    /// Waits until a phone submits a valid configuration or the session is shut down.
+    /// Waits until a phone submits a valid configuration, the session is shut down,
+    /// or the 300-second pairing TTL expires.
     pub async fn wait_for_config(&self) -> Option<ServerConfig> {
         loop {
             let notified = self.notify.notified();
+            tokio::pin!(notified);
+            // Register waiter BEFORE inspecting state so a concurrent `notify_waiters()`
+            // can never be lost between state check and `.await`.
+            notified.as_mut().enable();
             if let Some(cfg) = self.received.lock().await.clone() {
                 return Some(cfg);
             }
             if self.shutdown.load(Ordering::SeqCst) {
                 return None;
             }
-            notified.await;
+            let remaining = PAIRING_TTL.saturating_sub(self.created_at.elapsed());
+            if remaining.is_zero() {
+                self.shutdown();
+                return None;
+            }
+            if tokio::time::timeout(remaining, notified).await.is_err() {
+                self.shutdown();
+                return None;
+            }
         }
     }
 }
@@ -184,7 +202,7 @@ async fn handle_form(
     headers: HeaderMap,
 ) -> Response {
     let zh = prefers_zh(&headers);
-    if token != state.token {
+    if !crate::crypto::ct_eq(token.as_bytes(), state.token.as_bytes()) {
         return StatusCode::FORBIDDEN.into_response();
     }
     if state.created_at.elapsed() > PAIRING_TTL {
@@ -213,7 +231,7 @@ async fn handle_submit(
     body: Bytes,
 ) -> Response {
     let zh = prefers_zh(&headers);
-    if token != state.token {
+    if !crate::crypto::ct_eq(token.as_bytes(), state.token.as_bytes()) {
         return StatusCode::FORBIDDEN.into_response();
     }
     if state.created_at.elapsed() > PAIRING_TTL {
@@ -236,9 +254,19 @@ async fn handle_submit(
         Ok(p) => p,
         Err(e) => return (StatusCode::BAD_REQUEST, format!("invalid json: {e}")).into_response(),
     };
-    if payload.pin.trim() != state.pin {
-        let fails = state.failed_attempts.fetch_add(1, Ordering::SeqCst) + 1;
-        if fails >= MAX_FAILED_PIN_ATTEMPTS {
+    {
+        // Serialize PIN verification + attempt accounting so concurrent bursts
+        // cannot slip past `MAX_FAILED_PIN_ATTEMPTS`.
+        let _pin_guard = state.pin_lock.lock().await;
+        if state.consumed.load(Ordering::SeqCst) {
+            let msg = if zh {
+                "该配对会话已完成或已锁定"
+            } else {
+                "Pairing session already completed or locked"
+            };
+            return (StatusCode::GONE, msg).into_response();
+        }
+        if state.failed_attempts.load(Ordering::SeqCst) >= MAX_FAILED_PIN_ATTEMPTS {
             state.consumed.store(true, Ordering::SeqCst);
             let msg = if zh {
                 "配对码错误次数过多，请在电视端重新发起配对"
@@ -247,18 +275,42 @@ async fn handle_submit(
             };
             return (StatusCode::TOO_MANY_REQUESTS, msg).into_response();
         }
-        let msg = if zh {
-            "配对码不正确，请核对电视屏幕上的 6 位数字"
-        } else {
-            "Invalid pairing PIN"
-        };
-        return (StatusCode::UNAUTHORIZED, msg).into_response();
+        if !crate::crypto::ct_eq(payload.pin.trim().as_bytes(), state.pin.as_bytes()) {
+            let fails = state.failed_attempts.fetch_add(1, Ordering::SeqCst) + 1;
+            if fails >= MAX_FAILED_PIN_ATTEMPTS {
+                state.consumed.store(true, Ordering::SeqCst);
+                let msg = if zh {
+                    "配对码错误次数过多，请在电视端重新发起配对"
+                } else {
+                    "Too many invalid PIN attempts — start a new pairing session on TV"
+                };
+                return (StatusCode::TOO_MANY_REQUESTS, msg).into_response();
+            }
+            let msg = if zh {
+                "配对码不正确，请核对电视屏幕上的 6 位数字"
+            } else {
+                "Invalid pairing PIN"
+            };
+            return (StatusCode::UNAUTHORIZED, msg).into_response();
+        }
     }
-    if payload.base_url.trim().is_empty() {
+    let trimmed_url = payload.base_url.trim();
+    if trimmed_url.is_empty() {
         let msg = if zh {
             "请填写服务器地址"
         } else {
             "base_url must not be empty"
+        };
+        return (StatusCode::BAD_REQUEST, msg).into_response();
+    }
+    let valid_http_url = url::Url::parse(trimmed_url)
+        .ok()
+        .is_some_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some());
+    if !valid_http_url {
+        let msg = if zh {
+            "服务器地址必须以 http:// 或 https:// 开头"
+        } else {
+            "base_url must be a valid http:// or https:// URL"
         };
         return (StatusCode::BAD_REQUEST, msg).into_response();
     }

@@ -98,7 +98,7 @@ class _FolderPasswordDialogState extends ConsumerState<FolderPasswordDialog> {
             ),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 500),
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(24, 20, 24, 18),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,

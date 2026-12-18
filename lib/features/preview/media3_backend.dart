@@ -181,7 +181,7 @@ class Media3Backend implements PlayerBackend {
         final codec = PlayerErrorClassifier.formatCodecDisplayName(
           raw['codec'] as String?,
         );
-        final message = (raw['message'] as String?) ?? 'Playback anomaly';
+        final message = (raw['message'] as String?) ?? '';
         _emit(
           _status.copyWith(
             warningMessage: message,

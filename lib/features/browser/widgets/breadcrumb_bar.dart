@@ -5,6 +5,7 @@ import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 
 /// Custom scroll behavior enabling both touch swipe and desktop mouse-drag
@@ -37,6 +38,7 @@ class BreadcrumbBar extends StatefulWidget {
     required this.onNavigate,
     this.onRefresh,
     this.rootLabel = 'Home',
+    this.rootPath = '/',
     this.hubLabel,
     this.onOpenHub,
     this.compact = false,
@@ -58,6 +60,10 @@ class BreadcrumbBar extends StatefulWidget {
 
   /// Localized label for the root directory (or active site name).
   final String rootLabel;
+
+  /// Logical root ceiling (e.g. `/storage/emulated/0` on Android local storage).
+  /// Tapping the root crumb navigates here instead of escaping to `/`.
+  final String rootPath;
 
   /// Optional top-level hub label shown to the left of [rootLabel] (e.g. "全部位置").
   final String? hubLabel;
@@ -149,7 +155,8 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
     if (!mounted || !_scrollController.hasClients) return;
     final max = _scrollController.position.maxScrollExtent;
     if (_pendingScrollToEnd && max > 0) {
-      final animate = _pendingAnimateScroll;
+      final animate =
+          _pendingAnimateScroll && !MediaQuery.disableAnimationsOf(context);
       _pendingScrollToEnd = false;
       _pendingAnimateScroll = false;
       if (animate) {
@@ -211,10 +218,42 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
     });
   }
 
+  static String _collapsePathSegments(String raw) {
+    final replaced = raw.trim().replaceAll('\\', '/');
+    final stack = <String>[];
+    for (final seg in replaced.split('/')) {
+      if (seg.isEmpty || seg == '.') continue;
+      if (seg == '..') {
+        if (stack.isNotEmpty) {
+          stack.removeLast();
+        }
+        continue;
+      }
+      stack.add(seg);
+    }
+    return stack.isEmpty ? '/' : '/${stack.join('/')}';
+  }
+
+  String get _normalizedRootPath {
+    final raw = widget.rootPath.trim();
+    if (raw.isEmpty || raw == '/') return '/';
+    return normalizeBoundaryPath(raw);
+  }
+
   void _submit(String raw) {
-    var target = raw.trim();
-    if (target.isEmpty) target = '/';
-    if (!target.startsWith('/')) target = '/$target';
+    // Normalize Windows backslash paths (`C:\Users\foo` -> `/C:/Users/foo`),
+    // collapse `.`/`..` traversal segments, and enforce the configured root ceiling.
+    final trimmed = raw.trim();
+    final root = _normalizedRootPath;
+    late final String target;
+    if (trimmed.isEmpty) {
+      target = root;
+    } else if (root != '/') {
+      final candidate = normalizeBoundaryPath(trimmed);
+      target = isPathWithinBoundary(candidate, root) ? candidate : root;
+    } else {
+      target = _collapsePathSegments(trimmed);
+    }
     setState(() => _editing = false);
     widget.onNavigate(target);
   }
@@ -254,7 +293,13 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
       );
     }
 
-    final segments = widget.path
+    final root = _normalizedRootPath;
+    final relPath =
+        (root != '/' &&
+            (widget.path == root || widget.path.startsWith('$root/')))
+        ? widget.path.substring(root.length)
+        : widget.path;
+    final segments = relPath
         .split('/')
         .where((segment) => segment.isNotEmpty)
         .toList();
@@ -275,11 +320,11 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
       _Crumb(
         label: widget.rootLabel,
         icon: Icons.storage_outlined,
-        onTap: () => widget.onNavigate('/'),
+        onTap: () => widget.onNavigate(root),
         isLast: segments.isEmpty,
       ),
     ];
-    var accumulated = '';
+    var accumulated = root == '/' ? '' : root;
     for (var index = 0; index < segments.length; index += 1) {
       accumulated = '$accumulated/${segments[index]}';
       final target = accumulated;

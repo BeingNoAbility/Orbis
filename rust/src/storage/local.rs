@@ -22,12 +22,125 @@ use crate::models::{
 /// Maximum entries scanned during a local recursive search to stay responsive.
 const MAX_LOCAL_SEARCH_SCANNED: usize = 3_000;
 
-/// Converts an Orbis virtual path (e.g. `/home/user/a.mkv` or `/C:/Users/a.mkv`)
-/// into a native OS [`PathBuf`].
+/// Virtual prefix representing Windows UNC network shares (`\\server\share\...`).
+const UNC_VIRTUAL_PREFIX: &str = "/__unc__/";
+
+/// Strips a Windows extended UNC prefix (`\\?\UNC\` / `\\?\unc\`) case-insensitively.
+fn strip_unc_device_prefix(raw: &str) -> Option<&str> {
+    let prefix = r"\\?\UNC\";
+    if raw.len() >= prefix.len() && raw.is_char_boundary(prefix.len()) {
+        let (head, tail) = raw.split_at(prefix.len());
+        if head.eq_ignore_ascii_case(prefix) {
+            return Some(tail);
+        }
+    }
+    None
+}
+
+/// Normalizes a local path into Orbis's canonical virtual path space while
+/// preserving raw Windows UNC (`\\server\share\...`, `\\?\UNC\...`) via
+/// `/__unc__/` and stripping extended-length `\\?\` drive prefixes.
+pub(crate) fn normalize_local_virtual_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(rest) = strip_unc_device_prefix(trimmed) {
+        let cleaned = rest.trim_start_matches(['\\', '/']);
+        if cleaned.is_empty() {
+            return "/".to_string();
+        }
+        return normalize_virtual_path(&format!(
+            "{UNC_VIRTUAL_PREFIX}{}",
+            cleaned.replace('\\', "/")
+        ));
+    }
+    if let Some(rest) = trimmed.strip_prefix(r"\\?\") {
+        return normalize_virtual_path(&rest.replace('\\', "/"));
+    }
+    if let Some(rest) = trimmed.strip_prefix(r"\\") {
+        let cleaned = rest.trim_start_matches(['\\', '/']);
+        if cleaned.is_empty() {
+            return "/".to_string();
+        }
+        return normalize_virtual_path(&format!(
+            "{UNC_VIRTUAL_PREFIX}{}",
+            cleaned.replace('\\', "/")
+        ));
+    }
+    normalize_virtual_path(raw)
+}
+
+/// Rejects invalid single-segment entry basenames (`""`, `"."`, `".."`, path separators, NUL).
+pub(crate) fn validate_entry_name(name: &str) -> CoreResult<()> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains('\0')
+    {
+        return Err(CoreError::InvalidArgument(format!(
+            "invalid file or folder name: '{name}'"
+        )));
+    }
+    Ok(())
+}
+
+/// Returns `true` when an OS rename failure specifically indicates a cross-device
+/// move (`EXDEV` on Unix / `ERROR_NOT_SAME_DEVICE` on Windows).
+fn is_cross_device_error(err: &std::io::Error) -> bool {
+    if err.kind() == std::io::ErrorKind::CrossesDevices {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        err.raw_os_error() == Some(libc::EXDEV)
+    }
+    #[cfg(windows)]
+    {
+        // ERROR_NOT_SAME_DEVICE (17)
+        err.raw_os_error() == Some(17)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = err;
+        false
+    }
+}
+
+/// Converts an Orbis virtual path (e.g. `/home/user/a.mkv`, `/C:/Users/a.mkv`,
+/// or Windows UNC `/__unc__/server/share/a.mkv`) into a native OS [`PathBuf`].
 pub fn local_virtual_to_fs_path(virtual_path: &str) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(rest) = strip_unc_device_prefix(virtual_path) {
+            let trimmed = rest.trim_start_matches(['\\', '/']);
+            if !trimmed.is_empty() {
+                return PathBuf::from(format!("\\\\{}", trimmed.replace('/', "\\")));
+            }
+        } else if let Some(rest) = virtual_path.strip_prefix(r"\\?\") {
+            let norm = normalize_virtual_path(rest);
+            let stripped = norm.trim_start_matches('/');
+            if stripped.len() >= 2 && stripped.as_bytes()[1] == b':' {
+                let mut os = stripped.replace('/', "\\");
+                if os.len() == 2 {
+                    os.push('\\');
+                }
+                return PathBuf::from(os);
+            }
+        } else if let Some(rest) = virtual_path.strip_prefix(r"\\") {
+            let trimmed = rest.trim_start_matches(['\\', '/']);
+            if !trimmed.is_empty() {
+                return PathBuf::from(format!("\\\\{}", trimmed.replace('/', "\\")));
+            }
+        }
+    }
     let norm = normalize_virtual_path(virtual_path);
     #[cfg(windows)]
     {
+        if let Some(rest) = norm.strip_prefix(UNC_VIRTUAL_PREFIX) {
+            if !rest.is_empty() {
+                return PathBuf::from(format!("\\\\{}", rest.replace('/', "\\")));
+            }
+        }
         if norm == "/" {
             return PathBuf::from("\\");
         }
@@ -49,7 +162,26 @@ pub fn local_virtual_to_fs_path(virtual_path: &str) -> PathBuf {
 
 /// Converts a native OS [`Path`] back into an Orbis normalized virtual path.
 pub fn fs_path_to_local_virtual(path: &Path) -> String {
-    let raw = path.to_string_lossy().replace('\\', "/");
+    let raw_cow = path.to_string_lossy();
+    #[cfg(windows)]
+    {
+        if let Some(rest) = strip_unc_device_prefix(&raw_cow) {
+            return normalize_virtual_path(&format!(
+                "{UNC_VIRTUAL_PREFIX}{}",
+                rest.replace('\\', "/")
+            ));
+        }
+        if let Some(rest) = raw_cow.strip_prefix(r"\\?\") {
+            return normalize_virtual_path(&rest.replace('\\', "/"));
+        }
+        if let Some(rest) = raw_cow.strip_prefix(r"\\") {
+            return normalize_virtual_path(&format!(
+                "{UNC_VIRTUAL_PREFIX}{}",
+                rest.replace('\\', "/")
+            ));
+        }
+    }
+    let raw = raw_cow.replace('\\', "/");
     normalize_virtual_path(&raw)
 }
 
@@ -270,30 +402,50 @@ fn copy_recursive_blocking(src: &Path, dst: &Path) -> CoreResult<()> {
     copy_recursive_inner(src, dst, &mut visited)
 }
 
-/// Removes an existing file, symlink, or directory tree at `target`.
+/// Removes an existing file, symlink, junction, or directory tree at `target`.
 fn remove_existing_blocking(target: &Path) -> CoreResult<()> {
     let meta = match std::fs::symlink_metadata(target) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(CoreError::Io(format!("stat {}: {e}", target.display()))),
     };
-    if meta.is_dir() && !meta.file_type().is_symlink() {
-        std::fs::remove_dir_all(target).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::PermissionDenied {
-                CoreError::PermissionDenied(format!("remove {}: {e}", target.display()))
-            } else {
-                CoreError::Io(format!("remove {}: {e}", target.display()))
+    let map_err = |e: std::io::Error| {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            CoreError::PermissionDenied(format!("remove {}: {e}", target.display()))
+        } else {
+            CoreError::Io(format!("remove {}: {e}", target.display()))
+        }
+    };
+    if meta.file_type().is_symlink() {
+        #[cfg(windows)]
+        {
+            // On Windows, directory symlinks and NTFS junctions require `remove_dir`
+            // (which unlinks the reparse point without deleting its target contents).
+            let is_dir_link = meta.is_dir()
+                || std::fs::metadata(target)
+                    .map(|m| m.is_dir())
+                    .unwrap_or(false);
+            if is_dir_link {
+                return std::fs::remove_dir(target).map_err(map_err);
             }
-        })
+        }
+        std::fs::remove_file(target).map_err(map_err)
+    } else if meta.is_dir() {
+        std::fs::remove_dir_all(target).map_err(map_err)
     } else {
-        std::fs::remove_file(target).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::PermissionDenied {
-                CoreError::PermissionDenied(format!("remove {}: {e}", target.display()))
-            } else {
-                CoreError::Io(format!("remove {}: {e}", target.display()))
-            }
-        })
+        std::fs::remove_file(target).map_err(map_err)
     }
+}
+
+/// Generates a unique temporary sibling path next to `dst` for atomic staging/backup.
+fn unique_sibling_path(dst: &Path, tag: &str) -> PathBuf {
+    let parent = dst.parent().unwrap_or_else(|| Path::new("."));
+    let base = dst
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "item".to_string());
+    let nonce = &uuid::Uuid::new_v4().simple().to_string()[..10];
+    parent.join(format!(".orbis_{tag}_{nonce}_{base}"))
 }
 
 fn copy_recursive_inner(
@@ -303,33 +455,38 @@ fn copy_recursive_inner(
 ) -> CoreResult<()> {
     let link_meta = std::fs::symlink_metadata(src)
         .map_err(|e| CoreError::Io(format!("stat {}: {e}", src.display())))?;
-    if link_meta.file_type().is_symlink() {
-        // Guard against symlink cycles while still copying safe symlinked files.
-        let Ok(target_canon) = std::fs::canonicalize(src) else {
-            return Ok(());
-        };
-        if target_canon.is_dir() && !visited_dirs.insert(target_canon) {
-            return Ok(());
-        }
+    if link_meta.file_type().is_symlink() && std::fs::canonicalize(src).is_err() {
+        // Skip dangling symlinks instead of aborting the whole copy.
+        return Ok(());
     }
     let meta = std::fs::metadata(src)
         .map_err(|e| CoreError::Io(format!("stat {}: {e}", src.display())))?;
     if meta.is_dir() {
-        if let Ok(canon) = std::fs::canonicalize(src) {
-            if !visited_dirs.insert(canon) {
+        let canon = std::fs::canonicalize(src).ok();
+        if let Some(ref c) = canon {
+            if !visited_dirs.insert(c.clone()) {
                 return Ok(());
             }
         }
-        std::fs::create_dir_all(dst)
-            .map_err(|e| CoreError::Io(format!("mkdir {}: {e}", dst.display())))?;
-        let entries = std::fs::read_dir(src)
-            .map_err(|e| CoreError::Io(format!("read_dir {}: {e}", src.display())))?;
-        for entry in entries {
-            let entry = entry.map_err(|e| CoreError::Io(e.to_string()))?;
-            let child_src = entry.path();
-            let child_dst = dst.join(entry.file_name());
-            copy_recursive_inner(&child_src, &child_dst, visited_dirs)?;
+        let res = (|| -> CoreResult<()> {
+            std::fs::create_dir_all(dst)
+                .map_err(|e| CoreError::Io(format!("mkdir {}: {e}", dst.display())))?;
+            let entries = std::fs::read_dir(src)
+                .map_err(|e| CoreError::Io(format!("read_dir {}: {e}", src.display())))?;
+            for entry in entries {
+                let entry = entry.map_err(|e| CoreError::Io(e.to_string()))?;
+                let child_src = entry.path();
+                let child_dst = dst.join(entry.file_name());
+                copy_recursive_inner(&child_src, &child_dst, visited_dirs)?;
+            }
+            Ok(())
+        })();
+        // Backtrack ancestor guard so non-cyclic sibling symlinks pointing at the
+        // same shared directory are still copied faithfully.
+        if let Some(c) = canon {
+            visited_dirs.remove(&c);
         }
+        return res;
     } else {
         if let Some(parent) = dst.parent() {
             if !parent.as_os_str().is_empty() {
@@ -485,9 +642,10 @@ pub(crate) fn is_local_dir_writable(path: &Path) -> bool {
         extern "C" {
             fn access(path: *const c_char, amode: c_int) -> c_int;
         }
+        const X_OK: c_int = 1;
         const W_OK: c_int = 2;
         match CString::new(dir.as_os_str().as_bytes()) {
-            Ok(c_path) => unsafe { access(c_path.as_ptr(), W_OK) == 0 },
+            Ok(c_path) => unsafe { access(c_path.as_ptr(), W_OK | X_OK) == 0 },
             Err(_) => false,
         }
     }
@@ -716,7 +874,7 @@ impl StorageProvider for LocalStorageProvider {
             let mut out = Vec::new();
             for item in rd.flatten() {
                 let name = item.file_name().to_string_lossy().to_string();
-                let Ok(meta) = item.metadata() else {
+                let Ok(meta) = std::fs::metadata(item.path()).or_else(|_| item.metadata()) else {
                     continue;
                 };
                 let vpath = join_virtual_path(&norm_clone, &name);
@@ -808,16 +966,19 @@ impl StorageProvider for LocalStorageProvider {
     }
 
     async fn rename(&self, path: &str, new_name: &str) -> CoreResult<()> {
+        validate_entry_name(new_name)?;
         let normalized = normalize_virtual_path(path);
+        let old_name = file_name_of(&normalized);
+        if old_name == new_name {
+            return Ok(());
+        }
         let src = local_virtual_to_fs_path(&normalized);
         let parent = parent_virtual_path(&normalized);
         let dst = local_virtual_to_fs_path(&join_virtual_path(&parent, new_name));
-        if tokio::fs::try_exists(&dst).await.unwrap_or(false) {
-            return Err(CoreError::Conflict(format!("file [{new_name}] exists")));
-        }
-        tokio::fs::rename(&src, &dst)
-            .await
-            .map_err(|e| match e.kind() {
+        let new_name_owned = new_name.to_string();
+        let is_case_only_candidate = old_name.to_lowercase() == new_name.to_lowercase();
+        tokio::task::spawn_blocking(move || -> CoreResult<()> {
+            let map_rename_err = |e: std::io::Error| match e.kind() {
                 std::io::ErrorKind::PermissionDenied => {
                     CoreError::PermissionDenied(format!("rename {}: {e}", src.display()))
                 }
@@ -826,39 +987,46 @@ impl StorageProvider for LocalStorageProvider {
                     src.display(),
                     dst.display()
                 )),
-            })
+            };
+            if std::fs::symlink_metadata(&dst).is_ok() {
+                let same_file = is_case_only_candidate
+                    && match (std::fs::canonicalize(&src), std::fs::canonicalize(&dst)) {
+                        (Ok(a), Ok(b)) => a == b,
+                        _ => false,
+                    };
+                if !same_file {
+                    return Err(CoreError::Conflict(format!(
+                        "file [{new_name_owned}] exists"
+                    )));
+                }
+                // Case-only rename on a case-insensitive filesystem (NTFS/APFS/exFAT):
+                // hop through a unique sibling temp name so the new casing sticks.
+                let tmp = unique_sibling_path(&dst, "case");
+                std::fs::rename(&src, &tmp).map_err(&map_rename_err)?;
+                if let Err(e) = std::fs::rename(&tmp, &dst) {
+                    let _ = std::fs::rename(&tmp, &src);
+                    return Err(map_rename_err(e));
+                }
+                return Ok(());
+            }
+            std::fs::rename(&src, &dst).map_err(map_rename_err)
+        })
+        .await
+        .map_err(|e| CoreError::Io(format!("local rename task failed: {e}")))?
     }
 
     async fn delete(&self, dir_path: &str, names: &[String]) -> CoreResult<()> {
         let dir_norm = normalize_virtual_path(dir_path);
+        for name in names {
+            validate_entry_name(name)?;
+        }
         let targets: Vec<PathBuf> = names
             .iter()
             .map(|n| local_virtual_to_fs_path(&join_virtual_path(&dir_norm, n)))
             .collect();
         tokio::task::spawn_blocking(move || -> CoreResult<()> {
             for target in targets {
-                let meta = match std::fs::symlink_metadata(&target) {
-                    Ok(m) => m,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                    Err(e) => return Err(CoreError::Io(e.to_string())),
-                };
-                if meta.is_dir() {
-                    std::fs::remove_dir_all(&target).map_err(|e| {
-                        if e.kind() == std::io::ErrorKind::PermissionDenied {
-                            CoreError::PermissionDenied(format!("delete {}: {e}", target.display()))
-                        } else {
-                            CoreError::Io(format!("delete {}: {e}", target.display()))
-                        }
-                    })?;
-                } else {
-                    std::fs::remove_file(&target).map_err(|e| {
-                        if e.kind() == std::io::ErrorKind::PermissionDenied {
-                            CoreError::PermissionDenied(format!("delete {}: {e}", target.display()))
-                        } else {
-                            CoreError::Io(format!("delete {}: {e}", target.display()))
-                        }
-                    })?;
-                }
+                remove_existing_blocking(&target)?;
             }
             Ok(())
         })
@@ -890,6 +1058,8 @@ impl StorageProvider for LocalStorageProvider {
         dst_name: &str,
         overwrite: bool,
     ) -> CoreResult<()> {
+        validate_entry_name(src_name)?;
+        validate_entry_name(dst_name)?;
         let src_norm = normalize_virtual_path(src_dir);
         let dst_norm = normalize_virtual_path(dst_dir);
         let src = local_virtual_to_fs_path(&join_virtual_path(&src_norm, src_name));
@@ -906,7 +1076,25 @@ impl StorageProvider for LocalStorageProvider {
                 if !overwrite {
                     return Err(CoreError::Conflict(format!("file [{dst_label}] exists")));
                 }
-                remove_existing_blocking(&dst)?;
+                // Copy into a sibling staging path first so a copy failure never
+                // destroys the pre-existing destination.
+                let staging = unique_sibling_path(&dst, "copy");
+                if let Err(err) = copy_recursive_blocking(&src, &staging) {
+                    let _ = remove_existing_blocking(&staging);
+                    return Err(err);
+                }
+                let backup = unique_sibling_path(&dst, "bak");
+                if let Err(err) = std::fs::rename(&dst, &backup) {
+                    let _ = remove_existing_blocking(&staging);
+                    return Err(CoreError::Io(format!("replace {}: {err}", dst.display())));
+                }
+                if let Err(err) = std::fs::rename(&staging, &dst) {
+                    let _ = std::fs::rename(&backup, &dst);
+                    let _ = remove_existing_blocking(&staging);
+                    return Err(CoreError::Io(format!("commit {}: {err}", dst.display())));
+                }
+                let _ = remove_existing_blocking(&backup);
+                return Ok(());
             }
             copy_recursive_blocking(&src, &dst)?;
             Ok(())
@@ -923,8 +1111,15 @@ impl StorageProvider for LocalStorageProvider {
         dst_name: &str,
         overwrite: bool,
     ) -> CoreResult<()> {
+        validate_entry_name(src_name)?;
+        validate_entry_name(dst_name)?;
         let src_norm = normalize_virtual_path(src_dir);
         let dst_norm = normalize_virtual_path(dst_dir);
+        if src_norm == dst_norm && src_name != dst_name && src_name.eq_ignore_ascii_case(dst_name) {
+            return self
+                .rename(&join_virtual_path(&src_norm, src_name), dst_name)
+                .await;
+        }
         let src = local_virtual_to_fs_path(&join_virtual_path(&src_norm, src_name));
         let dst = local_virtual_to_fs_path(&join_virtual_path(&dst_norm, dst_name));
         let dst_label = dst_name.to_string();
@@ -933,24 +1128,87 @@ impl StorageProvider for LocalStorageProvider {
             if dst_resolved.as_ref() == Some(&src_canon) {
                 return Ok(());
             }
-            let dst_exists = std::fs::symlink_metadata(&dst).is_ok();
-            if dst_exists {
-                if !overwrite {
-                    return Err(CoreError::Conflict(format!("file [{dst_label}] exists")));
-                }
-                remove_existing_blocking(&dst)?;
-            }
             if let Some(parent) = dst.parent() {
                 if !parent.as_os_str().is_empty() {
                     std::fs::create_dir_all(parent)?;
                 }
             }
-            // Try O(1) atomic rename first; fall back to copy + delete on cross-device moves (EXDEV).
-            if std::fs::rename(&src, &dst).is_err() {
-                copy_recursive_blocking(&src, &dst)?;
-                remove_existing_blocking(&src)?;
+            let dst_exists = std::fs::symlink_metadata(&dst).is_ok();
+            let mut backup: Option<PathBuf> = None;
+            if dst_exists {
+                if !overwrite {
+                    return Err(CoreError::Conflict(format!("file [{dst_label}] exists")));
+                }
+                let bak = unique_sibling_path(&dst, "bak");
+                std::fs::rename(&dst, &bak).map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::PermissionDenied {
+                        CoreError::PermissionDenied(format!("replace {}: {e}", dst.display()))
+                    } else {
+                        CoreError::Io(format!("replace {}: {e}", dst.display()))
+                    }
+                })?;
+                backup = Some(bak);
             }
-            Ok(())
+
+            let restore_backup = |bak: &Option<PathBuf>| {
+                if let Some(b) = bak {
+                    let _ = std::fs::rename(b, &dst);
+                }
+            };
+
+            // Try O(1) atomic rename first; ONLY fall back to copy + delete on
+            // genuine cross-device errors (EXDEV / ERROR_NOT_SAME_DEVICE).
+            match std::fs::rename(&src, &dst) {
+                Ok(()) => {
+                    if let Some(b) = backup {
+                        let _ = remove_existing_blocking(&b);
+                    }
+                    Ok(())
+                }
+                Err(rename_err) if is_cross_device_error(&rename_err) => {
+                    let staging = unique_sibling_path(&dst, "move");
+                    if let Err(copy_err) = copy_recursive_blocking(&src, &staging) {
+                        let _ = remove_existing_blocking(&staging);
+                        restore_backup(&backup);
+                        return Err(copy_err);
+                    }
+                    if let Err(commit_err) = std::fs::rename(&staging, &dst) {
+                        let _ = remove_existing_blocking(&staging);
+                        restore_backup(&backup);
+                        return Err(CoreError::Io(format!(
+                            "commit moved {}: {commit_err}",
+                            dst.display()
+                        )));
+                    }
+                    if let Err(rm_err) = remove_existing_blocking(&src) {
+                        // Destination already has the full copy; keep it and surface the cleanup error.
+                        if let Some(b) = backup {
+                            let _ = remove_existing_blocking(&b);
+                        }
+                        return Err(rm_err);
+                    }
+                    if let Some(b) = backup {
+                        let _ = remove_existing_blocking(&b);
+                    }
+                    Ok(())
+                }
+                Err(rename_err) => {
+                    restore_backup(&backup);
+                    if rename_err.kind() == std::io::ErrorKind::PermissionDenied {
+                        Err(CoreError::PermissionDenied(format!(
+                            "move {} -> {}: {rename_err}",
+                            src.display(),
+                            dst.display()
+                        )))
+                    } else {
+                        Err(CoreError::Io(format!(
+                            "move {} -> {}: {rename_err}",
+                            src.display(),
+                            dst.display()
+                        )))
+                    }
+                }
+            }
         })
         .await
         .map_err(|e| CoreError::Io(format!("local move task failed: {e}")))?
@@ -1029,7 +1287,36 @@ impl StorageProvider for LocalStorageProvider {
 
 #[cfg(test)]
 mod tests {
-    use super::classify_win32_dir_access_error;
+    use super::{classify_win32_dir_access_error, normalize_local_virtual_path};
+
+    #[test]
+    fn normalize_local_virtual_path_preserves_windows_unc_and_extended_paths() {
+        assert_eq!(
+            normalize_local_virtual_path(r"\\fileserver\media\Downloads"),
+            "/__unc__/fileserver/media/Downloads"
+        );
+        assert_eq!(
+            normalize_local_virtual_path(r"\\?\UNC\fileserver\media\Downloads"),
+            "/__unc__/fileserver/media/Downloads"
+        );
+        assert_eq!(
+            normalize_local_virtual_path(r"\\?\unc\fileserver\media\Downloads"),
+            "/__unc__/fileserver/media/Downloads"
+        );
+        assert_eq!(
+            normalize_local_virtual_path(r"\\?\C:\Users\alice\Downloads"),
+            "/C:/Users/alice/Downloads"
+        );
+        assert_eq!(
+            normalize_local_virtual_path("/__unc__/fileserver/media/Downloads"),
+            "/__unc__/fileserver/media/Downloads"
+        );
+        assert_eq!(
+            normalize_local_virtual_path("/home/alice/Downloads"),
+            "/home/alice/Downloads"
+        );
+        assert_eq!(normalize_local_virtual_path(r"\\"), "/");
+    }
 
     #[test]
     fn classify_win32_dir_access_error_maps_denials_vs_unsupported_fs() {

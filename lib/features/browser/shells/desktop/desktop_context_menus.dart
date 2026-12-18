@@ -247,13 +247,14 @@ Future<String?> showDesktopBlankContextMenu({
           trailingHint: shortcuts['newFolder'],
         ),
       ),
-      OrbisMenuAction(
-        OrbisMenuItem(
-          id: 'upload',
-          label: strings.uploadFile,
-          icon: Icons.upload_file_outlined,
+      if (activeServerId != kLocalServerId)
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'upload',
+            label: strings.uploadFile,
+            icon: Icons.upload_file_outlined,
+          ),
         ),
-      ),
       if (supportsUploadFolder)
         OrbisMenuAction(
           OrbisMenuItem(

@@ -73,6 +73,7 @@ extension _DesktopShellActions on _DesktopShellState {
       context: context,
       strings: strings,
       entries: entries,
+      isLocal: ref.read(isLocalStorageActiveProvider),
     );
     if (!confirmed) return;
     await ref.read(browserProvider.notifier).delete(entries);
@@ -95,53 +96,42 @@ extension _DesktopShellActions on _DesktopShellState {
       return;
     }
     final strings = ref.read(appStringsProvider);
+    final fallbackDir = ref.read(browserProvider).path;
     final dirPath = await NativeFileBridge.pickDirectoryPath(
       title: strings.l10n.chooseDownloadFolder,
     );
-    if (dirPath == null || dirPath.trim().isEmpty) return;
-    var queuedCount = 0;
-    for (final file in files) {
-      await ref
-          .read(transferListProvider.notifier)
-          .enqueueDownload(
-            serverId: serverId,
-            remotePath: file.path,
-            localPath: '$dirPath${Platform.pathSeparator}${file.name}',
-          );
-      queuedCount += 1;
-    }
-    if (dirs.isNotEmpty) {
-      final grouped = <String, List<String>>{};
-      for (final dir in dirs) {
-        final parent = p.posix.dirname(dir.path);
-        final normParent = (parent.isEmpty || parent == '.') ? '/' : parent;
-        grouped.putIfAbsent(normParent, () => <String>[]).add(dir.name);
-      }
-      for (final group in grouped.entries) {
-        final queued = await ref
-            .read(browserProvider.notifier)
-            .transferItemsTo(
-              srcServerId: serverId,
-              srcDir: group.key,
-              dstServerId: kLocalServerId,
-              dstDir: dirPath,
-              names: group.value,
-              isMove: false,
-            );
-        if (queued > 0) {
-          queuedCount += queued;
-        }
-      }
-    }
-    if (queuedCount > 0) {
-      ref.read(transferDrawerProvider.notifier).setOpen(true);
-    }
+    if (dirPath == null || dirPath.trim().isEmpty || !context.mounted) return;
+    final grouped = BrowserEntryActions.groupEntriesByParentDir(
+      entries,
+      fallbackDir: fallbackDir,
+    );
+    final outcome =
+        await BrowserEntryActions.transferGroupsWithConflictResolution(
+          context,
+          ref,
+          srcServerId: serverId,
+          entriesByDir: grouped,
+          dstServerId: kLocalServerId,
+          dstDir: BrowserEntryActions.localOsPathToVirtual(dirPath),
+          isMove: false,
+          openTransferDrawer: true,
+        );
+    if (outcome.cancelled || outcome.hasError) return;
+    final executedCount = outcome.executedCount;
+    final skippedCount = outcome.skippedCount;
+    final queuedTasks = outcome.queuedTasks;
     if (!context.mounted) return;
+    if (executedCount == 0 && skippedCount > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(strings.l10n.conflictAllSkipped(skippedCount))),
+      );
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          queuedCount > 0
-              ? strings.l10n.queuedFileSForDownload(queuedCount)
+          queuedTasks > 0
+              ? strings.l10n.queuedFileSForDownload(queuedTasks)
               : strings.emptyFolder,
         ),
       ),
@@ -199,13 +189,12 @@ extension _DesktopShellActions on _DesktopShellState {
     final serverId = ref.read(activeServerIdProvider);
     if (serverId == null || targets.isEmpty) return;
     final state = ref.read(browserProvider);
-    final names = targets.map((e) => e.name).toList(growable: false);
     ref
         .read(remoteClipboardProvider.notifier)
-        .setItems(
+        .setEntries(
           serverId: serverId,
-          srcDir: state.path,
-          names: names,
+          fallbackDir: state.path,
+          entries: targets,
           isCut: isCut,
         );
     final strings = ref.read(appStringsProvider);
@@ -214,8 +203,8 @@ extension _DesktopShellActions on _DesktopShellState {
         SnackBar(
           content: Text(
             isCut
-                ? (strings.l10n.cutItemSPressCtrl(names.length))
-                : (strings.l10n.copiedItemSPressCtrl(names.length)),
+                ? (strings.l10n.cutItemSPressCtrl(targets.length))
+                : (strings.l10n.copiedItemSPressCtrl(targets.length)),
           ),
         ),
       );
@@ -248,42 +237,115 @@ extension _DesktopShellActions on _DesktopShellState {
     if (srcSid == null || targets.isEmpty) return;
     final state = ref.read(browserProvider);
     final strings = ref.read(appStringsProvider);
-    final outcome = await BrowserEntryActions.transferWithConflictResolution(
-      context,
-      ref,
-      srcServerId: srcSid,
-      srcDir: state.path,
-      dstServerId: _splitServerId,
-      dstDir: _splitPath,
-      names: targets.map((e) => e.name).toList(growable: false),
-      isMove: isMove,
-      openTransferDrawer: true,
+    final grouped = BrowserEntryActions.groupEntriesByParentDir(
+      targets,
+      fallbackDir: state.path,
     );
+    final actionableEntries = <String, List<String>>{
+      for (final g in grouped.entries)
+        if (!(srcSid == _splitServerId && isMove && g.key == _splitPath))
+          g.key: g.value,
+    };
+    if (actionableEntries.isEmpty) return;
+    if (!context.mounted) return;
+    final outcome =
+        await BrowserEntryActions.transferGroupsWithConflictResolution(
+          context,
+          ref,
+          srcServerId: srcSid,
+          entriesByDir: actionableEntries,
+          dstServerId: _splitServerId,
+          dstDir: _splitPath,
+          isMove: isMove,
+          openTransferDrawer: true,
+        );
     if (outcome.cancelled) return;
+    if (outcome.hasError) {
+      if (outcome.executedCount > 0) {
+        _clearSelection();
+        _splitRefreshTick.value += 1;
+      }
+      return;
+    }
+    final executedCount = outcome.executedCount;
+    final skippedCount = outcome.skippedCount;
+    final queuedTasks = outcome.queuedTasks;
     _clearSelection();
-    if (outcome.executedCount > 0 && !outcome.hasError) {
+    if (executedCount > 0) {
       _splitRefreshTick.value += 1;
     }
-    if (!context.mounted || outcome.hasError) return;
-    if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
+    if (!context.mounted) return;
+    if (executedCount == 0 && skippedCount > 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(strings.l10n.conflictAllSkipped(outcome.skippedCount)),
-        ),
+        SnackBar(content: Text(strings.l10n.conflictAllSkipped(skippedCount))),
       );
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          outcome.queuedTasks > 0
-              ? (strings.l10n.queuedFileSForTransfer(outcome.queuedTasks))
+          queuedTasks > 0
+              ? (strings.l10n.queuedFileSForTransfer(queuedTasks))
               : isMove
-              ? (strings.l10n.movedItemSToRight(outcome.executedCount))
-              : (strings.l10n.copiedItemSToRight(outcome.executedCount)),
+              ? (strings.l10n.movedItemSToRight(executedCount))
+              : (strings.l10n.copiedItemSToRight(executedCount)),
         ),
       ),
     );
+  }
+
+  Future<bool> _transferEntriesToPrimary(
+    BuildContext context, {
+    required String srcServerId,
+    required Map<String, List<String>> entriesByDir,
+    required bool isMove,
+  }) async {
+    final dstSid = ref.read(activeServerIdProvider);
+    if (dstSid == null) return false;
+    final dstDir = ref.read(browserProvider).path;
+    final actionableEntries = <String, List<String>>{
+      for (final g in entriesByDir.entries)
+        if (!(srcServerId == dstSid && isMove && g.key == dstDir))
+          g.key: g.value,
+    };
+    if (actionableEntries.isEmpty) return false;
+    final outcome =
+        await BrowserEntryActions.transferGroupsWithConflictResolution(
+          context,
+          ref,
+          srcServerId: srcServerId,
+          entriesByDir: actionableEntries,
+          dstServerId: dstSid,
+          dstDir: dstDir,
+          isMove: isMove,
+          openTransferDrawer: true,
+        );
+    if (outcome.cancelled || outcome.hasError) {
+      return false;
+    }
+    if (context.mounted) {
+      final s = ref.read(appStringsProvider);
+      if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(s.l10n.conflictAllSkipped(outcome.skippedCount)),
+          ),
+        );
+      } else if (outcome.executedCount > 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              outcome.queuedTasks > 0
+                  ? s.l10n.queuedFileSForTransfer(outcome.queuedTasks)
+                  : isMove
+                  ? s.l10n.movedItemSHere(outcome.executedCount)
+                  : s.l10n.copiedItemSHere(outcome.executedCount),
+            ),
+          ),
+        );
+      }
+    }
+    return outcome.executedCount > 0;
   }
 
   Future<void> _promptMoveEntry(

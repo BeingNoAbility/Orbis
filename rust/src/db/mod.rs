@@ -245,6 +245,9 @@ impl Database {
 }
 
 fn configure_and_migrate(conn: &Connection) -> CoreResult<()> {
+    // Configure busy_timeout BEFORE switching journal_mode so concurrent startups
+    // wait gracefully instead of failing immediately with SQLITE_BUSY.
+    conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
     // WAL keeps readers non-blocking while a transfer writes progress rows.
     let journal_mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
     if !journal_mode.eq_ignore_ascii_case("wal") && !journal_mode.eq_ignore_ascii_case("memory") {
@@ -252,51 +255,60 @@ fn configure_and_migrate(conn: &Connection) -> CoreResult<()> {
             "failed to enable WAL journal mode (got '{journal_mode}')"
         )));
     }
-    conn.execute_batch(
-        "PRAGMA synchronous = NORMAL;\nPRAGMA foreign_keys = ON;\nPRAGMA busy_timeout = 5000;",
-    )?;
+    conn.execute_batch("PRAGMA synchronous = NORMAL;\nPRAGMA foreign_keys = ON;")?;
 
     let mut version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if version < 1 {
-        conn.execute_batch(MIGRATION_V1_SQL)?;
-        conn.pragma_update(None, "user_version", 1)?;
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(MIGRATION_V1_SQL)?;
+        tx.pragma_update(None, "user_version", 1)?;
+        tx.commit()?;
         version = 1;
     }
     if version < 2 {
-        conn.execute_batch(MIGRATION_V2_SQL)?;
-        conn.pragma_update(None, "user_version", 2)?;
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(MIGRATION_V2_SQL)?;
+        tx.pragma_update(None, "user_version", 2)?;
+        tx.commit()?;
         version = 2;
     }
     if version < 3 {
-        if !column_exists(conn, "transfer_tasks", "delete_source")? {
-            conn.execute(
+        let tx = conn.unchecked_transaction()?;
+        if !column_exists(&tx, "transfer_tasks", "delete_source")? {
+            tx.execute(
                 "ALTER TABLE transfer_tasks ADD COLUMN delete_source INTEGER NOT NULL DEFAULT 0",
                 [],
             )?;
         }
-        conn.pragma_update(None, "user_version", 3)?;
+        tx.pragma_update(None, "user_version", 3)?;
+        tx.commit()?;
         version = 3;
     }
     if version < 4 {
-        if !column_exists(conn, "servers", "sort_order")? {
-            conn.execute(
+        let tx = conn.unchecked_transaction()?;
+        if !column_exists(&tx, "servers", "sort_order")? {
+            tx.execute(
                 "ALTER TABLE servers ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
                 [],
             )?;
             // Preserve legacy creation-time ordering monotonically on upgrade.
-            let mut stmt =
-                conn.prepare("SELECT id FROM servers ORDER BY created_at ASC, id ASC")?;
-            let ids: Vec<String> = stmt
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
+            let ids: Vec<String> = {
+                let mut stmt =
+                    tx.prepare("SELECT id FROM servers ORDER BY created_at ASC, id ASC")?;
+                let rows = stmt
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                rows
+            };
             for (idx, id) in ids.iter().enumerate() {
-                conn.execute(
+                tx.execute(
                     "UPDATE servers SET sort_order = ?1 WHERE id = ?2",
                     rusqlite::params![idx as i64, id],
                 )?;
             }
         }
-        conn.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
+        tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
+        tx.commit()?;
     }
     Ok(())
 }

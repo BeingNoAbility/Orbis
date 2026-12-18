@@ -17,6 +17,21 @@ import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/features/transfers/offline_download_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
 
+Future<void> _runTransferAction(
+  BuildContext context,
+  AppStrings strings,
+  Future<void> Function() action,
+) async {
+  try {
+    await action();
+  } catch (error) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(formatCoreError(error, strings))));
+  }
+}
+
 /// Human-readable localized label of a transfer status.
 String transferStatusLabel(TransferStatus status, {AppStrings? strings}) {
   final l10n = (strings ?? const AppStrings(AppLanguage.en)).l10n;
@@ -143,6 +158,7 @@ class _TransfersPanelState extends ConsumerState<TransfersPanel> {
         widget.alwaysShowCloudOffline ||
         activeServer?.serverType == ServerType.openList;
     final activeTab = ref.watch(transfersPanelTabProvider);
+    final effectiveTab = showOfflineSegment ? activeTab : 0;
     final transfers = ref.watch(transferListProvider);
     final offlineTasks = ref.watch(offlineTasksProvider);
     final localCount = transfers.value?.length ?? 0;
@@ -197,7 +213,7 @@ class _TransfersPanelState extends ConsumerState<TransfersPanel> {
                   ),
                 ),
                 const Spacer(),
-                if (activeTab == 1 &&
+                if (effectiveTab == 1 &&
                     offlineServer != null &&
                     offlineTools.isNotEmpty &&
                     offlinePerms.canOfflineDl)
@@ -215,16 +231,28 @@ class _TransfersPanelState extends ConsumerState<TransfersPanel> {
                 IconButton(
                   tooltip: strings.l10n.clearFinishedTasks,
                   visualDensity: VisualDensity.compact,
-                  onPressed: activeTab == 0
+                  onPressed: effectiveTab == 0
                       ? (hasClearableLocal
-                            ? () => ref
-                                  .read(transferListProvider.notifier)
-                                  .clearCompleted()
+                            ? () => unawaited(
+                                _runTransferAction(
+                                  context,
+                                  strings,
+                                  () => ref
+                                      .read(transferListProvider.notifier)
+                                      .clearCompleted(),
+                                ),
+                              )
                             : null)
                       : (hasClearableOffline
-                            ? () => ref
-                                  .read(offlineTasksProvider.notifier)
-                                  .clearDone()
+                            ? () => unawaited(
+                                _runTransferAction(
+                                  context,
+                                  strings,
+                                  () => ref
+                                      .read(offlineTasksProvider.notifier)
+                                      .clearDone(),
+                                ),
+                              )
                             : null),
                   icon: const Icon(Icons.delete_sweep_outlined, size: 18),
                 ),
@@ -232,10 +260,24 @@ class _TransfersPanelState extends ConsumerState<TransfersPanel> {
                   tooltip: strings.refresh,
                   visualDensity: VisualDensity.compact,
                   onPressed: () {
-                    if (activeTab == 0) {
-                      ref.read(transferListProvider.notifier).reload();
+                    if (effectiveTab == 0) {
+                      unawaited(
+                        _runTransferAction(
+                          context,
+                          strings,
+                          () =>
+                              ref.read(transferListProvider.notifier).reload(),
+                        ),
+                      );
                     } else {
-                      ref.read(offlineTasksProvider.notifier).reload();
+                      unawaited(
+                        _runTransferAction(
+                          context,
+                          strings,
+                          () =>
+                              ref.read(offlineTasksProvider.notifier).reload(),
+                        ),
+                      );
                     }
                   },
                   icon: const Icon(Icons.refresh_rounded, size: 18),
@@ -298,7 +340,7 @@ class _TransfersPanelState extends ConsumerState<TransfersPanel> {
                     ),
                   ],
                 )
-              : activeTab == 1 && showOfflineSegment
+              : effectiveTab == 1
               ? CloudOfflineTransfersList(
                   showSiteBanner: widget.alwaysShowCloudOffline,
                   onAddSite: widget.onAddSite,
@@ -342,7 +384,7 @@ class LocalTransfersList extends ConsumerWidget {
       data: (tasks) {
         if (tasks.isEmpty) {
           return Center(
-            child: Padding(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.all(24),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -428,7 +470,7 @@ class CloudOfflineTransfersList extends ConsumerWidget {
 
     if (offlineServer == null) {
       return Center(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -448,14 +490,14 @@ class CloudOfflineTransfersList extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
               Text(
-                strings.isZh ? '暂无 OpenList 站点' : 'No OpenList site yet',
+                strings.l10n.noOpenListSiteYet,
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
               ),
               const SizedBox(height: 4),
               Text(
-                strings.isZh ? '添加 OpenList 站点后即可在此统一查看和管理云端离线下载任务。' : 'Add an OpenList site to view and manage cloud offline download tasks here.',
+                strings.l10n.noOpenListSiteOfflineHint,
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
@@ -495,32 +537,51 @@ class CloudOfflineTransfersList extends ConsumerWidget {
                       children: [
                         for (var i = 0; i < openListSites.length; i++) ...[
                           if (i > 0) const SizedBox(width: 8),
-                          ChoiceChip(
-                            showCheckmark: false,
-                            avatar: Icon(
-                              openListSites[i].id == offlineServer.id
-                                  ? Icons.cloud_done_outlined
-                                  : Icons.cloud_outlined,
-                              size: 16,
-                              color: openListSites[i].id == offlineServer.id
-                                  ? scheme.primary
-                                  : scheme.onSurfaceVariant,
-                            ),
-                            label: Text(openListSites[i].name),
-                            selected: openListSites[i].id == offlineServer.id,
-                            selectedColor: scheme.primary.withValues(
-                              alpha: 0.18,
-                            ),
-                            side: BorderSide(
-                              color: openListSites[i].id == offlineServer.id
-                                  ? scheme.primary.withValues(alpha: 0.55)
-                                  : scheme.outlineVariant.withValues(
-                                      alpha: 0.6,
-                                    ),
-                            ),
-                            onSelected: (_) => ref
-                                .read(selectedOfflineServerIdProvider.notifier)
-                                .select(openListSites[i].id),
+                          Builder(
+                            builder: (_) {
+                              final isSelected =
+                                  openListSites[i].id == offlineServer.id;
+                              return ChoiceChip(
+                                // Keep showCheckmark: false to prevent overlap
+                                // with the leading cloud icon (v3.0.3 fix).
+                                showCheckmark: false,
+                                avatar: Icon(
+                                  isSelected
+                                      ? Icons.cloud_done_outlined
+                                      : Icons.cloud_outlined,
+                                  size: 16,
+                                  color: isSelected
+                                      ? scheme.primary
+                                      : scheme.onSurfaceVariant,
+                                ),
+                                label: Text(
+                                  openListSites[i].name,
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    fontWeight: isSelected
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: isSelected
+                                        ? scheme.primary
+                                        : scheme.onSurface,
+                                  ),
+                                ),
+                                selected: isSelected,
+                                selectedColor: scheme.primary.withValues(
+                                  alpha: 0.16,
+                                ),
+                                side: BorderSide(
+                                  width: isSelected ? 1.5 : 1.0,
+                                  color: isSelected
+                                      ? scheme.primary
+                                      : scheme.outline.withValues(alpha: 0.72),
+                                ),
+                                onSelected: (_) => ref
+                                    .read(
+                                      selectedOfflineServerIdProvider.notifier,
+                                    )
+                                    .select(openListSites[i].id),
+                              );
+                            },
                           ),
                         ],
                       ],
@@ -602,7 +663,7 @@ class _OfflineTasksList extends ConsumerWidget {
       data: (tasks) {
         if (tasks.isEmpty) {
           return Center(
-            child: Padding(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.all(22),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -816,23 +877,44 @@ class _OfflineTaskTile extends ConsumerWidget {
                 _CompactCardAction(
                   tooltip: strings.cancel,
                   icon: Icons.close_rounded,
-                  onPressed: () =>
-                      ref.read(offlineTasksProvider.notifier).cancel(task.id),
+                  onPressed: () => unawaited(
+                    _runTransferAction(
+                      context,
+                      strings,
+                      () => ref
+                          .read(offlineTasksProvider.notifier)
+                          .cancel(task.id),
+                    ),
+                  ),
                 ),
               if (failed)
                 _CompactCardAction(
                   tooltip: strings.l10n.retry,
                   icon: Icons.refresh_rounded,
-                  onPressed: () =>
-                      ref.read(offlineTasksProvider.notifier).retry(task.id),
+                  onPressed: () => unawaited(
+                    _runTransferAction(
+                      context,
+                      strings,
+                      () => ref
+                          .read(offlineTasksProvider.notifier)
+                          .retry(task.id),
+                    ),
+                  ),
                 ),
               if (!active)
                 _CompactCardAction(
                   tooltip: strings.l10n.remove,
                   icon: Icons.delete_outline_rounded,
                   color: scheme.error,
-                  onPressed: () =>
-                      ref.read(offlineTasksProvider.notifier).delete(task.id),
+                  onPressed: () => unawaited(
+                    _runTransferAction(
+                      context,
+                      strings,
+                      () => ref
+                          .read(offlineTasksProvider.notifier)
+                          .delete(task.id),
+                    ),
+                  ),
                 ),
             ],
           ),
@@ -881,7 +963,11 @@ class _TransferTile extends ConsumerWidget {
           );
         }
       case 'remove':
-        await ref.read(transferListProvider.notifier).remove(task.id);
+        await _runTransferAction(
+          context,
+          strings,
+          () => ref.read(transferListProvider.notifier).remove(task.id),
+        );
     }
   }
 
@@ -917,10 +1003,13 @@ class _TransferTile extends ConsumerWidget {
           )
         : '';
     final statusColor = transferStatusColor(task.status, scheme);
+    final isDark = scheme.brightness == Brightness.dark;
     final dirColor = switch (task.direction) {
       TransferDirection.download => scheme.primary,
-      TransferDirection.upload => const Color(0xFF14B8A6),
-      TransferDirection.relay => const Color(0xFF8B5CF6),
+      TransferDirection.upload =>
+        isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0F766E),
+      TransferDirection.relay =>
+        isDark ? const Color(0xFFA78BFA) : const Color(0xFF6D28D9),
     };
 
     return Container(
@@ -1030,8 +1119,15 @@ class _TransferTile extends ConsumerWidget {
                 _CompactCardAction(
                   tooltip: strings.l10n.pause,
                   icon: Icons.pause_rounded,
-                  onPressed: () =>
-                      ref.read(transferListProvider.notifier).pause(task.id),
+                  onPressed: () => unawaited(
+                    _runTransferAction(
+                      context,
+                      strings,
+                      () => ref
+                          .read(transferListProvider.notifier)
+                          .pause(task.id),
+                    ),
+                  ),
                 ),
               if (canResume)
                 _CompactCardAction(
@@ -1041,15 +1137,29 @@ class _TransferTile extends ConsumerWidget {
                   icon: task.status == TransferStatus.failed
                       ? Icons.refresh_rounded
                       : Icons.play_arrow_rounded,
-                  onPressed: () =>
-                      ref.read(transferListProvider.notifier).resume(task.id),
+                  onPressed: () => unawaited(
+                    _runTransferAction(
+                      context,
+                      strings,
+                      () => ref
+                          .read(transferListProvider.notifier)
+                          .resume(task.id),
+                    ),
+                  ),
                 ),
               if (cancellable)
                 _CompactCardAction(
                   tooltip: strings.cancel,
                   icon: Icons.close_rounded,
-                  onPressed: () =>
-                      ref.read(transferListProvider.notifier).cancel(task.id),
+                  onPressed: () => unawaited(
+                    _runTransferAction(
+                      context,
+                      strings,
+                      () => ref
+                          .read(transferListProvider.notifier)
+                          .cancel(task.id),
+                    ),
+                  ),
                 ),
               Builder(
                 builder: (btnCtx) => _CompactCardAction(

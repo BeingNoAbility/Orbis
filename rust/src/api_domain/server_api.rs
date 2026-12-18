@@ -279,9 +279,9 @@ pub async fn start_tv_pairing() -> CoreResult<PairingSessionInfo> {
     core.runtime.spawn(async move {
         if let Some(paired) = server.wait_for_config().await {
             core_bg.store_paired_tv_server(paired).await;
-            server.shutdown();
-            core_bg.clear_pairing_server().await;
         }
+        server.shutdown();
+        core_bg.clear_pairing_server_if_same(&server).await;
     });
 
     Ok(info)

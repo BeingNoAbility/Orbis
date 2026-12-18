@@ -58,12 +58,13 @@ class RemoteClipboardState {
     required this.srcDir,
     required this.names,
     required this.isCut,
+    this.groupedByDir,
   });
 
   /// Owning server ID.
   final String serverId;
 
-  /// Source directory virtual path.
+  /// Primary source directory virtual path (for single-directory selections).
   final String srcDir;
 
   /// Entry names (files or folders) to copy or move.
@@ -71,6 +72,14 @@ class RemoteClipboardState {
 
   /// True for Cut (server-side move), false for Copy (server-side copy).
   final bool isCut;
+
+  /// Optional per-directory grouping for multi-folder selections (e.g. search).
+  final Map<String, List<String>>? groupedByDir;
+
+  /// Entries grouped by their actual parent directory (essential when copied
+  /// from search results spanning multiple subfolders).
+  Map<String, List<String>> get entriesByDir =>
+      groupedByDir ?? <String, List<String>>{srcDir: names};
 }
 
 /// Manages the shared remote clipboard across Desktop and Mobile shells.
@@ -91,6 +100,40 @@ class RemoteClipboardNotifier extends Notifier<RemoteClipboardState?> {
       srcDir: srcDir,
       names: List<String>.unmodifiable(names),
       isCut: isCut,
+    );
+  }
+
+  /// Places [entries] onto the remote clipboard, preserving each entry's real
+  /// parent directory so search-result copies/cuts never target the wrong folder.
+  void setEntries({
+    required String serverId,
+    required String fallbackDir,
+    required List<FileEntry> entries,
+    required bool isCut,
+  }) {
+    if (entries.isEmpty) return;
+    final grouped = <String, List<String>>{};
+    final allNames = <String>[];
+    for (final entry in entries) {
+      final rawParent = entry.path.isNotEmpty
+          ? p.posix.dirname(entry.path)
+          : fallbackDir;
+      final parentDir = (rawParent.isEmpty || rawParent == '.')
+          ? '/'
+          : rawParent;
+      grouped.putIfAbsent(parentDir, () => <String>[]).add(entry.name);
+      allNames.add(entry.name);
+    }
+    final frozen = <String, List<String>>{
+      for (final e in grouped.entries)
+        e.key: List<String>.unmodifiable(e.value),
+    };
+    state = RemoteClipboardState(
+      serverId: serverId,
+      srcDir: frozen.keys.first,
+      names: List<String>.unmodifiable(allNames),
+      isCut: isCut,
+      groupedByDir: Map<String, List<String>>.unmodifiable(frozen),
     );
   }
 
@@ -565,7 +608,13 @@ class BrowserNotifier extends Notifier<BrowserState> {
           state.hasMore &&
           safety < 50) {
         safety += 1;
+        final beforeLen = state.entries.length;
         await loadMore();
+        if (!ref.mounted ||
+            state.errorMessage != null ||
+            state.entries.length <= beforeLen) {
+          break;
+        }
       }
     } catch (_) {
       if (!ref.mounted || gen != _loadGeneration) return;
@@ -614,17 +663,19 @@ class BrowserNotifier extends Notifier<BrowserState> {
         .read(appSettingsProvider.notifier)
         .setBrowserSort(field: field.name, ascending: ascending);
     final entriesSnapshot = state.entries;
-    _sortedAsync(entriesSnapshot, field: field, ascending: ascending).then((
-      sorted,
-    ) {
-      if (!ref.mounted ||
-          gen != _loadGeneration ||
-          state.sortField != field ||
-          state.ascending != ascending) {
-        return;
-      }
-      state = state.copyWith(entries: sorted);
-    });
+    _sortedAsync(entriesSnapshot, field: field, ascending: ascending)
+        .then((sorted) {
+          if (!ref.mounted ||
+              gen != _loadGeneration ||
+              state.sortField != field ||
+              state.ascending != ascending) {
+            return;
+          }
+          state = state.copyWith(entries: sorted);
+        })
+        .catchError((Object _) {
+          // Non-fatal: keep existing entry order if async sort throws.
+        });
   }
 
   /// Runs a server-side search under the current directory.
@@ -680,6 +731,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
         serverId: serverId,
         path: _join(state.path, trimmed),
       );
+      if (!ref.mounted) return true;
       await refresh();
       return true;
     } catch (error) {
@@ -701,6 +753,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
         path: entry.path,
         newName: trimmed,
       );
+      if (!ref.mounted) return true;
       await refresh();
       return true;
     } catch (error) {
@@ -864,23 +917,27 @@ class BrowserNotifier extends Notifier<BrowserState> {
       return false;
     }
     final dstDir = state.path;
-    if (clip.serverId == dstServerId && clip.isCut && clip.srcDir == dstDir) {
-      ref.read(remoteClipboardProvider.notifier).clear();
-      return true;
+    final groups = clip.entriesByDir;
+    var totalQueued = 0;
+    for (final group in groups.entries) {
+      if (clip.serverId == dstServerId && clip.isCut && group.key == dstDir) {
+        continue;
+      }
+      final queued = await transferItemsTo(
+        srcServerId: clip.serverId,
+        srcDir: group.key,
+        dstServerId: dstServerId,
+        dstDir: dstDir,
+        names: group.value,
+        isMove: clip.isCut,
+      );
+      if (queued < 0) return false;
+      totalQueued += queued;
     }
-    final queued = await transferItemsTo(
-      srcServerId: clip.serverId,
-      srcDir: clip.srcDir,
-      dstServerId: dstServerId,
-      dstDir: dstDir,
-      names: clip.names,
-      isMove: clip.isCut,
-    );
-    if (queued < 0) return false;
     if (clip.isCut && ref.mounted) {
       ref.read(remoteClipboardProvider.notifier).clear();
     }
-    if (queued > 0 && ref.mounted) {
+    if (totalQueued > 0 && ref.mounted) {
       ref.read(transferDrawerProvider.notifier).setOpen(true);
     }
     return true;
@@ -910,6 +967,7 @@ class BrowserNotifier extends Notifier<BrowserState> {
           names: group.value,
         );
       }
+      if (!ref.mounted) return true;
       await refresh();
       return true;
     } catch (error) {
@@ -982,7 +1040,7 @@ final activeDirectoryPermissionsProvider = Provider<AccountPermissions>((ref) {
               )),
             )
             .value ??
-        defaultAccountPermissions;
+        loadingReadOnlyPermissions;
   }
   return ref.watch(serverPermissionsProvider(activeId)).value ??
       loadingReadOnlyPermissions;

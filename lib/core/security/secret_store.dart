@@ -68,6 +68,20 @@ extension SecretStoreAuthExt on SecretStore {
       deletePassword(_totpSlot(serverId));
 }
 
+/// Thrown when an available OS Keychain/Keystore encounters a transient I/O or
+/// lock error (e.g. timeout or locked keystore). Callers must NOT treat this as
+/// "secret missing" or permanently degrade to plaintext SQLite fallback.
+class TransientSecretStoreException implements Exception {
+  /// Creates a transient exception with a diagnostic [message].
+  const TransientSecretStoreException(this.message);
+
+  /// Human-readable error detail.
+  final String message;
+
+  @override
+  String toString() => 'TransientSecretStoreException: $message';
+}
+
 /// Real OS keychain vault powered by `flutter_secure_storage` with a safe
 /// session-memory fallback when running on headless hosts without a keyring.
 class PlatformKeychainSecretStore implements SecretStore {
@@ -75,11 +89,11 @@ class PlatformKeychainSecretStore implements SecretStore {
   PlatformKeychainSecretStore({FlutterSecureStorage? storage})
     : _storage = storage ?? const FlutterSecureStorage(),
       _nativeAvailable = !_isUnmockedFlutterTest(storage),
-      _linuxProbeDone =
-          storage != null ||
-          _isUnmockedFlutterTest(storage) ||
-          kIsWeb ||
-          !Platform.isLinux;
+      _needsLinuxProbe =
+          storage == null &&
+          !_isUnmockedFlutterTest(storage) &&
+          !kIsWeb &&
+          Platform.isLinux;
 
   static const String _keyPrefix = 'orbis.server.';
   static const String _keySuffix = '.password';
@@ -91,7 +105,8 @@ class PlatformKeychainSecretStore implements SecretStore {
   final FlutterSecureStorage _storage;
   final Map<String, String> _fallback = <String, String>{};
   bool _nativeAvailable;
-  bool _linuxProbeDone;
+  final bool _needsLinuxProbe;
+  Future<bool>? _linuxProbeFuture;
 
   static bool _isUnmockedFlutterTest(FlutterSecureStorage? customStorage) {
     if (customStorage != null || kIsWeb) return false;
@@ -101,10 +116,14 @@ class PlatformKeychainSecretStore implements SecretStore {
   /// On Linux, verify that D-Bus `org.freedesktop.secrets` is actually owned
   /// before touching `flutter_secure_storage_linux` (`libsecret`), preventing
   /// native crashes on lightweight desktops or headless sessions without a keyring.
-  Future<bool> _ensureNativeAvailable() async {
-    if (!_nativeAvailable) return false;
-    if (_linuxProbeDone) return _nativeAvailable;
-    _linuxProbeDone = true;
+  /// Concurrent first callers share one in-flight probe future.
+  Future<bool> _ensureNativeAvailable() {
+    if (!_nativeAvailable) return Future<bool>.value(false);
+    if (!_needsLinuxProbe) return Future<bool>.value(true);
+    return _linuxProbeFuture ??= _probeLinuxSecretService();
+  }
+
+  Future<bool> _probeLinuxSecretService() async {
     final busAddr = Platform.environment['DBUS_SESSION_BUS_ADDRESS'] ?? '';
     if (busAddr.trim().isEmpty) {
       _nativeAvailable = false;
@@ -145,10 +164,9 @@ class PlatformKeychainSecretStore implements SecretStore {
           .timeout(_nativeTimeout);
     } on MissingPluginException {
       _nativeAvailable = false;
-    } on PlatformException {
-      _nativeAvailable = false;
     } catch (_) {
-      _nativeAvailable = false;
+      // Transient Keystore/Keychain error or timeout: keep `_nativeAvailable`
+      // intact so Orbis NEVER degrades to storing plaintext passwords in SQLite.
     }
   }
 
@@ -163,12 +181,17 @@ class PlatformKeychainSecretStore implements SecretStore {
           _fallback[serverId] = value;
           return value;
         }
+        return null;
       } on MissingPluginException {
         _nativeAvailable = false;
-      } on PlatformException {
-        _nativeAvailable = false;
-      } catch (_) {
-        _nativeAvailable = false;
+      } catch (err) {
+        // Return RAM cache if hydrated earlier in this session; otherwise throw
+        // a transient error so callers (e.g. folder vault key bootstrap) do not
+        // mistake a locked keychain for an absent key and overwrite existing keys.
+        if (_fallback.containsKey(serverId)) {
+          return _fallback[serverId];
+        }
+        throw TransientSecretStoreException(err.toString());
       }
     }
     return _fallback[serverId];
@@ -182,10 +205,8 @@ class PlatformKeychainSecretStore implements SecretStore {
       await _storage.delete(key: _keyFor(serverId)).timeout(_nativeTimeout);
     } on MissingPluginException {
       _nativeAvailable = false;
-    } on PlatformException {
-      _nativeAvailable = false;
     } catch (_) {
-      _nativeAvailable = false;
+      // Transient error: keep `_nativeAvailable` intact.
     }
   }
 }

@@ -247,28 +247,30 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
   }
 
   /// Gracefully stops the running managed OpenList sidecar.
-  Future<void> stop() async {
-    if (state.busy) return;
+  Future<bool> stop() async {
+    if (state.busy) return false;
     state = state.copyWith(busy: true, clearError: true);
     try {
       final snap = await ref.read(coreRepositoryProvider).stopLocalOpenList();
-      if (!ref.mounted) return;
+      if (!ref.mounted) return false;
       state = state.copyWith(
         status: snap,
         busy: false,
         hydrated: true,
         clearError: true,
       );
+      return true;
     } catch (error) {
-      if (!ref.mounted) return;
+      if (!ref.mounted) return false;
       state = state.copyWith(busy: false, error: error.toString());
+      return false;
     }
   }
 
-  /// Restarts the managed OpenList sidecar.
+  /// Restarts the managed OpenList sidecar (aborting if `stop()` fails).
   Future<bool> restart() async {
-    await stop();
-    if (!ref.mounted) return false;
+    final stopped = await stop();
+    if (!stopped || !ref.mounted) return false;
     return start(selectSite: false);
   }
 
@@ -360,8 +362,14 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
         clearError: true,
       );
       if (removeData) {
-        final servers =
-            ref.read(serverListProvider).value ?? const <ServerConfig>[];
+        List<ServerConfig> servers;
+        try {
+          servers = await ref.read(serverListProvider.future);
+        } catch (_) {
+          servers =
+              ref.read(serverListProvider).value ?? const <ServerConfig>[];
+        }
+        if (!ref.mounted) return true;
         if (servers.any((s) => s.id == kLocalOpenListServerId)) {
           await ref
               .read(serverListProvider.notifier)
@@ -377,8 +385,14 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
   }
 
   /// Reads the managed Local OpenList `admin` password from OS Keychain.
-  Future<String?> readManagedAdminPassword() {
-    return ref.read(secretStoreProvider).readPassword(kLocalOpenListServerId);
+  Future<String?> readManagedAdminPassword() async {
+    try {
+      return await ref
+          .read(secretStoreProvider)
+          .readPassword(kLocalOpenListServerId);
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _syncManagedSite(
@@ -386,19 +400,34 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
     String? newAdminPassword,
     bool selectSite = true,
   }) async {
+    if (!ref.mounted) return;
     final zh = ref.read(appStringsProvider).isZh;
-    final servers =
-        ref.read(serverListProvider).value ?? const <ServerConfig>[];
+    List<ServerConfig> servers;
+    try {
+      servers = await ref.read(serverListProvider.future);
+    } catch (_) {
+      servers = ref.read(serverListProvider).value ?? const <ServerConfig>[];
+    }
+    if (!ref.mounted) return;
     final existing = servers
         .where((s) => s.id == kLocalOpenListServerId)
         .firstOrNull;
     final secretStore = ref.read(secretStoreProvider);
+    String? storedPwd;
+    var passwordReadFailed = false;
+    if (newAdminPassword == null || newAdminPassword.isEmpty) {
+      try {
+        storedPwd = await secretStore.readPassword(kLocalOpenListServerId);
+      } catch (_) {
+        passwordReadFailed = true;
+        storedPwd = null;
+      }
+      if (!ref.mounted) return;
+    }
     final effectivePwd =
         (newAdminPassword != null && newAdminPassword.isNotEmpty)
         ? newAdminPassword
-        : (await secretStore.readPassword(kLocalOpenListServerId) ??
-              existing?.password ??
-              '');
+        : (storedPwd ?? existing?.password ?? '');
     final now = DateTime.now().millisecondsSinceEpoch;
     final config = ServerConfig(
       id: kLocalOpenListServerId,
@@ -417,7 +446,12 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     );
-    await ref.read(serverListProvider.notifier).save(config);
+    await ref
+        .read(serverListProvider.notifier)
+        .save(
+          config,
+          preservePasswordWhenEmpty: passwordReadFailed && effectivePwd.isEmpty,
+        );
     if (selectSite && ref.mounted) {
       ref.read(activeServerIdProvider.notifier).select(kLocalOpenListServerId);
     }

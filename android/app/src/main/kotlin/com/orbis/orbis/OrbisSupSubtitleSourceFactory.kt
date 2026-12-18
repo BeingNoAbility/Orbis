@@ -2,6 +2,7 @@ package com.orbis.orbis
 
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.annotation.VisibleForTesting
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
@@ -11,6 +12,7 @@ import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.source.ClippingMediaSource
 import androidx.media3.exoplayer.source.ForwardingTimeline
@@ -55,6 +57,7 @@ import kotlin.math.abs
 internal class OrbisSupSubtitleSourceFactory(
     private val delegate: MediaSource.Factory,
     private val dataSourceFactory: DataSource.Factory,
+    private val probeDataSourceFactory: DataSource.Factory = dataSourceFactory,
 ) : MediaSource.Factory {
 
     private var loadErrorPolicy: LoadErrorHandlingPolicy? = null
@@ -112,7 +115,7 @@ internal class OrbisSupSubtitleSourceFactory(
                 val inner = OrbisSupPgsExtractor(
                     format = rawFormat,
                     uri = subCfg.uri,
-                    probeDataSourceFactory = dataSourceFactory,
+                    probeDataSourceFactory = probeDataSourceFactory,
                 )
                 if (fallbackParsers == null) {
                     arrayOf(inner)
@@ -209,8 +212,9 @@ internal class OrbisSupSubtitleSourceFactory(
 @OptIn(UnstableApi::class)
 internal class OrbisSupPgsExtractor(
     private val format: Format,
-    private val uri: Uri,
+    private val uri: Uri?,
     private val probeDataSourceFactory: DataSource.Factory,
+    private val probeRangeOverride: ((Long, Long) -> ByteArray?)? = null,
 ) : Extractor {
 
     private var trackOutput: TrackOutput? = null
@@ -234,8 +238,11 @@ internal class OrbisSupPgsExtractor(
     private val displaySetBuf = ByteArrayOutputStream(32 * 1024)
     private val sampleScratch = ParsableByteArray()
     private var hasPcs: Boolean = false
+    private var displaySetOverflowed: Boolean = false
     private var currentDisplaySetPtsUs: Long = 0L
     private var currentDisplaySetStartPos: Long = 0L
+    @Volatile
+    private var activeProbeDs: DataSource? = null
 
     private val dynamicSeekMap = object : SeekMap {
         override fun isSeekable(): Boolean = true
@@ -266,6 +273,7 @@ internal class OrbisSupPgsExtractor(
 
     override fun seek(position: Long, timeUs: Long) {
         hasPcs = false
+        displaySetOverflowed = false
         displaySetBuf.reset()
         currentDisplaySetPtsUs = 0L
         currentDisplaySetStartPos = position
@@ -275,6 +283,13 @@ internal class OrbisSupPgsExtractor(
 
     override fun release() {
         released = true
+        activeProbeDs?.let { ds ->
+            try {
+                ds.close()
+            } catch (_: Throwable) {
+            }
+        }
+        activeProbeDs = null
         displaySetBuf.reset()
     }
 
@@ -369,12 +384,13 @@ internal class OrbisSupPgsExtractor(
                     currentDisplaySetPtsUs = rawPtsToUs(rawPts)
                     currentDisplaySetStartPos = segStartPos
                     hasPcs = true
+                    displaySetOverflowed = false
                     displaySetBuf.reset()
                     appendSegment(segType, segLen)
                 }
 
                 TYPE_END -> {
-                    if (hasPcs) {
+                    if (hasPcs && !displaySetOverflowed) {
                         appendSegment(TYPE_END, 0)
                         val bytes = displaySetBuf.toByteArray()
                         recordSparseIndex(currentDisplaySetPtsUs, currentDisplaySetStartPos)
@@ -388,14 +404,25 @@ internal class OrbisSupPgsExtractor(
                             null,
                         )
                         hasPcs = false
+                        displaySetOverflowed = false
                         displaySetBuf.reset()
                         return Extractor.RESULT_CONTINUE
                     }
+                    hasPcs = false
+                    displaySetOverflowed = false
+                    displaySetBuf.reset()
                 }
 
                 else -> {
-                    if (hasPcs && displaySetBuf.size() + 3 + segLen <= MAX_DISPLAY_SET_BYTES) {
-                        appendSegment(segType, segLen)
+                    if (hasPcs && !displaySetOverflowed) {
+                        if (displaySetBuf.size() + 3 + segLen <= MAX_DISPLAY_SET_BYTES) {
+                            appendSegment(segType, segLen)
+                        } else {
+                            // Oversized Display Set (>2 MiB): drop the entire Display Set cleanly
+                            // instead of emitting a truncated, corrupt packet to the PGS decoder.
+                            displaySetOverflowed = true
+                            displaySetBuf.reset()
+                        }
                     }
                 }
             }
@@ -459,7 +486,8 @@ internal class OrbisSupPgsExtractor(
      * HTTP Range probes (`DataSpec.length = PROBE_WINDOW_BYTES`) so upstream keep-alive
      * connections stay pooled and only ~0.5–1.2 MB is fetched across an 80 MB `.sup` file.
      */
-    private fun resolveSeekByteOffset(targetUs: Long, fileLen: Long): Long {
+    @VisibleForTesting
+    internal fun resolveSeekByteOffset(targetUs: Long, fileLen: Long): Long {
         // Check if our existing sparse index already bounds [targetUs] tightly.
         var loPos = 0L
         var loPts = 0L
@@ -508,7 +536,7 @@ internal class OrbisSupPgsExtractor(
         }
 
         var probes = 0
-        while (!released && probes < MAX_SEEK_PROBES && (hiPos - loPos) > PROBE_WINDOW_BYTES) {
+        while (!released && !Thread.currentThread().isInterrupted && probes < MAX_SEEK_PROBES && (hiPos - loPos) > PROBE_WINDOW_BYTES) {
             val ptsSpan = (hiPts - loPts).coerceAtLeast(1L)
             val frac = ((targetUs - loPts).toDouble() / ptsSpan.toDouble()).coerceIn(0.05, 0.95)
             // Blend interpolation with bisection after 4 probes to guarantee O(log N) convergence.
@@ -522,13 +550,18 @@ internal class OrbisSupPgsExtractor(
             val pcsList = scanAllPcsInBuffer(buf, buf.size, probeStart)
             if (pcsList.isEmpty()) {
                 // Rare >192 KB single-frame ODS span with no PCS: use first valid segment PTS
-                // to bisect safely without overshooting targetUs.
+                // to bisect safely without overshooting targetUs. If no valid PTS exists at all
+                // (`TIME_UNSET`), stop bisecting and keep `bestPos` instead of blindly advancing `loPos`.
                 val fallbackPts = findFirstValidSegmentPts(buf, buf.size)
-                if (fallbackPts != C.TIME_UNSET && fallbackPts > targetUs) {
+                if (fallbackPts == C.TIME_UNSET) {
+                    break
+                }
+                if (fallbackPts > targetUs) {
                     hiPos = probeStart
                     hiPts = fallbackPts
                 } else {
                     loPos = (probeStart + probeLen).coerceAtMost(hiPos)
+                    loPts = fallbackPts
                 }
                 continue
             }
@@ -542,7 +575,10 @@ internal class OrbisSupPgsExtractor(
 
             val firstPcs = pcsList.first()
             if (firstPcs.second > targetUs) {
-                hiPos = firstPcs.first
+                // Every PCS inside [probeStart, probeStart + probeLen) is > targetUs, so no
+                // matching PCS can start at or after probeStart; clamp strictly below hiPos
+                // (never expand hiPos when probeLen crosses the previous upper bound).
+                hiPos = probeStart
                 hiPts = firstPcs.second
                 continue
             }
@@ -576,27 +612,43 @@ internal class OrbisSupPgsExtractor(
     }
 
     private fun probeRange(offset: Long, length: Long): ByteArray? {
-        if (released || length <= 0L) return null
+        if (released || Thread.currentThread().isInterrupted || length <= 0L) return null
+        probeRangeOverride?.let { return it(offset, length) }
+        val targetUri = uri ?: return null
         val ds = probeDataSourceFactory.createDataSource()
+        activeProbeDs = ds
         return try {
             val spec = DataSpec.Builder()
-                .setUri(uri)
+                .setUri(targetUri)
                 .setPosition(offset)
                 .setLength(length)
                 .build()
             ds.open(spec)
+            if (released || Thread.currentThread().isInterrupted) return null
+            // Require HTTP 206 Partial Content for non-zero offset probes so a server
+            // that ignores Range and responds 200 OK never causes us to read/discard MBs.
+            if (offset > 0L && ds is HttpDataSource && ds.responseCode != 206) {
+                return null
+            }
             val cap = length.toInt().coerceAtMost(PROBE_WINDOW_BYTES.toInt())
             val out = ByteArray(cap)
             var total = 0
-            while (!released && total < cap) {
+            while (!released && !Thread.currentThread().isInterrupted && total < cap) {
                 val n = ds.read(out, total, cap - total)
                 if (n == C.RESULT_END_OF_INPUT) break
                 if (n > 0) total += n
             }
-            if (total == cap) out else out.copyOf(total)
+            if (released || Thread.currentThread().isInterrupted) {
+                null
+            } else if (total == cap) {
+                out
+            } else {
+                out.copyOf(total)
+            }
         } catch (_: Throwable) {
             null
         } finally {
+            activeProbeDs = null
             try {
                 ds.close()
             } catch (_: Throwable) {
@@ -615,13 +667,13 @@ internal class OrbisSupPgsExtractor(
         private const val TYPE_WDS = 0x17
         private const val TYPE_END = 0x80
 
-        private const val MAX_SEGMENT_PAYLOAD_BYTES = 65_536
-        private const val MAX_DISPLAY_SET_BYTES = 2 * 1024 * 1024
+        internal const val MAX_SEGMENT_PAYLOAD_BYTES = 65_536
+        internal const val MAX_DISPLAY_SET_BYTES = 2 * 1024 * 1024
         private const val MAX_SEGMENTS_PER_READ = 64
         private const val MAX_RESYNC_BYTES = 256 * 1024
 
         // 192 KB guarantees >= 2 complete PG segments (each <= 65,548 B) in every probe window.
-        private const val PROBE_WINDOW_BYTES = 192L * 1024L
+        internal const val PROBE_WINDOW_BYTES = 192L * 1024L
         private const val MAX_SEEK_PROBES = 10
         private const val SEEK_LOOKBACK_US = 3_000_000L
         private const val INITIAL_LINEAR_THRESHOLD_US = 5_000_000L
@@ -632,24 +684,28 @@ internal class OrbisSupPgsExtractor(
         // Raw 90 kHz PTS values above 0xF000_0000 (~12.4 h) are signed pre-zero wraparounds.
         private const val PRE_ZERO_WRAP_THRESHOLD = 0xF000_0000L
 
-        private fun isValidSegmentType(type: Int): Boolean =
+        @VisibleForTesting
+        internal fun isValidSegmentType(type: Int): Boolean =
             type == TYPE_PDS || type == TYPE_ODS || type == TYPE_PCS ||
                 type == TYPE_WDS || type == TYPE_END
 
-        private fun readUint32Be(buf: ByteArray, offset: Int): Long =
+        @VisibleForTesting
+        internal fun readUint32Be(buf: ByteArray, offset: Int): Long =
             ((buf[offset].toLong() and 0xFFL) shl 24) or
                 ((buf[offset + 1].toLong() and 0xFFL) shl 16) or
                 ((buf[offset + 2].toLong() and 0xFFL) shl 8) or
                 (buf[offset + 3].toLong() and 0xFFL)
 
-        private fun rawPtsToUs(rawPts: Long): Long =
+        @VisibleForTesting
+        internal fun rawPtsToUs(rawPts: Long): Long =
             if (rawPts > PRE_ZERO_WRAP_THRESHOLD) 0L else (rawPts * 1_000L) / 90L
 
         /**
          * Finds the first offset inside `buf[0..limit)` where at least two consecutive
          * structurally valid `PG` segments chain together (`off + 13 + len` starts with `PG`).
          */
-        private fun findFirstValidatedPgOffset(buf: ByteArray, limit: Int): Int {
+        @VisibleForTesting
+        internal fun findFirstValidatedPgOffset(buf: ByteArray, limit: Int): Int {
             val maxStart = limit - PG_HEADER_BYTES * 2
             var i = 0
             while (i <= maxStart) {
@@ -673,7 +729,8 @@ internal class OrbisSupPgsExtractor(
             return -1
         }
 
-        private fun findFirstValidSegmentPts(buf: ByteArray, limit: Int): Long {
+        @VisibleForTesting
+        internal fun findFirstValidSegmentPts(buf: ByteArray, limit: Int): Long {
             val start = findFirstValidatedPgOffset(buf, limit)
             if (start < 0 || start + PG_HEADER_BYTES > limit) return C.TIME_UNSET
             val rawPts = readUint32Be(buf, start + 2)
@@ -684,7 +741,8 @@ internal class OrbisSupPgsExtractor(
          * Scans all `PCS (0x16)` segments from the first validated `PG` chain in `buf[0..limit)`.
          * Returns `(absoluteByteOffset, ptsUs)` pairs in stream order.
          */
-        private fun scanAllPcsInBuffer(
+        @VisibleForTesting
+        internal fun scanAllPcsInBuffer(
             buf: ByteArray,
             limit: Int,
             baseOffset: Long,

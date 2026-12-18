@@ -65,7 +65,12 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
     } catch (err) {
       if (!mounted) return;
       final strings = ref.read(appStringsProvider);
-      final serverType = ref.read(activeServerProvider)?.serverType;
+      final serverType = ref
+          .read(serverListProvider)
+          .value
+          ?.where((s) => s.id == widget.serverId)
+          .firstOrNull
+          ?.serverType;
       setState(() {
         _error = formatCoreError(err, strings, serverType: serverType);
         _loading = false;
@@ -84,11 +89,14 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
     final strings = ref.read(appStringsProvider);
     setState(() => _sharingFile = true);
     try {
-      final localPath = await NativeFileBridge.cacheViaTransferQueue(
-        ref: ref,
-        serverId: widget.serverId,
-        entry: widget.entry,
-      );
+      final isLocal = widget.serverId == kLocalServerId;
+      final localPath = isLocal
+          ? (_info?.url.isNotEmpty == true ? _info!.url : widget.entry.path)
+          : await NativeFileBridge.cacheViaTransferQueue(
+              ref: ref,
+              serverId: widget.serverId,
+              entry: widget.entry,
+            );
       final ok = await NativeFileBridge.shareFile(localPath: localPath);
       if (!ok && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -112,6 +120,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
     final scheme = theme.colorScheme;
     final strings = ref.watch(appStringsProvider);
     final isAndroid = !kIsWeb && Platform.isAndroid;
+    final isLocal = widget.serverId == kLocalServerId;
 
     return AlertDialog(
       shape: RoundedRectangleBorder(
@@ -158,7 +167,9 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (_info!.isDirect && _info!.url.length <= 1200)
+                    if (!isLocal &&
+                        _info!.isDirect &&
+                        _info!.url.length <= 1200)
                       Center(
                         child: Padding(
                           padding: const EdgeInsets.only(bottom: 12),
@@ -183,50 +194,70 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color:
-                            (_info!.requiresAuth
+                    Builder(
+                      builder: (context) {
+                        final hasHeaderWarning =
+                            !isLocal &&
+                            !_info!.requiresAuth &&
+                            !_info!.isDirect &&
+                            (_info!.warning?.isNotEmpty ?? false);
+                        final isAlert = _info!.requiresAuth || hasHeaderWarning;
+                        final bg =
+                            (isAlert
                                     ? scheme.errorContainer
                                     : scheme.primaryContainer)
-                                .withValues(alpha: 0.55),
-                        borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(
-                            _info!.requiresAuth
-                                ? Icons.lock_outline_rounded
-                                : Icons.verified_outlined,
-                            size: 16,
-                            color: _info!.requiresAuth
-                                ? scheme.onErrorContainer
-                                : scheme.onPrimaryContainer,
+                                .withValues(alpha: 0.55);
+                        final fg = isAlert
+                            ? scheme.onErrorContainer
+                            : scheme.onPrimaryContainer;
+                        return Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _info!.requiresAuth
-                                  ? (strings
-                                        .l10n
-                                        .webdavLinksRequireServerCredentials)
-                                  : (strings
-                                        .l10n
-                                        .openlistSignedDirectLinkWorks),
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: _info!.requiresAuth
-                                    ? scheme.onErrorContainer
-                                    : scheme.onPrimaryContainer,
-                              ),
+                          decoration: BoxDecoration(
+                            color: bg,
+                            borderRadius: BorderRadius.circular(
+                              AppTheme.radiusSm,
                             ),
                           ),
-                        ],
-                      ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                isLocal
+                                    ? Icons.folder_outlined
+                                    : _info!.requiresAuth
+                                    ? Icons.lock_outline_rounded
+                                    : hasHeaderWarning
+                                    ? Icons.warning_amber_rounded
+                                    : Icons.verified_outlined,
+                                size: 16,
+                                color: fg,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  isLocal
+                                      ? strings.l10n.localFilePathLabel
+                                      : _info!.requiresAuth
+                                      ? (strings
+                                            .l10n
+                                            .webdavLinksRequireServerCredentials)
+                                      : hasHeaderWarning
+                                      ? _info!.warning!
+                                      : (strings
+                                            .l10n
+                                            .openlistSignedDirectLinkWorks),
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: fg,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
                     const SizedBox(height: 14),
                     Wrap(

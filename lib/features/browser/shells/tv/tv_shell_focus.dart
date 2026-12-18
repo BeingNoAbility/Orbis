@@ -32,6 +32,7 @@ extension _TvShellFocus on _TvShellState {
       if (!mounted || _continueServerId != serverId) return;
       final filtered = items
           .where((item) {
+            if (item.remotePath.toLowerCase().endsWith('.epub')) return false;
             final pos = item.positionMs.toInt();
             final dur = item.durationMs.toInt();
             // Skip accidental sub-15s opens and nearly finished items (>= 95%).
@@ -44,7 +45,11 @@ extension _TvShellFocus on _TvShellState {
         _continueItems = filtered;
       });
     } catch (_) {
-      // Non-fatal: Continue Watching is an optional home enhancement.
+      if (mounted &&
+          _continueServerId == serverId &&
+          _continueItems.isNotEmpty) {
+        _updateState(() => _continueItems = const <PlaybackProgress>[]);
+      }
     }
   }
 
@@ -111,7 +116,9 @@ extension _TvShellFocus on _TvShellState {
         desiredOffset = (rowTop - 14.0).clamp(0.0, pos.maxScrollExtent);
       }
       if (desiredOffset != null && (desiredOffset - pos.pixels).abs() > 1.0) {
-        if (isRepeat || targetNode.context == null) {
+        if (isRepeat ||
+            targetNode.context == null ||
+            MediaQuery.disableAnimationsOf(context)) {
           _gridScrollController.jumpTo(desiredOffset);
         } else {
           unawaited(
@@ -328,17 +335,18 @@ extension _TvShellFocus on _TvShellState {
     // `_enterDir` / `_openFavoriteItem` / `_goUpDirectory` clear child memory);
     // returning via BACK restores the parent directory's remembered index.
     final serverId = ref.read(activeServerIdProvider);
-    final remembered = state.isSearching
+    final remembered = (state.isSearching || _selectedBucket != 'ALL')
         ? 0
         : (_focusMemory[_focusMemoryKey(serverId, state.path)] ?? 0);
     final targetIndex = remembered.clamp(0, visible.length - 1);
     _focusedIndexNotifier.value = targetIndex;
+    final inBucketStrip = _bucketNodes.any((n) => n.hasFocus);
     final shouldAcquireFocus =
         pathChanged ||
-        becameNonEmpty ||
-        finishedLoading ||
+        (finishedLoading && !inBucketStrip) ||
         searchingChanged ||
-        _loadingFocusNode.hasFocus;
+        _loadingFocusNode.hasFocus ||
+        (becameNonEmpty && !inBucketStrip);
     if (shouldAcquireFocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -533,6 +541,26 @@ extension _TvShellFocus on _TvShellState {
   }
 
   void _openFavoriteItem(FavoriteItem fav) {
+    final servers =
+        ref.read(serverListProvider).value ?? const <ServerConfig>[];
+    final strings = ref.read(appStringsProvider);
+    final isUnsupportedLocal = fav.serverId == kLocalServerId;
+    if (isUnsupportedLocal || !servers.any((s) => s.id == fav.serverId)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                isUnsupportedLocal
+                    ? strings.l10n.tvUnsupportedLocalSiteNotice
+                    : strings.l10n.siteRemovedCannotOpen,
+              ),
+            ),
+          );
+      }
+      return;
+    }
     final currentServerId = ref.read(activeServerIdProvider);
     if (currentServerId != fav.serverId) {
       ref.read(activeServerIdProvider.notifier).select(fav.serverId);

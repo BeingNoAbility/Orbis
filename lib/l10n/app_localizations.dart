@@ -5546,6 +5546,222 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Back when done'**
   String get tvPressBackWhenDone;
+
+  /// No description provided for @invalidServerUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Please enter a valid http:// or https:// server address.'**
+  String get invalidServerUrl;
+
+  /// No description provided for @localFilePathLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Local device file path'**
+  String get localFilePathLabel;
+
+  /// No description provided for @siteRemovedBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Site removed'**
+  String get siteRemovedBadge;
+
+  /// No description provided for @siteRemovedCannotOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'This site has been removed and can no longer be opened.'**
+  String get siteRemovedCannotOpen;
+
+  /// No description provided for @pdfPasswordPromptTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted PDF'**
+  String get pdfPasswordPromptTitle;
+
+  /// No description provided for @pdfPasswordPromptHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter PDF password'**
+  String get pdfPasswordPromptHint;
+
+  /// No description provided for @archiveBinaryEntryNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Binary file ({size}) cannot be previewed as plain text.'**
+  String archiveBinaryEntryNotice(Object size);
+
+  /// No description provided for @tapToShowControls.
+  ///
+  /// In en, this message translates to:
+  /// **'Show playback controls'**
+  String get tapToShowControls;
+
+  /// No description provided for @qrCodeSemanticLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Configuration QR code'**
+  String get qrCodeSemanticLabel;
+
+  /// No description provided for @sortAscending.
+  ///
+  /// In en, this message translates to:
+  /// **'Ascending'**
+  String get sortAscending;
+
+  /// No description provided for @sortDescending.
+  ///
+  /// In en, this message translates to:
+  /// **'Descending'**
+  String get sortDescending;
+
+  /// No description provided for @retryAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get retryAction;
+
+  /// No description provided for @unlockFolderAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock Folder'**
+  String get unlockFolderAction;
+
+  /// No description provided for @verifyTwoFactorAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Verify 2FA'**
+  String get verifyTwoFactorAction;
+
+  /// No description provided for @noSavedAdminPasswordHint.
+  ///
+  /// In en, this message translates to:
+  /// **'No saved admin password available to embed.'**
+  String get noSavedAdminPasswordHint;
+
+  /// No description provided for @tvUnsupportedLocalSiteNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Local storage favorites from another device cannot be opened on TV.'**
+  String get tvUnsupportedLocalSiteNotice;
+
+  /// No description provided for @editAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit'**
+  String get editAction;
+
+  /// No description provided for @noOpenListSiteYet.
+  ///
+  /// In en, this message translates to:
+  /// **'No OpenList site yet'**
+  String get noOpenListSiteYet;
+
+  /// No description provided for @noOpenListSiteOfflineHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Add an OpenList site to view and manage cloud offline download tasks here.'**
+  String get noOpenListSiteOfflineHint;
+
+  /// No description provided for @noServerSelectedError.
+  ///
+  /// In en, this message translates to:
+  /// **'No server selected'**
+  String get noServerSelectedError;
+
+  /// No description provided for @failedToLoadImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load image: {error}'**
+  String failedToLoadImage(Object error);
+
+  /// No description provided for @failedToLoadSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load subtitle'**
+  String get failedToLoadSubtitle;
+
+  /// No description provided for @formatPdfDocument.
+  ///
+  /// In en, this message translates to:
+  /// **'PDF Document'**
+  String get formatPdfDocument;
+
+  /// No description provided for @formatEpubEbook.
+  ///
+  /// In en, this message translates to:
+  /// **'EPUB eBook'**
+  String get formatEpubEbook;
+
+  /// No description provided for @formatArchiveNonZip.
+  ///
+  /// In en, this message translates to:
+  /// **'Archive (Non-ZIP)'**
+  String get formatArchiveNonZip;
+
+  /// No description provided for @formatBinaryFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Binary / File'**
+  String get formatBinaryFile;
+
+  /// No description provided for @subtitleCodepageAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto (UTF-8 / GBK / Big5)'**
+  String get subtitleCodepageAuto;
+
+  /// No description provided for @noPlayerAvailable.
+  ///
+  /// In en, this message translates to:
+  /// **'No player available'**
+  String get noPlayerAvailable;
+
+  /// No description provided for @hardwareDecodingOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Hardware decoding ON'**
+  String get hardwareDecodingOn;
+
+  /// No description provided for @softwareDecodingOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Software decoding ON'**
+  String get softwareDecodingOn;
+
+  /// No description provided for @externalSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'External subtitle'**
+  String get externalSubtitle;
+
+  /// No description provided for @trackLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Track {id}'**
+  String trackLabel(Object id);
+
+  /// No description provided for @anomalyDecoderFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Switched to a compatible audio track'**
+  String get anomalyDecoderFallback;
+
+  /// No description provided for @anomalyDecoderFallbackCodec.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio codec ({codec}) unsupported — switched to a compatible track'**
+  String anomalyDecoderFallbackCodec(Object codec);
+
+  /// No description provided for @anomalyDecoderFallbackTrack.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio codec ({codec}) unsupported — switched to {track}'**
+  String anomalyDecoderFallbackTrack(Object codec, Object track);
+
+  /// No description provided for @anomalyDecoderFallbackTrackMedia3.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio codec ({codec}) unsupported — switched to {track} (switch to Media3 for native decoding)'**
+  String anomalyDecoderFallbackTrackMedia3(Object codec, Object track);
 }
 
 class _AppLocalizationsDelegate

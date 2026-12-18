@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/platform/form_factor.dart';
+import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/platform/shortcut_matcher.dart';
@@ -37,7 +38,6 @@ import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/features/transfers/offline_download_dialog.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
-import 'package:path/path.dart' as p;
 
 /// Wide-window 2B Modern Frosted / Fluent Mica Explorer shell:
 /// - Ambient Mica gradient canvas with floating frosted-glass panels
@@ -90,7 +90,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   bool _inspectorOpen = false;
   bool _splitViewOpen = false;
   bool _showHiddenFiles = false;
+  bool _narrowPrimarySearchOpen = false;
   bool _restoringTabServer = false;
+  bool _applyingNavEntry = false;
   String _splitServerId = kLocalServerId;
   String _splitPath = '/';
   DateTime? _lastEntryMenuAt;
@@ -159,6 +161,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   void _updateState(VoidCallback fn) => setState(fn);
 
+  bool _isAnyTextFieldFocused() {
+    if (_searchFocus.hasFocus) return true;
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    if (ctx == null) return false;
+    return ctx.widget is EditableText ||
+        ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen<BrowserState>(browserProvider, (prev, next) {
@@ -222,12 +232,15 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       _syncNavHistory(state);
     }
     final inFiles = _section == DesktopContentSection.files;
+    final visibleEntries = inFiles
+        ? _visibleEntries(state)
+        : const <FileEntry>[];
     final selected = inFiles ? _selectedEntries(state) : const <FileEntry>[];
     final inspectedEntry = inFiles
         ? (selected.length == 1
               ? selected.first
-              : (selected.isEmpty && state.entries.isNotEmpty
-                    ? state.entries.first
+              : (selected.isEmpty && visibleEntries.isNotEmpty
+                    ? visibleEntries.first
                     : null))
         : null;
 
@@ -243,21 +256,21 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           'newTab',
           const SingleActivator(LogicalKeyboardKey.keyT, control: true),
         ): () {
-          if (!_searchFocus.hasFocus) _openNewTab();
+          if (!_isAnyTextFieldFocused()) _openNewTab();
         },
         const SingleActivator(LogicalKeyboardKey.keyT, meta: true): () {
-          if (!_searchFocus.hasFocus) _openNewTab();
+          if (!_isAnyTextFieldFocused()) _openNewTab();
         },
         bind(
           'closeTab',
           const SingleActivator(LogicalKeyboardKey.keyW, control: true),
         ): () {
-          if (!_searchFocus.hasFocus && _tabs.length > 1) {
+          if (!_isAnyTextFieldFocused() && _tabs.length > 1) {
             _closeTab(_activeTabIndex);
           }
         },
         const SingleActivator(LogicalKeyboardKey.keyW, meta: true): () {
-          if (!_searchFocus.hasFocus && _tabs.length > 1) {
+          if (!_isAnyTextFieldFocused() && _tabs.length > 1) {
             _closeTab(_activeTabIndex);
           }
         },
@@ -289,8 +302,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                 )),
                               )
                               .value ??
-                          defaultAccountPermissions)
-                    : defaultAccountPermissions;
+                          loadingReadOnlyPermissions)
+                    : loadingReadOnlyPermissions;
                 final canCopyToSplit =
                     showSplit &&
                     activeServerId != null &&
@@ -571,67 +584,26 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                     required String srcDir,
                                     required List<String> names,
                                     required bool isMove,
-                                  }) async {
-                                    final dstSid = ref.read(
-                                      activeServerIdProvider,
-                                    );
-                                    if (dstSid == null) return false;
-                                    final outcome =
-                                        await BrowserEntryActions.transferWithConflictResolution(
-                                          context,
-                                          ref,
-                                          srcServerId: srcServerId,
-                                          srcDir: srcDir,
-                                          dstServerId: dstSid,
-                                          dstDir: ref
-                                              .read(browserProvider)
-                                              .path,
-                                          names: names,
-                                          isMove: isMove,
-                                          openTransferDrawer: true,
-                                        );
-                                    if (outcome.cancelled || outcome.hasError) {
-                                      return false;
-                                    }
-                                    if (context.mounted) {
-                                      final s = ref.read(appStringsProvider);
-                                      if (outcome.executedCount == 0 &&
-                                          outcome.skippedCount > 0) {
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(
-                                              SnackBar(
-                                                content: Text(
-                                                  s.l10n.conflictAllSkipped(
-                                                    outcome.skippedCount,
-                                                  ),
-                                                ),
-                                              ),
-                                            );
-                                      } else if (outcome.executedCount > 0) {
-                                        ScaffoldMessenger.of(
-                                          context,
-                                        ).showSnackBar(
-                                          SnackBar(
-                                            content: Text(
-                                              outcome.queuedTasks > 0
-                                                  ? s.l10n
-                                                        .queuedFileSForTransfer(
-                                                          outcome.queuedTasks,
-                                                        )
-                                                  : isMove
-                                                  ? s.l10n.movedItemSHere(
-                                                      outcome.executedCount,
-                                                    )
-                                                  : s.l10n.copiedItemSHere(
-                                                      outcome.executedCount,
-                                                    ),
-                                            ),
-                                          ),
-                                        );
-                                      }
-                                    }
-                                    return outcome.executedCount > 0;
-                                  },
+                                  }) => _transferEntriesToPrimary(
+                                    context,
+                                    srcServerId: srcServerId,
+                                    entriesByDir: <String, List<String>>{
+                                      srcDir: names,
+                                    },
+                                    isMove: isMove,
+                                  ),
+                              onTransferGroupsToPrimary:
+                                  ({
+                                    required String srcServerId,
+                                    required Map<String, List<String>>
+                                    entriesByDir,
+                                    required bool isMove,
+                                  }) => _transferEntriesToPrimary(
+                                    context,
+                                    srcServerId: srcServerId,
+                                    entriesByDir: entriesByDir,
+                                    isMove: isMove,
+                                  ),
                               onClose: () =>
                                   setState(() => _splitViewOpen = false),
                             ),
@@ -701,9 +673,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                         inspectedEntry,
                                       ]),
                                     ),
-                              onBatchDownload: () => unawaited(
-                                _batchDownload(context, ref, selected),
-                              ),
+                              onBatchDownload:
+                                  ref.watch(isLocalStorageActiveProvider)
+                                  ? null
+                                  : () => unawaited(
+                                      _batchDownload(context, ref, selected),
+                                    ),
                               onBatchDelete: () => unawaited(
                                 _confirmAndDelete(context, selected),
                               ),

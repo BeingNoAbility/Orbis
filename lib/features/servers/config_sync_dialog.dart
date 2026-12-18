@@ -50,6 +50,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
   int _exportBytes = 0;
   bool _buildingExport = true;
   String? _exportNotice;
+  int _exportSeq = 0;
 
   // Import state
   final TextEditingController _importController = TextEditingController();
@@ -102,24 +103,45 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
   }
 
   Future<void> _rebuildExport() async {
-    setState(() => _buildingExport = true);
-    final servers =
-        ref.read(serverListProvider).value ?? const <ServerConfig>[];
-    final secretStore = ref.read(secretStoreProvider);
-    final settings = ref.read(appSettingsProvider);
-    final payload = await ConfigSyncService.exportBundle(
-      servers: servers,
-      secretStore: secretStore,
-      settings: settings,
-      includePasswords: _includePasswords,
-      includeSettings: _includeSettings,
-    );
-    if (!mounted) return;
+    final seq = ++_exportSeq;
+    final includePasswords = _includePasswords;
+    final includeSettings = _includeSettings;
     setState(() {
-      _exportJson = payload;
-      _exportBytes = utf8.encode(payload).length;
-      _buildingExport = false;
+      _buildingExport = true;
+      if (!includePasswords) {
+        // Clear any previously rendered plaintext bundle immediately when the
+        // password switch is turned off so secrets cannot linger or be copied.
+        _exportJson = '';
+        _exportBytes = 0;
+      }
     });
+    try {
+      final servers =
+          ref.read(serverListProvider).value ?? const <ServerConfig>[];
+      final secretStore = ref.read(secretStoreProvider);
+      final settings = ref.read(appSettingsProvider);
+      final payload = await ConfigSyncService.exportBundle(
+        servers: servers,
+        secretStore: secretStore,
+        settings: settings,
+        includePasswords: includePasswords,
+        includeSettings: includeSettings,
+      );
+      if (!mounted || seq != _exportSeq) return;
+      setState(() {
+        _exportJson = payload;
+        _exportBytes = utf8.encode(payload).length;
+        _buildingExport = false;
+      });
+    } catch (error) {
+      if (!mounted || seq != _exportSeq) return;
+      setState(() {
+        _exportJson = '';
+        _exportBytes = 0;
+        _buildingExport = false;
+        _exportNotice = error.toString();
+      });
+    }
   }
 
   Future<void> _copyExport() async {
@@ -331,31 +353,44 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
           },
         ),
         if (_includePasswords)
-          Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.amber.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.amber.withValues(alpha: 0.45)),
-            ),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.warning_amber_rounded,
-                  color: Colors.amber,
-                  size: 18,
+          Builder(
+            builder: (context) {
+              final isDark = Theme.of(context).brightness == Brightness.dark;
+              final warningAccent = isDark
+                  ? const Color(0xFFFBBF24)
+                  : const Color(0xFFB45309);
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    AppStrings.l10nFor(zh)
-                        .exportBundleCurrentlyContainsPlaintext,
-                    style: const TextStyle(fontSize: 12),
+                decoration: BoxDecoration(
+                  color: warningAccent.withValues(alpha: isDark ? 0.14 : 0.10),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: warningAccent.withValues(alpha: 0.55),
                   ),
                 ),
-              ],
-            ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      color: warningAccent,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        AppStrings.l10nFor(zh)
+                            .exportBundleCurrentlyContainsPlaintext,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
         SwitchListTile(
           dense: true,
@@ -431,7 +466,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
           runSpacing: 8,
           children: [
             FilledButton.icon(
-              onPressed: _buildingExport
+              onPressed: _buildingExport || _exportJson.isEmpty
                   ? null
                   : () => unawaited(_copyExport()),
               icon: const Icon(Icons.copy_rounded, size: 16),
@@ -439,7 +474,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
             ),
             if (_isDesktopFilePickerSupported)
               OutlinedButton.icon(
-                onPressed: _buildingExport
+                onPressed: _buildingExport || _exportJson.isEmpty
                     ? null
                     : () => unawaited(_saveExportFile()),
                 icon: const Icon(Icons.save_alt_rounded, size: 16),
@@ -546,7 +581,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
         _exportJson.isNotEmpty &&
         _exportBytes <= kOrbisSyncQrMaxBytes;
     final exportActions = <FocusNode>[
-      if (!_buildingExport) _tvCopyNode,
+      if (!_buildingExport && _exportJson.isNotEmpty) _tvCopyNode,
       _tvCloseNode,
     ];
     final importActions = <FocusNode>[
@@ -566,6 +601,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
     }) {
       return TvFocusableSurface(
         focusNode: focusNode,
+        toggled: value,
         borderRadius: 14,
         borderWidth: 2.2,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

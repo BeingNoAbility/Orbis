@@ -212,98 +212,104 @@ class FileListTile extends StatelessWidget {
           ),
         ),
       );
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        child: Material(
-          color: selected
-              ? scheme.primary.withValues(alpha: 0.14)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-          child: Container(
-            height: touchFriendly ? 50 : AppTheme.desktopRowHeight,
-            padding: const EdgeInsets.only(right: 10),
-            decoration: selected
-                ? BoxDecoration(
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    border: Border.all(
-                      color: scheme.primary.withValues(alpha: 0.32),
-                    ),
-                  )
-                : null,
-            child: Row(
-              children: [
-                Expanded(
-                  child: onActivate == null
-                      ? rowBody
-                      : CallbackShortcuts(
-                          bindings: <ShortcutActivator, VoidCallback>{
-                            const SingleActivator(LogicalKeyboardKey.enter):
-                                onActivate!,
-                            const SingleActivator(
-                              LogicalKeyboardKey.numpadEnter,
-                            ): onActivate!,
-                          },
-                          child: rowBody,
-                        ),
-                ),
-                SizedBox(
-                  width: 40,
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: menu ?? const SizedBox.shrink(),
+      return Semantics(
+        selected: selected,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          child: Material(
+            color: selected
+                ? scheme.primary.withValues(alpha: 0.14)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            child: Container(
+              height: touchFriendly ? 50 : AppTheme.desktopRowHeight,
+              padding: const EdgeInsets.only(right: 10),
+              decoration: selected
+                  ? BoxDecoration(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                      border: Border.all(
+                        color: scheme.primary.withValues(alpha: 0.32),
+                      ),
+                    )
+                  : null,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: onActivate == null
+                        ? rowBody
+                        : CallbackShortcuts(
+                            bindings: <ShortcutActivator, VoidCallback>{
+                              const SingleActivator(LogicalKeyboardKey.enter):
+                                  onActivate!,
+                              const SingleActivator(
+                                LogicalKeyboardKey.numpadEnter,
+                              ): onActivate!,
+                            },
+                            child: rowBody,
+                          ),
                   ),
-                ),
-              ],
+                  SizedBox(
+                    width: 40,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: menu ?? const SizedBox.shrink(),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
       );
     }
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-      child: Material(
-        color: selected
-            ? scheme.primary.withValues(alpha: 0.14)
-            : AppTheme.panelSurface(context).withValues(alpha: 0.58),
-        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-        child: ListTile(
-          onTap: onTap,
-          selected: selected,
-          dense: false,
-          minVerticalPadding: 10,
-          contentPadding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            side: BorderSide(
-              color: selected
-                  ? scheme.primary.withValues(alpha: 0.38)
-                  : scheme.outlineVariant.withValues(alpha: 0.25),
-            ),
-          ),
-          leading: FileTypeBadge(fileType: entry.fileType, size: 42),
-          title: Text(
-            entry.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              fontWeight: entry.isDir ? FontWeight.w600 : FontWeight.w500,
-            ),
-          ),
-          subtitle: Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              entry.isDir
-                  ? '${effectiveStrings.folder}  ·  ${formatModifiedAt(entry.modifiedAt)}'
-                  : '${formatFileSize(entry.size)}  ·  ${formatModifiedAt(entry.modifiedAt)}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
+    return Semantics(
+      selected: selected,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+        child: Material(
+          color: selected
+              ? scheme.primary.withValues(alpha: 0.14)
+              : AppTheme.panelSurface(context).withValues(alpha: 0.58),
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          child: ListTile(
+            onTap: onTap,
+            selected: selected,
+            dense: false,
+            minVerticalPadding: 10,
+            contentPadding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              side: BorderSide(
+                color: selected
+                    ? scheme.primary.withValues(alpha: 0.38)
+                    : scheme.outlineVariant.withValues(alpha: 0.25),
               ),
             ),
+            leading: FileTypeBadge(fileType: entry.fileType, size: 42),
+            title: Text(
+              entry.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                fontWeight: entry.isDir ? FontWeight.w600 : FontWeight.w500,
+              ),
+            ),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                entry.isDir
+                    ? '${effectiveStrings.folder}  ·  ${formatModifiedAt(entry.modifiedAt)}'
+                    : '${formatFileSize(entry.size)}  ·  ${formatModifiedAt(entry.modifiedAt)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            trailing: menu,
           ),
-          trailing: menu,
         ),
       ),
     );

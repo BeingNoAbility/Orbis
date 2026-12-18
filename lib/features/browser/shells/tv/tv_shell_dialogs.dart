@@ -202,6 +202,7 @@ class _TvSiteManagerDialog extends ConsumerStatefulWidget {
 }
 
 class _TvSiteManagerDialogState extends ConsumerState<_TvSiteManagerDialog> {
+  final ScrollController _listScrollController = ScrollController();
   final List<List<FocusNode>> _rowNodes = <List<FocusNode>>[];
   final FocusNode _scanBtnNode = FocusNode(debugLabel: 'tv-site-scan');
   final FocusNode _addBtnNode = FocusNode(debugLabel: 'tv-site-add');
@@ -233,6 +234,7 @@ class _TvSiteManagerDialogState extends ConsumerState<_TvSiteManagerDialog> {
 
   @override
   void dispose() {
+    _listScrollController.dispose();
     for (final row in _rowNodes) {
       for (final node in row) {
         node.dispose();
@@ -259,7 +261,24 @@ class _TvSiteManagerDialogState extends ConsumerState<_TvSiteManagerDialog> {
       return;
     }
     final safeCol = colIndex.clamp(0, _rowNodes[rowIndex].length - 1);
-    TvLinearFocusHelper.focusAndReveal(_rowNodes[rowIndex][safeCol]);
+    final node = _rowNodes[rowIndex][safeCol];
+    if (node.context != null) {
+      TvLinearFocusHelper.focusAndReveal(node);
+      return;
+    }
+    if (_listScrollController.hasClients) {
+      final pos = _listScrollController.position;
+      final avgExtent =
+          (pos.maxScrollExtent + pos.viewportDimension) /
+          math.max(1, _rowNodes.length);
+      final desired = (rowIndex * avgExtent - pos.viewportDimension * 0.35)
+          .clamp(0.0, pos.maxScrollExtent);
+      _listScrollController.jumpTo(desired);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || rowIndex >= _rowNodes.length) return;
+      TvLinearFocusHelper.focusAndReveal(_rowNodes[rowIndex][safeCol]);
+    });
   }
 
   Future<void> _editSite(ServerConfig server, int rowIndex) async {
@@ -345,7 +364,7 @@ class _TvSiteManagerDialogState extends ConsumerState<_TvSiteManagerDialog> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (initialRow >= 0 && initialRow < _rowNodes.length) {
-          TvLinearFocusHelper.focusAndReveal(_rowNodes[initialRow][0]);
+          _focusRowOrFooter(initialRow, 0);
         } else {
           TvLinearFocusHelper.focusAndReveal(_scanBtnNode);
         }
@@ -417,227 +436,308 @@ class _TvSiteManagerDialogState extends ConsumerState<_TvSiteManagerDialog> {
                   )
                 else
                   Flexible(
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      itemCount: servers.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 8),
-                      itemBuilder: (context, index) {
-                        final server = servers[index];
-                        final isActive = server.id == activeId;
-                        final row = _rowNodes[index];
-                        return Row(
-                          children: [
-                            Expanded(
-                              child: TvFocusableSurface(
-                                focusNode: row[0],
-                                autofocus: index == initialRow,
-                                height: 62,
-                                borderRadius: 14,
-                                borderWidth: 2,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 8,
-                                ),
-                                backgroundColor: isActive
-                                    ? AppTheme.focusRing.withValues(alpha: 0.16)
-                                    : Colors.white.withValues(alpha: 0.05),
-                                focusedBackgroundColor: AppTheme.focusRing
-                                    .withValues(alpha: 0.28),
-                                borderColor: isActive
-                                    ? AppTheme.focusRing.withValues(alpha: 0.55)
-                                    : Colors.white.withValues(alpha: 0.10),
-                                focusedBorderColor: Colors.white,
-                                onDirectionalKey: (e) =>
-                                    TvLinearFocusHelper.handleRowKey(
-                                      e,
-                                      current: row[0],
-                                      nodes: row,
-                                      onMoveUp: index > 0
-                                          ? () =>
-                                                _focusRowOrFooter(index - 1, 0)
-                                          : null,
-                                      onMoveDown: () =>
-                                          _focusRowOrFooter(index + 1, 0),
-                                      clampHorizontal: true,
-                                      clampUp: true,
-                                      clampDown: true,
-                                    ),
-                                onPressed: () {
-                                  ref
-                                      .read(activeServerIdProvider.notifier)
-                                      .select(server.id);
-                                  Navigator.of(context)
-                                      .pop(_TvSiteManagerResult.switched);
-                                },
-                                builder: (_, focused) => Row(
-                                  children: [
-                                    Icon(
-                                      server.serverType == ServerType.openList
-                                          ? Icons.cloud_outlined
-                                          : Icons.storage_rounded,
-                                      size: 20,
-                                      color: focused || isActive
-                                          ? AppTheme.focusRing
-                                          : Colors.white70,
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          Text(
-                                            server.name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.w700,
-                                              fontSize: 15,
+                    child: SingleChildScrollView(
+                      controller: _listScrollController,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (
+                            var index = 0;
+                            index < servers.length;
+                            index++
+                          ) ...[
+                            if (index > 0) const SizedBox(height: 8),
+                            Builder(
+                              builder: (context) {
+                                final server = servers[index];
+                                final isActive = server.id == activeId;
+                                final row = _rowNodes[index];
+                                return IntrinsicHeight(
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Expanded(
+                                        child: ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                            minHeight: 62,
+                                          ),
+                                          child: TvFocusableSurface(
+                                            focusNode: row[0],
+                                            autofocus: index == initialRow,
+                                            borderRadius: 14,
+                                            borderWidth: 2,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 14,
+                                              vertical: 8,
+                                            ),
+                                            backgroundColor: isActive
+                                                ? AppTheme.focusRing.withValues(
+                                                    alpha: 0.16,
+                                                  )
+                                                : Colors.white.withValues(
+                                                    alpha: 0.05,
+                                                  ),
+                                            focusedBackgroundColor: AppTheme
+                                                .focusRing
+                                                .withValues(alpha: 0.28),
+                                            borderColor: isActive
+                                                ? AppTheme.focusRing.withValues(
+                                                    alpha: 0.55,
+                                                  )
+                                                : Colors.white.withValues(
+                                                    alpha: 0.10,
+                                                  ),
+                                            focusedBorderColor: Colors.white,
+                                            onDirectionalKey: (e) =>
+                                                TvLinearFocusHelper.handleRowKey(
+                                                  e,
+                                                  current: row[0],
+                                                  nodes: row,
+                                                  onMoveUp: index > 0
+                                                      ? () => _focusRowOrFooter(
+                                                          index - 1,
+                                                          0,
+                                                        )
+                                                      : null,
+                                                  onMoveDown: () =>
+                                                      _focusRowOrFooter(
+                                                        index + 1,
+                                                        0,
+                                                      ),
+                                                  clampHorizontal: true,
+                                                  clampUp: true,
+                                                  clampDown: true,
+                                                ),
+                                            onPressed: () {
+                                              ref
+                                                  .read(
+                                                    activeServerIdProvider
+                                                        .notifier,
+                                                  )
+                                                  .select(server.id);
+                                              Navigator.of(context).pop(
+                                                _TvSiteManagerResult.switched,
+                                              );
+                                            },
+                                            builder: (_, focused) => Row(
+                                              children: [
+                                                Icon(
+                                                  server.serverType ==
+                                                          ServerType.openList
+                                                      ? Icons.cloud_outlined
+                                                      : Icons.storage_rounded,
+                                                  size: 20,
+                                                  color: focused || isActive
+                                                      ? AppTheme.focusRing
+                                                      : Colors.white70,
+                                                ),
+                                                const SizedBox(width: 12),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    mainAxisAlignment:
+                                                        MainAxisAlignment
+                                                            .center,
+                                                    children: [
+                                                      Text(
+                                                        server.name,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: const TextStyle(
+                                                          color: Colors.white,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          fontSize: 15,
+                                                        ),
+                                                      ),
+                                                      Text(
+                                                        server.baseUrl,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: const TextStyle(
+                                                          color: Colors.white60,
+                                                          fontSize: 12,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                if (isActive) ...[
+                                                  const SizedBox(width: 8),
+                                                  const Icon(
+                                                    Icons.check_circle_rounded,
+                                                    size: 20,
+                                                    color: AppTheme.focusRing,
+                                                  ),
+                                                ],
+                                              ],
                                             ),
                                           ),
-                                          Text(
-                                            server.baseUrl,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white60,
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                        ],
+                                        ),
                                       ),
-                                    ),
-                                    if (isActive) ...[
                                       const SizedBox(width: 8),
-                                      const Icon(
-                                        Icons.check_circle_rounded,
-                                        size: 20,
-                                        color: AppTheme.focusRing,
+                                      ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          minHeight: 62,
+                                        ),
+                                        child: TvFocusableSurface(
+                                          focusNode: row[1],
+                                          tooltip: strings.editSite,
+                                          width: 72,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 4,
+                                            vertical: 6,
+                                          ),
+                                          borderRadius: 14,
+                                          borderWidth: 2,
+                                          backgroundColor: Colors.white
+                                              .withValues(alpha: 0.06),
+                                          focusedBackgroundColor: AppTheme
+                                              .focusRing
+                                              .withValues(alpha: 0.28),
+                                          borderColor: Colors.white.withValues(
+                                            alpha: 0.10,
+                                          ),
+                                          focusedBorderColor: Colors.white,
+                                          onDirectionalKey: (e) =>
+                                              TvLinearFocusHelper.handleRowKey(
+                                                e,
+                                                current: row[1],
+                                                nodes: row,
+                                                onMoveUp: index > 0
+                                                    ? () => _focusRowOrFooter(
+                                                        index - 1,
+                                                        1,
+                                                      )
+                                                    : null,
+                                                onMoveDown: () =>
+                                                    _focusRowOrFooter(
+                                                      index + 1,
+                                                      1,
+                                                    ),
+                                                clampHorizontal: true,
+                                                clampUp: true,
+                                                clampDown: true,
+                                              ),
+                                          onPressed: () => unawaited(
+                                            _editSite(server, index),
+                                          ),
+                                          builder: (_, focused) => Column(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              Icon(
+                                                Icons.edit_outlined,
+                                                size: 18,
+                                                color: focused
+                                                    ? Colors.white
+                                                    : Colors.white70,
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                strings.l10n.editAction,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: focused
+                                                      ? Colors.white
+                                                      : Colors.white70,
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          minHeight: 62,
+                                        ),
+                                        child: TvFocusableSurface(
+                                          focusNode: row[2],
+                                          tooltip: strings.delete,
+                                          width: 72,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 4,
+                                            vertical: 6,
+                                          ),
+                                          borderRadius: 14,
+                                          borderWidth: 2,
+                                          backgroundColor: const Color(
+                                            0xFFEF4444,
+                                          ).withValues(alpha: 0.14),
+                                          focusedBackgroundColor: const Color(
+                                            0xFFDC2626,
+                                          ),
+                                          borderColor: const Color(0xFFEF4444)
+                                              .withValues(alpha: 0.34),
+                                          focusedBorderColor: Colors.white,
+                                          onDirectionalKey: (e) =>
+                                              TvLinearFocusHelper.handleRowKey(
+                                                e,
+                                                current: row[2],
+                                                nodes: row,
+                                                onMoveUp: index > 0
+                                                    ? () => _focusRowOrFooter(
+                                                        index - 1,
+                                                        2,
+                                                      )
+                                                    : null,
+                                                onMoveDown: () =>
+                                                    _focusRowOrFooter(
+                                                      index + 1,
+                                                      2,
+                                                    ),
+                                                clampHorizontal: true,
+                                                clampUp: true,
+                                                clampDown: true,
+                                              ),
+                                          onPressed: () => unawaited(
+                                            _deleteSite(server, index),
+                                          ),
+                                          builder: (_, focused) => Column(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              Icon(
+                                                Icons.delete_outline_rounded,
+                                                size: 18,
+                                                color: focused
+                                                    ? Colors.white
+                                                    : const Color(0xFFFCA5A5),
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                strings.delete,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: focused
+                                                      ? Colors.white
+                                                      : const Color(0xFFFCA5A5),
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
                                       ),
                                     ],
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            TvFocusableSurface(
-                              focusNode: row[1],
-                              tooltip: strings.editSite,
-                              height: 62,
-                              width: 72,
-                              borderRadius: 14,
-                              borderWidth: 2,
-                              backgroundColor: Colors.white.withValues(
-                                alpha: 0.06,
-                              ),
-                              focusedBackgroundColor: AppTheme.focusRing
-                                  .withValues(alpha: 0.28),
-                              borderColor: Colors.white.withValues(alpha: 0.10),
-                              focusedBorderColor: Colors.white,
-                              onDirectionalKey: (e) =>
-                                  TvLinearFocusHelper.handleRowKey(
-                                    e,
-                                    current: row[1],
-                                    nodes: row,
-                                    onMoveUp: index > 0
-                                        ? () => _focusRowOrFooter(index - 1, 1)
-                                        : null,
-                                    onMoveDown: () =>
-                                        _focusRowOrFooter(index + 1, 1),
-                                    clampHorizontal: true,
-                                    clampUp: true,
-                                    clampDown: true,
                                   ),
-                              onPressed: () =>
-                                  unawaited(_editSite(server, index)),
-                              builder: (_, focused) => Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(
-                                    Icons.edit_outlined,
-                                    size: 18,
-                                    color: focused
-                                        ? Colors.white
-                                        : Colors.white70,
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    strings.isZh ? '编辑' : 'Edit',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: focused
-                                          ? Colors.white
-                                          : Colors.white70,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            TvFocusableSurface(
-                              focusNode: row[2],
-                              tooltip: strings.delete,
-                              height: 62,
-                              width: 72,
-                              borderRadius: 14,
-                              borderWidth: 2,
-                              backgroundColor: const Color(0xFFEF4444)
-                                  .withValues(alpha: 0.14),
-                              focusedBackgroundColor: const Color(0xFFDC2626),
-                              borderColor: const Color(0xFFEF4444)
-                                  .withValues(alpha: 0.34),
-                              focusedBorderColor: Colors.white,
-                              onDirectionalKey: (e) =>
-                                  TvLinearFocusHelper.handleRowKey(
-                                    e,
-                                    current: row[2],
-                                    nodes: row,
-                                    onMoveUp: index > 0
-                                        ? () => _focusRowOrFooter(index - 1, 2)
-                                        : null,
-                                    onMoveDown: () =>
-                                        _focusRowOrFooter(index + 1, 2),
-                                    clampHorizontal: true,
-                                    clampUp: true,
-                                    clampDown: true,
-                                  ),
-                              onPressed: () =>
-                                  unawaited(_deleteSite(server, index)),
-                              builder: (_, focused) => Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(
-                                    Icons.delete_outline_rounded,
-                                    size: 18,
-                                    color: focused
-                                        ? Colors.white
-                                        : const Color(0xFFFCA5A5),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    strings.delete,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: focused
-                                          ? Colors.white
-                                          : const Color(0xFFFCA5A5),
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                );
+                              },
                             ),
                           ],
-                        );
-                      },
+                        ],
+                      ),
                     ),
                   ),
                 const SizedBox(height: 16),
@@ -988,6 +1088,7 @@ class _TvFavoritesDialog extends ConsumerStatefulWidget {
 }
 
 class _TvFavoritesDialogState extends ConsumerState<_TvFavoritesDialog> {
+  final ScrollController _favScrollController = ScrollController();
   final FocusNode _pinFocusedNode = FocusNode(debugLabel: 'tv-fav-pin-focused');
   final FocusNode _pinFolderNode = FocusNode(debugLabel: 'tv-fav-pin-folder');
   final FocusNode _closeNode = FocusNode(debugLabel: 'tv-fav-close');
@@ -1012,6 +1113,7 @@ class _TvFavoritesDialogState extends ConsumerState<_TvFavoritesDialog> {
 
   @override
   void dispose() {
+    _favScrollController.dispose();
     _pinFocusedNode.dispose();
     _pinFolderNode.dispose();
     _closeNode.dispose();
@@ -1033,7 +1135,7 @@ class _TvFavoritesDialogState extends ConsumerState<_TvFavoritesDialog> {
     final validFavorites = library.favorites
         .where(
           (f) =>
-              f.serverId == kLocalServerId ||
+              f.serverId != kLocalServerId &&
               servers.any((s) => s.id == f.serverId),
         )
         .toList(growable: false);
@@ -1057,11 +1159,38 @@ class _TvFavoritesDialogState extends ConsumerState<_TvFavoritesDialog> {
       <FocusNode>[_closeNode],
     ];
 
+    var rowCursor = 0;
+    final pinFocusedRowIdx = showPinFocused ? rowCursor++ : -1;
+    final pinFolderRowIdx = showPinFolder ? rowCursor++ : -1;
+    final favStartRowIdx = rowCursor;
+    final closeRowIdx = favStartRowIdx + _favRowNodes.length;
+
     void moveVertical(int currentRowIndex, int delta, int col) {
       final nextRow = currentRowIndex + delta;
       if (nextRow < 0 || nextRow >= allRows.length) return;
       final row = allRows[nextRow];
-      TvLinearFocusHelper.focusAndReveal(row[col.clamp(0, row.length - 1)]);
+      final safeCol = col.clamp(0, row.length - 1);
+      final targetNode = row[safeCol];
+      if (targetNode.context != null) {
+        TvLinearFocusHelper.focusAndReveal(targetNode);
+        return;
+      }
+      if (nextRow >= favStartRowIdx &&
+          nextRow < closeRowIdx &&
+          _favScrollController.hasClients) {
+        final favIdx = nextRow - favStartRowIdx;
+        final pos = _favScrollController.position;
+        final avgExtent =
+            (pos.maxScrollExtent + pos.viewportDimension) /
+            math.max(1, _favRowNodes.length);
+        final desired = (favIdx * avgExtent - pos.viewportDimension * 0.35)
+            .clamp(0.0, pos.maxScrollExtent);
+        _favScrollController.jumpTo(desired);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || favIdx >= _favRowNodes.length) return;
+          TvLinearFocusHelper.focusAndReveal(_favRowNodes[favIdx][safeCol]);
+        });
+      }
     }
 
     final firstTarget = allRows.first.first;
@@ -1071,12 +1200,6 @@ class _TvFavoritesDialogState extends ConsumerState<_TvFavoritesDialog> {
         if (mounted) TvLinearFocusHelper.focusAndReveal(firstTarget);
       });
     }
-
-    var rowCursor = 0;
-    final pinFocusedRowIdx = showPinFocused ? rowCursor++ : -1;
-    final pinFolderRowIdx = showPinFolder ? rowCursor++ : -1;
-    final favStartRowIdx = rowCursor;
-    final closeRowIdx = favStartRowIdx + _favRowNodes.length;
 
     final focusedIsFav =
         showPinFocused && library.isFavorite(activeId, focusedEntry.path);
@@ -1300,170 +1423,221 @@ class _TvFavoritesDialogState extends ConsumerState<_TvFavoritesDialog> {
                   )
                 else
                   Flexible(
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      itemCount: validFavorites.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 8),
-                      itemBuilder: (context, index) {
-                        final fav = validFavorites[index];
-                        final row = _favRowNodes[index];
-                        final absRowIdx = favStartRowIdx + index;
-                        final siteName = resolveLibrarySiteLabel(
-                          servers,
-                          fav.serverId,
-                          isZh: strings.isZh,
-                          compactLocal: true,
-                        );
-                        return Row(
-                          children: [
-                            Expanded(
-                              child: TvFocusableSurface(
-                                focusNode: row[0],
-                                autofocus: identical(firstTarget, row[0]),
-                                height: 60,
-                                borderRadius: 14,
-                                borderWidth: 2,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 6,
-                                ),
-                                backgroundColor: Colors.white.withValues(
-                                  alpha: 0.05,
-                                ),
-                                focusedBackgroundColor: AppTheme.focusRing
-                                    .withValues(alpha: 0.28),
-                                borderColor: Colors.white.withValues(
-                                  alpha: 0.10,
-                                ),
-                                focusedBorderColor: Colors.white,
-                                onDirectionalKey: (e) =>
-                                    TvLinearFocusHelper.handleRowKey(
-                                      e,
-                                      current: row[0],
-                                      nodes: row,
-                                      onMoveUp: () =>
-                                          moveVertical(absRowIdx, -1, 0),
-                                      onMoveDown: () =>
-                                          moveVertical(absRowIdx, 1, 0),
-                                      clampHorizontal: true,
-                                      clampUp: true,
-                                      clampDown: true,
-                                    ),
-                                onPressed: () => Navigator.of(context).pop(fav),
-                                builder: (_, focused) => Row(
-                                  children: [
-                                    SizedBox(
-                                      width: 34,
-                                      height: 44,
-                                      child: EntryArtwork(
-                                        entry: fav.toFileEntry(),
-                                        serverId: fav.serverId,
-                                        borderRadius: 8,
-                                        iconSize: 20,
-                                        darkFallback: true,
-                                        focused: focused,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          Text(
-                                            fav.name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.w700,
-                                              fontSize: 14.5,
+                    child: SingleChildScrollView(
+                      controller: _favScrollController,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (
+                            var index = 0;
+                            index < validFavorites.length;
+                            index++
+                          ) ...[
+                            if (index > 0) const SizedBox(height: 8),
+                            Builder(
+                              builder: (context) {
+                                final fav = validFavorites[index];
+                                final row = _favRowNodes[index];
+                                final absRowIdx = favStartRowIdx + index;
+                                final siteName = resolveLibrarySiteLabel(
+                                  servers,
+                                  fav.serverId,
+                                  isZh: strings.isZh,
+                                  compactLocal: true,
+                                );
+                                return IntrinsicHeight(
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Expanded(
+                                        child: ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                            minHeight: 60,
+                                          ),
+                                          child: TvFocusableSurface(
+                                            focusNode: row[0],
+                                            autofocus: identical(
+                                              firstTarget,
+                                              row[0],
+                                            ),
+                                            borderRadius: 14,
+                                            borderWidth: 2,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 8,
+                                            ),
+                                            backgroundColor: Colors.white
+                                                .withValues(alpha: 0.05),
+                                            focusedBackgroundColor: AppTheme
+                                                .focusRing
+                                                .withValues(alpha: 0.28),
+                                            borderColor: Colors.white
+                                                .withValues(alpha: 0.10),
+                                            focusedBorderColor: Colors.white,
+                                            onDirectionalKey: (e) =>
+                                                TvLinearFocusHelper.handleRowKey(
+                                                  e,
+                                                  current: row[0],
+                                                  nodes: row,
+                                                  onMoveUp: () => moveVertical(
+                                                    absRowIdx,
+                                                    -1,
+                                                    0,
+                                                  ),
+                                                  onMoveDown: () =>
+                                                      moveVertical(
+                                                        absRowIdx,
+                                                        1,
+                                                        0,
+                                                      ),
+                                                  clampHorizontal: true,
+                                                  clampUp: true,
+                                                  clampDown: true,
+                                                ),
+                                            onPressed: () =>
+                                                Navigator.of(context).pop(fav),
+                                            builder: (_, focused) => Row(
+                                              children: [
+                                                SizedBox(
+                                                  width: 34,
+                                                  height: 44,
+                                                  child: EntryArtwork(
+                                                    entry: fav.toFileEntry(),
+                                                    serverId: fav.serverId,
+                                                    borderRadius: 8,
+                                                    iconSize: 20,
+                                                    darkFallback: true,
+                                                    focused: focused,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 12),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    mainAxisAlignment:
+                                                        MainAxisAlignment
+                                                            .center,
+                                                    children: [
+                                                      Text(
+                                                        fav.name,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: const TextStyle(
+                                                          color: Colors.white,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          fontSize: 14.5,
+                                                        ),
+                                                      ),
+                                                      Text(
+                                                        '$siteName · ${fav.path}',
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: const TextStyle(
+                                                          color: Colors.white60,
+                                                          fontSize: 11.5,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                           ),
-                                          Text(
-                                            '$siteName · ${fav.path}',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white60,
-                                              fontSize: 11.5,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          minHeight: 60,
+                                        ),
+                                        child: TvFocusableSurface(
+                                          focusNode: row[1],
+                                          tooltip: strings.l10n.removeFavorite,
+                                          width: 64,
+                                          borderRadius: 14,
+                                          borderWidth: 2,
+                                          backgroundColor: Colors.white
+                                              .withValues(alpha: 0.05),
+                                          focusedBackgroundColor: const Color(
+                                            0xFFDC2626,
+                                          ),
+                                          borderColor: Colors.white.withValues(
+                                            alpha: 0.10,
+                                          ),
+                                          focusedBorderColor: Colors.white,
+                                          onDirectionalKey: (e) =>
+                                              TvLinearFocusHelper.handleRowKey(
+                                                e,
+                                                current: row[1],
+                                                nodes: row,
+                                                onMoveUp: () => moveVertical(
+                                                  absRowIdx,
+                                                  -1,
+                                                  1,
+                                                ),
+                                                onMoveDown: () => moveVertical(
+                                                  absRowIdx,
+                                                  1,
+                                                  1,
+                                                ),
+                                                clampHorizontal: true,
+                                                clampUp: true,
+                                                clampDown: true,
+                                              ),
+                                          onPressed: () {
+                                            ref
+                                                .read(libraryProvider.notifier)
+                                                .toggleFavorite(
+                                                  serverId: fav.serverId,
+                                                  entry: fav.toFileEntry(),
+                                                );
+                                            WidgetsBinding.instance
+                                                .addPostFrameCallback((_) {
+                                                  if (!mounted) return;
+                                                  final rem =
+                                                      _favRowNodes.length;
+                                                  if (rem > 0) {
+                                                    final safe = index.clamp(
+                                                      0,
+                                                      rem - 1,
+                                                    );
+                                                    TvLinearFocusHelper.focusAndReveal(
+                                                      _favRowNodes[safe][0],
+                                                    );
+                                                  } else {
+                                                    TvLinearFocusHelper.focusAndReveal(
+                                                      _closeNode,
+                                                    );
+                                                  }
+                                                });
+                                          },
+                                          builder: (_, focused) => Center(
+                                            child: Icon(
+                                              focused
+                                                  ? Icons.delete_outline_rounded
+                                                  : Icons.star_rounded,
+                                              size: 20,
+                                              color: focused
+                                                  ? Colors.white
+                                                  : const Color(0xFFF5B731),
                                             ),
                                           ),
-                                        ],
+                                        ),
                                       ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            TvFocusableSurface(
-                              focusNode: row[1],
-                              tooltip: strings.l10n.removeFavorite,
-                              height: 60,
-                              width: 64,
-                              borderRadius: 14,
-                              borderWidth: 2,
-                              backgroundColor: Colors.white.withValues(
-                                alpha: 0.05,
-                              ),
-                              focusedBackgroundColor: const Color(0xFFDC2626),
-                              borderColor: Colors.white.withValues(alpha: 0.10),
-                              focusedBorderColor: Colors.white,
-                              onDirectionalKey: (e) =>
-                                  TvLinearFocusHelper.handleRowKey(
-                                    e,
-                                    current: row[1],
-                                    nodes: row,
-                                    onMoveUp: () =>
-                                        moveVertical(absRowIdx, -1, 1),
-                                    onMoveDown: () =>
-                                        moveVertical(absRowIdx, 1, 1),
-                                    clampHorizontal: true,
-                                    clampUp: true,
-                                    clampDown: true,
+                                    ],
                                   ),
-                              onPressed: () {
-                                ref
-                                    .read(libraryProvider.notifier)
-                                    .toggleFavorite(
-                                      serverId: fav.serverId,
-                                      entry: fav.toFileEntry(),
-                                    );
-                                WidgetsBinding.instance.addPostFrameCallback((
-                                  _,
-                                ) {
-                                  if (!mounted) return;
-                                  final rem = _favRowNodes.length;
-                                  if (rem > 0) {
-                                    final safe = index.clamp(0, rem - 1);
-                                    TvLinearFocusHelper.focusAndReveal(
-                                      _favRowNodes[safe][0],
-                                    );
-                                  } else {
-                                    TvLinearFocusHelper.focusAndReveal(
-                                      _closeNode,
-                                    );
-                                  }
-                                });
+                                );
                               },
-                              builder: (_, focused) => Center(
-                                child: Icon(
-                                  focused
-                                      ? Icons.delete_outline_rounded
-                                      : Icons.star_rounded,
-                                  size: 20,
-                                  color: focused
-                                      ? Colors.white
-                                      : const Color(0xFFF5B731),
-                                ),
-                              ),
                             ),
                           ],
-                        );
-                      },
+                        ],
+                      ),
                     ),
                   ),
                 const SizedBox(height: 14),
@@ -1745,7 +1919,7 @@ class _TvSearchDialogState extends State<_TvSearchDialog> {
           ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),
-            child: Padding(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(24, 20, 24, 18),
               child: Column(
                 mainAxisSize: MainAxisSize.min,

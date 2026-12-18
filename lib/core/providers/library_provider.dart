@@ -4,9 +4,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbis/core/providers/atomic_json_store.dart';
 import 'package:orbis/src/rust/models.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 /// A starred/pinned folder or file saved by the user.
 @immutable
@@ -224,35 +223,29 @@ abstract interface class LibraryStorage {
   Future<void> write(LibraryState state);
 }
 
-/// Disk-backed atomic JSON storage under the OS app-support directory.
+/// Disk-backed atomic JSON storage under the OS app-support directory with
+/// single-slot coalesced serialized writes and unique temp files.
 class FileLibraryStorage implements LibraryStorage {
-  Future<File> _file() async {
-    final dir = await getApplicationSupportDirectory();
-    return File(p.join(dir.path, 'orbis_library.json'));
-  }
+  /// Optionally reuses a pre-resolved [supportDirectory] to avoid redundant
+  /// platform-channel lookups at startup.
+  FileLibraryStorage({this.supportDirectory})
+    : _store = AtomicJsonStore<LibraryState>(
+        fileName: 'orbis_library.json',
+        encode: (state) => state.toJsonString(),
+        decode: LibraryState.fromJsonString,
+        supportDirectory: supportDirectory,
+      );
+
+  /// Optional pre-resolved application support directory.
+  final Directory? supportDirectory;
+
+  final AtomicJsonStore<LibraryState> _store;
 
   @override
-  Future<LibraryState?> read() async {
-    try {
-      final file = await _file();
-      if (!await file.exists()) return null;
-      return LibraryState.fromJsonString(await file.readAsString());
-    } catch (_) {
-      return null;
-    }
-  }
+  Future<LibraryState?> read() => _store.read();
 
   @override
-  Future<void> write(LibraryState state) async {
-    try {
-      final file = await _file();
-      final tmp = File('${file.path}.tmp');
-      await tmp.writeAsString(state.toJsonString(), flush: true);
-      await tmp.rename(file.path);
-    } catch (_) {
-      // Non-fatal in sandbox/headless environments without path_provider.
-    }
-  }
+  Future<void> write(LibraryState state) => _store.write(state);
 }
 
 /// In-memory storage for deterministic headless widget tests.
@@ -273,82 +266,139 @@ final libraryStorageProvider = Provider<LibraryStorage>(
   (ref) => FileLibraryStorage(),
 );
 
+/// Optional pre-loaded library state injected by `main()` before `runApp()` so
+/// early mobile file opens or favorites can never overwrite persisted data.
+final initialLibraryStateProvider = Provider<LibraryState?>((ref) => null);
+
 /// Manages persisted Favorites and privacy-respecting History.
 class LibraryNotifier extends Notifier<LibraryState> {
   static const int _maxHistory = 50;
 
+  bool _hydrated = false;
+  int _hydrationGen = 0;
+  final List<LibraryState Function(LibraryState)> _pendingMutations =
+      <LibraryState Function(LibraryState)>[];
+
   @override
   LibraryState build() {
-    unawaited(_hydrate());
+    final gen = ++_hydrationGen;
+    _pendingMutations.clear();
+    final preloaded = ref.watch(initialLibraryStateProvider);
+    if (preloaded != null) {
+      _hydrated = true;
+      return preloaded;
+    }
+    _hydrated = false;
+    final storage = ref.read(libraryStorageProvider);
+    unawaited(_hydrate(gen, storage));
     return const LibraryState();
   }
 
-  Future<void> _hydrate() async {
-    final loaded = await ref.read(libraryStorageProvider).read();
-    if (loaded != null && ref.mounted) {
-      state = loaded;
+  Future<void> _hydrate(int gen, LibraryStorage storage) async {
+    final LibraryState? loaded;
+    try {
+      loaded = await storage.read();
+    } catch (_) {
+      // Preserve disk file on unexpected storage read failure instead of
+      // allowing default state to overwrite persisted favorites/history.
+      return;
+    }
+    if (gen != _hydrationGen || !ref.mounted) return;
+    _hydrated = true;
+    final queued = List<LibraryState Function(LibraryState)>.of(
+      _pendingMutations,
+    );
+    _pendingMutations.clear();
+    if (loaded != null) {
+      var merged = loaded;
+      for (final op in queued) {
+        merged = op(merged);
+      }
+      state = merged;
+      if (queued.isNotEmpty) {
+        _persist();
+      }
+    } else if (queued.isNotEmpty) {
+      // No pre-existing disk file; persist the optimistic mutations accumulated before hydration.
+      _persist();
+    }
+  }
+
+  void _applyMutation(LibraryState Function(LibraryState current) mutate) {
+    final next = mutate(state);
+    state = next;
+    if (_hydrated) {
+      _persist();
+    } else {
+      // Hold disk writes until `_hydrate()` finishes so an early cold-start
+      // action can never wipe persisted favorites/history or bypass `historyEnabled: false`.
+      _pendingMutations.add(mutate);
     }
   }
 
   void _persist() {
+    if (!_hydrated) return;
     unawaited(ref.read(libraryStorageProvider).write(state));
   }
 
   /// Stars or unstars [entry] for [serverId].
   void toggleFavorite({required String serverId, required FileEntry entry}) {
-    final exists = state.favorites.any(
-      (f) => f.serverId == serverId && f.path == entry.path,
-    );
-    final next = exists
-        ? state.favorites
-              .where((f) => !(f.serverId == serverId && f.path == entry.path))
-              .toList(growable: false)
-        : <FavoriteItem>[
-            FavoriteItem(
-              serverId: serverId,
-              path: entry.path,
-              name: entry.name,
-              isDir: entry.isDir,
-              fileType: entry.fileType,
-              pinnedAt: DateTime.now().millisecondsSinceEpoch,
-            ),
-            ...state.favorites,
-          ];
-    state = state.copyWith(favorites: next);
-    _persist();
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    _applyMutation((cur) {
+      final exists = cur.favorites.any(
+        (f) => f.serverId == serverId && f.path == entry.path,
+      );
+      final next = exists
+          ? cur.favorites
+                .where((f) => !(f.serverId == serverId && f.path == entry.path))
+                .toList(growable: false)
+          : <FavoriteItem>[
+              FavoriteItem(
+                serverId: serverId,
+                path: entry.path,
+                name: entry.name,
+                isDir: entry.isDir,
+                fileType: entry.fileType,
+                pinnedAt: nowMs,
+              ),
+              ...cur.favorites,
+            ];
+      return cur.copyWith(favorites: next);
+    });
   }
 
   /// Records a file visit when [LibraryState.historyEnabled] is true.
   void recordVisit({required String serverId, required FileEntry entry}) {
-    if (!state.historyEnabled || entry.isDir) return;
-    final filtered = state.history
-        .where((h) => !(h.serverId == serverId && h.path == entry.path))
-        .toList(growable: false);
-    final next = <HistoryItem>[
-      HistoryItem(
-        serverId: serverId,
-        path: entry.path,
-        name: entry.name,
-        fileType: entry.fileType,
-        visitedAt: DateTime.now().millisecondsSinceEpoch,
-        size: entry.size,
-      ),
-      ...filtered,
-    ].take(_maxHistory).toList(growable: false);
-    state = state.copyWith(history: next);
-    _persist();
+    if (entry.isDir) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    _applyMutation((cur) {
+      if (!cur.historyEnabled) return cur;
+      final filtered = cur.history
+          .where((h) => !(h.serverId == serverId && h.path == entry.path))
+          .toList(growable: false);
+      final next = <HistoryItem>[
+        HistoryItem(
+          serverId: serverId,
+          path: entry.path,
+          name: entry.name,
+          fileType: entry.fileType,
+          visitedAt: nowMs,
+          size: entry.size,
+        ),
+        ...filtered,
+      ].take(_maxHistory).toList(growable: false);
+      return cur.copyWith(history: next);
+    });
   }
 
   /// Enables or disables history recording.
   void setHistoryEnabled(bool enabled) {
-    state = state.copyWith(historyEnabled: enabled);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(historyEnabled: enabled));
   }
 
   /// Wipes all recorded history items immediately.
   void clearHistory() {
-    state = state.copyWith(history: const <HistoryItem>[]);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(history: const <HistoryItem>[]));
   }
 }
 

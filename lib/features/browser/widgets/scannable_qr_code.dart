@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:qr/qr.dart';
 
 /// Renders a real ISO 18004 scannable QR code using `package:qr` with proper
@@ -10,6 +11,7 @@ class ScannableQrCode extends StatelessWidget {
     this.size = 168,
     this.foregroundColor = const Color(0xFF0C0F13),
     this.backgroundColor = Colors.white,
+    this.semanticLabel,
     super.key,
   });
 
@@ -25,6 +27,9 @@ class ScannableQrCode extends StatelessWidget {
   /// Quiet-zone background color.
   final Color backgroundColor;
 
+  /// Optional accessible label for screen readers.
+  final String? semanticLabel;
+
   @override
   Widget build(BuildContext context) {
     final qrCode = QrCode(
@@ -32,15 +37,20 @@ class ScannableQrCode extends StatelessWidget {
       errorCorrectLevel: QrErrorCorrectLevel.medium,
     );
     final qrImage = QrImage(qrCode);
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: CustomPaint(
-        size: Size.square(size),
-        painter: _IsoQrPainter(qrImage, foregroundColor),
+    final isZh = Localizations.maybeLocaleOf(context)?.languageCode == 'zh';
+    return Semantics(
+      image: true,
+      label: semanticLabel ?? AppStrings.l10nFor(isZh).qrCodeSemanticLabel,
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: backgroundColor,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: CustomPaint(
+          size: Size.square(size),
+          painter: _IsoQrPainter(qrImage, foregroundColor),
+        ),
       ),
     );
   }

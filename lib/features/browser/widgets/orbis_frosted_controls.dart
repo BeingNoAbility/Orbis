@@ -224,105 +224,114 @@ class OrbisFrostedDropdown<T> extends StatelessWidget {
     final display = labelOverride ?? current?.label ?? '';
     final icon = leadingIcon ?? current?.icon;
 
-    return Builder(
-      builder: (btnCtx) => Material(
-        color: AppTheme.panelSurface(context).withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-        child: InkWell(
+    return Semantics(
+      button: true,
+      label: badgeText != null && badgeText!.isNotEmpty
+          ? '$display, $badgeText'
+          : display,
+      value: display,
+      child: Builder(
+        builder: (btnCtx) => Material(
+          color: AppTheme.panelSurface(context).withValues(alpha: 0.72),
           borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-          onTap: () async {
-            final box = btnCtx.findRenderObject() as RenderBox?;
-            final anchor = box != null
-                ? box.localToGlobal(
-                    Offset(
-                      alignRight ? box.size.width : 0,
-                      box.size.height + 4,
-                    ),
-                  )
-                : const Offset(24, 64);
-            final entries = <OrbisMenuEntry>[
-              for (var i = 0; i < items.length; i++)
-                OrbisMenuAction(
-                  OrbisMenuItem(
-                    id: '$i',
-                    label: items[i].label,
-                    subtitle: items[i].subtitle,
-                    icon: items[i].icon,
-                    trailingHint: items[i].trailingHint,
-                    enabled: items[i].enabled,
-                    checked: items[i].value == value,
-                  ),
-                ),
-            ];
-            final picked = await showOrbisFrostedMenu(
-              context: context,
-              anchorPosition: anchor,
-              entries: entries,
-              minWidth: minMenuWidth,
-              maxWidth: maxMenuWidth,
-              alignRight: alignRight,
-            );
-            if (picked == null) return;
-            final idx = int.tryParse(picked);
-            if (idx != null && idx >= 0 && idx < items.length) {
-              onChanged(items[idx].value);
-            }
-          },
-          child: Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 9 : 12,
-              vertical: compact ? 5 : 7,
-            ),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              border: Border.all(color: AppTheme.hairline(context)),
-            ),
-            child: Row(
-              mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, size: compact ? 15 : 16, color: scheme.primary),
-                  const SizedBox(width: 6),
-                ],
-                Flexible(
-                  fit: expand ? FlexFit.tight : FlexFit.loose,
-                  child: Text(
-                    display,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            onTap: () async {
+              final box = btnCtx.findRenderObject() as RenderBox?;
+              final anchor = box != null
+                  ? box.localToGlobal(
+                      Offset(
+                        alignRight ? box.size.width : 0,
+                        box.size.height + 4,
+                      ),
+                    )
+                  : const Offset(24, 64);
+              final entries = <OrbisMenuEntry>[
+                for (var i = 0; i < items.length; i++)
+                  OrbisMenuAction(
+                    OrbisMenuItem(
+                      id: '$i',
+                      label: items[i].label,
+                      subtitle: items[i].subtitle,
+                      icon: items[i].icon,
+                      trailingHint: items[i].trailingHint,
+                      enabled: items[i].enabled,
+                      checked: items[i].value == value,
                     ),
                   ),
-                ),
-                if (badgeText != null && badgeText!.isNotEmpty) ...[
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 1.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.secondaryContainer.withValues(alpha: 0.85),
-                      borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-                    ),
+              ];
+              final picked = await showOrbisFrostedMenu(
+                context: context,
+                anchorPosition: anchor,
+                entries: entries,
+                minWidth: minMenuWidth,
+                maxWidth: maxMenuWidth,
+                alignRight: alignRight,
+              );
+              if (picked == null) return;
+              final idx = int.tryParse(picked);
+              if (idx != null && idx >= 0 && idx < items.length) {
+                onChanged(items[idx].value);
+              }
+            },
+            child: Container(
+              padding: EdgeInsets.symmetric(
+                horizontal: compact ? 9 : 12,
+                vertical: compact ? 5 : 7,
+              ),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                border: Border.all(color: AppTheme.hairline(context)),
+              ),
+              child: Row(
+                mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+                children: [
+                  if (icon != null) ...[
+                    Icon(icon, size: compact ? 15 : 16, color: scheme.primary),
+                    const SizedBox(width: 6),
+                  ],
+                  Flexible(
+                    fit: expand ? FlexFit.tight : FlexFit.loose,
                     child: Text(
-                      badgeText!,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSecondaryContainer,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 11,
+                      display,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
+                  if (badgeText != null && badgeText!.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.secondaryContainer.withValues(
+                          alpha: 0.85,
+                        ),
+                        borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                      ),
+                      child: Text(
+                        badgeText!,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: scheme.onSecondaryContainer,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 3),
+                  Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: compact ? 17 : 18,
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ],
-                const SizedBox(width: 3),
-                Icon(
-                  Icons.keyboard_arrow_down_rounded,
-                  size: compact ? 17 : 18,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -382,88 +391,103 @@ class OrbisStorageSelector extends ConsumerWidget {
 
     final radius = pillStyle ? 22.0 : AppTheme.radiusMd;
 
-    return Builder(
-      builder: (btnCtx) => Material(
-        color: pillStyle
-            ? scheme.primary.withValues(alpha: 0.11)
-            : AppTheme.panelSurface(context).withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(radius),
-        child: InkWell(
+    return Semantics(
+      button: true,
+      label: strings.sitesTooltip,
+      value: isReadOnly ? '$label, ${strings.l10n.readOnly}' : label,
+      child: Builder(
+        builder: (btnCtx) => Material(
+          color: pillStyle
+              ? scheme.primary.withValues(alpha: 0.11)
+              : AppTheme.panelSurface(context).withValues(alpha: 0.72),
           borderRadius: BorderRadius.circular(radius),
-          onTap: () => unawaited(
-            _openMenu(
-              context: context,
-              buttonContext: btnCtx,
-              ref: ref,
-              servers: servers,
-            ),
-          ),
-          child: Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 9 : 12,
-              vertical: compact ? 5 : 7,
-            ),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(radius),
-              border: Border.all(
-                color: pillStyle
-                    ? scheme.primary.withValues(alpha: 0.24)
-                    : AppTheme.hairline(context),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(radius),
+            onTap: () => unawaited(
+              _openMenu(
+                context: context,
+                buttonContext: btnCtx,
+                ref: ref,
+                servers: servers,
               ),
             ),
-            child: Row(
-              mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-              children: [
-                Icon(
-                  leadingIcon,
-                  size: compact ? 15 : 17,
-                  color: scheme.primary,
+            child: Container(
+              padding: EdgeInsets.symmetric(
+                horizontal: compact ? 9 : 12,
+                vertical: compact ? 5 : 7,
+              ),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(radius),
+                border: Border.all(
+                  color: pillStyle
+                      ? scheme.primary.withValues(alpha: 0.24)
+                      : AppTheme.hairline(context),
                 ),
-                const SizedBox(width: 6),
-                Flexible(
-                  fit: expand ? FlexFit.tight : FlexFit.loose,
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style:
-                        (pillStyle
-                                ? theme.textTheme.titleSmall
-                                : theme.textTheme.labelMedium)
-                            ?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              color: scheme.onSurface,
-                            ),
-                  ),
-                ),
-                if (isReadOnly) ...[
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 1.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.secondaryContainer.withValues(alpha: 0.85),
-                      borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-                    ),
-                    child: Text(
-                      strings.l10n.readOnly,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSecondaryContainer,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 11,
+              ),
+              child: LayoutBuilder(
+                builder: (context, selectorConstraints) {
+                  final showInlineReadOnly =
+                      isReadOnly && selectorConstraints.maxWidth >= 170;
+                  return Row(
+                    mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+                    children: [
+                      Icon(
+                        leadingIcon,
+                        size: compact ? 15 : 17,
+                        color: scheme.primary,
                       ),
-                    ),
-                  ),
-                ],
-                const SizedBox(width: 3),
-                Icon(
-                  Icons.keyboard_arrow_down_rounded,
-                  size: 18,
-                  color: scheme.primary,
-                ),
-              ],
+                      const SizedBox(width: 6),
+                      Flexible(
+                        fit: expand ? FlexFit.tight : FlexFit.loose,
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style:
+                              (pillStyle
+                                      ? theme.textTheme.titleSmall
+                                      : theme.textTheme.labelMedium)
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    color: scheme.onSurface,
+                                  ),
+                        ),
+                      ),
+                      if (showInlineReadOnly) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: scheme.secondaryContainer.withValues(
+                              alpha: 0.85,
+                            ),
+                            borderRadius: BorderRadius.circular(
+                              AppTheme.radiusSm,
+                            ),
+                          ),
+                          child: Text(
+                            strings.l10n.readOnly,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.onSecondaryContainer,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 3),
+                      Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 18,
+                        color: scheme.primary,
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),

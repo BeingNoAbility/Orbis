@@ -181,6 +181,10 @@ struct TokenState {
     needs_2fa: bool,
     /// Set once `/api/me` reports `otp: true` or a 2FA challenge/login occurred.
     account_has_2fa: bool,
+    /// Set when an automatic TOTP login attempt was rejected with 2FA failure
+    /// (e.g., mistyped secret or severe clock skew) so background probes stop
+    /// hammering `/api/auth/login` and triggering IP lockouts.
+    auto_totp_failed: bool,
 }
 
 /// OpenList native driver.
@@ -252,6 +256,7 @@ impl OpenListProvider {
             epoch: 0,
             needs_2fa: false,
             account_has_2fa: clean_totp.is_some(),
+            auto_totp_failed: false,
         };
         Ok(Self {
             config,
@@ -295,7 +300,7 @@ impl OpenListProvider {
             if let Some(token) = guard.token.clone() {
                 return Ok((Some(token), guard.epoch));
             }
-            if guard.needs_2fa && self.totp_secret.is_none() {
+            if guard.needs_2fa && (self.totp_secret.is_none() || guard.auto_totp_failed) {
                 return Err(CoreError::TwoFactorRequired(
                     "2FA verification code required".to_string(),
                 ));
@@ -326,15 +331,18 @@ impl OpenListProvider {
                     return Ok((Some(token), guard.epoch));
                 }
             }
-            if guard.needs_2fa && self.totp_secret.is_none() {
+            if guard.needs_2fa && (self.totp_secret.is_none() || guard.auto_totp_failed) {
                 return Err(CoreError::TwoFactorRequired(
                     "2FA verification code required".to_string(),
                 ));
             }
             // If we already know this account uses 2FA (from `/api/me` or a prior
-            // 2FA login) and no automatic TOTP secret is configured, do not burn an
+            // 2FA login) and no working automatic TOTP secret is configured, do not burn an
             // unauthenticated login attempt against OpenList's IP lockout counter.
-            if failed_epoch.is_some() && guard.account_has_2fa && self.totp_secret.is_none() {
+            if failed_epoch.is_some()
+                && guard.account_has_2fa
+                && (self.totp_secret.is_none() || guard.auto_totp_failed)
+            {
                 guard.token = None;
                 guard.needs_2fa = true;
                 return Err(CoreError::TwoFactorRequired(
@@ -357,6 +365,11 @@ impl OpenListProvider {
                     .as_deref()
                     .and_then(crate::crypto::generate_current_totp_code)
             });
+        let used_auto_totp = explicit_otp
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_none()
+            && otp_code.is_some();
         let had_otp = otp_code.is_some();
         let body = match otp_code {
             Some(code) => serde_json::json!({
@@ -385,6 +398,9 @@ impl OpenListProvider {
                     guard.token = None;
                     guard.needs_2fa = true;
                     guard.account_has_2fa = true;
+                    if used_auto_totp {
+                        guard.auto_totp_failed = true;
+                    }
                 }
                 return Err(err);
             }
@@ -393,6 +409,7 @@ impl OpenListProvider {
         guard.epoch = guard.epoch.wrapping_add(1);
         guard.token = Some(token.clone());
         guard.needs_2fa = false;
+        guard.auto_totp_failed = false;
         if had_otp {
             guard.account_has_2fa = true;
         }
@@ -1177,11 +1194,15 @@ impl StorageProvider for OpenListProvider {
         );
         let staging_dir = join_virtual_path(&dst_norm, &staging_name);
         self.mkdir(&staging_dir).await?;
+        let mut moved_to_staging = false;
+        let mut renamed_in_staging = false;
         let res = async {
             self.move_items(&src_norm, &staging_dir, &[src_name.to_string()])
                 .await?;
+            moved_to_staging = true;
             let staged_item = join_virtual_path(&staging_dir, src_name);
             self.rename(&staged_item, dst_name).await?;
+            renamed_in_staging = true;
             if overwrite {
                 let _ = self.delete(&dst_norm, &[dst_name.to_string()]).await;
             }
@@ -1189,8 +1210,56 @@ impl StorageProvider for OpenListProvider {
                 .await
         }
         .await;
-        let _ = self.delete(&dst_norm, &[staging_name]).await;
-        res
+        match res {
+            Ok(()) => {
+                let _ = self.delete(&dst_norm, &[staging_name]).await;
+                Ok(())
+            }
+            Err(err) => {
+                if !moved_to_staging {
+                    // Guard against ambiguous network timeouts where the server
+                    // actually moved the file into `staging_dir` before dropping
+                    // the response: only remove `staging_name` if a fresh listing
+                    // confirms it is genuinely empty.
+                    let confirmed_empty = self
+                        .list_dir(&staging_dir, 1, 1, true, None)
+                        .await
+                        .is_ok_and(|page| page.entries.is_empty());
+                    if confirmed_empty {
+                        let _ = self.delete(&dst_norm, &[staging_name]).await;
+                        return Err(err);
+                    }
+                    return Err(CoreError::Io(format!(
+                        "{err} (staging directory '{staging_dir}' was preserved because its state could not be confirmed empty)"
+                    )));
+                }
+                // Roll back the staged source item before ever deleting `staging_name`.
+                // Never delete a non-empty staging directory containing the user's only copy!
+                let mut rollback_ok = true;
+                if renamed_in_staging {
+                    let staged_renamed = join_virtual_path(&staging_dir, dst_name);
+                    if self.rename(&staged_renamed, src_name).await.is_err() {
+                        rollback_ok = false;
+                    }
+                }
+                if rollback_ok
+                    && self
+                        .move_items(&staging_dir, &src_norm, &[src_name.to_string()])
+                        .await
+                        .is_err()
+                {
+                    rollback_ok = false;
+                }
+                if rollback_ok {
+                    let _ = self.delete(&dst_norm, &[staging_name]).await;
+                    Err(err)
+                } else {
+                    Err(CoreError::Io(format!(
+                        "{err} (source file was preserved in staging directory '{staging_dir}' to prevent data loss)"
+                    )))
+                }
+            }
+        }
     }
 
     async fn search(
@@ -1259,7 +1328,7 @@ impl StorageProvider for OpenListProvider {
         body: reqwest::Body,
         content_length: u64,
     ) -> CoreResult<()> {
-        let (token, _) = self.ensure_token().await?;
+        let (token, token_epoch) = self.ensure_token().await?;
         let remote = self.remote_path(remote_path);
         const FILE_PATH_ENCODE_SET: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
             .add(b' ')
@@ -1288,6 +1357,15 @@ impl StorageProvider for OpenListProvider {
         }
         let resp = req.send().await?;
         let status = resp.status().as_u16();
+        if status == 401 {
+            let mut guard = self.token.write().await;
+            if guard.epoch == token_epoch {
+                guard.token = None;
+            }
+            return Err(CoreError::Auth(
+                "OpenList upload session expired (HTTP 401)".to_string(),
+            ));
+        }
         if status == 429 {
             return Err(CoreError::RateLimited {
                 retry_after_secs: retry_after_secs(&resp),
@@ -1316,6 +1394,12 @@ impl StorageProvider for OpenListProvider {
         if parsed.code == 200 {
             return Ok(());
         }
+        if parsed.code == 401 {
+            let mut guard = self.token.write().await;
+            if guard.epoch == token_epoch {
+                guard.token = None;
+            }
+        }
         Err(map_code(parsed.code, &parsed.message, remote_path))
     }
 
@@ -1325,12 +1409,25 @@ impl StorageProvider for OpenListProvider {
         password: Option<&str>,
     ) -> CoreResult<ShareLinkInfo> {
         let stream = self.resolve_stream(path, password).await?;
+        let needs_custom_headers = !stream.headers.is_empty();
+        let requires_auth = stream.headers.iter().any(|h| {
+            h.name.eq_ignore_ascii_case("authorization") || h.name.eq_ignore_ascii_case("cookie")
+        });
+        let warning = if needs_custom_headers {
+            let names: Vec<&str> = stream.headers.iter().map(|h| h.name.as_str()).collect();
+            Some(format!(
+                "Upstream requires custom HTTP headers ({}); opening this link directly without those headers may fail with 403.",
+                names.join(", ")
+            ))
+        } else {
+            None
+        };
         Ok(ShareLinkInfo {
             url: stream.url,
-            is_direct: true,
-            requires_auth: false,
+            is_direct: !needs_custom_headers,
+            requires_auth,
             provider_label: "OpenList".to_string(),
-            warning: None,
+            warning,
         })
     }
 

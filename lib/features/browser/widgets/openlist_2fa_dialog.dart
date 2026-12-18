@@ -95,6 +95,13 @@ class _OpenList2faDialogState extends ConsumerState<OpenList2faDialog> {
             ? strings.l10n.twoFactorInvalidCode
             : formatCoreError(error, strings, serverType: ServerType.openList);
       });
+      // Re-focus the TV code input after error clears `_submitting` because
+      // disabling all controls during submission drops active D-pad focus.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _tvCodeNode.context != null) {
+          TvLinearFocusHelper.focusAndReveal(_tvCodeNode);
+        }
+      });
     }
   }
 
@@ -135,7 +142,7 @@ class _OpenList2faDialogState extends ConsumerState<OpenList2faDialog> {
             ),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 540),
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(24, 20, 24, 18),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,

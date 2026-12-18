@@ -120,7 +120,9 @@ Future<String?> showOrbisFrostedMenu({
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.transparent,
-    transitionDuration: const Duration(milliseconds: 150),
+    transitionDuration: MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 150),
     pageBuilder: (dialogCtx, _, _) {
       return _AnchoredOverlayShell(
         anchor: anchorPosition,
@@ -224,7 +226,9 @@ Future<String?> showOrbisEntryPopover({
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.black.withValues(alpha: 0.28),
-    transitionDuration: const Duration(milliseconds: 170),
+    transitionDuration: MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 170),
     pageBuilder: (dialogCtx, _, _) {
       final theme = Theme.of(dialogCtx);
       final scheme = theme.colorScheme;
@@ -632,7 +636,13 @@ class _AnchoredPopoverDelegate extends SingleChildLayoutDelegate {
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
     return BoxConstraints.loose(
       Size(
-        math.max(0, constraints.maxWidth - _edgeMargin * 2),
+        math.max(
+          0,
+          constraints.maxWidth -
+              safePadding.left -
+              safePadding.right -
+              _edgeMargin * 2,
+        ),
         math.max(
           0,
           constraints.maxHeight -

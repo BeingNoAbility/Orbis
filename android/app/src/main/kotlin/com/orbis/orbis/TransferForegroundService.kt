@@ -27,7 +27,10 @@ class TransferForegroundService : Service() {
         ensureChannel(this)
         val notification = buildNotification(this, title, activeCount, progress)
 
-        try {
+        // Android 8-12 requires every `startForegroundService()` call to be matched by
+        // `startForeground()` before stopping the service, even if the transfer already
+        // finished in <200ms while `onStartCommand` was still queued.
+        val startedForeground = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     NOTIFICATION_ID,
@@ -37,25 +40,76 @@ class TransferForegroundService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
-            serviceRunning = true
+            true
         } catch (_: Throwable) {
-            // Android 12+ may reject background FGS starts if the activity already left foreground.
-            serviceRunning = false
-            stopSelf()
+            false
+        }
+
+        if (!startedForeground) {
+            synchronized(stateLock) {
+                serviceRunning = false
+                startRequested = false
+                pendingStop = false
+            }
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+
+        val shouldStopImmediately = synchronized(stateLock) {
+            serviceRunning = true
+            startRequested = false
+            val stopNow = pendingStop || intent?.action == ACTION_STOP
+            if (stopNow) {
+                serviceRunning = false
+                pendingStop = false
+            }
+            stopNow
+        }
+
+        if (shouldStopImmediately) {
+            stopForegroundCompat()
+            stopSelf(startId)
         }
 
         return START_NOT_STICKY
     }
 
+    private fun stopForegroundCompat() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Throwable) {
+            // Non-fatal.
+        }
+    }
+
     override fun onTimeout(startId: Int, fgsType: Int) {
         // Android 15/16 enforces a 6-hour rolling quota on `dataSync` foreground services.
         // Gracefully stop the service before the OS throws RemoteServiceException.
-        serviceRunning = false
+        synchronized(stateLock) {
+            serviceRunning = false
+            startRequested = false
+            pendingStop = false
+        }
+        stopForegroundCompat()
         stopSelf(startId)
     }
 
     override fun onDestroy() {
-        serviceRunning = false
+        synchronized(stateLock) {
+            serviceRunning = false
+            // Only clear `startRequested` / `pendingStop` if no newer
+            // `startForegroundService()` request is currently in-flight;
+            // otherwise an async teardown of the prior instance would clobber
+            // the new request and drop a rapid `<200ms` stop().
+            if (!startRequested) {
+                pendingStop = false
+            }
+        }
         super.onDestroy()
     }
 
@@ -63,12 +117,21 @@ class TransferForegroundService : Service() {
         const val CHANNEL_ID = "orbis_transfer_channel"
         const val NOTIFICATION_ID = 4102
         const val ACTION_UPDATE = "com.orbis.orbis.ACTION_TRANSFER_UPDATE"
+        const val ACTION_STOP = "com.orbis.orbis.ACTION_TRANSFER_STOP"
         const val EXTRA_ACTIVE_COUNT = "activeCount"
         const val EXTRA_TITLE = "title"
         const val EXTRA_PROGRESS = "progress"
 
+        private val stateLock = Any()
+
         @Volatile
         private var serviceRunning: Boolean = false
+
+        @Volatile
+        private var startRequested: Boolean = false
+
+        @Volatile
+        private var pendingStop: Boolean = false
 
         private fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -132,10 +195,14 @@ class TransferForegroundService : Service() {
         }
 
         fun update(context: Context, title: String, activeCount: Int, progress: Int) {
+            val alreadyRunning = synchronized(stateLock) {
+                pendingStop = false
+                serviceRunning
+            }
             // Once foreground service is active, update the notification in-place via
             // NotificationManager.notify() instead of invoking startForegroundService()
             // every 500ms (which risks ForegroundServiceStartNotAllowedException on Android 12+).
-            if (serviceRunning) {
+            if (alreadyRunning) {
                 try {
                     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
                         as? NotificationManager
@@ -151,6 +218,18 @@ class TransferForegroundService : Service() {
                     // Fall through to service start below if notification update fails.
                 }
             }
+            val shouldStart = synchronized(stateLock) {
+                if (startRequested) {
+                    false
+                } else {
+                    startRequested = true
+                    true
+                }
+            }
+            if (!shouldStart) {
+                // `startForegroundService()` is already queued; avoid stacking duplicate starts.
+                return
+            }
             val intent = Intent(context, TransferForegroundService::class.java).apply {
                 action = ACTION_UPDATE
                 putExtra(EXTRA_TITLE, title)
@@ -164,16 +243,35 @@ class TransferForegroundService : Service() {
                     context.startService(intent)
                 }
             } catch (_: Throwable) {
-                // Non-fatal if OS rejects background start.
+                synchronized(stateLock) {
+                    startRequested = false
+                }
             }
         }
 
         fun stop(context: Context) {
-            serviceRunning = false
-            try {
-                context.stopService(Intent(context, TransferForegroundService::class.java))
-            } catch (_: Throwable) {
-                // Non-fatal.
+            val stopDirectly = synchronized(stateLock) {
+                if (serviceRunning) {
+                    serviceRunning = false
+                    pendingStop = false
+                    true
+                } else if (startRequested) {
+                    // `startForegroundService()` was called, but `onStartCommand()` has not run yet.
+                    // Defer stopping until `onStartCommand()` satisfies `startForeground()` first,
+                    // avoiding Android 8-12 `RemoteServiceException`.
+                    pendingStop = true
+                    false
+                } else {
+                    pendingStop = false
+                    false
+                }
+            }
+            if (stopDirectly) {
+                try {
+                    context.stopService(Intent(context, TransferForegroundService::class.java))
+                } catch (_: Throwable) {
+                    // Non-fatal.
+                }
             }
         }
     }

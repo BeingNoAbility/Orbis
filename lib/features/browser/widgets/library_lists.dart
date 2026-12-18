@@ -7,6 +7,12 @@ import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
 
+/// Returns `true` when [serverId] points to Local Storage or an active saved site.
+bool isLibrarySiteAvailable(List<ServerConfig> servers, String serverId) {
+  if (serverId == kLocalServerId) return true;
+  return servers.any((s) => s.id == serverId);
+}
+
 /// Resolves a human-readable site label for a saved Favorite or History item.
 String resolveLibrarySiteLabel(
   List<ServerConfig> servers,
@@ -21,7 +27,7 @@ String resolveLibrarySiteLabel(
   for (final s in servers) {
     if (s.id == serverId) return s.name;
   }
-  return serverId;
+  return AppStrings.l10nFor(isZh).siteRemovedBadge;
 }
 
 /// Shared empty-state placeholder for Favorites & Recent History views.
@@ -43,7 +49,7 @@ class LibraryEmptyState extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(28),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -118,6 +124,7 @@ class SharedFavoritesList extends ConsumerWidget {
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final fav = library.favorites[index];
+        final available = isLibrarySiteAvailable(servers, fav.serverId);
         final siteLabel = resolveLibrarySiteLabel(
           servers,
           fav.serverId,
@@ -128,8 +135,19 @@ class SharedFavoritesList extends ConsumerWidget {
           fileType: fav.fileType,
           name: fav.name,
           siteLabel: siteLabel,
+          siteRemoved: !available,
           subtitle: fav.path,
-          onTap: () => onTapFavorite(fav),
+          onTap: () {
+            if (!available) {
+              ScaffoldMessenger.of(context)
+                ..hideCurrentSnackBar()
+                ..showSnackBar(
+                  SnackBar(content: Text(strings.l10n.siteRemovedCannotOpen)),
+                );
+              return;
+            }
+            onTapFavorite(fav);
+          },
           trailing: IconButton(
             tooltip: strings.l10n.removeFavorite,
             icon: const Icon(
@@ -202,6 +220,7 @@ class SharedHistoryList extends StatelessWidget {
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final item = library.history[index];
+        final available = isLibrarySiteAvailable(servers, item.serverId);
         final siteLabel = resolveLibrarySiteLabel(
           servers,
           item.serverId,
@@ -216,8 +235,19 @@ class SharedHistoryList extends StatelessWidget {
           fileType: item.fileType,
           name: item.name,
           siteLabel: siteLabel,
+          siteRemoved: !available,
           subtitle: detail,
-          onTap: () => onTapItem(item),
+          onTap: () {
+            if (!available) {
+              ScaffoldMessenger.of(context)
+                ..hideCurrentSnackBar()
+                ..showSnackBar(
+                  SnackBar(content: Text(strings.l10n.siteRemovedCannotOpen)),
+                );
+              return;
+            }
+            onTapItem(item);
+          },
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -235,8 +265,9 @@ class SharedHistoryList extends StatelessWidget {
                   tooltip: strings.l10n.openEnclosingFolder,
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.folder_open_rounded, size: 17),
-                  onPressed: () =>
-                      onOpenEnclosingFolder!(item.serverId, parentPath),
+                  onPressed: available
+                      ? () => onOpenEnclosingFolder!(item.serverId, parentPath)
+                      : null,
                 )
               else
                 Icon(
@@ -260,6 +291,7 @@ class _LibraryItemCard extends StatelessWidget {
     required this.subtitle,
     required this.onTap,
     required this.trailing,
+    this.siteRemoved = false,
   });
 
   final FileType fileType;
@@ -268,6 +300,7 @@ class _LibraryItemCard extends StatelessWidget {
   final String subtitle;
   final VoidCallback onTap;
   final Widget trailing;
+  final bool siteRemoved;
 
   @override
   Widget build(BuildContext context) {
@@ -310,13 +343,16 @@ class _LibraryItemCard extends StatelessWidget {
                             vertical: 1.5,
                           ),
                           decoration: BoxDecoration(
-                            color: scheme.primary.withValues(alpha: 0.12),
+                            color: (siteRemoved ? scheme.error : scheme.primary)
+                                .withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(5),
                           ),
                           child: Text(
                             siteLabel,
                             style: theme.textTheme.labelSmall?.copyWith(
-                              color: scheme.primary,
+                              color: siteRemoved
+                                  ? scheme.error
+                                  : scheme.primary,
                               fontWeight: FontWeight.w700,
                               fontSize: 11,
                             ),

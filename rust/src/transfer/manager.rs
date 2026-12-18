@@ -139,14 +139,43 @@ impl TransferManager {
         self.db.list_transfer_tasks()
     }
 
-    /// Removes a single transfer task record (cancelling it first if still active).
+    /// Removes a single transfer task record (cancelling it first if still active
+    /// and cleaning up any lingering `.part` file for idle downloads).
     pub fn remove_task(&self, task_id: &str) -> CoreResult<()> {
+        let task = self.db.get_transfer_task(task_id)?;
+        let is_active = self
+            .controls
+            .lock()
+            .map(|map| map.contains_key(task_id))
+            .unwrap_or(false);
         let _ = self.cancel_task(task_id);
+        if !is_active {
+            if let Some(ref t) = task {
+                cleanup_part_file_if_download(t);
+            }
+        }
         self.db.delete_transfer_task(task_id)
     }
 
-    /// Clears all completed, failed, and cancelled transfer records.
+    /// Clears all completed, failed, and cancelled transfer records and removes
+    /// any leftover `.part` files belonging to failed or cancelled downloads.
     pub fn clear_terminal_tasks(&self) -> CoreResult<()> {
+        if let Ok(tasks) = self.db.list_transfer_tasks() {
+            let active_ids: std::collections::HashSet<String> = self
+                .controls
+                .lock()
+                .map(|map| map.keys().cloned().collect())
+                .unwrap_or_default();
+            for task in &tasks {
+                if matches!(
+                    task.status,
+                    TransferStatus::Failed | TransferStatus::Cancelled
+                ) && !active_ids.contains(&task.id)
+                {
+                    cleanup_part_file_if_download(task);
+                }
+            }
+        }
         self.db.clear_terminal_transfer_tasks()
     }
 
@@ -286,6 +315,7 @@ impl TransferManager {
                     run_streaming_relay(
                         &db,
                         &http,
+                        &src_server_id,
                         src_provider,
                         dst_provider,
                         &task_id,
@@ -307,6 +337,9 @@ impl TransferManager {
 
             let (status, message, final_counts) = match outcome {
                 Ok(counts) => (TransferStatus::Completed, None, Some(counts)),
+                Err(CoreError::Cancelled) if control.is_cancelled() => {
+                    (TransferStatus::Cancelled, None, None)
+                }
                 Err(CoreError::Cancelled) if control.is_paused() => {
                     (TransferStatus::Paused, None, None)
                 }
@@ -376,17 +409,36 @@ impl TransferManager {
         provider: Arc<dyn StorageProvider>,
         task_id: &str,
     ) -> CoreResult<TransferTask> {
+        {
+            let map = self
+                .controls
+                .lock()
+                .map_err(|_| CoreError::Database("control mutex poisoned".to_string()))?;
+            if map.contains_key(task_id) {
+                return Err(CoreError::Conflict(format!(
+                    "transfer task {task_id} is already running"
+                )));
+            }
+        }
         let mut task = self
             .db
             .get_transfer_task(task_id)?
             .ok_or_else(|| CoreError::NotFound(format!("transfer task {task_id}")))?;
+        if !matches!(task.status, TransferStatus::Paused | TransferStatus::Failed) {
+            return Err(CoreError::Conflict(format!(
+                "transfer task {task_id} cannot be resumed from status {}",
+                task.status.as_str()
+            )));
+        }
         let delete_source = self.db.get_transfer_delete_source(task_id).unwrap_or(false);
         match task.direction {
             TransferDirection::Download => {
                 task.status = TransferStatus::Pending;
                 task.error_message = None;
                 task.updated_at = now_ms();
-                self.db.upsert_transfer_task(&task)?;
+                if !self.db.update_transfer_task_if_exists(&task)? {
+                    return Err(CoreError::NotFound(format!("transfer task {task_id}")));
+                }
                 self.spawn_download(runtime, server, provider, task, delete_source)
             }
             TransferDirection::Upload => {
@@ -401,7 +453,9 @@ impl TransferManager {
                 task.status = TransferStatus::Pending;
                 task.error_message = None;
                 task.updated_at = now_ms();
-                self.db.upsert_transfer_task(&task)?;
+                if !self.db.update_transfer_task_if_exists(&task)? {
+                    return Err(CoreError::NotFound(format!("transfer task {task_id}")));
+                }
                 self.spawn_upload(runtime, provider, task, delete_source)
             }
             TransferDirection::Relay => Err(CoreError::Unsupported(
@@ -522,6 +576,9 @@ impl TransferManager {
 
             let (status, message, final_counts) = match outcome {
                 Ok(counts) => (TransferStatus::Completed, None, Some(counts)),
+                Err(CoreError::Cancelled) if control.is_cancelled() => {
+                    (TransferStatus::Cancelled, None, None)
+                }
                 Err(CoreError::Cancelled) if control.is_paused() => {
                     (TransferStatus::Paused, None, None)
                 }
@@ -632,6 +689,9 @@ impl TransferManager {
 
             let (status, message, final_counts) = match outcome {
                 Ok(counts) => (TransferStatus::Completed, None, Some(counts)),
+                Err(CoreError::Cancelled) if control.is_cancelled() => {
+                    (TransferStatus::Cancelled, None, None)
+                }
                 Err(CoreError::Cancelled) if control.is_paused() => {
                     (TransferStatus::Paused, None, None)
                 }
@@ -743,6 +803,7 @@ impl TransferManager {
             }
             None => {
                 if let Some(task) = self.db.get_transfer_task(task_id)? {
+                    cleanup_part_file_if_download(&task);
                     if !task.status.is_terminal() {
                         self.db.update_transfer_status(
                             task_id,
@@ -750,6 +811,14 @@ impl TransferManager {
                             None,
                             now_ms(),
                         )?;
+                        let _ = self.tx.send(TransferProgressEvent {
+                            task_id: task.id,
+                            transferred_bytes: task.transferred_bytes,
+                            total_bytes: task.total_bytes,
+                            speed_bytes_per_sec: 0,
+                            status: TransferStatus::Cancelled,
+                            error_message: None,
+                        });
                     }
                 }
                 Ok(())
@@ -762,8 +831,20 @@ impl TransferManager {
             .controls
             .lock()
             .map_err(|_| CoreError::Database("control mutex poisoned".to_string()))?;
+        if map.contains_key(task_id) {
+            return Err(CoreError::Conflict(format!(
+                "transfer task {task_id} already has an active worker"
+            )));
+        }
         map.insert(task_id.to_string(), control);
         Ok(())
+    }
+}
+
+fn cleanup_part_file_if_download(task: &TransferTask) {
+    if task.direction == TransferDirection::Download && !task.local_path.is_empty() {
+        let part = part_path_for(&task.local_path);
+        let _ = std::fs::remove_file(part);
     }
 }
 

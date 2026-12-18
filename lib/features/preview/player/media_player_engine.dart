@@ -138,6 +138,16 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
     _syncBackendStatus(backend.status);
     _statusSub = backend.statusStream.listen((status) {
       _syncBackendStatus(status);
+      if (status.duration > Duration.zero) {
+        _lastKnownDurationMs = status.duration.inMilliseconds;
+      }
+      if (_awaitingExternalSeek && _externalSyncedPositionMs != null) {
+        if ((status.position.inMilliseconds - _externalSyncedPositionMs!)
+                .abs() <=
+            5000) {
+          _awaitingExternalSeek = false;
+        }
+      }
       // Apply and verify deferred engine-switch resume ONLY once the new
       // demuxer reports a valid duration (> 0). Never consume the resume anchor
       // on a premature opening/playing emission while duration is still 0, and
@@ -173,6 +183,7 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
           }());
         }
       } else if (!_switchingEngine &&
+          !_awaitingExternalSeek &&
           pendingResume == null &&
           status.state != PlaybackState.opening &&
           status.position > Duration.zero) {
@@ -194,12 +205,19 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
           _updateState(() => _controlsVisible = true);
         }
       }
-      if (status.state == PlaybackState.completed &&
-          _autoNextEnabled &&
-          !_advancingEpisode &&
-          _hasNextEpisode) {
-        _advancingEpisode = true;
-        unawaited(_switchToEpisode(_playlistIndex + 1));
+      if (status.state == PlaybackState.completed) {
+        if (_autoNextEnabled && !_advancingEpisode && _hasNextEpisode) {
+          _advancingEpisode = true;
+          unawaited(_switchToEpisode(_playlistIndex + 1));
+        } else if (prevState != PlaybackState.completed) {
+          _autoHideTimer?.cancel();
+          if (mounted) {
+            final isTv =
+                const bool.fromEnvironment('ORBIS_FORCE_TV') ||
+                ref.read(nativeAndroidTvProvider);
+            _revealControls(focusDock: isTv);
+          }
+        }
       }
     });
   }
@@ -369,7 +387,7 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
       _updateState(() {
-        _error = 'No server selected';
+        _error = ref.read(appStringsProvider).l10n.noServerSelectedError;
         _loading = false;
       });
       return;
@@ -427,6 +445,7 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
       } catch (_) {}
     }
     if (!mounted) return;
+    _directoryEntries = entries;
     _updateDirectoryDerivedState(entries);
   }
 
@@ -452,8 +471,10 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
   Future<void> _openCurrentMedia(
     String serverId,
     CoreRepository repository,
-    PlayerBackend backend,
-  ) async {
+    PlayerBackend backend, {
+    int? expectedEpoch,
+  }) async {
+    final epoch = expectedEpoch ?? ++_mediaEpoch;
     _updateState(() {
       _loading = true;
       _error = null;
@@ -463,6 +484,10 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
       _hasErrorFocused = false;
       _lastSavedPositionMs = -1;
       _lastKnownGoodPosition = Duration.zero;
+      _lastKnownDurationMs = 0;
+      _externalSyncedPositionMs = null;
+      _externalSyncedDurationMs = 0;
+      _awaitingExternalSeek = false;
       _pendingEngineResumePos = null;
       _pendingEngineResumeWasPaused = false;
       _engineResumeSeekIssued = false;
@@ -497,13 +522,16 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
       final url = await urlFuture;
       final saved = await savedFuture;
       final preloadedSubUrl = await sidecarUrlFuture;
-      if (!mounted) return;
+      if (!mounted || epoch != _mediaEpoch) return;
 
       final resumePos = (saved != null && saved.positionMs > 5000)
           ? Duration(milliseconds: saved.positionMs)
           : null;
       if (resumePos != null) {
         _lastSavedPositionMs = saved!.positionMs;
+      }
+      if (saved != null && saved.durationMs > 0) {
+        _lastKnownDurationMs = saved.durationMs;
       }
 
       if (preloadSidecarOnOpen && preloadedSubUrl != null) {
@@ -515,14 +543,14 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
       }
 
       await backend.open(url, startPosition: resumePos);
-      if (!mounted) return;
+      if (!mounted || epoch != _mediaEpoch) return;
       // Fallback seek only for backends that ignore `startPosition` on synchronous open.
       if (resumePos != null &&
           backend.status.duration > Duration.zero &&
           (backend.status.position - resumePos).abs() >
               const Duration(seconds: 5)) {
         await backend.seek(resumePos);
-        if (!mounted) return;
+        if (!mounted || epoch != _mediaEpoch) return;
       }
 
       if (preloadSidecarOnOpen && preloadedSubUrl != null) {
@@ -531,7 +559,7 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
         unawaited(_attachSidecarSubtitle(autoSidecar, silent: true));
       }
 
-      if (!mounted) return;
+      if (!mounted || epoch != _mediaEpoch) return;
       _updateState(() {
         _proxyUrl = url;
         _loading = false;
@@ -548,7 +576,7 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
       }
       _scheduleAutoHide();
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || epoch != _mediaEpoch) return;
       _updateState(() {
         _error = error.toString();
         _loading = false;
@@ -565,18 +593,21 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
     final repository = _repository;
     final backend = _backend;
     if (serverId == null || repository == null || backend == null) return;
+    final epoch = _mediaEpoch;
     try {
       final subUrl = await repository.resolvePassthroughUrl(
         serverId: serverId,
         path: candidate.entry.path,
       );
-      if (!mounted) return;
+      if (!mounted || epoch != _mediaEpoch || !identical(_backend, backend)) {
+        return;
+      }
       await backend.loadExternalSubtitle(
         subUrl,
         title: candidate.entry.name,
         language: candidate.languageHint,
       );
-      if (!mounted) return;
+      if (!mounted || epoch != _mediaEpoch) return;
       _updateState(() => _activeSidecarPath = candidate.entry.path);
       if (!silent) {
         _showHud(
@@ -584,8 +615,8 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
         );
       }
     } catch (_) {
-      if (!silent && mounted) {
-        _showHud('Failed to load subtitle');
+      if (!silent && mounted && epoch == _mediaEpoch) {
+        _showHud(ref.read(appStringsProvider).l10n.failedToLoadSubtitle);
       }
     }
   }
@@ -597,6 +628,7 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
     final backend = _backend;
     if (serverId == null || repository == null || backend == null) return;
 
+    final switchEpoch = ++_mediaEpoch;
     _persistProgress(backend.status, force: true);
     _seekCommitTimer?.cancel();
     _pendingSeekNotifier.value = null;
@@ -606,10 +638,22 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
       _currentName = entry.name;
       _playlistIndex = nextIndex;
     });
+    // Always re-match sidecar subtitles for the new episode even when opened
+    // from TV Continue Watching, Favorites, History, Search, or Split Pane.
     final browserState = ref.read(browserProvider);
-    if (serverId == ref.read(activeServerIdProvider) &&
-        browserState.path == _parentDir) {
-      _updateDirectoryDerivedState(browserState.entries);
+    final entries =
+        (serverId == ref.read(activeServerIdProvider) &&
+            browserState.path == _parentDir &&
+            browserState.entries.isNotEmpty)
+        ? browserState.entries
+        : _directoryEntries;
+    if (entries.isNotEmpty) {
+      _directoryEntries = entries;
+      _updateDirectoryDerivedState(entries);
+    } else {
+      _updateState(
+        () => _sidecarSubtitles = const <SidecarSubtitleCandidate>[],
+      );
     }
     var activeBackend = backend;
     if (!_engineLockedByUser && _canHotSwitchEngine) {
@@ -623,7 +667,7 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
         unawaited(_statusSub?.cancel());
         _statusSub = null;
         await backend.dispose();
-        if (!mounted) return;
+        if (!mounted || switchEpoch != _mediaEpoch) return;
         _activeUseMedia3 = desiredMedia3;
         activeBackend = _createBackend(useMedia3: desiredMedia3);
         _backend = activeBackend;
@@ -631,20 +675,41 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
         _attachStatusListener(activeBackend);
       }
     }
-    await _openCurrentMedia(serverId, repository, activeBackend);
+    if (!mounted || switchEpoch != _mediaEpoch) return;
+    await _openCurrentMedia(
+      serverId,
+      repository,
+      activeBackend,
+      expectedEpoch: switchEpoch,
+    );
   }
 
   void _persistProgress(PlaybackStatus? status, {required bool force}) {
     final serverId = _serverId;
     final repository = _repository;
     if (serverId == null || repository == null || status == null) return;
+    // Never overwrite a freshly synced external-player progress record with a
+    // stale pre-seek internal position or an error-state 0 duration on exit.
+    if (_awaitingExternalSeek && _externalSyncedPositionMs != null) {
+      final internalPos = status.position.inMilliseconds;
+      final converged =
+          status.state != PlaybackState.error &&
+          status.state != PlaybackState.idle &&
+          (internalPos - _externalSyncedPositionMs!).abs() <= 5000;
+      if (!converged) return;
+    }
     final rawPosMs = status.position.inMilliseconds;
     final fallbackAnchorMs =
         (_pendingEngineResumePos ?? _lastKnownGoodPosition).inMilliseconds;
     final posMs = (force && rawPosMs <= 0 && fallbackAnchorMs > 0)
         ? fallbackAnchorMs
         : rawPosMs;
-    final durMs = status.duration.inMilliseconds;
+    final rawDurMs = status.duration.inMilliseconds;
+    final durMs = rawDurMs > 0
+        ? rawDurMs
+        : (_lastKnownDurationMs > 0
+              ? _lastKnownDurationMs
+              : _externalSyncedDurationMs);
     if (posMs <= 0) return;
     if (!force &&
         (_lastSavedPositionMs >= 0 &&
@@ -652,6 +717,12 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
       return;
     }
     _lastSavedPositionMs = posMs;
+    // Capture the revision notifier synchronously BEFORE the async write so
+    // `dispose()`'s final save STILL bumps TV Continue Watching after unmount.
+    PlaybackProgressRevisionNotifier? revNotifier;
+    try {
+      revNotifier = ref.read(playbackProgressRevisionProvider.notifier);
+    } catch (_) {}
     unawaited(
       repository
           .savePlaybackProgress(
@@ -664,9 +735,9 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
             ),
           )
           .then((_) {
-            if (mounted) {
-              ref.read(playbackProgressRevisionProvider.notifier).bump();
-            }
+            try {
+              revNotifier?.bump();
+            } catch (_) {}
           })
           .catchError((_) {}),
     );

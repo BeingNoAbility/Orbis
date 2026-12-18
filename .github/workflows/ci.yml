@@ -94,3 +94,84 @@ jobs:
 
       - name: flutter build linux --debug
         run: flutter build linux --debug
+
+  android-checks:
+    name: Android Kotlin (compileReleaseKotlin + testDebugUnitTest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configure pre-installed Android SDK
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+          CMDLINE_BIN="$(find "${SDK_DIR}/cmdline-tools" -maxdepth 3 -name sdkmanager 2>/dev/null | head -n 1)"
+          if [ -n "${CMDLINE_BIN}" ]; then
+            yes | "${CMDLINE_BIN}" --licenses > /dev/null || true
+          fi
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+
+      - name: flutter pub get
+        run: flutter pub get
+
+      - name: Generate Android local.properties and Gradle wrapper
+        run: flutter build apk --config-only
+
+      - name: Cache Gradle wrapper and dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/settings.gradle.kts', 'android/app/build.gradle.kts') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Configure Google Maven Central mirror (prevents repo.maven.apache.org 429)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat << 'GRADLE' > ~/.gradle/init.d/maven-central-mirror.gradle
+          beforeSettings { settings ->
+            settings.pluginManagement {
+              repositories {
+                google()
+                maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2") }
+                gradlePluginPortal()
+              }
+            }
+          }
+          allprojects {
+            buildscript {
+              repositories {
+                all { ArtifactRepository repo ->
+                  if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
+                    repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2")
+                  }
+                }
+              }
+            }
+            repositories {
+              all { ArtifactRepository repo ->
+                if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
+                  repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2")
+                }
+              }
+            }
+          }
+          GRADLE
+
+      - name: Compile Release Kotlin and run JVM unit tests
+        working-directory: android
+        run: ./gradlew :app:compileReleaseKotlin :app:testDebugUnitTest --no-daemon

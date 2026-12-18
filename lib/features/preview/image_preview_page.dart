@@ -139,7 +139,12 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
     final serverId = _effectiveServerId;
     if (serverId == null) {
       if (mounted) {
-        setState(() => _errors[index] = 'No server selected');
+        setState(
+          () => _errors[index] = ref
+              .read(appStringsProvider)
+              .l10n
+              .noServerSelectedError,
+        );
       }
       return;
     }
@@ -257,7 +262,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
     final strings = ref.watch(appStringsProvider);
     final current = _images[_currentIndex];
     final hasMultiple = _images.length > 1;
-    final isLocal = ref.watch(isLocalStorageActiveProvider);
+    final isLocal = _effectiveServerId == kLocalServerId;
     final isTv =
         const bool.fromEnvironment('ORBIS_FORCE_TV') ||
         ref.watch(nativeAndroidTvProvider);
@@ -483,14 +488,18 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
             url,
             cacheWidth: cacheWidth,
             fit: BoxFit.contain,
-            loadingBuilder: (context, child, progress) {
-              if (progress == null) return child;
+            gaplessPlayback: true,
+            semanticLabel: _images[index].name.isNotEmpty
+                ? _images[index].name
+                : _images[index].path,
+            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+              if (wasSynchronouslyLoaded || frame != null) return child;
               return const Center(child: CircularProgressIndicator());
             },
             errorBuilder: (context, err, stack) => Padding(
               padding: const EdgeInsets.all(24),
               child: Text(
-                'Failed to load image: $err',
+                ref.watch(appStringsProvider).l10n.failedToLoadImage('$err'),
                 textAlign: TextAlign.center,
               ),
             ),

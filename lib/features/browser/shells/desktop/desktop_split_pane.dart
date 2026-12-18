@@ -28,6 +28,7 @@ import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/folder_password_dialog.dart';
+import 'package:orbis/features/browser/widgets/openlist_2fa_dialog.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
@@ -54,6 +55,7 @@ class DesktopSecondaryPane extends ConsumerStatefulWidget {
     required this.onLocationChanged,
     required this.onTransferToPrimary,
     required this.onClose,
+    this.onTransferGroupsToPrimary,
     this.onOpenEntry,
     this.refreshTrigger,
     this.focusScopeNode,
@@ -81,6 +83,16 @@ class DesktopSecondaryPane extends ConsumerStatefulWidget {
     required bool isMove,
   })
   onTransferToPrimary;
+
+  /// Optional multi-directory batch callback so search-result Copy/Move from
+  /// the right pane resolves ALL parent-directory conflicts upfront before
+  /// executing any group.
+  final Future<bool> Function({
+    required String srcServerId,
+    required Map<String, List<String>> entriesByDir,
+    required bool isMove,
+  })?
+  onTransferGroupsToPrimary;
 
   /// Opens a file entry from this pane without switching the primary pane's active server.
   final void Function(String serverId, FileEntry entry)? onOpenEntry;
@@ -137,6 +149,9 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
   int _loadGeneration = 0;
   String? _error;
   bool _requiresPassword = false;
+  bool _requires2fa = false;
+  bool _twoFactorDialogOpen = false;
+  bool _narrowSearchExpanded = false;
 
   final List<({String serverId, String path})> _backStack =
       <({String serverId, String path})>[];
@@ -285,7 +300,13 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
 
   void _goBack() {
     if (_backStack.isEmpty) {
-      if (_path != '/') _goUp();
+      final atRoot = isAtEffectiveRootPath(
+        serverId: _serverId,
+        currentPath: _path,
+        localRoots: ref.read(localRootsProvider),
+        isAndroid: ref.read(isAndroidHostProvider),
+      );
+      if (!atRoot) _goUp();
       return;
     }
     final prev = _backStack.removeLast();
@@ -320,6 +341,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       _page = 1;
       _error = null;
       _requiresPassword = false;
+      _requires2fa = false;
       _isSearching = false;
       _searchKeyword = '';
       _selectedPaths.clear();
@@ -382,20 +404,94 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       if (!mounted || gen != _loadGeneration) return;
       final raw = err.toString();
       final needsPwd = raw.contains('[PASSWORD_REQUIRED]');
+      final needs2fa = raw.contains('[TWO_FACTOR_REQUIRED]');
       final strings = ref.read(appStringsProvider);
       setState(() {
         _error = formatCoreError(err, strings);
         _requiresPassword = needsPwd;
+        _requires2fa = needs2fa;
         _entries = const <FileEntry>[];
         _total = 0;
         _hasMore = false;
         _loading = false;
       });
-      if (needsPwd) {
+      if (needs2fa) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_promptTwoFactor());
+        });
+      } else if (needsPwd) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) unawaited(_promptFolderPassword());
         });
       }
+    }
+  }
+
+  Future<void> _silentReloadFromCache() async {
+    final gen = _loadGeneration;
+    final targetServerId = _serverId;
+    final targetPath = _path;
+    try {
+      final page = await ref
+          .read(coreRepositoryProvider)
+          .listDirectory(
+            serverId: targetServerId,
+            path: targetPath,
+            page: 1,
+            perPage: _pageSize,
+            refresh: false,
+          );
+      if (!mounted ||
+          gen != _loadGeneration ||
+          _serverId != targetServerId ||
+          _path != targetPath ||
+          _isSearching) {
+        return;
+      }
+      final sorted = await ref
+          .read(coreRepositoryProvider)
+          .sortFileEntriesAsync(
+            entries: page.entries,
+            sortBy: _sortKey,
+            ascending: _ascending,
+            locale: ref.read(sortLocaleProvider),
+          );
+      if (!mounted ||
+          gen != _loadGeneration ||
+          _serverId != targetServerId ||
+          _path != targetPath ||
+          _isSearching) {
+        return;
+      }
+      setState(() {
+        _entries = sorted;
+        _total = page.total > sorted.length ? page.total : sorted.length;
+        _page = page.page;
+        _hasMore = page.hasMore;
+        _pruneSelectionToVisible();
+      });
+    } catch (_) {
+      // Non-fatal background cache refresh.
+    }
+  }
+
+  Future<void> _promptTwoFactor() async {
+    if (_twoFactorDialogOpen || _isLocal) return;
+    _twoFactorDialogOpen = true;
+    try {
+      final servers =
+          ref.read(serverListProvider).value ?? const <ServerConfig>[];
+      final cfg = _serverConfig(servers);
+      final ok = await OpenList2faDialog.show(
+        context,
+        serverId: _serverId,
+        siteName: cfg?.name ?? _serverId,
+      );
+      if (ok && mounted) {
+        await _load(refresh: true);
+      }
+    } finally {
+      _twoFactorDialogOpen = false;
     }
   }
 
@@ -457,14 +553,22 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       });
     } catch (err) {
       if (!mounted || gen != _loadGeneration) return;
+      final raw = err.toString();
+      final needs2fa = raw.contains('[TWO_FACTOR_REQUIRED]');
       final strings = ref.read(appStringsProvider);
       setState(() {
         _error = formatCoreError(err, strings);
+        _requires2fa = needs2fa;
         _entries = const <FileEntry>[];
         _total = 0;
         _hasMore = false;
         _loading = false;
       });
+      if (needs2fa) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_promptTwoFactor());
+        });
+      }
     }
   }
 
@@ -635,13 +739,12 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
 
   void _stageToClipboard(List<FileEntry> targets, {required bool isCut}) {
     if (targets.isEmpty) return;
-    final names = targets.map((e) => e.name).toList(growable: false);
     ref
         .read(remoteClipboardProvider.notifier)
-        .setItems(
+        .setEntries(
           serverId: _serverId,
-          srcDir: _path,
-          names: names,
+          fallbackDir: _path,
+          entries: targets,
           isCut: isCut,
         );
     final strings = ref.read(appStringsProvider);
@@ -650,8 +753,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         SnackBar(
           content: Text(
             isCut
-                ? strings.l10n.cutItemSPressCtrl(names.length)
-                : strings.l10n.copiedItemSPressCtrl(names.length),
+                ? strings.l10n.cutItemSPressCtrl(targets.length)
+                : strings.l10n.copiedItemSPressCtrl(targets.length),
           ),
         ),
       );
@@ -785,14 +888,37 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     required bool isMove,
   }) async {
     if (targets.isEmpty) return;
-    final changed = await widget.onTransferToPrimary(
-      srcServerId: _serverId,
-      srcDir: _path,
-      names: targets.map((e) => e.name).toList(growable: false),
-      isMove: isMove,
+    final grouped = BrowserEntryActions.groupEntriesByParentDir(
+      targets,
+      fallbackDir: _path,
     );
+    var anyChanged = false;
+    final batchTransfer = widget.onTransferGroupsToPrimary;
+    if (batchTransfer != null) {
+      if (!mounted) return;
+      anyChanged = await batchTransfer(
+        srcServerId: _serverId,
+        entriesByDir: grouped,
+        isMove: isMove,
+      );
+    } else {
+      for (final group in grouped.entries) {
+        if (!mounted) return;
+        final changed = await widget.onTransferToPrimary(
+          srcServerId: _serverId,
+          srcDir: group.key,
+          names: group.value,
+          isMove: isMove,
+        );
+        if (changed) {
+          anyChanged = true;
+        } else {
+          break;
+        }
+      }
+    }
     if (!mounted) return;
-    if (changed) {
+    if (anyChanged) {
       _clearSelection();
       if (isMove) {
         await _load(refresh: true);
@@ -844,27 +970,34 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       title: strings.l10n.chooseDownloadFolder,
     );
     if (dirPath == null || dirPath.trim().isEmpty || !mounted) return;
-    final outcome = await BrowserEntryActions.transferWithConflictResolution(
-      context,
-      ref,
-      srcServerId: _serverId,
-      srcDir: _path,
-      dstServerId: kLocalServerId,
-      dstDir: dirPath,
-      names: entries.map((e) => e.name).toList(growable: false),
-      isMove: false,
-      openTransferDrawer: true,
+    final grouped = BrowserEntryActions.groupEntriesByParentDir(
+      entries,
+      fallbackDir: _path,
     );
-    if (!mounted || outcome.cancelled || outcome.hasError) return;
+    if (!mounted) return;
+    final outcome =
+        await BrowserEntryActions.transferGroupsWithConflictResolution(
+          context,
+          ref,
+          srcServerId: _serverId,
+          entriesByDir: grouped,
+          dstServerId: kLocalServerId,
+          dstDir: BrowserEntryActions.localOsPathToVirtual(dirPath),
+          isMove: false,
+          openTransferDrawer: true,
+        );
+    if (outcome.cancelled || outcome.hasError) return;
+    final executedCount = outcome.executedCount;
+    final skippedCount = outcome.skippedCount;
+    final queuedTasks = outcome.queuedTasks;
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          outcome.executedCount == 0 && outcome.skippedCount > 0
-              ? strings.l10n.conflictAllSkipped(outcome.skippedCount)
+          executedCount == 0 && skippedCount > 0
+              ? strings.l10n.conflictAllSkipped(skippedCount)
               : strings.l10n.queuedFileSForDownload(
-                  outcome.queuedTasks > 0
-                      ? outcome.queuedTasks
-                      : outcome.executedCount,
+                  queuedTasks > 0 ? queuedTasks : executedCount,
                 ),
         ),
       ),
@@ -1041,9 +1174,15 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
             null;
     if (editingText) {
       if (event.logicalKey == LogicalKeyboardKey.escape) {
-        unawaited(_clearSearchAndFilter());
-        _paneFocus.requestFocus();
-        return KeyEventResult.handled;
+        if (_searchFocus.hasFocus) {
+          unawaited(_clearSearchAndFilter());
+          if (_narrowSearchExpanded) {
+            setState(() => _narrowSearchExpanded = false);
+          }
+          _paneFocus.requestFocus();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
       }
       return KeyEventResult.ignored;
     }
@@ -1078,7 +1217,14 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       return KeyEventResult.handled;
     }
     if (hit('focusSearch', 'Ctrl+F')) {
-      _searchFocus.requestFocus();
+      if (!_narrowSearchExpanded) {
+        setState(() => _narrowSearchExpanded = true);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _searchFocus.requestFocus();
+        });
+      } else {
+        _searchFocus.requestFocus();
+      }
       return KeyEventResult.handled;
     }
     if (hit('selectAll', 'Ctrl+A')) {
@@ -1182,8 +1328,143 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     }
   }
 
+  Future<void> _showPaneOverflowMenu(
+    BuildContext btnCtx,
+    AppStrings strings, {
+    required AccountPermissions secondaryPerms,
+    required bool isTouchPrimary,
+  }) async {
+    final box = btnCtx.findRenderObject() as RenderBox?;
+    final anchor = box == null
+        ? const Offset(900, 56)
+        : box.localToGlobal(Offset(box.size.width, box.size.height));
+    final entries = <OrbisMenuEntry>[
+      if (_isLocal)
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'toggle_hidden',
+            label: _showHiddenFiles
+                ? strings.l10n.hideDotfiles
+                : strings.l10n.showHiddenDotfiles,
+            icon: _showHiddenFiles
+                ? Icons.visibility_outlined
+                : Icons.visibility_off_outlined,
+          ),
+        ),
+      OrbisMenuAction(
+        OrbisMenuItem(
+          id: 'toggle_view',
+          label: _viewMode == DesktopViewMode.grid
+              ? strings.switchToList
+              : strings.switchToGrid,
+          icon: _viewMode == DesktopViewMode.grid
+              ? Icons.view_list_outlined
+              : Icons.grid_view_outlined,
+        ),
+      ),
+      if (!_isLocal)
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'upload',
+            label: strings.uploadFile,
+            icon: Icons.upload_file_outlined,
+            enabled: secondaryPerms.canWrite,
+          ),
+        ),
+      if (!_isLocal && !isTouchPrimary)
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'upload_folder',
+            label: strings.l10n.uploadFolder,
+            icon: Icons.drive_folder_upload_outlined,
+            enabled: secondaryPerms.canWrite,
+          ),
+        ),
+      OrbisMenuAction(
+        OrbisMenuItem(
+          id: 'new_folder',
+          label: strings.newFolder,
+          icon: Icons.create_new_folder_outlined,
+          enabled: secondaryPerms.canWrite,
+        ),
+      ),
+    ];
+    final picked = await showOrbisFrostedMenu(
+      context: context,
+      anchorPosition: anchor,
+      minWidth: 184,
+      maxWidth: 240,
+      alignRight: true,
+      entries: entries,
+    );
+    if (!mounted || picked == null) return;
+    switch (picked) {
+      case 'toggle_hidden':
+        setState(() {
+          _showHiddenFiles = !_showHiddenFiles;
+          _pruneSelectionToVisible();
+        });
+      case 'toggle_view':
+        setState(() {
+          _viewMode = _viewMode == DesktopViewMode.details
+              ? DesktopViewMode.grid
+              : DesktopViewMode.details;
+        });
+      case 'upload':
+        await BrowserEntryActions.promptUpload(
+          context,
+          ref,
+          currentDir: _path,
+          serverIdOverride: _serverId,
+          allowManualPathFallback: true,
+          openTransferDrawer: true,
+        );
+      case 'upload_folder':
+        await BrowserEntryActions.promptUploadFolder(
+          context,
+          ref,
+          currentDir: _path,
+          serverIdOverride: _serverId,
+          openTransferDrawer: true,
+        );
+      case 'new_folder':
+        await _promptNewFolder();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    ref.listen<AsyncValue<DirUpdatedEvent>>(dirUpdatesStreamProvider, (
+      previous,
+      next,
+    ) {
+      final event = next.value;
+      if (event == null) return;
+      if (!_isSearching && event.serverId == _serverId && event.path == _path) {
+        unawaited(_silentReloadFromCache());
+      }
+    });
+    ref.listen<AsyncValue<List<ServerConfig>>>(serverListProvider, (
+      previous,
+      next,
+    ) {
+      final list = next.value;
+      if (list == null) return;
+      final validIds = <String>{kLocalServerId, for (final s in list) s.id};
+      _backStack.removeWhere((e) => !validIds.contains(e.serverId));
+      _forwardStack.removeWhere((e) => !validIds.contains(e.serverId));
+      if (!_isLocal && !validIds.contains(_serverId)) {
+        final visibleRoots = ref.read(visibleLocalRootsProvider);
+        final localRoots = visibleRoots.isNotEmpty
+            ? visibleRoots.map((e) => e.root).toList(growable: false)
+            : ref.read(localRootsProvider);
+        final fallbackPath = localRoots.isNotEmpty
+            ? localRoots.first.path
+            : '/';
+        _navigateToLocation(kLocalServerId, fallbackPath, recordHistory: false);
+      }
+    });
+
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final strings = ref.watch(appStringsProvider);
@@ -1193,11 +1474,24 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     final roots = visibleRoots.isNotEmpty
         ? visibleRoots.map((e) => e.root).toList(growable: false)
         : ref.watch(localRootsProvider);
+    final isAndroidHost = ref.watch(isAndroidHostProvider);
+    final effectiveRootPath = resolveEffectiveRootPath(
+      serverId: _serverId,
+      currentPath: _path,
+      localRoots: roots,
+      isAndroid: isAndroidHost,
+    );
+    final atEffectiveRoot = isAtEffectiveRootPath(
+      serverId: _serverId,
+      currentPath: _path,
+      localRoots: roots,
+      isAndroid: isAndroidHost,
+    );
     final secondaryPerms =
         ref
             .watch(pathPermissionsProvider((serverId: _serverId, path: _path)))
             .value ??
-        defaultAccountPermissions;
+        loadingReadOnlyPermissions;
     final primaryId = widget.primaryServerId;
     final primaryPerms = primaryId != null
         ? (ref
@@ -1208,8 +1502,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                     )),
                   )
                   .value ??
-              defaultAccountPermissions)
-        : defaultAccountPermissions;
+              loadingReadOnlyPermissions)
+        : loadingReadOnlyPermissions;
     final canCopyLeft =
         primaryId != null &&
         canAcceptTransferInto(
@@ -1294,146 +1588,179 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                     vertical: 5,
                   ),
                   color: AppTheme.chromeSurface(context),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: OrbisStorageSelector(
-                          activeServerId: _serverId,
-                          isReadOnly: secondaryPerms.isReadOnly,
-                          compact: true,
-                          expand: true,
-                          onSelectServer: (nextId) {
-                            final nextPath =
-                                nextId == kLocalServerId && roots.isNotEmpty
-                                ? roots.first.path
-                                : '/';
-                            _navigateToLocation(nextId, nextPath);
-                          },
-                        ),
-                      ),
-                      if (secondaryPerms.isReadOnly) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: scheme.secondaryContainer.withValues(
-                              alpha: 0.72,
-                            ),
-                            borderRadius: BorderRadius.circular(
-                              AppTheme.radiusSm,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final compactActions = constraints.maxWidth < 390;
+                      final showReadOnlyBadge =
+                          secondaryPerms.isReadOnly &&
+                          constraints.maxWidth >= 320;
+                      return Row(
+                        children: [
+                          Expanded(
+                            child: OrbisStorageSelector(
+                              activeServerId: _serverId,
+                              isReadOnly: false,
+                              compact: true,
+                              expand: true,
+                              onSelectServer: (nextId) {
+                                final nextPath =
+                                    nextId == kLocalServerId && roots.isNotEmpty
+                                    ? roots.first.path
+                                    : '/';
+                                _navigateToLocation(nextId, nextPath);
+                              },
                             ),
                           ),
-                          child: Text(
-                            strings.l10n.readOnly,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: scheme.onSecondaryContainer,
-                              fontWeight: FontWeight.w600,
-                              fontSize: 11,
+                          if (showReadOnlyBadge) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: scheme.secondaryContainer.withValues(
+                                  alpha: 0.72,
+                                ),
+                                borderRadius: BorderRadius.circular(
+                                  AppTheme.radiusSm,
+                                ),
+                              ),
+                              child: Text(
+                                strings.l10n.readOnly,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: scheme.onSecondaryContainer,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 11,
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(width: 4),
-                      if (_isLocal)
-                        IconButton(
-                          tooltip: _showHiddenFiles
-                              ? strings.l10n.hideDotfiles
-                              : strings.l10n.showHiddenDotfiles,
-                          visualDensity: density,
-                          iconSize: 17,
-                          onPressed: () {
-                            setState(() {
-                              _showHiddenFiles = !_showHiddenFiles;
-                              _pruneSelectionToVisible();
-                            });
-                          },
-                          icon: Icon(
-                            _showHiddenFiles
-                                ? Icons.visibility_outlined
-                                : Icons.visibility_off_outlined,
-                            color: _showHiddenFiles ? scheme.primary : null,
-                          ),
-                        ),
-                      IconButton(
-                        tooltip: _viewMode == DesktopViewMode.grid
-                            ? strings.switchToList
-                            : strings.switchToGrid,
-                        visualDensity: density,
-                        iconSize: 17,
-                        onPressed: () => setState(() {
-                          _viewMode = _viewMode == DesktopViewMode.details
-                              ? DesktopViewMode.grid
-                              : DesktopViewMode.details;
-                        }),
-                        icon: Icon(
-                          _viewMode == DesktopViewMode.grid
-                              ? Icons.view_list_outlined
-                              : Icons.grid_view_outlined,
-                        ),
-                      ),
-                      if (!_isLocal)
-                        IconButton(
-                          tooltip: secondaryPerms.canWrite
-                              ? strings.uploadFile
-                              : strings.l10n.readOnlyAccount,
-                          visualDensity: density,
-                          iconSize: 17,
-                          onPressed: secondaryPerms.canWrite
-                              ? () => unawaited(
-                                  BrowserEntryActions.promptUpload(
-                                    context,
-                                    ref,
-                                    currentDir: _path,
-                                    serverIdOverride: _serverId,
-                                    allowManualPathFallback: true,
-                                    openTransferDrawer: true,
+                          ],
+                          const SizedBox(width: 4),
+                          if (compactActions)
+                            Builder(
+                              builder: (btnCtx) => IconButton(
+                                tooltip: strings.l10n.more,
+                                visualDensity: density,
+                                iconSize: 17,
+                                onPressed: () => unawaited(
+                                  _showPaneOverflowMenu(
+                                    btnCtx,
+                                    strings,
+                                    secondaryPerms: secondaryPerms,
+                                    isTouchPrimary: caps.isTouchPrimary,
                                   ),
-                                )
-                              : null,
-                          icon: const Icon(Icons.upload_file_outlined),
-                        ),
-                      if (!_isLocal && !caps.isTouchPrimary)
-                        IconButton(
-                          tooltip: secondaryPerms.canWrite
-                              ? strings.l10n.uploadFolder
-                              : strings.l10n.readOnlyAccount,
-                          visualDensity: density,
-                          iconSize: 17,
-                          onPressed: secondaryPerms.canWrite
-                              ? () => unawaited(
-                                  BrowserEntryActions.promptUploadFolder(
-                                    context,
-                                    ref,
-                                    currentDir: _path,
-                                    serverIdOverride: _serverId,
-                                    openTransferDrawer: true,
-                                  ),
-                                )
-                              : null,
-                          icon: const Icon(Icons.drive_folder_upload_outlined),
-                        ),
-                      IconButton(
-                        tooltip: secondaryPerms.canWrite
-                            ? strings.newFolder
-                            : strings.l10n.readOnlyAccount2,
-                        visualDensity: density,
-                        iconSize: 17,
-                        onPressed: secondaryPerms.canWrite
-                            ? () => unawaited(_promptNewFolder())
-                            : null,
-                        icon: const Icon(Icons.create_new_folder_outlined),
-                      ),
-                      IconButton(
-                        tooltip: strings.l10n.closeSplitView2,
-                        visualDensity: density,
-                        iconSize: 16,
-                        onPressed: widget.onClose,
-                        icon: const Icon(Icons.close_rounded),
-                      ),
-                    ],
+                                ),
+                                icon: const Icon(Icons.more_horiz_rounded),
+                              ),
+                            )
+                          else ...[
+                            if (_isLocal)
+                              IconButton(
+                                tooltip: _showHiddenFiles
+                                    ? strings.l10n.hideDotfiles
+                                    : strings.l10n.showHiddenDotfiles,
+                                visualDensity: density,
+                                iconSize: 17,
+                                onPressed: () {
+                                  setState(() {
+                                    _showHiddenFiles = !_showHiddenFiles;
+                                    _pruneSelectionToVisible();
+                                  });
+                                },
+                                icon: Icon(
+                                  _showHiddenFiles
+                                      ? Icons.visibility_outlined
+                                      : Icons.visibility_off_outlined,
+                                  color: _showHiddenFiles
+                                      ? scheme.primary
+                                      : null,
+                                ),
+                              ),
+                            IconButton(
+                              tooltip: _viewMode == DesktopViewMode.grid
+                                  ? strings.switchToList
+                                  : strings.switchToGrid,
+                              visualDensity: density,
+                              iconSize: 17,
+                              onPressed: () => setState(() {
+                                _viewMode = _viewMode == DesktopViewMode.details
+                                    ? DesktopViewMode.grid
+                                    : DesktopViewMode.details;
+                              }),
+                              icon: Icon(
+                                _viewMode == DesktopViewMode.grid
+                                    ? Icons.view_list_outlined
+                                    : Icons.grid_view_outlined,
+                              ),
+                            ),
+                            if (!_isLocal)
+                              IconButton(
+                                tooltip: secondaryPerms.canWrite
+                                    ? strings.uploadFile
+                                    : strings.l10n.readOnlyAccount,
+                                visualDensity: density,
+                                iconSize: 17,
+                                onPressed: secondaryPerms.canWrite
+                                    ? () => unawaited(
+                                        BrowserEntryActions.promptUpload(
+                                          context,
+                                          ref,
+                                          currentDir: _path,
+                                          serverIdOverride: _serverId,
+                                          allowManualPathFallback: true,
+                                          openTransferDrawer: true,
+                                        ),
+                                      )
+                                    : null,
+                                icon: const Icon(Icons.upload_file_outlined),
+                              ),
+                            if (!_isLocal && !caps.isTouchPrimary)
+                              IconButton(
+                                tooltip: secondaryPerms.canWrite
+                                    ? strings.l10n.uploadFolder
+                                    : strings.l10n.readOnlyAccount,
+                                visualDensity: density,
+                                iconSize: 17,
+                                onPressed: secondaryPerms.canWrite
+                                    ? () => unawaited(
+                                        BrowserEntryActions.promptUploadFolder(
+                                          context,
+                                          ref,
+                                          currentDir: _path,
+                                          serverIdOverride: _serverId,
+                                          openTransferDrawer: true,
+                                        ),
+                                      )
+                                    : null,
+                                icon: const Icon(
+                                  Icons.drive_folder_upload_outlined,
+                                ),
+                              ),
+                            IconButton(
+                              tooltip: secondaryPerms.canWrite
+                                  ? strings.newFolder
+                                  : strings.l10n.readOnlyAccount2,
+                              visualDensity: density,
+                              iconSize: 17,
+                              onPressed: secondaryPerms.canWrite
+                                  ? () => unawaited(_promptNewFolder())
+                                  : null,
+                              icon: const Icon(
+                                Icons.create_new_folder_outlined,
+                              ),
+                            ),
+                          ],
+                          IconButton(
+                            tooltip: strings.l10n.closeSplitView2,
+                            visualDensity: density,
+                            iconSize: 16,
+                            onPressed: widget.onClose,
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ),
                 const Divider(height: 1),
@@ -1443,104 +1770,168 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                   height: 44,
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                   color: AppTheme.chromeSurface(context),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        tooltip: strings.l10n.backAltLeft,
-                        visualDensity: density,
-                        iconSize: 17,
-                        onPressed: (_backStack.isNotEmpty || _path != '/')
-                            ? _goBack
-                            : null,
-                        icon: const Icon(Icons.arrow_back_rounded),
-                      ),
-                      IconButton(
-                        tooltip: strings.l10n.forwardAltRight,
-                        visualDensity: density,
-                        iconSize: 17,
-                        onPressed: _forwardStack.isNotEmpty ? _goForward : null,
-                        icon: const Icon(Icons.arrow_forward_rounded),
-                      ),
-                      IconButton(
-                        tooltip: strings.backToParent,
-                        visualDensity: density,
-                        iconSize: 17,
-                        onPressed: _path == '/' ? null : _goUp,
-                        icon: const Icon(Icons.arrow_upward_rounded),
-                      ),
-                      Expanded(
-                        flex: 3,
-                        child: BreadcrumbBar(
-                          path: _path,
-                          rootLabel: rootCrumbLabel,
-                          compact: true,
-                          allowEdit: true,
-                          onNavigate: (nextPath) =>
-                              _navigateToLocation(_serverId, nextPath),
-                          onRefresh: () => _load(refresh: true),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        flex: 2,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            maxWidth: 196,
-                            minWidth: 96,
-                            maxHeight: 32,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final narrowBar = constraints.maxWidth < 410;
+                      final showNarrowSearchOnly =
+                          narrowBar &&
+                          (_narrowSearchExpanded ||
+                              _isSearching ||
+                              _localFilter.isNotEmpty);
+                      final searchField = TextField(
+                        controller: _searchCtrl,
+                        focusNode: _searchFocus,
+                        style: theme.textTheme.bodySmall,
+                        decoration: InputDecoration(
+                          hintText: supportsDeepSearch
+                              ? strings.l10n.filterPageEnterToSearch
+                              : strings.l10n.filterCurrentFolder,
+                          prefixIcon: Icon(
+                            _isSearching ? Icons.travel_explore : Icons.search,
+                            size: 15,
+                            color: _isSearching ? scheme.primary : null,
                           ),
-                          child: TextField(
-                            controller: _searchCtrl,
-                            focusNode: _searchFocus,
-                            style: theme.textTheme.bodySmall,
-                            decoration: InputDecoration(
-                              hintText: supportsDeepSearch
-                                  ? strings.l10n.filterPageEnterToSearch
-                                  : strings.l10n.filterCurrentFolder,
-                              prefixIcon: Icon(
-                                _isSearching
-                                    ? Icons.travel_explore
-                                    : Icons.search,
-                                size: 15,
-                                color: _isSearching ? scheme.primary : null,
+                          contentPadding: const EdgeInsets.symmetric(
+                            vertical: 2,
+                          ),
+                          suffixIcon:
+                              (_isSearching ||
+                                  _localFilter.isNotEmpty ||
+                                  showNarrowSearchOnly)
+                              ? IconButton(
+                                  tooltip: strings.l10n.clearSearch,
+                                  iconSize: 15,
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () {
+                                    unawaited(_clearSearchAndFilter());
+                                    if (_narrowSearchExpanded) {
+                                      setState(
+                                        () => _narrowSearchExpanded = false,
+                                      );
+                                    }
+                                  },
+                                  icon: const Icon(Icons.close),
+                                )
+                              : null,
+                        ),
+                        onChanged: (val) => setState(() {
+                          _localFilter = val.trim();
+                          _pruneSelectionToVisible();
+                        }),
+                        onSubmitted: (query) {
+                          if (supportsDeepSearch) {
+                            unawaited(_runDeepSearch(query));
+                          }
+                        },
+                      );
+                      if (showNarrowSearchOnly) {
+                        return Row(
+                          children: [
+                            Expanded(
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxHeight: 32,
+                                ),
+                                child: searchField,
                               ),
-                              contentPadding: const EdgeInsets.symmetric(
-                                vertical: 2,
-                              ),
-                              suffixIcon:
-                                  (_isSearching || _localFilter.isNotEmpty)
-                                  ? IconButton(
-                                      tooltip: strings.l10n.clearSearch,
-                                      iconSize: 15,
-                                      visualDensity: VisualDensity.compact,
-                                      onPressed: () =>
-                                          unawaited(_clearSearchAndFilter()),
-                                      icon: const Icon(Icons.close),
-                                    )
-                                  : null,
                             ),
-                            onChanged: (val) => setState(() {
-                              _localFilter = val.trim();
-                              _pruneSelectionToVisible();
-                            }),
-                            onSubmitted: (query) {
-                              if (supportsDeepSearch) {
-                                unawaited(_runDeepSearch(query));
-                              }
-                            },
+                            Builder(
+                              builder: (btnCtx) => IconButton(
+                                tooltip: strings.l10n.sortOrderTooltip,
+                                visualDensity: density,
+                                iconSize: 17,
+                                onPressed: () =>
+                                    _showGridSortMenu(btnCtx, strings),
+                                icon: const Icon(Icons.sort_rounded),
+                              ),
+                            ),
+                          ],
+                        );
+                      }
+                      return Row(
+                        children: [
+                          IconButton(
+                            tooltip: strings.l10n.backAltLeft,
+                            visualDensity: density,
+                            iconSize: 17,
+                            onPressed:
+                                (_backStack.isNotEmpty || !atEffectiveRoot)
+                                ? _goBack
+                                : null,
+                            icon: const Icon(Icons.arrow_back_rounded),
                           ),
-                        ),
-                      ),
-                      Builder(
-                        builder: (btnCtx) => IconButton(
-                          tooltip: strings.l10n.sortOrderTooltip,
-                          visualDensity: density,
-                          iconSize: 17,
-                          onPressed: () => _showGridSortMenu(btnCtx, strings),
-                          icon: const Icon(Icons.sort_rounded),
-                        ),
-                      ),
-                    ],
+                          if (!narrowBar)
+                            IconButton(
+                              tooltip: strings.l10n.forwardAltRight,
+                              visualDensity: density,
+                              iconSize: 17,
+                              onPressed: _forwardStack.isNotEmpty
+                                  ? _goForward
+                                  : null,
+                              icon: const Icon(Icons.arrow_forward_rounded),
+                            ),
+                          IconButton(
+                            tooltip: strings.backToParent,
+                            visualDensity: density,
+                            iconSize: 17,
+                            onPressed: atEffectiveRoot ? null : _goUp,
+                            icon: const Icon(Icons.arrow_upward_rounded),
+                          ),
+                          Expanded(
+                            flex: 3,
+                            child: BreadcrumbBar(
+                              path: _path,
+                              rootPath: effectiveRootPath,
+                              rootLabel: rootCrumbLabel,
+                              compact: true,
+                              allowEdit: true,
+                              onNavigate: (nextPath) =>
+                                  _navigateToLocation(_serverId, nextPath),
+                              onRefresh: () => _load(refresh: true),
+                            ),
+                          ),
+                          if (narrowBar)
+                            IconButton(
+                              tooltip: strings.l10n.search2,
+                              visualDensity: density,
+                              iconSize: 17,
+                              onPressed: () {
+                                setState(() => _narrowSearchExpanded = true);
+                                WidgetsBinding.instance.addPostFrameCallback((
+                                  _,
+                                ) {
+                                  if (mounted) _searchFocus.requestFocus();
+                                });
+                              },
+                              icon: const Icon(Icons.search),
+                            )
+                          else ...[
+                            const SizedBox(width: 6),
+                            Flexible(
+                              flex: 2,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 196,
+                                  minWidth: 80,
+                                  maxHeight: 32,
+                                ),
+                                child: searchField,
+                              ),
+                            ),
+                          ],
+                          Builder(
+                            builder: (btnCtx) => IconButton(
+                              tooltip: strings.l10n.sortOrderTooltip,
+                              visualDensity: density,
+                              iconSize: 17,
+                              onPressed: () =>
+                                  _showGridSortMenu(btnCtx, strings),
+                              icon: const Icon(Icons.sort_rounded),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ),
                 const Divider(height: 1),
@@ -1551,7 +1942,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                       ? const Center(child: CircularProgressIndicator())
                       : _error != null
                       ? Center(
-                          child: Padding(
+                          child: SingleChildScrollView(
                             padding: const EdgeInsets.all(16),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
@@ -1563,18 +1954,45 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                                     color: scheme.error,
                                   ),
                                 ),
-                                if (_requiresPassword) ...[
-                                  const SizedBox(height: 10),
-                                  FilledButton.icon(
-                                    onPressed: () =>
-                                        unawaited(_promptFolderPassword()),
-                                    icon: const Icon(
-                                      Icons.lock_open_rounded,
-                                      size: 16,
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  alignment: WrapAlignment.center,
+                                  children: [
+                                    if (_requires2fa)
+                                      FilledButton.icon(
+                                        onPressed: () =>
+                                            unawaited(_promptTwoFactor()),
+                                        icon: const Icon(
+                                          Icons.verified_user_outlined,
+                                          size: 16,
+                                        ),
+                                        label: Text(
+                                          strings.l10n.verifyTwoFactorAction,
+                                        ),
+                                      ),
+                                    if (_requiresPassword)
+                                      FilledButton.icon(
+                                        onPressed: () =>
+                                            unawaited(_promptFolderPassword()),
+                                        icon: const Icon(
+                                          Icons.lock_open_rounded,
+                                          size: 16,
+                                        ),
+                                        label: Text(strings.l10n.unlock),
+                                      ),
+                                    OutlinedButton.icon(
+                                      onPressed: () =>
+                                          unawaited(_load(refresh: true)),
+                                      icon: const Icon(
+                                        Icons.refresh_rounded,
+                                        size: 16,
+                                      ),
+                                      label: Text(strings.l10n.retry),
                                     ),
-                                    label: Text(strings.l10n.unlock),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ],
                             ),
                           ),
@@ -1689,26 +2107,34 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                   color: AppTheme.chromeSurface(context),
                   child: Row(
                     children: [
-                      Text(
-                        _total > _entries.length
-                            ? strings.l10n.loadedOf(_entries.length, _total)
-                            : strings.l10n.items(visible.length),
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
+                      Flexible(
+                        child: Text(
+                          _total > _entries.length
+                              ? strings.l10n.loadedOf(_entries.length, _total)
+                              : strings.l10n.items(visible.length),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
                       if (selected.isNotEmpty) ...[
                         const SizedBox(width: 10),
-                        Text(
-                          strings.l10n.selected2(
-                            selected.length,
-                            selectedBytes > 0
-                                ? ' (${formatFileSize(selectedBytes)})'
-                                : '',
-                          ),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: scheme.primary,
-                            fontWeight: FontWeight.w600,
+                        Flexible(
+                          child: Text(
+                            strings.l10n.selected2(
+                              selected.length,
+                              selectedBytes > 0
+                                  ? ' (${formatFileSize(selectedBytes)})'
+                                  : '',
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ],

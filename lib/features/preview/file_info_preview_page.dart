@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/platform/smart_external_opener.dart';
@@ -53,17 +55,19 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
     _ => FileType.other,
   };
 
-  String get _formatLabel => switch (_resolvedType) {
-    FileType.pdf => 'PDF Document',
-    FileType.epub => 'EPUB eBook',
-    FileType.archive => 'Archive (Non-ZIP)',
-    _ => 'Binary / File',
+  String _formatLabel(AppStrings strings) => switch (_resolvedType) {
+    FileType.pdf => strings.l10n.formatPdfDocument,
+    FileType.epub => strings.l10n.formatEpubEbook,
+    FileType.archive => strings.l10n.formatArchiveNonZip,
+    _ => strings.l10n.formatBinaryFile,
   };
 
-  Future<String?> _ensureDirectLink() async {
-    if (_proxyUrl != null) return _proxyUrl;
+  Future<(String?, Object?)> _ensureDirectLink() async {
+    if (_proxyUrl != null) return (_proxyUrl, null);
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
-    if (serverId == null) return null;
+    if (serverId == null) {
+      return (null, ref.read(appStringsProvider).l10n.noServerSelectedError);
+    }
     setState(() => _resolving = true);
     try {
       final share = await ref
@@ -75,10 +79,10 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
           _resolving = false;
         });
       }
-      return share.url;
-    } catch (_) {
+      return (share.url, null);
+    } catch (error) {
       if (mounted) setState(() => _resolving = false);
-      return null;
+      return (null, error);
     }
   }
 
@@ -109,12 +113,27 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
 
   Future<void> _copyLink() async {
     final strings = ref.read(appStringsProvider);
-    final url = await _ensureDirectLink();
-    if (url == null || !mounted) return;
+    final (url, error) = await _ensureDirectLink();
+    if (!mounted) return;
+    if (url == null) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              error != null
+                  ? formatCoreError(error, strings)
+                  : strings.l10n.operationFailedPleaseRetry,
+            ),
+          ),
+        );
+      return;
+    }
     await Clipboard.setData(ClipboardData(text: url));
     if (!mounted) return;
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(strings.linkCopied)));
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(strings.linkCopied)));
   }
 
   @override
@@ -158,7 +177,7 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          '$_formatLabel · ${widget.fileSize > 0 ? formatFileSize(widget.fileSize) : widget.remotePath}',
+                          '${_formatLabel(strings)} · ${widget.fileSize > 0 ? formatFileSize(widget.fileSize) : widget.remotePath}',
                           textAlign: TextAlign.center,
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,

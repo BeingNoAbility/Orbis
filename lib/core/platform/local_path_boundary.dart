@@ -5,15 +5,37 @@ import 'package:orbis/src/rust/models.dart';
 /// Default Android shared internal storage root path.
 const String kAndroidInternalStorageRoot = '/storage/emulated/0';
 
-/// Collapses backslashes, redundant slashes, and trailing slashes (except `/`).
+/// Collapses backslashes, redundant slashes, `.` / `..` traversal segments,
+/// trailing slashes (except `/`), and Android `/sdcard` / `/storage/self/primary`
+/// symlink aliases into canonical `/storage/emulated/0` form.
 String normalizeBoundaryPath(String raw) {
   final replaced = raw.trim().replaceAll('\\', '/');
-  final segments = replaced
-      .split('/')
-      .where((s) => s.isNotEmpty)
-      .toList(growable: false);
-  if (segments.isEmpty) return '/';
-  return '/${segments.join('/')}';
+  final stack = <String>[];
+  for (final seg in replaced.split('/')) {
+    if (seg.isEmpty || seg == '.') continue;
+    if (seg == '..') {
+      if (stack.isNotEmpty) {
+        stack.removeLast();
+      }
+      continue;
+    }
+    stack.add(seg);
+  }
+  if (stack.isEmpty) return '/';
+  final joined = '/${stack.join('/')}';
+  if (joined == '/sdcard') {
+    return kAndroidInternalStorageRoot;
+  }
+  if (joined.startsWith('/sdcard/')) {
+    return '$kAndroidInternalStorageRoot${joined.substring('/sdcard'.length)}';
+  }
+  if (joined == '/storage/self/primary') {
+    return kAndroidInternalStorageRoot;
+  }
+  if (joined.startsWith('/storage/self/primary/')) {
+    return '$kAndroidInternalStorageRoot${joined.substring('/storage/self/primary'.length)}';
+  }
+  return joined;
 }
 
 /// True when [path] equals [root] or sits inside [root] on a path-segment boundary.

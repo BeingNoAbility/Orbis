@@ -48,16 +48,12 @@ Widget _cinemaSheetShell({
 /// Formats raw Media3/FFmpeg codec MIME identifiers (`APPLICATION/PGS`,
 /// `TEXT/X-SSA`, `AUDIO/VND.DTS`, etc.) into human-friendly track labels.
 String friendlyTrackLabel(MediaTrackInfo track, {required bool isZh}) {
-  var label = track.displayLabel;
+  final l10n = AppStrings.l10nFor(isZh);
+  var label = track.localizedDisplayLabel(l10n);
   final replacements = <RegExp, String>{
-    RegExp(r'\bAPPLICATION/PGS\b', caseSensitive: false): AppStrings.l10nFor(
-      isZh,
-    ).bluRayPgs,
-    RegExp(r'\bAPPLICATION/VOBSUB\b', caseSensitive: false): AppStrings.l10nFor(
-      isZh,
-    ).dvdVobsub,
-    RegExp(r'\bTEXT/X-SSA\b', caseSensitive: false): AppStrings.l10nFor(isZh)
-        .assSsa,
+    RegExp(r'\bAPPLICATION/PGS\b', caseSensitive: false): l10n.bluRayPgs,
+    RegExp(r'\bAPPLICATION/VOBSUB\b', caseSensitive: false): l10n.dvdVobsub,
+    RegExp(r'\bTEXT/X-SSA\b', caseSensitive: false): l10n.assSsa,
     RegExp(r'\bAPPLICATION/X-SUBRIP\b', caseSensitive: false): 'SRT',
     RegExp(r'\bTEXT/VTT\b', caseSensitive: false): 'WebVTT',
     RegExp(r'\bAUDIO/VND\.DTS\.HD\b', caseSensitive: false): 'DTS-HD',
@@ -129,6 +125,7 @@ class _CinemaOptionTile extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 48),
         child: TvFocusableSurface(
           autofocus: autofocus,
+          selected: selected,
           borderRadius: AppTheme.radiusMd,
           borderWidth: 2,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -330,12 +327,13 @@ Future<void> showPlayerAudioSheet({
             ),
             const SizedBox(height: 10),
             if (status.audioTracks.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(
-                  strings.l10n.defaultAudioStream,
-                  style: const TextStyle(color: Colors.white60),
-                ),
+              _CinemaOptionTile(
+                isTv: isTv,
+                autofocus: true,
+                icon: Icons.graphic_eq_rounded,
+                title: strings.l10n.defaultAudioStream,
+                selected: true,
+                onTap: () => Navigator.of(sheetCtx).pop(),
               )
             else
               for (final track in status.audioTracks)
@@ -511,16 +509,26 @@ Future<void> showPlayerPlaylistSheet({
                   ),
                 ),
                 const Spacer(),
-                Text(
-                  strings.autoNext,
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
-                ),
-                Switch(
-                  value: autoNextEnabled,
-                  onChanged: (v) {
-                    onAutoNextChanged(v);
-                    Navigator.of(sheetCtx).pop();
-                  },
+                MergeSemantics(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        strings.autoNext,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                        ),
+                      ),
+                      Switch(
+                        value: autoNextEnabled,
+                        onChanged: (v) {
+                          onAutoNextChanged(v);
+                          Navigator.of(sheetCtx).pop();
+                        },
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -864,6 +872,7 @@ class _CinemaOptionChip extends StatelessWidget {
     return TvFocusableSurface(
       focusNode: focusNode,
       autofocus: autofocus,
+      selected: selected,
       borderRadius: AppTheme.radiusMd,
       borderWidth: 2.0,
       backgroundColor: selected

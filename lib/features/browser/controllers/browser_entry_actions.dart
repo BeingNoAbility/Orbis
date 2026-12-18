@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/smart_external_opener.dart';
@@ -18,6 +21,7 @@ import 'package:orbis/features/browser/widgets/orbis_conflict_dialog.dart';
 import 'package:orbis/features/browser/widgets/orbis_destination_picker_dialog.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:path/path.dart' as p;
 
 /// Result of a conflict-checked copy / move / paste / upload operation.
 class TransferConflictOutcome {
@@ -100,8 +104,37 @@ abstract final class BrowserEntryActions {
     required List<String> names,
     required bool isMove,
     bool openTransferDrawer = false,
+  }) {
+    return transferGroupsWithConflictResolution(
+      context,
+      ref,
+      srcServerId: srcServerId,
+      entriesByDir: <String, List<String>>{srcDir: names},
+      dstServerId: dstServerId,
+      dstDir: dstDir,
+      isMove: isMove,
+      openTransferDrawer: openTransferDrawer,
+    );
+  }
+
+  /// Resolves destination filename collisions interactively across ALL parent
+  /// directory groups in [entriesByDir] BEFORE executing any group's transfer,
+  /// so clicking Cancel mid-conflict leaves zero directories moved/copied.
+  static Future<TransferConflictOutcome> transferGroupsWithConflictResolution(
+    BuildContext context,
+    WidgetRef ref, {
+    required String srcServerId,
+    required Map<String, List<String>> entriesByDir,
+    required String dstServerId,
+    required String dstDir,
+    required bool isMove,
+    bool openTransferDrawer = false,
   }) async {
-    if (names.isEmpty) {
+    final nonEmptyGroups = entriesByDir.entries
+        .map((e) => MapEntry(e.key, e.value.toSet().toList(growable: false)))
+        .where((e) => e.value.isNotEmpty)
+        .toList(growable: false);
+    if (nonEmptyGroups.isEmpty) {
       return const TransferConflictOutcome(
         cancelled: false,
         executedCount: 0,
@@ -112,98 +145,263 @@ abstract final class BrowserEntryActions {
     }
     final repo = ref.read(coreRepositoryProvider);
     final strings = ref.read(appStringsProvider);
+    final caseInsensitiveDst =
+        dstServerId == kLocalServerId &&
+        (Platform.isWindows || Platform.isMacOS);
+    String dstKey(String name) =>
+        caseInsensitiveDst ? name.toLowerCase() : name;
 
-    List<TransferConflictInfo> conflicts = const <TransferConflictInfo>[];
-    try {
-      conflicts = await repo.probeTransferConflicts(
-        srcServerId: srcServerId,
-        srcDir: srcDir,
-        dstServerId: dstServerId,
-        dstDir: dstDir,
-        names: names,
-      );
-    } catch (_) {
-      // Fall back cleanly if a restricted remote denies preflight stat/listing.
-      conflicts = const <TransferConflictInfo>[];
+    // Phase 1: Probe conflicts across ALL parent directory groups upfront.
+    final conflictByKey = <(String, String), TransferConflictInfo>{};
+    for (final group in nonEmptyGroups) {
+      try {
+        final hits = await repo.probeTransferConflicts(
+          srcServerId: srcServerId,
+          srcDir: group.key,
+          dstServerId: dstServerId,
+          dstDir: dstDir,
+          names: group.value,
+        );
+        for (final c in hits) {
+          conflictByKey[(group.key, c.name)] = c;
+        }
+      } catch (_) {
+        // Fall back cleanly if a restricted remote denies preflight stat/listing.
+      }
     }
 
-    final conflictByName = <String, TransferConflictInfo>{
-      for (final c in conflicts) c.name: c,
-    };
-    final resolvedItems = <ResolvedTransferItem>[];
+    final seenBatchKeys = <String>{};
+    var hasDuplicateNamesAcrossBatch = false;
+    for (final group in nonEmptyGroups) {
+      for (final name in group.value) {
+        if (!seenBatchKeys.add(dstKey(name))) {
+          hasDuplicateNamesAcrossBatch = true;
+        }
+      }
+    }
+
+    // Load existing destination names when cross-group collisions or multi-group
+    // Keep Both renames could collide with other existing files in `dstDir`.
+    final existingDstNames = <String>{};
+    var dstListingComplete = false;
+    if (hasDuplicateNamesAcrossBatch ||
+        (nonEmptyGroups.length > 1 && conflictByKey.isNotEmpty)) {
+      try {
+        final page = await repo.listDirectory(
+          serverId: dstServerId,
+          path: dstDir,
+          page: 1,
+          perPage: 500,
+          refresh: true,
+        );
+        dstListingComplete = !page.hasMore;
+        for (final entry in page.entries) {
+          existingDstNames.add(dstKey(entry.name));
+        }
+      } catch (_) {
+        // Fall back cleanly to on-demand probe verification when bumping names.
+      }
+    }
+
+    // Detect intra-batch duplicate filenames across groups (when `dstDir` does
+    // not yet contain that filename) AND reserve all non-conflicting batch
+    // target names upfront so Keep Both renames never collide with a later group.
+    final occupiedDstNames = <String>{...existingDstNames};
+    final firstClaimByDstKey = <String, ({String srcDir, String name})>{};
+    final intraBatchDups =
+        <
+          ({String srcDir, String name, String firstSrcDir, String firstName})
+        >[];
+    for (final group in nonEmptyGroups) {
+      for (final name in group.value) {
+        final key = dstKey(name);
+        if (conflictByKey.containsKey((group.key, name))) {
+          occupiedDstNames.add(key);
+          continue;
+        }
+        final firstClaim = firstClaimByDstKey[key];
+        if (firstClaim != null) {
+          intraBatchDups.add((
+            srcDir: group.key,
+            name: name,
+            firstSrcDir: firstClaim.srcDir,
+            firstName: firstClaim.name,
+          ));
+        } else {
+          firstClaimByDstKey[key] = (srcDir: group.key, name: name);
+          occupiedDstNames.add(key);
+        }
+      }
+    }
+
+    final synthesizedConflictKeys = <(String, String)>{};
+    if (intraBatchDups.isNotEmpty) {
+      final srcEntriesByDir = <String, Map<String, FileEntry>>{};
+      final dirsToInspect = <String>{
+        for (final dup in intraBatchDups) ...<String>[
+          dup.srcDir,
+          dup.firstSrcDir,
+        ],
+      };
+      for (final dir in dirsToInspect) {
+        try {
+          final page = await repo.listDirectory(
+            serverId: srcServerId,
+            path: dir,
+            page: 1,
+            perPage: 500,
+            refresh: false,
+          );
+          srcEntriesByDir[dir] = <String, FileEntry>{
+            for (final e in page.entries) e.name: e,
+          };
+        } catch (_) {
+          srcEntriesByDir[dir] = const <String, FileEntry>{};
+        }
+      }
+      for (final dup in intraBatchDups) {
+        final srcEntry = srcEntriesByDir[dup.srcDir]?[dup.name];
+        final prevEntry = srcEntriesByDir[dup.firstSrcDir]?[dup.firstName];
+        final srcIsDir = srcEntry?.isDir ?? false;
+        final suggested = _suggestUniqueName(
+          dup.name,
+          isDir: srcIsDir,
+          occupied: occupiedDstNames,
+          caseInsensitive: caseInsensitiveDst,
+        );
+        conflictByKey[(dup.srcDir, dup.name)] = TransferConflictInfo(
+          name: dup.name,
+          isSameLocation: false,
+          srcIsDir: srcIsDir,
+          srcSize: srcEntry?.size ?? 0,
+          srcModifiedAt: srcEntry?.modifiedAt ?? 0,
+          dstIsDir: prevEntry?.isDir ?? false,
+          dstSize: prevEntry?.size ?? 0,
+          dstModifiedAt: prevEntry?.modifiedAt ?? 0,
+          suggestedRename: suggested,
+        );
+        synthesizedConflictKeys.add((dup.srcDir, dup.name));
+      }
+    }
+
+    var totalConflicts = 0;
+    for (final group in nonEmptyGroups) {
+      for (final name in group.value) {
+        if (conflictByKey.containsKey((group.key, name))) {
+          totalConflicts += 1;
+        }
+      }
+    }
+
+    // Phase 2: Resolve ALL conflicts interactively before transferring any group.
+    final plannedByGroup =
+        <({String srcDir, List<ResolvedTransferItem> items})>[];
     var skippedCount = 0;
     var conflictIndex = 0;
     ConflictAction? applyAllAction;
 
-    for (final name in names) {
-      final conflict = conflictByName[name];
-      if (conflict == null) {
-        resolvedItems.add(
-          ResolvedTransferItem(srcName: name, dstName: name, overwrite: false),
-        );
-        continue;
-      }
-
-      conflictIndex += 1;
-      ConflictAction chosen;
-      if (applyAllAction != null) {
-        chosen = applyAllAction;
-      } else {
-        if (!context.mounted) {
-          return const TransferConflictOutcome(
-            cancelled: true,
-            executedCount: 0,
-            skippedCount: 0,
-            queuedTasks: 0,
-            hasError: false,
-          );
-        }
-        final decision = await showOrbisConflictDialog(
-          context: context,
-          strings: strings,
-          conflict: conflict,
-          currentIndex: conflictIndex,
-          totalConflicts: conflicts.length,
-        );
-        if (decision == null) {
-          return const TransferConflictOutcome(
-            cancelled: true,
-            executedCount: 0,
-            skippedCount: 0,
-            queuedTasks: 0,
-            hasError: false,
-          );
-        }
-        chosen = decision.action;
-        if (decision.applyToAll) {
-          applyAllAction = chosen;
-        }
-      }
-
-      // Guard against self-overwrite even if "apply to all" carried overwrite.
-      if (chosen == ConflictAction.overwrite && conflict.isSameLocation) {
-        chosen = ConflictAction.skip;
-      }
-
-      switch (chosen) {
-        case ConflictAction.skip:
-          skippedCount += 1;
-        case ConflictAction.overwrite:
-          resolvedItems.add(
-            ResolvedTransferItem(srcName: name, dstName: name, overwrite: true),
-          );
-        case ConflictAction.keepBoth:
+    for (final group in nonEmptyGroups) {
+      final resolvedItems = <ResolvedTransferItem>[];
+      for (final name in group.value) {
+        final conflict = conflictByKey[(group.key, name)];
+        if (conflict == null) {
           resolvedItems.add(
             ResolvedTransferItem(
               srcName: name,
-              dstName: conflict.suggestedRename,
+              dstName: name,
               overwrite: false,
             ),
           );
+          occupiedDstNames.add(dstKey(name));
+          continue;
+        }
+
+        conflictIndex += 1;
+        ConflictAction chosen;
+        if (applyAllAction != null) {
+          chosen = applyAllAction;
+        } else {
+          if (!context.mounted) {
+            return const TransferConflictOutcome(
+              cancelled: true,
+              executedCount: 0,
+              skippedCount: 0,
+              queuedTasks: 0,
+              hasError: false,
+            );
+          }
+          final decision = await showOrbisConflictDialog(
+            context: context,
+            strings: strings,
+            conflict: conflict,
+            currentIndex: conflictIndex,
+            totalConflicts: totalConflicts,
+          );
+          if (decision == null) {
+            return const TransferConflictOutcome(
+              cancelled: true,
+              executedCount: 0,
+              skippedCount: 0,
+              queuedTasks: 0,
+              hasError: false,
+            );
+          }
+          chosen = decision.action;
+          if (decision.applyToAll) {
+            applyAllAction = chosen;
+          }
+        }
+
+        // Guard against self-overwrite even if "apply to all" carried overwrite.
+        if (chosen == ConflictAction.overwrite && conflict.isSameLocation) {
+          chosen = ConflictAction.skip;
+        }
+
+        switch (chosen) {
+          case ConflictAction.skip:
+            skippedCount += 1;
+          case ConflictAction.overwrite:
+            resolvedItems.add(
+              ResolvedTransferItem(
+                srcName: name,
+                dstName: name,
+                overwrite: true,
+              ),
+            );
+            occupiedDstNames.add(dstKey(name));
+          case ConflictAction.keepBoth:
+            final dstName = await _resolveAvailableDstName(
+              repo: repo,
+              srcServerId: srcServerId,
+              srcDir: group.key,
+              dstServerId: dstServerId,
+              dstDir: dstDir,
+              suggested: conflict.suggestedRename,
+              isDir: conflict.srcIsDir,
+              occupied: occupiedDstNames,
+              dstListingComplete: dstListingComplete,
+              verifyInitialIfIncomplete: synthesizedConflictKeys.contains((
+                group.key,
+                name,
+              )),
+              caseInsensitive: caseInsensitiveDst,
+            );
+            occupiedDstNames.add(dstKey(dstName));
+            resolvedItems.add(
+              ResolvedTransferItem(
+                srcName: name,
+                dstName: dstName,
+                overwrite: false,
+              ),
+            );
+        }
+      }
+      if (resolvedItems.isNotEmpty) {
+        plannedByGroup.add((srcDir: group.key, items: resolvedItems));
       }
     }
 
-    if (resolvedItems.isEmpty) {
+    if (plannedByGroup.isEmpty) {
       return TransferConflictOutcome(
         cancelled: false,
         executedCount: 0,
@@ -213,26 +411,338 @@ abstract final class BrowserEntryActions {
       );
     }
 
-    final queued = await ref
-        .read(browserProvider.notifier)
-        .transferResolvedItemsTo(
-          srcServerId: srcServerId,
-          srcDir: srcDir,
-          dstServerId: dstServerId,
-          dstDir: dstDir,
-          items: resolvedItems,
-          isMove: isMove,
+    // Phase 3: Execute every planned group now that all conflicts are resolved.
+    var executedCount = 0;
+    var queuedTasks = 0;
+    for (final plan in plannedByGroup) {
+      final queued = await ref
+          .read(browserProvider.notifier)
+          .transferResolvedItemsTo(
+            srcServerId: srcServerId,
+            srcDir: plan.srcDir,
+            dstServerId: dstServerId,
+            dstDir: dstDir,
+            items: plan.items,
+            isMove: isMove,
+          );
+      if (queued < 0) {
+        if (openTransferDrawer && queuedTasks > 0) {
+          ref.read(transferDrawerProvider.notifier).setOpen(true);
+        }
+        return TransferConflictOutcome(
+          cancelled: false,
+          executedCount: executedCount,
+          skippedCount: skippedCount,
+          queuedTasks: queuedTasks,
+          hasError: true,
         );
-    if (openTransferDrawer && queued > 0) {
+      }
+      executedCount += plan.items.length;
+      queuedTasks += queued;
+    }
+    if (openTransferDrawer && queuedTasks > 0) {
       ref.read(transferDrawerProvider.notifier).setOpen(true);
     }
     return TransferConflictOutcome(
       cancelled: false,
-      executedCount: resolvedItems.length,
+      executedCount: executedCount,
       skippedCount: skippedCount,
-      queuedTasks: queued < 0 ? 0 : queued,
-      hasError: queued < 0,
+      queuedTasks: queuedTasks,
+      hasError: false,
     );
+  }
+
+  static final RegExp _trailingIndexPattern = RegExp(r'^(.*)\s\((\d+)\)$');
+
+  static const List<String> _multiPartExts = <String>[
+    '.tar.gz',
+    '.tar.xz',
+    '.tar.bz2',
+    '.tar.zst',
+    '.tar.lz4',
+    '.tar.br',
+  ];
+
+  static ({String stem, String ext}) _splitName(
+    String name, {
+    required bool isDir,
+  }) {
+    if (isDir) return (stem: name, ext: '');
+    final lower = name.toLowerCase();
+    for (final mext in _multiPartExts) {
+      if (lower.endsWith(mext) && name.length > mext.length) {
+        final splitAt = name.length - mext.length;
+        return (stem: name.substring(0, splitAt), ext: name.substring(splitAt));
+      }
+    }
+    final dot = name.lastIndexOf('.');
+    if (dot > 0) {
+      return (stem: name.substring(0, dot), ext: name.substring(dot));
+    }
+    return (stem: name, ext: '');
+  }
+
+  static String _suggestUniqueName(
+    String name, {
+    required bool isDir,
+    required Set<String> occupied,
+    bool caseInsensitive = false,
+  }) {
+    String keyOf(String s) => caseInsensitive ? s.toLowerCase() : s;
+    final parts = _splitName(name, isDir: isDir);
+    var n = 1;
+    while (true) {
+      final candidate = '${parts.stem} ($n)${parts.ext}';
+      if (!occupied.contains(keyOf(candidate))) return candidate;
+      n += 1;
+    }
+  }
+
+  static String _deduplicateSuggestedRename(
+    String suggested, {
+    required bool isDir,
+    required Set<String> occupied,
+    bool caseInsensitive = false,
+  }) {
+    String keyOf(String s) => caseInsensitive ? s.toLowerCase() : s;
+    if (!occupied.contains(keyOf(suggested))) return suggested;
+    final parts = _splitName(suggested, isDir: isDir);
+    final match = _trailingIndexPattern.firstMatch(parts.stem);
+    final base = match != null ? match.group(1)! : parts.stem;
+    var n = match != null ? (int.tryParse(match.group(2)!) ?? 1) + 1 : 1;
+    while (true) {
+      final candidate = '$base ($n)${parts.ext}';
+      if (!occupied.contains(keyOf(candidate))) return candidate;
+      n += 1;
+    }
+  }
+
+  static Future<String> _resolveAvailableDstName({
+    required CoreRepository repo,
+    required String srcServerId,
+    required String srcDir,
+    required String dstServerId,
+    required String dstDir,
+    required String suggested,
+    required bool isDir,
+    required Set<String> occupied,
+    required bool dstListingComplete,
+    bool verifyInitialIfIncomplete = false,
+    bool caseInsensitive = false,
+  }) async {
+    String keyOf(String s) => caseInsensitive ? s.toLowerCase() : s;
+    var candidate = _deduplicateSuggestedRename(
+      suggested,
+      isDir: isDir,
+      occupied: occupied,
+      caseInsensitive: caseInsensitive,
+    );
+    final needsRemoteCheck =
+        !dstListingComplete &&
+        (verifyInitialIfIncomplete || candidate != suggested);
+    if (!needsRemoteCheck) {
+      return candidate;
+    }
+    for (var attempt = 0; attempt < 16; attempt += 1) {
+      try {
+        final hits = await repo.probeTransferConflicts(
+          srcServerId: srcServerId,
+          srcDir: srcDir,
+          dstServerId: dstServerId,
+          dstDir: dstDir,
+          names: <String>[candidate],
+        );
+        if (hits.isEmpty) {
+          return candidate;
+        }
+        occupied.add(keyOf(candidate));
+        candidate = _deduplicateSuggestedRename(
+          hits.first.suggestedRename,
+          isDir: isDir,
+          occupied: occupied,
+          caseInsensitive: caseInsensitive,
+        );
+      } catch (_) {
+        return candidate;
+      }
+    }
+    return candidate;
+  }
+
+  /// Canonical virtual prefix used by Rust `LocalStorage` to represent
+  /// Windows UNC shares (`\\server\share\...`) without losing the leading
+  /// double-backslash during POSIX virtual-path normalization.
+  static const String kUncVirtualPrefix = '/__unc__/';
+
+  static bool _isWindowsDriveSegment(String seg) {
+    if (seg.length != 2 || seg.codeUnitAt(1) != 0x3A) return false;
+    final c = seg.codeUnitAt(0);
+    return (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A);
+  }
+
+  /// Converts a host OS local path (POSIX, Windows drive `C:\...`, extended
+  /// `\\?\C:\...`, or Windows UNC `\\server\share\...` / `\\?\UNC\...`) into
+  /// Orbis's canonical local virtual path expected by Rust `LocalStorage`,
+  /// collapsing `.` and `..` segments while clamping traversal at the POSIX
+  /// root, Windows drive root, or UNC `\\server\share` ceiling.
+  static String localOsPathToVirtual(String rawPath) {
+    final trimmed = rawPath.trim();
+    if (trimmed.isEmpty) return '/';
+
+    var isUnc = false;
+    var remainder = trimmed;
+
+    final upper = trimmed.toUpperCase();
+    if (upper.startsWith(r'\\?\UNC\')) {
+      isUnc = true;
+      remainder = trimmed.substring(r'\\?\UNC\'.length);
+    } else if (trimmed.startsWith(r'\\?\')) {
+      remainder = trimmed.substring(r'\\?\'.length);
+    } else if (trimmed.startsWith(r'\\')) {
+      isUnc = true;
+      remainder = trimmed.substring(2);
+    } else if (trimmed.startsWith('//') &&
+        !trimmed.startsWith('///') &&
+        !kIsWeb &&
+        Platform.isWindows) {
+      isUnc = true;
+      remainder = trimmed.substring(2);
+    }
+
+    var rawSegments = remainder
+        .replaceAll('\\', '/')
+        .split('/')
+        .where((s) => s.isNotEmpty)
+        .toList(growable: false);
+
+    if (!isUnc && rawSegments.isNotEmpty && rawSegments.first == '__unc__') {
+      isUnc = true;
+      rawSegments = rawSegments.sublist(1);
+    }
+
+    if (rawSegments.isEmpty) return '/';
+
+    if (isUnc) {
+      final server = rawSegments.first;
+      if (server == '.' || server == '..') return '/';
+      if (rawSegments.length == 1) return '$kUncVirtualPrefix$server';
+      final share = rawSegments[1];
+      if (share == '.' || share == '..') return '$kUncVirtualPrefix$server';
+      final stack = <String>[];
+      for (var i = 2; i < rawSegments.length; i++) {
+        final seg = rawSegments[i];
+        if (seg == '.') continue;
+        if (seg == '..') {
+          if (stack.isNotEmpty) stack.removeLast();
+          continue;
+        }
+        stack.add(seg);
+      }
+      if (stack.isEmpty) return '$kUncVirtualPrefix$server/$share';
+      return '$kUncVirtualPrefix$server/$share/${stack.join('/')}';
+    }
+
+    final hasDriveRoot = _isWindowsDriveSegment(rawSegments.first);
+    final minDepth = hasDriveRoot ? 1 : 0;
+    final stack = <String>[if (hasDriveRoot) rawSegments.first];
+    for (var i = minDepth; i < rawSegments.length; i++) {
+      final seg = rawSegments[i];
+      if (seg == '.') continue;
+      if (seg == '..') {
+        if (stack.length > minDepth) stack.removeLast();
+        continue;
+      }
+      stack.add(seg);
+    }
+    if (stack.isEmpty) return '/';
+    return '/${stack.join('/')}';
+  }
+
+  /// Splits a host OS local file or folder path into `(srcDir, name)` in
+  /// Orbis's canonical local virtual path space for `probeTransferConflicts`
+  /// and `transferItemsResolved`.
+  ///
+  /// Returns `null` when [rawPath] has no valid entry basename (for example,
+  /// a filesystem root `/`, bare Windows drive root `C:` / `C:\`, bare UNC
+  /// share root `\\server\share`, trailing `.` / `..` segment, or trailing
+  /// directory separator when [allowTrailingSeparator] is false).
+  static ({String srcDir, String name})? splitLocalPathForUpload(
+    String rawPath, {
+    bool allowTrailingSeparator = false,
+  }) {
+    final trimmed = rawPath.trim();
+    if (trimmed.isEmpty) return null;
+    if (!allowTrailingSeparator &&
+        (trimmed.endsWith('/') || trimmed.endsWith('\\'))) {
+      return null;
+    }
+
+    // Preserve bare relative filenames without any path separator.
+    if (!trimmed.contains('/') && !trimmed.contains('\\')) {
+      if (trimmed == '.' ||
+          trimmed == '..' ||
+          _isWindowsDriveSegment(trimmed)) {
+        return null;
+      }
+      return (srcDir: '/', name: trimmed);
+    }
+
+    final rawParts = trimmed
+        .replaceAll('\\', '/')
+        .split('/')
+        .where((s) => s.isNotEmpty)
+        .toList(growable: false);
+    if (rawParts.isEmpty || rawParts.last == '.' || rawParts.last == '..') {
+      return null;
+    }
+
+    final virtual = localOsPathToVirtual(trimmed);
+    if (virtual == '/') return null;
+
+    if (virtual.startsWith(kUncVirtualPrefix)) {
+      final uncSegments = virtual
+          .substring(kUncVirtualPrefix.length)
+          .split('/')
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false);
+      // A UNC entry inside a share requires `server`, `share`, and `name`.
+      if (uncSegments.length < 3) return null;
+      final name = uncSegments.last;
+      if (name == '.' || name == '..') return null;
+      final parent = uncSegments.sublist(0, uncSegments.length - 1);
+      return (srcDir: '$kUncVirtualPrefix${parent.join('/')}', name: name);
+    }
+
+    final slash = virtual.lastIndexOf('/');
+    final name = slash >= 0 ? virtual.substring(slash + 1) : virtual;
+    if (name.isEmpty || name == '.' || name == '..') return null;
+    // Reject bare Windows drive roots like `C:\` -> virtual `/C:`.
+    if (slash == 0 && _isWindowsDriveSegment(name)) return null;
+    final srcDir = slash <= 0 ? '/' : virtual.substring(0, slash);
+    return (srcDir: srcDir, name: name);
+  }
+
+  /// Groups [entries] by their actual POSIX parent directory (falling back to
+  /// [fallbackDir] if an entry has an empty path), so search-result copies,
+  /// moves, and downloads operate on each item's real parent folder.
+  static Map<String, List<String>> groupEntriesByParentDir(
+    List<FileEntry> entries, {
+    required String fallbackDir,
+  }) {
+    final grouped = <String, List<String>>{};
+    for (final entry in entries) {
+      final rawParent = entry.path.isNotEmpty
+          ? p.posix.dirname(entry.path)
+          : fallbackDir;
+      final parentDir = (rawParent.isEmpty || rawParent == '.')
+          ? '/'
+          : rawParent;
+      final list = grouped.putIfAbsent(parentDir, () => <String>[]);
+      if (!list.contains(entry.name)) {
+        list.add(entry.name);
+      }
+    }
+    return grouped;
   }
 
   /// Pastes items from [remoteClipboardProvider] into `[dstServerId]/[dstDir]`
@@ -249,33 +759,44 @@ abstract final class BrowserEntryActions {
     final dstDir = dstDirOverride ?? ref.read(browserProvider).path;
     if (clip == null || dstServerId == null) return false;
 
-    if (clip.serverId == dstServerId && clip.isCut && clip.srcDir == dstDir) {
-      ref.read(remoteClipboardProvider.notifier).clear();
+    final entriesByDir = clip.entriesByDir;
+    final actionableEntries = <String, List<String>>{
+      for (final g in entriesByDir.entries)
+        if (!(clip.serverId == dstServerId && clip.isCut && g.key == dstDir))
+          g.key: g.value,
+    };
+    if (actionableEntries.isEmpty) {
+      if (clip.isCut) {
+        ref.read(remoteClipboardProvider.notifier).clear();
+      }
       return true;
     }
 
     final crossSite = clip.serverId != dstServerId;
-    final outcome = await transferWithConflictResolution(
+    if (!context.mounted) return false;
+    final outcome = await transferGroupsWithConflictResolution(
       context,
       ref,
       srcServerId: clip.serverId,
-      srcDir: clip.srcDir,
+      entriesByDir: actionableEntries,
       dstServerId: dstServerId,
       dstDir: dstDir,
-      names: clip.names,
       isMove: clip.isCut,
       openTransferDrawer: openTransferDrawer,
     );
-    if (outcome.cancelled || outcome.hasError) return false;
+    if (outcome.cancelled || outcome.hasError) {
+      return false;
+    }
+    final executedCount = outcome.executedCount;
+    final skippedCount = outcome.skippedCount;
+    final queuedTasks = outcome.queuedTasks;
 
     final strings = ref.read(appStringsProvider);
-    if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
+    if (executedCount == 0 && skippedCount > 0) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              strings.l10n.conflictAllSkipped(outcome.skippedCount),
-            ),
+            content: Text(strings.l10n.conflictAllSkipped(skippedCount)),
           ),
         );
       }
@@ -289,11 +810,11 @@ abstract final class BrowserEntryActions {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            crossSite || outcome.queuedTasks > 0
-                ? strings.l10n.queuedItemSForTransfer(outcome.executedCount)
+            crossSite || queuedTasks > 0
+                ? strings.l10n.queuedItemSForTransfer(executedCount)
                 : clip.isCut
-                ? strings.l10n.movedItemSHere(outcome.executedCount)
-                : strings.l10n.copiedItemSHere(outcome.executedCount),
+                ? strings.l10n.movedItemSHere(executedCount)
+                : strings.l10n.copiedItemSHere(executedCount),
           ),
         ),
       );
@@ -325,50 +846,58 @@ abstract final class BrowserEntryActions {
       isMove: !isCopy,
     );
     if (choice == null || !context.mounted) return;
-    if (choice.serverId == srcServerId &&
-        choice.dirPath == currentPath &&
-        !isCopy) {
+    final grouped = groupEntriesByParentDir(targets, fallbackDir: currentPath);
+    final actionableEntries = <String, List<String>>{
+      for (final g in grouped.entries)
+        if (!(choice.serverId == srcServerId &&
+            choice.dirPath == g.key &&
+            !isCopy))
+          g.key: g.value,
+    };
+    if (actionableEntries.isEmpty) {
       return;
     }
-    final names = targets.map((e) => e.name).toList(growable: false);
-    final outcome = await transferWithConflictResolution(
+    final outcome = await transferGroupsWithConflictResolution(
       context,
       ref,
       srcServerId: srcServerId,
-      srcDir: currentPath,
+      entriesByDir: actionableEntries,
       dstServerId: choice.serverId,
       dstDir: choice.dirPath,
-      names: names,
       isMove: !isCopy,
       openTransferDrawer: openTransferDrawer,
     );
-    if (outcome.cancelled) return;
+    if (outcome.cancelled) {
+      return;
+    }
+    if (outcome.hasError) {
+      if (outcome.executedCount > 0) onCompleted?.call();
+      return;
+    }
+    final executedCount = outcome.executedCount;
+    final skippedCount = outcome.skippedCount;
+    final queuedTasks = outcome.queuedTasks;
     onCompleted?.call();
-    if (!context.mounted || outcome.hasError) return;
-    if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
+    if (!context.mounted) return;
+    if (executedCount == 0 && skippedCount > 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(strings.l10n.conflictAllSkipped(outcome.skippedCount)),
-        ),
+        SnackBar(content: Text(strings.l10n.conflictAllSkipped(skippedCount))),
       );
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          outcome.queuedTasks > 0
-              ? (strings.l10n.queuedTransferS(
-                  outcome.queuedTasks,
-                  choice.serverName,
-                ))
+          queuedTasks > 0
+              ? (strings.l10n.queuedTransferS(queuedTasks, choice.serverName))
               : isCopy
               ? (strings.l10n.copiedItemSTo(
-                  outcome.executedCount,
+                  executedCount,
                   choice.serverName,
                   choice.dirPath,
                 ))
               : (strings.l10n.movedItemSTo(
-                  outcome.executedCount,
+                  executedCount,
                   choice.serverName,
                   choice.dirPath,
                 )),
@@ -388,7 +917,7 @@ abstract final class BrowserEntryActions {
     bool openTransferDrawer = false,
   }) async {
     final serverId = serverIdOverride ?? ref.read(activeServerIdProvider);
-    if (serverId == null) return;
+    if (serverId == null || serverId == kLocalServerId) return;
     final strings = ref.read(appStringsProvider);
     final outcome = await NativeFileBridge.pickOpenFilePaths(
       title: strings.l10n.selectFilesToUpload,
@@ -418,28 +947,31 @@ abstract final class BrowserEntryActions {
     final cleanPaths = localPaths
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
+        .toSet()
         .toList(growable: false);
     if (cleanPaths.isEmpty || !context.mounted) return;
 
-    // Group selected files by local parent directory so `probeTransferConflicts`
-    // can compare real source sizes/timestamps against destination entries.
+    // Group selected files by local parent directory (preserving Windows UNC
+    // `\\server\share` & `\\?\UNC\` shares via Orbis's `/__unc__/` virtual prefix)
+    // so `probeTransferConflicts` compares real source metadata against destination.
     final grouped = <String, List<({String localPath, String name})>>{};
     for (final raw in cleanPaths) {
-      final normalized = raw.replaceAll('\\', '/');
-      final slash = normalized.lastIndexOf('/');
-      final srcDir = slash <= 0 ? '/' : normalized.substring(0, slash);
-      final name = slash >= 0 ? normalized.substring(slash + 1) : normalized;
-      if (name.isEmpty) continue;
+      final split = splitLocalPathForUpload(raw);
+      if (split == null) continue;
       grouped
-          .putIfAbsent(srcDir, () => <({String localPath, String name})>[])
-          .add((localPath: raw, name: name));
+          .putIfAbsent(
+            split.srcDir,
+            () => <({String localPath, String name})>[],
+          )
+          .add((localPath: raw, name: split.name));
     }
+    if (grouped.isEmpty) return;
     final allNames = <String>[
       for (final g in grouped.values)
         for (final f in g) f.name,
     ];
     final repo = ref.read(coreRepositoryProvider);
-    final conflictByName = <String, TransferConflictInfo>{};
+    final conflictByKey = <(String, String), TransferConflictInfo>{};
     for (final entry in grouped.entries) {
       try {
         final hits = await repo.probeTransferConflicts(
@@ -450,22 +982,93 @@ abstract final class BrowserEntryActions {
           names: entry.value.map((e) => e.name).toList(growable: false),
         );
         for (final hit in hits) {
-          conflictByName[hit.name] = hit;
+          conflictByKey[(entry.key, hit.name)] = hit;
         }
       } catch (_) {
         // Non-fatal preflight probe failure: proceed with upload.
       }
     }
 
+    final seenUploadNames = <String>{};
+    var hasDuplicateUploadNames = false;
+    for (final entry in grouped.entries) {
+      for (final file in entry.value) {
+        if (!seenUploadNames.add(file.name)) {
+          hasDuplicateUploadNames = true;
+        }
+      }
+    }
+
+    final existingDstNames = <String>{};
+    var dstListingComplete = false;
+    if (hasDuplicateUploadNames ||
+        (grouped.length > 1 && conflictByKey.isNotEmpty)) {
+      try {
+        final page = await repo.listDirectory(
+          serverId: serverId,
+          path: currentDir,
+          page: 1,
+          perPage: 500,
+          refresh: true,
+        );
+        dstListingComplete = !page.hasMore;
+        for (final e in page.entries) {
+          existingDstNames.add(e.name);
+        }
+      } catch (_) {
+        // Fall back cleanly to on-demand probe verification when bumping names.
+      }
+    }
+
+    final occupiedDstNames = <String>{...existingDstNames};
+    final firstUploadByName = <String, ({String srcDir, String localPath})>{};
+    final synthesizedUploadConflicts = <(String, String)>{};
+    for (final entry in grouped.entries) {
+      for (final file in entry.value) {
+        if (conflictByKey.containsKey((entry.key, file.name))) {
+          occupiedDstNames.add(file.name);
+          continue;
+        }
+        final first = firstUploadByName[file.name];
+        if (first != null) {
+          final suggested = _suggestUniqueName(
+            file.name,
+            isDir: false,
+            occupied: occupiedDstNames,
+          );
+          conflictByKey[(entry.key, file.name)] = TransferConflictInfo(
+            name: file.name,
+            isSameLocation: false,
+            srcIsDir: false,
+            srcSize: 0,
+            srcModifiedAt: 0,
+            dstIsDir: false,
+            dstSize: 0,
+            dstModifiedAt: 0,
+            suggestedRename: suggested,
+          );
+          synthesizedUploadConflicts.add((entry.key, file.name));
+        } else {
+          firstUploadByName[file.name] = (
+            srcDir: entry.key,
+            localPath: file.localPath,
+          );
+          occupiedDstNames.add(file.name);
+        }
+      }
+    }
+
+    // Collect ALL conflict resolutions BEFORE enqueueing any upload so clicking
+    // Cancel on any conflict cancels the entire batch cleanly with 0 files queued.
     var conflictIdx = 0;
-    final totalConflicts = conflictByName.length;
+    final totalConflicts = conflictByKey.length;
     ConflictAction? applyAllAction;
-    var queuedCount = 0;
     var skippedCount = 0;
+    final plannedUploads = <({String localPath, String remotePath})>[];
 
     for (final entry in grouped.entries) {
       for (final file in entry.value) {
-        final conflict = conflictByName[file.name];
+        final conflict = conflictByKey[(entry.key, file.name)];
         var targetName = file.name;
         if (conflict != null) {
           conflictIdx += 1;
@@ -492,21 +1095,41 @@ abstract final class BrowserEntryActions {
             continue;
           }
           if (chosen == ConflictAction.keepBoth) {
-            targetName = conflict.suggestedRename;
+            targetName = await _resolveAvailableDstName(
+              repo: repo,
+              srcServerId: kLocalServerId,
+              srcDir: entry.key,
+              dstServerId: serverId,
+              dstDir: currentDir,
+              suggested: conflict.suggestedRename,
+              isDir: false,
+              occupied: occupiedDstNames,
+              dstListingComplete: dstListingComplete,
+              verifyInitialIfIncomplete: synthesizedUploadConflicts.contains((
+                entry.key,
+                file.name,
+              )),
+            );
           }
         }
+        occupiedDstNames.add(targetName);
         final remotePath = currentDir == '/'
             ? '/$targetName'
             : '$currentDir/$targetName';
-        await ref
-            .read(transferListProvider.notifier)
-            .enqueueUpload(
-              serverId: serverId,
-              localPath: file.localPath,
-              remotePath: remotePath,
-            );
-        queuedCount += 1;
+        plannedUploads.add((localPath: file.localPath, remotePath: remotePath));
       }
+    }
+
+    var queuedCount = 0;
+    for (final upload in plannedUploads) {
+      await ref
+          .read(transferListProvider.notifier)
+          .enqueueUpload(
+            serverId: serverId,
+            localPath: upload.localPath,
+            remotePath: upload.remotePath,
+          );
+      queuedCount += 1;
     }
 
     if (queuedCount > 0 && openTransferDrawer) {
@@ -542,14 +1165,10 @@ abstract final class BrowserEntryActions {
       title: strings.l10n.selectFolderToUpload,
     );
     if (picked == null || picked.trim().isEmpty || !context.mounted) return;
-    final normalized = picked.trim().replaceAll('\\', '/');
-    final stripped = normalized.endsWith('/') && normalized.length > 1
-        ? normalized.substring(0, normalized.length - 1)
-        : normalized;
-    final slash = stripped.lastIndexOf('/');
-    final srcDir = slash <= 0 ? '/' : stripped.substring(0, slash);
-    final folderName = slash >= 0 ? stripped.substring(slash + 1) : stripped;
-    if (folderName.isEmpty) return;
+    final split = splitLocalPathForUpload(picked, allowTrailingSeparator: true);
+    if (split == null) return;
+    final srcDir = split.srcDir;
+    final folderName = split.name;
 
     final outcome = await transferWithConflictResolution(
       context,

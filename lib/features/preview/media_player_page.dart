@@ -112,6 +112,14 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   bool _advancingEpisode = false;
   int _lastSavedPositionMs = -1;
   Duration _lastKnownGoodPosition = Duration.zero;
+  int _lastKnownDurationMs = 0;
+  int? _externalSyncedPositionMs;
+  int _externalSyncedDurationMs = 0;
+  bool _awaitingExternalSeek = false;
+  int _mediaEpoch = 0;
+  int _verticalDragSeq = 0;
+  bool _verticalDragMoved = false;
+  bool _longPressActive = false;
 
   final ValueNotifier<PlaybackStatus> _statusNotifier =
       ValueNotifier<PlaybackStatus>(const PlaybackStatus());
@@ -131,6 +139,7 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
   double _currentVolume = 0.6;
   bool _modifiedWindowBrightness = false;
 
+  List<FileEntry> _directoryEntries = const <FileEntry>[];
   List<SidecarSubtitleCandidate> _sidecarSubtitles =
       const <SidecarSubtitleCandidate>[];
   String? _activeSidecarPath;
@@ -261,7 +270,8 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
         !_loading &&
         _error == null &&
         !stageIsError;
-    final tvOverlayFocused = tvHudVisible || stageIsError || hasAnomalyBanner;
+    final tvOverlayFocused =
+        isTv && (tvHudVisible || stageIsError || hasAnomalyBanner);
     SingleActivator bind(String id, LogicalKeyboardKey fallback) =>
         ShortcutMatcher.parseActivator(shortcuts[id]) ??
         SingleActivator(fallback);
@@ -332,33 +342,36 @@ class _MediaPlayerPageState extends ConsumerState<MediaPlayerPage> {
             },
           };
 
-    return Theme(
-      data: AppTheme.dark(),
-      child: PopScope(
-        canPop: !tvHudVisible && !hasAnomalyBanner,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) {
-            if (hasAnomalyBanner) {
-              _dismissAnomalyBanner();
-            } else if (tvHudVisible) {
-              _autoHideTimer?.cancel();
-              setState(() => _controlsVisible = false);
-              _keyboardFocus.requestFocus();
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Theme(
+        data: AppTheme.dark(),
+        child: PopScope(
+          canPop: !tvHudVisible && !hasAnomalyBanner,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) {
+              if (hasAnomalyBanner) {
+                _dismissAnomalyBanner();
+              } else if (tvHudVisible) {
+                _autoHideTimer?.cancel();
+                setState(() => _controlsVisible = false);
+                _keyboardFocus.requestFocus();
+              }
             }
-          }
-        },
-        child: CallbackShortcuts(
-          bindings: bindings,
-          child: Focus(
-            focusNode: _keyboardFocus,
-            autofocus: true,
-            // Never allow directional traversal to escape onto the invisible root
-            // keyboard wrapper while HUD controls are visible on TV.
-            skipTraversal: true,
-            child: Scaffold(
-              backgroundColor: const Color(0xFF060911),
-              body: SafeArea(
-                child: _buildBody(context, isTv: isTv, seekStep: seekStep),
+          },
+          child: CallbackShortcuts(
+            bindings: bindings,
+            child: Focus(
+              focusNode: _keyboardFocus,
+              autofocus: true,
+              // Never allow directional traversal to escape onto the invisible root
+              // keyboard wrapper while HUD controls are visible on TV.
+              skipTraversal: true,
+              child: Scaffold(
+                backgroundColor: const Color(0xFF060911),
+                body: SafeArea(
+                  child: _buildBody(context, isTv: isTv, seekStep: seekStep),
+                ),
               ),
             ),
           ),

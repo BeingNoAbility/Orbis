@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -58,6 +59,9 @@ class _TvShellState extends ConsumerState<TvShell> {
     skipTraversal: true,
   );
   final FocusNode _emptyActionNode = FocusNode(debugLabel: 'tv-empty-action');
+  final FocusNode _errorSecondaryActionNode = FocusNode(
+    debugLabel: 'tv-error-secondary-action',
+  );
   final FocusNode _sitePillNode = FocusNode(debugLabel: 'tv-hdr-site');
   final FocusNode _favoritesPillNode = FocusNode(
     debugLabel: 'tv-hdr-favorites',
@@ -122,6 +126,7 @@ class _TvShellState extends ConsumerState<TvShell> {
     _gridScrollController.dispose();
     _loadingFocusNode.dispose();
     _emptyActionNode.dispose();
+    _errorSecondaryActionNode.dispose();
     _sitePillNode.dispose();
     _favoritesPillNode.dispose();
     _mediaFilterPillNode.dispose();
@@ -263,7 +268,7 @@ class _TvShellState extends ConsumerState<TvShell> {
     final validFavorites = library.favorites
         .where(
           (f) =>
-              f.serverId == kLocalServerId ||
+              f.serverId != kLocalServerId &&
               servers.any((s) => s.id == f.serverId),
         )
         .toList(growable: false);
@@ -285,6 +290,7 @@ class _TvShellState extends ConsumerState<TvShell> {
     if (activeServer?.id != _continueServerId) {
       final sid = activeServer?.id;
       _continueServerId = sid;
+      _continueItems = const <PlaybackProgress>[];
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_loadContinueWatching(sid));
       });
@@ -307,9 +313,12 @@ class _TvShellState extends ConsumerState<TvShell> {
       visible: visibleEntries,
       mediaOnly: mediaOnly,
     );
-    final screenWidth = MediaQuery.sizeOf(context).width;
-    final isWideTv = screenWidth >= 1100;
-    final isExtraWideTv = screenWidth >= 1400;
+    final textScale = MediaQuery.textScalerOf(context)
+        .scale(1.0)
+        .clamp(1.0, 2.0);
+    final effectiveWidth = MediaQuery.sizeOf(context).width / textScale;
+    final isWideTv = effectiveWidth >= 1100;
+    final isExtraWideTv = effectiveWidth >= 1400;
     final showIndexStrip =
         activeServer != null &&
         !state.isLoading &&

@@ -610,10 +610,26 @@ pub fn infer_mime_type(name: &str) -> String {
     .to_string()
 }
 
-/// Collapses `\\`, repeated `/` and trailing slashes into an absolute virtual path.
+/// Collapses `\\`, repeated `/` and trailing slashes into an absolute virtual path
+/// without stripping valid leading/trailing spaces inside path segments.
 pub fn normalize_virtual_path(raw: &str) -> String {
-    let trimmed = raw.trim().replace('\\', "/");
-    let parts: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty()).collect();
+    let replaced = raw.replace('\\', "/");
+    if replaced.trim().is_empty() {
+        return "/".to_string();
+    }
+    // Strip outer whitespace only when it sits outside a leading/trailing slash
+    // (e.g. `"  /A B/  "` -> `"/A B"`), while preserving intentional spaces inside
+    // filenames like `"/dir/ foo.txt "` or `" report.pdf "`.
+    let mut slice = replaced.as_str();
+    let trimmed_start = slice.trim_start();
+    if trimmed_start.starts_with('/') {
+        slice = trimmed_start;
+    }
+    let trimmed_end = slice.trim_end();
+    if trimmed_end.ends_with('/') {
+        slice = trimmed_end;
+    }
+    let parts: Vec<&str> = slice.split('/').filter(|s| !s.is_empty()).collect();
     if parts.is_empty() {
         "/".to_string()
     } else {
@@ -621,10 +637,12 @@ pub fn normalize_virtual_path(raw: &str) -> String {
     }
 }
 
-/// Joins a parent virtual path with a child name, keeping a single leading slash.
+/// Joins a parent virtual path with a child name, keeping a single leading slash
+/// and preserving leading/trailing spaces in `child`.
 pub fn join_virtual_path(parent: &str, child: &str) -> String {
     let p = normalize_virtual_path(parent);
-    let c = child.trim().trim_matches('/');
+    let c_replaced = child.replace('\\', "/");
+    let c = c_replaced.trim_matches('/');
     if c.is_empty() {
         p
     } else if p == "/" {

@@ -265,6 +265,8 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
   Timer? _deferTimer;
   bool _didInitialResolve = false;
 
+  int _artworkReloadEpoch = 0;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -472,6 +474,7 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
         return;
       }
       _deferTimer?.cancel();
+      _artworkReloadEpoch += 1;
       if (mounted && _resolvedUrl != null) {
         setState(() => _resolvedUrl = null);
       } else {
@@ -482,8 +485,17 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
     final inlinePreview = ref.watch(
       appSettingsProvider.select((s) => s.gridInlinePreview),
     );
+    final effectiveSid = _effectiveServerId;
     final allowDirectThumb = ref.watch(
-      activeServerProvider.select((s) => !(s?.allowInsecureTls ?? false)),
+      serverListProvider.select((asyncServers) {
+        final list = asyncServers.value;
+        if (list != null && effectiveSid != null) {
+          for (final s in list) {
+            if (s.id == effectiveSid) return !s.allowInsecureTls;
+          }
+        }
+        return true;
+      }),
     );
     final url =
         (allowDirectThumb ? widget.entry.thumbUrl : null) ??
@@ -498,6 +510,7 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
         borderRadius: BorderRadius.circular(widget.borderRadius),
         child: Image.network(
           url,
+          key: ValueKey<String>('$url#$_artworkReloadEpoch'),
           fit: BoxFit.cover,
           alignment: const Alignment(0, -0.25),
           cacheWidth: 360,

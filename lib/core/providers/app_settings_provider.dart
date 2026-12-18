@@ -7,9 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/platform/window_control_bridge.dart';
+import 'package:orbis/core/providers/atomic_json_store.dart';
 import 'package:orbis/features/preview/player_backend.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 /// User language choice: follow OS locale, or force Simplified Chinese / English.
 enum AppLanguagePreference {
@@ -507,14 +506,16 @@ class AppSettingsState {
         (v) => v.name == map['playerEnginePreference'],
         orElse: () => PlayerEnginePreference.auto,
       ),
-      subtitleCodepageName: map['subtitleCodepageName'] as String? ?? 'auto',
+      subtitleCodepageName: _sanitizeSubtitleCodepageName(
+        map['subtitleCodepageName'] as String?,
+      ),
       subtitleFont: map['subtitleFont'] as String? ?? 'Noto Sans CJK SC',
       lastActiveServerId: map['lastActiveServerId'] as String?,
       tempCacheDir: map['tempCacheDir'] as String? ?? '',
       onboardingCompleted: map['onboardingCompleted'] as bool? ?? false,
       tvMediaOnlyFilter: map['tvMediaOnlyFilter'] as bool? ?? true,
       playerSeekSeconds: ((map['playerSeekSeconds'] as num?)?.toInt() ?? 10)
-          .clamp(1, 120),
+          .clamp(1, 300),
       playerLeftSwipeAction: PlayerVerticalSwipeAction.values.firstWhere(
         (v) => v.name == map['playerLeftSwipeAction'],
         orElse: () => PlayerVerticalSwipeAction.brightness,
@@ -578,42 +579,56 @@ abstract interface class SettingsStorage {
   Future<void> write(AppSettingsState state);
 }
 
-/// Atomic JSON settings file under OS app-support directory.
+/// Allowed buffer presets in MiB.
+const List<int> kValidPlayerBufferMb = <int>[16, 32, 48, 64, 128, 256];
+
+int _sanitizePlayerBufferMb(int mb) {
+  return kValidPlayerBufferMb.reduce(
+    (a, b) => (a - mb).abs() <= (b - mb).abs() ? a : b,
+  );
+}
+
+/// Allowed persisted subtitle codepage preference names matching
+/// `SubtitleCodepagePreference.values`.
+const Set<String> kValidSubtitleCodepages = <String>{
+  'auto',
+  'utf8',
+  'gb18030',
+  'big5',
+  'shiftJis',
+};
+
+String _sanitizeSubtitleCodepageName(String? raw) {
+  final name = raw?.trim() ?? '';
+  if (kValidSubtitleCodepages.contains(name)) {
+    return name;
+  }
+  return 'auto';
+}
+
+/// Atomic JSON settings file under OS app-support directory with single-slot
+/// coalesced serialized writes and unique temp files.
 class FileSettingsStorage implements SettingsStorage {
   /// Optionally reuses a pre-resolved [supportDirectory] to avoid redundant
   /// platform-channel lookups at startup.
-  FileSettingsStorage({this.supportDirectory});
+  FileSettingsStorage({this.supportDirectory})
+    : _store = AtomicJsonStore<AppSettingsState>(
+        fileName: 'orbis_settings.json',
+        encode: (state) => state.toJsonString(),
+        decode: AppSettingsState.fromJsonString,
+        supportDirectory: supportDirectory,
+      );
 
   /// Optional pre-resolved application support directory.
   final Directory? supportDirectory;
 
-  Future<File> _file() async {
-    final dir = supportDirectory ?? await getApplicationSupportDirectory();
-    return File(p.join(dir.path, 'orbis_settings.json'));
-  }
+  final AtomicJsonStore<AppSettingsState> _store;
 
   @override
-  Future<AppSettingsState?> read() async {
-    try {
-      final f = await _file();
-      if (!await f.exists()) return null;
-      return AppSettingsState.fromJsonString(await f.readAsString());
-    } catch (_) {
-      return null;
-    }
-  }
+  Future<AppSettingsState?> read() => _store.read();
 
   @override
-  Future<void> write(AppSettingsState state) async {
-    try {
-      final f = await _file();
-      final tmp = File('${f.path}.tmp');
-      await tmp.writeAsString(state.toJsonString(), flush: true);
-      await tmp.rename(f.path);
-    } catch (_) {
-      // Non-fatal in headless tests.
-    }
-  }
+  Future<void> write(AppSettingsState state) => _store.write(state);
 }
 
 /// In-memory settings storage for deterministic widget tests.
@@ -640,315 +655,405 @@ final initialAppSettingsProvider = Provider<AppSettingsState?>((ref) => null);
 
 /// Manages persisted user settings (language, theme, font scale, grid preview, tray, shortcuts, playback).
 class AppSettingsNotifier extends Notifier<AppSettingsState> {
+  bool _hydrated = false;
+  int _hydrationGen = 0;
+  final List<AppSettingsState Function(AppSettingsState)> _pendingMutations =
+      <AppSettingsState Function(AppSettingsState)>[];
+
   @override
   AppSettingsState build() {
+    final gen = ++_hydrationGen;
+    _pendingMutations.clear();
     final preloaded = ref.watch(initialAppSettingsProvider);
     if (preloaded != null) {
+      _hydrated = true;
       unawaited(
         WindowControlBridge.setCloseToTray(enabled: preloaded.closeToTray),
       );
       return preloaded;
     }
-    unawaited(_hydrate());
+    final storage = ref.read(settingsStorageProvider);
+    if (storage.runtimeType == MemorySettingsStorage &&
+        storage is MemorySettingsStorage) {
+      _hydrated = true;
+      final stored = storage._stored;
+      if (stored != null) {
+        unawaited(
+          WindowControlBridge.setCloseToTray(enabled: stored.closeToTray),
+        );
+        return stored;
+      }
+      return const AppSettingsState();
+    }
+    _hydrated = false;
+    unawaited(_hydrate(gen, storage));
     return const AppSettingsState();
   }
 
-  Future<void> _hydrate() async {
-    final loaded = await ref.read(settingsStorageProvider).read();
-    if (loaded != null && ref.mounted) {
-      state = loaded;
-      unawaited(
-        WindowControlBridge.setCloseToTray(enabled: loaded.closeToTray),
-      );
+  Future<void> _hydrate(int gen, SettingsStorage storage) async {
+    final AppSettingsState? loaded;
+    try {
+      loaded = await storage.read();
+    } catch (_) {
+      // Preserve disk file on unexpected storage read failure instead of
+      // allowing default state to overwrite persisted settings.
+      return;
+    }
+    if (gen != _hydrationGen) return;
+    final queued = List<AppSettingsState Function(AppSettingsState)>.of(
+      _pendingMutations,
+    );
+    _pendingMutations.clear();
+    if (loaded != null) {
+      var merged = loaded;
+      var mutatedLoaded = false;
+      for (final op in queued) {
+        final next = op(merged);
+        if (!identical(next, merged)) {
+          merged = next;
+          mutatedLoaded = true;
+        }
+      }
+      if (ref.mounted) {
+        _hydrated = true;
+        state = merged;
+        unawaited(
+          WindowControlBridge.setCloseToTray(enabled: merged.closeToTray),
+        );
+      }
+      if (mutatedLoaded) {
+        unawaited(storage.write(merged));
+      }
+    } else {
+      if (ref.mounted) {
+        _hydrated = true;
+      }
+      if (queued.isNotEmpty) {
+        var merged = const AppSettingsState();
+        var mutated = false;
+        for (final op in queued) {
+          final next = op(merged);
+          if (!identical(next, merged)) {
+            merged = next;
+            mutated = true;
+          }
+        }
+        if (mutated) {
+          if (ref.mounted) {
+            state = merged;
+          }
+          unawaited(storage.write(merged));
+        }
+      }
+    }
+  }
+
+  void _applyMutation(
+    AppSettingsState Function(AppSettingsState current) mutate,
+  ) {
+    final next = mutate(state);
+    final changed = !identical(next, state);
+    if (changed) {
+      state = next;
+    }
+    if (_hydrated) {
+      if (changed) {
+        _persist();
+      }
+    } else {
+      // Hold disk writes until `_hydrate()` finishes so an early cold-start
+      // update can never overwrite persisted settings in `orbis_settings.json`.
+      _pendingMutations.add(mutate);
     }
   }
 
   void _persist() {
+    if (!_hydrated) return;
     unawaited(ref.read(settingsStorageProvider).write(state));
   }
 
   /// Updates theme mode and persists.
   void setThemeMode(ThemeMode mode) {
-    state = state.copyWith(themeMode: mode);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(themeMode: mode));
   }
 
   /// Updates language preference (`system` / `zh` / `en`) and persists.
   void setLanguagePreference(AppLanguagePreference pref) {
-    state = state.copyWith(languagePreference: pref);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(languagePreference: pref));
   }
 
   /// Updates UI font scale (`0.85`..`1.30`) and persists.
   void setUiFontScale(double scale) {
-    state = state.copyWith(uiFontScale: scale.clamp(0.85, 1.30));
-    _persist();
+    final clamped = scale.clamp(0.85, 1.30);
+    _applyMutation((cur) => cur.copyWith(uiFontScale: clamped));
   }
 
   /// Enables/disables live image previews in Thumbnail Grid mode.
   void setGridInlinePreview(bool enabled) {
-    state = state.copyWith(gridInlinePreview: enabled);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(gridInlinePreview: enabled));
   }
 
   /// Enables/disables Close-to-System-Tray on Desktop and notifies native runner.
   void setCloseToTray(bool enabled) {
-    state = state.copyWith(closeToTray: enabled);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(closeToTray: enabled));
     unawaited(WindowControlBridge.setCloseToTray(enabled: enabled));
   }
 
   /// Rebinds a single keyboard shortcut and persists.
   void setShortcut(String actionId, String keySpec) {
-    final next = Map<String, String>.from(state.shortcuts);
-    next[actionId] = keySpec;
-    state = state.copyWith(shortcuts: Map<String, String>.unmodifiable(next));
-    _persist();
+    _applyMutation((cur) {
+      final next = Map<String, String>.from(cur.shortcuts);
+      next[actionId] = keySpec;
+      return cur.copyWith(shortcuts: Map<String, String>.unmodifiable(next));
+    });
   }
 
   /// Restores default keyboard shortcuts.
   void resetShortcuts() {
-    state = state.copyWith(shortcuts: defaultAppShortcuts);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(shortcuts: defaultAppShortcuts));
   }
 
   /// Sets hardware decoding mode (`autoSafe` / `autoCopy` / `disabled`).
   void setHwdecMode(HwdecMode mode) {
-    state = state.copyWith(hwdecMode: mode);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(hwdecMode: mode));
   }
 
   /// Sets video quality & debanding preset.
   void setVideoQualityProfile(VideoQualityProfile profile) {
-    state = state.copyWith(videoQualityProfile: profile);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(videoQualityProfile: profile));
   }
 
   /// Sets HDR-to-SDR tone-mapping curve.
   void setHdrToneMapping(HdrToneMapping mapping) {
-    state = state.copyWith(hdrToneMapping: mapping);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(hdrToneMapping: mapping));
   }
 
   /// Toggles multi-channel surround to stereo downmix.
   void setAudioDownmixStereo(bool enabled) {
-    state = state.copyWith(audioDownmixStereo: enabled);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(audioDownmixStereo: enabled));
   }
 
   /// Toggles dynamic range compression (night mode / voice boost).
   void setAudioNightMode(bool enabled) {
-    state = state.copyWith(audioNightMode: enabled);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(audioNightMode: enabled));
   }
 
   /// Toggles HDMI/S-PDIF audio passthrough.
   void setAudioPassthrough(bool enabled) {
-    state = state.copyWith(audioPassthrough: enabled);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(audioPassthrough: enabled));
   }
 
-  /// Sets demuxer forward buffer size in MiB (`32` / `128` / `256`).
+  /// Sets demuxer forward buffer size in MiB (`16` / `32` / `48` / `64` / `128` / `256`).
   void setPlayerBufferMb(int mb) {
-    state = state.copyWith(playerBufferMb: mb);
-    _persist();
+    final sanitized = _sanitizePlayerBufferMb(mb);
+    _applyMutation((cur) => cur.copyWith(playerBufferMb: sanitized));
   }
 
   /// Sets subtitle scale multiplier (`0.7`..`1.6`).
   void setSubtitleScale(double scale) {
-    state = state.copyWith(subtitleScale: scale.clamp(0.7, 1.6));
-    _persist();
+    final clamped = scale.clamp(0.7, 1.6);
+    _applyMutation((cur) => cur.copyWith(subtitleScale: clamped));
   }
 
   /// Sets subtitle vertical position (`80`..`100`).
   void setSubtitlePos(int pos) {
-    state = state.copyWith(subtitlePos: pos.clamp(80, 100));
-    _persist();
+    final clamped = pos.clamp(80, 100);
+    _applyMutation((cur) => cur.copyWith(subtitlePos: clamped));
   }
 
   /// Toggles ASS/SSA style override.
   void setSubtitleAssOverride(bool enabled) {
-    state = state.copyWith(subtitleAssOverride: enabled);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(subtitleAssOverride: enabled));
   }
 
   /// Updates optional custom `mpv` `key=value` lines.
   void setCustomMpvOptions(String raw) {
-    state = state.copyWith(customMpvOptions: raw);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(customMpvOptions: raw));
   }
 
   /// Persists preferred player engine (`auto` / `mediaKit` / `media3`).
   void setPlayerEnginePreference(PlayerEnginePreference pref) {
-    state = state.copyWith(playerEnginePreference: pref);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(playerEnginePreference: pref));
   }
 
-  /// Persists subtitle encoding preference name.
+  /// Persists subtitle encoding preference name (validated against [SubtitleCodepage]).
   void setSubtitleCodepageName(String name) {
-    state = state.copyWith(subtitleCodepageName: name);
-    _persist();
+    final sanitized = _sanitizeSubtitleCodepageName(name);
+    _applyMutation((cur) => cur.copyWith(subtitleCodepageName: sanitized));
+  }
+
+  /// Updates the custom local temp cache directory (`''` = system temp).
+  void setTempCacheDir(String path) {
+    final trimmed = path.trim();
+    _applyMutation((cur) => cur.copyWith(tempCacheDir: trimmed));
   }
 
   /// Persists CJK subtitle fallback font family.
-  /// Updates the custom local temp cache directory (`''` = system temp).
-  void setTempCacheDir(String path) {
-    state = state.copyWith(tempCacheDir: path.trim());
-    _persist();
-  }
-
   void setSubtitleFont(String fontFamily) {
-    state = state.copyWith(subtitleFont: fontFamily);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(subtitleFont: fontFamily));
   }
 
   /// Persists the most recently selected site ID for seamless auto-open on boot.
   void setLastActiveServerId(String? serverId) {
-    state = state.copyWith(
-      lastActiveServerId: serverId,
-      clearLastActiveServerId: serverId == null,
+    _applyMutation(
+      (cur) => cur.copyWith(
+        lastActiveServerId: serverId,
+        clearLastActiveServerId: serverId == null,
+      ),
     );
-    _persist();
   }
 
   /// Marks the first-run onboarding wizard as completed or resets it.
   void setOnboardingCompleted(bool completed) {
-    if (state.onboardingCompleted == completed) return;
-    state = state.copyWith(onboardingCompleted: completed);
-    _persist();
+    _applyMutation(
+      (cur) => cur.onboardingCompleted == completed
+          ? cur
+          : cur.copyWith(onboardingCompleted: completed),
+    );
   }
 
   /// Toggles TV media-only whitelist filter (default true).
   void setTvMediaOnlyFilter(bool enabled) {
-    if (state.tvMediaOnlyFilter == enabled) return;
-    state = state.copyWith(tvMediaOnlyFilter: enabled);
-    _persist();
+    _applyMutation(
+      (cur) => cur.tvMediaOnlyFilter == enabled
+          ? cur
+          : cur.copyWith(tvMediaOnlyFilter: enabled),
+    );
   }
 
-  /// Updates customizable player seek step in seconds (`1`..`120`).
+  /// Updates customizable player seek step in seconds (`1`..`300`).
   void setPlayerSeekSeconds(int seconds) {
-    state = state.copyWith(playerSeekSeconds: seconds.clamp(1, 120));
-    _persist();
+    final clamped = seconds.clamp(1, 300);
+    _applyMutation((cur) => cur.copyWith(playerSeekSeconds: clamped));
   }
 
   /// Updates mobile player left-half vertical swipe action.
   void setPlayerLeftSwipeAction(PlayerVerticalSwipeAction action) {
-    state = state.copyWith(playerLeftSwipeAction: action);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(playerLeftSwipeAction: action));
   }
 
   /// Updates mobile player right-half vertical swipe action.
   void setPlayerRightSwipeAction(PlayerVerticalSwipeAction action) {
-    state = state.copyWith(playerRightSwipeAction: action);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(playerRightSwipeAction: action));
   }
 
   /// Toggles double-tap left/right thirds seeking in player.
   void setPlayerDoubleTapSidesSeek(bool enabled) {
-    state = state.copyWith(playerDoubleTapSidesSeek: enabled);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(playerDoubleTapSidesSeek: enabled));
   }
 
   /// Updates long-press speed multiplier (`0.0` disables long-press boost).
   void setPlayerLongPressRate(double rate) {
-    state = state.copyWith(playerLongPressRate: rate.clamp(0.0, 4.0));
-    _persist();
+    final clamped = rate.clamp(0.0, 4.0);
+    _applyMutation((cur) => cur.copyWith(playerLongPressRate: clamped));
   }
 
   /// Updates and persists Desktop Details column widths.
   void setDesktopColumnWidths({double? sizeWidth, double? modifiedWidth}) {
-    state = state.copyWith(
-      desktopSizeColWidth: sizeWidth?.clamp(72.0, 220.0),
-      desktopModifiedColWidth: modifiedWidth?.clamp(116.0, 280.0),
+    final nextSize = sizeWidth?.clamp(72.0, 220.0);
+    final nextModified = modifiedWidth?.clamp(116.0, 280.0);
+    _applyMutation(
+      (cur) => cur.copyWith(
+        desktopSizeColWidth: nextSize,
+        desktopModifiedColWidth: nextModified,
+      ),
     );
-    _persist();
   }
 
   /// Sets an optional Desktop external player binary path (`''` = auto-detect).
   void setExternalPlayerPath(String path) {
-    state = state.copyWith(externalPlayerPath: path.trim());
-    _persist();
+    final trimmed = path.trim();
+    _applyMutation((cur) => cur.copyWith(externalPlayerPath: trimmed));
   }
 
   /// Toggles optional Android external-player playback progress return sync.
   void setExternalPlayerSyncProgress(bool enabled) {
-    state = state.copyWith(externalPlayerSyncProgress: enabled);
-    _persist();
+    _applyMutation((cur) => cur.copyWith(externalPlayerSyncProgress: enabled));
   }
 
   /// Persists the active file-browser sort column and direction across restarts.
   void setBrowserSort({required String field, required bool ascending}) {
-    if (state.browserSortField == field &&
-        state.browserSortAscending == ascending) {
-      return;
-    }
-    state = state.copyWith(
-      browserSortField: field,
-      browserSortAscending: ascending,
+    _applyMutation(
+      (cur) =>
+          cur.browserSortField == field && cur.browserSortAscending == ascending
+          ? cur
+          : cur.copyWith(
+              browserSortField: field,
+              browserSortAscending: ascending,
+            ),
     );
-    _persist();
   }
 
   /// Hides a default OS local root from the Desktop sidebar.
   void hideLocalRoot(String path) {
     final trimmed = path.trim();
-    if (trimmed.isEmpty || state.hiddenLocalRoots.contains(trimmed)) return;
-    state = state.copyWith(
-      hiddenLocalRoots: List<String>.unmodifiable(<String>[
-        ...state.hiddenLocalRoots,
-        trimmed,
-      ]),
+    if (trimmed.isEmpty) return;
+    _applyMutation(
+      (cur) => cur.hiddenLocalRoots.contains(trimmed)
+          ? cur
+          : cur.copyWith(
+              hiddenLocalRoots: List<String>.unmodifiable(<String>[
+                ...cur.hiddenLocalRoots,
+                trimmed,
+              ]),
+            ),
     );
-    _persist();
   }
 
   /// Restores a previously hidden default local root to the Desktop sidebar.
   void restoreLocalRoot(String path) {
-    if (!state.hiddenLocalRoots.contains(path)) return;
-    state = state.copyWith(
-      hiddenLocalRoots: List<String>.unmodifiable(
-        state.hiddenLocalRoots.where((p) => p != path),
-      ),
+    _applyMutation(
+      (cur) => !cur.hiddenLocalRoots.contains(path)
+          ? cur
+          : cur.copyWith(
+              hiddenLocalRoots: List<String>.unmodifiable(
+                cur.hiddenLocalRoots.where((p) => p != path),
+              ),
+            ),
     );
-    _persist();
   }
 
   /// Restores all default OS local roots to the Desktop sidebar.
   void restoreAllLocalRoots() {
-    if (state.hiddenLocalRoots.isEmpty) return;
-    state = state.copyWith(hiddenLocalRoots: const <String>[]);
-    _persist();
+    _applyMutation(
+      (cur) => cur.hiddenLocalRoots.isEmpty
+          ? cur
+          : cur.copyWith(hiddenLocalRoots: const <String>[]),
+    );
   }
 
   /// Adds a user-chosen custom local directory shortcut to the Desktop sidebar.
   void addCustomLocalRoot(String path) {
     final trimmed = path.trim();
     if (trimmed.isEmpty) return;
-    final nextHidden = state.hiddenLocalRoots
-        .where((p) => p != trimmed)
-        .toList(growable: false);
-    final nextCustom = state.customLocalRoots.contains(trimmed)
-        ? state.customLocalRoots
-        : List<String>.unmodifiable(<String>[
-            ...state.customLocalRoots,
-            trimmed,
-          ]);
-    state = state.copyWith(
-      hiddenLocalRoots: List<String>.unmodifiable(nextHidden),
-      customLocalRoots: nextCustom,
-    );
-    _persist();
+    _applyMutation((cur) {
+      final nextHidden = cur.hiddenLocalRoots
+          .where((p) => p != trimmed)
+          .toList(growable: false);
+      final nextCustom = cur.customLocalRoots.contains(trimmed)
+          ? cur.customLocalRoots
+          : List<String>.unmodifiable(<String>[
+              ...cur.customLocalRoots,
+              trimmed,
+            ]);
+      return cur.copyWith(
+        hiddenLocalRoots: List<String>.unmodifiable(nextHidden),
+        customLocalRoots: nextCustom,
+      );
+    });
   }
 
   /// Removes a user-chosen custom local directory shortcut from the Desktop sidebar.
   void removeCustomLocalRoot(String path) {
-    if (!state.customLocalRoots.contains(path)) return;
-    state = state.copyWith(
-      customLocalRoots: List<String>.unmodifiable(
-        state.customLocalRoots.where((p) => p != path),
-      ),
+    _applyMutation(
+      (cur) => !cur.customLocalRoots.contains(path)
+          ? cur
+          : cur.copyWith(
+              customLocalRoots: List<String>.unmodifiable(
+                cur.customLocalRoots.where((p) => p != path),
+              ),
+            ),
     );
-    _persist();
   }
 
   /// Updates the startup location mode and optional specific target storage/path.
@@ -958,21 +1063,26 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
     bool clearServerId = false,
     String? path,
   }) {
-    state = state.copyWith(
-      startupLocationMode: mode,
-      startupServerId: serverId,
-      clearStartupServerId: clearServerId,
-      startupPath: path?.trim().isNotEmpty == true ? path!.trim() : null,
+    final trimmedPath = path?.trim().isNotEmpty == true ? path!.trim() : null;
+    _applyMutation(
+      (cur) => cur.copyWith(
+        startupLocationMode: mode,
+        startupServerId: serverId,
+        clearStartupServerId: clearServerId,
+        startupPath: trimmedPath,
+      ),
     );
-    _persist();
   }
 
   /// Records the most recently browsed directory path for `lastVisited` startup mode.
   void setLastVisitedPath(String path) {
     final trimmed = path.trim();
-    if (trimmed.isEmpty || state.lastVisitedPath == trimmed) return;
-    state = state.copyWith(lastVisitedPath: trimmed);
-    _persist();
+    if (trimmed.isEmpty) return;
+    _applyMutation(
+      (cur) => cur.lastVisitedPath == trimmed
+          ? cur
+          : cur.copyWith(lastVisitedPath: trimmed),
+    );
   }
 }
 

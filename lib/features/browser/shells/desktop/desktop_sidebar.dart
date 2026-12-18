@@ -128,9 +128,13 @@ class DesktopSiteSidebar extends ConsumerWidget {
                         vertical: 1.5,
                       ),
                       decoration: BoxDecoration(
-                        color: accentCount
-                            ? scheme.secondary.withValues(alpha: 0.14)
-                            : scheme.primary.withValues(alpha: 0.12),
+                        color: theme.brightness == Brightness.dark
+                            ? (accentCount
+                                  ? scheme.secondary.withValues(alpha: 0.16)
+                                  : scheme.primary.withValues(alpha: 0.14))
+                            : (accentCount
+                                  ? const Color(0xFFCCFBF1)
+                                  : const Color(0xFFDBEAFE)),
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
@@ -138,9 +142,13 @@ class DesktopSiteSidebar extends ConsumerWidget {
                         style: theme.textTheme.labelSmall?.copyWith(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: accentCount
-                              ? scheme.secondary
-                              : scheme.primary,
+                          color: theme.brightness == Brightness.dark
+                              ? (accentCount
+                                    ? scheme.secondary
+                                    : scheme.primary)
+                              : (accentCount
+                                    ? const Color(0xFF0F766E)
+                                    : const Color(0xFF1D4ED8)),
                         ),
                       ),
                     ),
@@ -437,13 +445,16 @@ class DesktopSiteSidebar extends ConsumerWidget {
       ServerType.webDav => 'WebDAV',
     };
     final isReadOnly = perms != null && perms.isReadOnly;
+    final isDark = theme.brightness == Brightness.dark;
     final sidecarDotColor = sidecarState == null
         ? null
         : sidecarState.isRunning
-        ? const Color(0xFF10B981)
+        ? (isDark ? const Color(0xFF10B981) : const Color(0xFF047857))
         : sidecarState.isTransitioning
-        ? const Color(0xFFF59E0B)
-        : scheme.onSurfaceVariant.withValues(alpha: 0.45);
+        ? (isDark ? const Color(0xFFF59E0B) : const Color(0xFFB45309))
+        : (isDark
+              ? scheme.onSurfaceVariant.withValues(alpha: 0.55)
+              : const Color(0xFF475569));
     final subtitleText = isLocalSidecar && sidecarState != null
         ? (sidecarState.isRunning
               ? (strings.l10n.localEngineRunning)

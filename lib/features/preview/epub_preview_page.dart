@@ -174,7 +174,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
       setState(() {
-        _error = 'No server selected';
+        _error = ref.read(appStringsProvider).l10n.noServerSelectedError;
         _loadingBook = false;
       });
       return;
@@ -301,10 +301,13 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
     return Isolate.run(() => parseXhtmlToBlocks(xhtml));
   }
 
+  int _chapterSeq = 0;
+
   Future<void> _openChapter(int index) async {
     final book = _book;
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (book == null || serverId == null) return;
+    final seq = ++_chapterSeq;
     final safeIdx = index.clamp(0, book.chapters.length - 1);
     final chapter = book.chapters[safeIdx];
 
@@ -332,7 +335,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
       final exactName = _resolveExactEntry(chapter.zipPath) ?? chapter.zipPath;
       final xhtml = await _extractUtf8(serverId, exactName);
       final blocks = await _parseChapterBlocks(xhtml);
-      if (!mounted) return;
+      if (!mounted || seq != _chapterSeq) return;
       _cachePut(chapter.zipPath, blocks);
       setState(() {
         _activeBlocks = blocks;
@@ -342,7 +345,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
       _persistChapterProgress();
       unawaited(_prefetchNext(serverId, book, safeIdx + 1));
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || seq != _chapterSeq) return;
       setState(() {
         _error = error.toString();
         _loadingChapter = false;
@@ -371,6 +374,13 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
     if (_scrollController.hasClients) {
       _scrollController.jumpTo(0);
     }
+  }
+
+  void _scrollBy(double delta) {
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    final target = (pos.pixels + delta).clamp(0.0, pos.maxScrollExtent);
+    _scrollController.jumpTo(target);
   }
 
   void _persistChapterProgress() {
@@ -562,6 +572,12 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.of(context).maybePop(),
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+            _scrollBy(-140),
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+            _scrollBy(140),
         const SingleActivator(LogicalKeyboardKey.arrowLeft): _goPrevChapter,
         const SingleActivator(LogicalKeyboardKey.pageUp): _goPrevChapter,
         const SingleActivator(LogicalKeyboardKey.arrowRight): _goNextChapter,
@@ -677,11 +693,15 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
               const SizedBox(height: 14),
               FilledButton.icon(
                 onPressed: () {
-                  setState(() {
-                    _error = null;
-                    _loadingBook = true;
-                  });
-                  unawaited(_loadBook());
+                  if (_book != null) {
+                    unawaited(_openChapter(_chapterIndex));
+                  } else {
+                    setState(() {
+                      _error = null;
+                      _loadingBook = true;
+                    });
+                    unawaited(_loadBook());
+                  }
                 },
                 icon: const Icon(Icons.refresh_rounded, size: 18),
                 label: Text(AppStrings.l10nFor(zh).retry),
@@ -809,6 +829,12 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
               child: Row(
                 children: [
                   TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: palette.text,
+                      disabledForegroundColor: palette.muted.withValues(
+                        alpha: 0.45,
+                      ),
+                    ),
                     onPressed: hasPrev ? _goPrevChapter : null,
                     icon: const Icon(Icons.chevron_left_rounded, size: 20),
                     label: Text(AppStrings.l10nFor(zh).previous),
@@ -834,6 +860,12 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                     ),
                   ),
                   TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: palette.text,
+                      disabledForegroundColor: palette.muted.withValues(
+                        alpha: 0.45,
+                      ),
+                    ),
                     onPressed: hasNext ? _goNextChapter : null,
                     icon: const Icon(Icons.chevron_right_rounded, size: 20),
                     label: Text(AppStrings.l10nFor(zh).next),

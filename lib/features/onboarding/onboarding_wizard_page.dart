@@ -55,6 +55,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
     debugLabel: 'tv-wiz-s0-engine',
   );
   final FocusNode _tvStep1BackNode = FocusNode(debugLabel: 'tv-wiz-s1-back');
+  final FocusNode _tvStep1RetryNode = FocusNode(debugLabel: 'tv-wiz-s1-retry');
   final FocusNode _tvStep1ManualNode = FocusNode(
     debugLabel: 'tv-wiz-s1-manual',
   );
@@ -74,13 +75,31 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
     _tvStep0LangNode.dispose();
     _tvStep0EngineNode.dispose();
     _tvStep1BackNode.dispose();
+    _tvStep1RetryNode.dispose();
     _tvStep1ManualNode.dispose();
     _tvStep1LaterNode.dispose();
     _tvStep2LaunchNode.dispose();
     super.dispose();
   }
 
+  void _stopTvPairingSession({bool clearError = false}) {
+    _tvPairingPollTimer?.cancel();
+    _tvPairingPollTimer = null;
+    if (_tvPairingSession != null) {
+      _tvPairingSession = null;
+      final CoreRepository repo =
+          _tvPairingRepo ?? ref.read(coreRepositoryProvider);
+      unawaited(repo.stopTvPairing().catchError((_) {}));
+    }
+    if (clearError) {
+      _tvPairingError = null;
+    }
+  }
+
   void _setTvStep(int nextStep) {
+    if (_step == 1 && nextStep != 1) {
+      _stopTvPairingSession(clearError: true);
+    }
     setState(() => _step = nextStep);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -196,7 +215,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
     ];
 
     return Focus(
-      autofocus: false,
+      autofocus: true,
       onKeyEvent: (node, event) {
         if (event is KeyDownEvent &&
             event.logicalKey == LogicalKeyboardKey.escape) {
@@ -773,92 +792,106 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
 
     return Theme(
       data: AppTheme.dark(),
-      child: Scaffold(
-        backgroundColor: AppTheme.tvCanvas,
-        body: DecoratedBox(
-          decoration: const BoxDecoration(
-            gradient: RadialGradient(
-              center: Alignment(-0.5, -0.7),
-              radius: 1.4,
-              colors: <Color>[
-                Color(0xFF152542),
-                Color(0xFF0A101E),
-                Color(0xFF060911),
-              ],
-            ),
-          ),
-          child: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(44, 28, 44, 28),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Fixed 52dp top bar prevents any vertical shift when Skip gains focus.
-                  SizedBox(
-                    height: 52,
-                    child: Row(
-                      children: [
-                        AppTheme.brandLogo(size: 42),
-                        const SizedBox(width: 14),
-                        const Text(
-                          'Orbis TV',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 24,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(width: 16),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppTheme.focusRing.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: AppTheme.focusRing.withValues(alpha: 0.4),
-                            ),
-                          ),
-                          child: Text(
-                            strings.l10n.setupWizardStepOf3(_step + 1),
-                            style: const TextStyle(
-                              color: AppTheme.focusRing,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        const Spacer(),
-                        _TvWizardButton(
-                          focusNode: _tvSkipNode,
-                          label: strings.l10n.skip2,
-                          clampUp: true,
-                          clampLeft: true,
-                          clampRight: true,
-                          onMoveDown: () {
-                            final target = switch (_step) {
-                              0 => _tvStep0LangNode,
-                              1 => _tvStep1LaterNode,
-                              _ => _tvStep2LaunchNode,
-                            };
-                            target.requestFocus();
-                          },
-                          onPressed: () => _complete(),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  Expanded(
-                    child: switch (_step) {
-                      0 => _buildTvStep0(strings, settings),
-                      1 => _buildTvStep1Pairing(strings),
-                      _ => _buildTvStep2Ready(strings),
-                    },
-                  ),
+      child: PopScope(
+        canPop: _step == 0 && widget.fromSettings,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          if (_step == 2) {
+            _setTvStep(1);
+            unawaited(_ensureTvPairingStarted());
+          } else if (_step == 1) {
+            _setTvStep(0);
+          }
+        },
+        child: Scaffold(
+          backgroundColor: AppTheme.tvCanvas,
+          body: DecoratedBox(
+            decoration: const BoxDecoration(
+              gradient: RadialGradient(
+                center: Alignment(-0.5, -0.7),
+                radius: 1.4,
+                colors: <Color>[
+                  Color(0xFF152542),
+                  Color(0xFF0A101E),
+                  Color(0xFF060911),
                 ],
+              ),
+            ),
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(44, 28, 44, 28),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Fixed 52dp top bar prevents any vertical shift when Skip gains focus.
+                    SizedBox(
+                      height: 52,
+                      child: Row(
+                        children: [
+                          AppTheme.brandLogo(size: 42),
+                          const SizedBox(width: 14),
+                          const Text(
+                            'Orbis TV',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 24,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.focusRing.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: AppTheme.focusRing.withValues(
+                                  alpha: 0.4,
+                                ),
+                              ),
+                            ),
+                            child: Text(
+                              strings.l10n.setupWizardStepOf3(_step + 1),
+                              style: const TextStyle(
+                                color: AppTheme.focusRing,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const Spacer(),
+                          _TvWizardButton(
+                            focusNode: _tvSkipNode,
+                            label: strings.l10n.skip2,
+                            clampUp: true,
+                            clampLeft: true,
+                            clampRight: true,
+                            onMoveDown: () {
+                              final target = switch (_step) {
+                                0 => _tvStep0LangNode,
+                                1 => _tvStep1LaterNode,
+                                _ => _tvStep2LaunchNode,
+                              };
+                              target.requestFocus();
+                            },
+                            onPressed: () => _complete(),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    Expanded(
+                      child: switch (_step) {
+                        0 => _buildTvStep0(strings, settings),
+                        1 => _buildTvStep1Pairing(strings),
+                        _ => _buildTvStep2Ready(strings),
+                      },
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1081,9 +1114,27 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                       clampLeft: true,
                       clampDown: true,
                       onMoveUp: () => _tvSkipNode.requestFocus(),
-                      onMoveRight: () => _tvStep1ManualNode.requestFocus(),
+                      onMoveRight: () =>
+                          (_tvPairingError != null
+                                  ? _tvStep1RetryNode
+                                  : _tvStep1ManualNode)
+                              .requestFocus(),
                       onPressed: () => _setTvStep(0),
                     ),
+                    if (_tvPairingError != null)
+                      _TvWizardButton(
+                        focusNode: _tvStep1RetryNode,
+                        label: strings.l10n.retryAction,
+                        icon: Icons.refresh_rounded,
+                        clampDown: true,
+                        onMoveUp: () => _tvSkipNode.requestFocus(),
+                        onMoveLeft: () => _tvStep1BackNode.requestFocus(),
+                        onMoveRight: () => _tvStep1ManualNode.requestFocus(),
+                        onPressed: () {
+                          _stopTvPairingSession(clearError: true);
+                          unawaited(_ensureTvPairingStarted());
+                        },
+                      ),
                     _TvWizardButton(
                       focusNode: _tvStep1ManualNode,
                       label: strings.l10n.enterManually,
@@ -1091,13 +1142,21 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                       icon: Icons.keyboard_outlined,
                       clampDown: true,
                       onMoveUp: () => _tvSkipNode.requestFocus(),
-                      onMoveLeft: () => _tvStep1BackNode.requestFocus(),
+                      onMoveLeft: () =>
+                          (_tvPairingError != null
+                                  ? _tvStep1RetryNode
+                                  : _tvStep1BackNode)
+                              .requestFocus(),
                       onMoveRight: () => _tvStep1LaterNode.requestFocus(),
                       onPressed: () async {
+                        _stopTvPairingSession();
                         final saved = await ServerFormDialog.show(context);
-                        if (mounted && saved != null) {
+                        if (!mounted) return;
+                        if (saved != null) {
                           _connectedSite = saved;
                           _setTvStep(2);
+                        } else if (_step == 1) {
+                          unawaited(_ensureTvPairingStarted());
                         }
                       },
                     ),

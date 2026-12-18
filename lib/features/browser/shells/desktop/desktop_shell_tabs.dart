@@ -62,18 +62,55 @@ extension _DesktopShellTabs on _DesktopShellState {
     }
   }
 
+  String? _resolveValidServerId(String? candidate) {
+    final servers =
+        ref.read(serverListProvider).value ?? const <ServerConfig>[];
+    if (candidate != null &&
+        (candidate == kLocalServerId ||
+            servers.any((s) => s.id == candidate))) {
+      return candidate;
+    }
+    final active = ref.read(activeServerIdProvider);
+    if (active != null &&
+        (active == kLocalServerId || servers.any((s) => s.id == active))) {
+      return active;
+    }
+    if (servers.isNotEmpty) return servers.first.id;
+    return kLocalServerId;
+  }
+
   void _restoreActiveTabState() {
     final target = _activeTab;
-    _lastPath = target.path;
     _search.text = target.searchText;
-    if (target.section != DesktopContentSection.files) return;
+    if (target.section != DesktopContentSection.files) {
+      _lastPath = target.path;
+      return;
+    }
+
+    final validSid = _resolveValidServerId(target.serverId);
+    if (validSid != target.serverId) {
+      // Evict deleted site from saved tab state cleanly instead of reviving a dead ID.
+      final fallbackPath = validSid == null
+          ? '/'
+          : defaultRootPathForServer(
+              serverId: validSid,
+              localRoots: ref.read(localRootsProvider),
+              isAndroid: ref.read(isAndroidHostProvider),
+            );
+      target
+        ..serverId = validSid
+        ..path = fallbackPath
+        ..snapshot = null
+        ..selectedPaths.clear();
+    }
+    _lastPath = target.path;
 
     final currentServerId = ref.read(activeServerIdProvider);
-    if (target.serverId != null && target.serverId != currentServerId) {
+    if (validSid != null && validSid != currentServerId) {
       _restoringTabServer = true;
       try {
         ref.read(browserProvider.notifier).suppressNextServerAutoLoad();
-        ref.read(activeServerIdProvider.notifier).select(target.serverId!);
+        ref.read(activeServerIdProvider.notifier).select(validSid);
       } finally {
         _restoringTabServer = false;
       }
@@ -105,21 +142,40 @@ extension _DesktopShellTabs on _DesktopShellState {
 
   void _openNewTab() {
     _captureActiveTabState();
-    final currentServerId =
-        _activeTab.serverId ?? ref.read(activeServerIdProvider);
+    final preferredSid = _activeTab.section == DesktopContentSection.files
+        ? (_activeTab.serverId ?? ref.read(activeServerIdProvider))
+        : ref.read(activeServerIdProvider);
+    final targetServerId = _resolveValidServerId(preferredSid);
+    final targetPath = targetServerId == kLocalServerId
+        ? defaultRootPathForServer(
+            serverId: kLocalServerId,
+            localRoots: ref.read(localRootsProvider),
+            isAndroid: ref.read(isAndroidHostProvider),
+          )
+        : '/';
     _updateState(() {
       _tabs.add(
         DesktopBrowserTab(
           id: _nextTabId++,
-          serverId: currentServerId,
-          path: '/',
+          serverId: targetServerId,
+          path: targetPath,
         ),
       );
       _activeTabIndex = _tabs.length - 1;
       _search.clear();
-      _lastPath = '/';
+      _lastPath = targetPath;
     });
-    ref.read(browserProvider.notifier).navigateTo('/');
+    final currentSid = ref.read(activeServerIdProvider);
+    if (targetServerId != null && targetServerId != currentSid) {
+      _restoringTabServer = true;
+      try {
+        ref.read(browserProvider.notifier).suppressNextServerAutoLoad();
+        ref.read(activeServerIdProvider.notifier).select(targetServerId);
+      } finally {
+        _restoringTabServer = false;
+      }
+    }
+    ref.read(browserProvider.notifier).navigateTo(targetPath);
   }
 
   void _switchTab(int index) {
@@ -252,6 +308,7 @@ extension _DesktopShellTabs on _DesktopShellState {
   }
 
   void _syncNavHistory(BrowserState state) {
+    if (_applyingNavEntry) return;
     final tab = _activeTab;
     final current = tab.section == DesktopContentSection.files
         ? DesktopNavEntry(
@@ -275,6 +332,25 @@ extension _DesktopShellTabs on _DesktopShellState {
 
   void _applyNavEntry(DesktopNavEntry target, {required bool recordHistory}) {
     final tab = _activeTab;
+    var resolvedTarget = target;
+    if (target.section == DesktopContentSection.files) {
+      final requestedSid = target.serverId ?? ref.read(activeServerIdProvider);
+      final validSid = _resolveValidServerId(requestedSid);
+      if (validSid != requestedSid) {
+        final fallbackPath = validSid == null
+            ? '/'
+            : defaultRootPathForServer(
+                serverId: validSid,
+                localRoots: ref.read(localRootsProvider),
+                isAndroid: ref.read(isAndroidHostProvider),
+              );
+        resolvedTarget = DesktopNavEntry(
+          section: DesktopContentSection.files,
+          serverId: validSid,
+          path: fallbackPath,
+        );
+      }
+    }
     final current =
         tab.trackedNavEntry ??
         (tab.section == DesktopContentSection.files
@@ -284,39 +360,52 @@ extension _DesktopShellTabs on _DesktopShellState {
                 path: ref.read(browserProvider).path,
               )
             : DesktopNavEntry(section: tab.section));
-    if (target == current) return;
+    if (resolvedTarget == current) return;
 
     if (recordHistory) {
       tab.navBackStack.add(current);
       if (tab.navBackStack.length > 40) tab.navBackStack.removeAt(0);
       tab.navForwardStack.clear();
     }
-    tab.trackedNavEntry = target;
-    _clearFilterState();
+    _applyingNavEntry = true;
+    try {
+      tab.trackedNavEntry = resolvedTarget;
+      _clearFilterState();
 
-    _updateState(() {
-      tab.section = target.section;
-      tab.selectedPaths.clear();
-      tab.lastAnchorIndex = null;
-      if (target.section == DesktopContentSection.files) {
-        tab.path = target.path;
-        if (target.serverId != null) {
-          tab.serverId = target.serverId;
+      _updateState(() {
+        tab.section = resolvedTarget.section;
+        tab.selectedPaths.clear();
+        tab.lastAnchorIndex = null;
+        if (resolvedTarget.section == DesktopContentSection.files) {
+          tab.path = resolvedTarget.path;
+          if (resolvedTarget.serverId != null) {
+            tab.serverId = resolvedTarget.serverId;
+          }
+        }
+      });
+
+      if (resolvedTarget.section == DesktopContentSection.files) {
+        final currentSid = ref.read(activeServerIdProvider);
+        final targetSid = resolvedTarget.serverId ?? currentSid;
+        final serverChanged = targetSid != null && targetSid != currentSid;
+        if (serverChanged) {
+          _restoringTabServer = true;
+          try {
+            ref.read(browserProvider.notifier).suppressNextServerAutoLoad();
+            ref.read(activeServerIdProvider.notifier).select(targetSid);
+          } finally {
+            _restoringTabServer = false;
+          }
+        }
+        final currentPath = ref.read(browserProvider).path;
+        if (serverChanged || currentPath != resolvedTarget.path) {
+          unawaited(
+            ref.read(browserProvider.notifier).navigateTo(resolvedTarget.path),
+          );
         }
       }
-    });
-
-    if (target.section == DesktopContentSection.files) {
-      final currentSid = ref.read(activeServerIdProvider);
-      final targetSid = target.serverId ?? currentSid;
-      final serverChanged = targetSid != null && targetSid != currentSid;
-      if (serverChanged) {
-        ref.read(activeServerIdProvider.notifier).select(targetSid);
-      }
-      final currentPath = ref.read(browserProvider).path;
-      if (serverChanged || currentPath != target.path) {
-        unawaited(ref.read(browserProvider.notifier).navigateTo(target.path));
-      }
+    } finally {
+      _applyingNavEntry = false;
     }
   }
 
@@ -369,8 +458,17 @@ extension _DesktopShellTabs on _DesktopShellState {
       } else {
         _clearFilterState();
         final state = ref.read(browserProvider);
-        if (!state.isAtRoot) {
+        final activeSid = ref.read(activeServerIdProvider);
+        final atRoot = isAtEffectiveRootPath(
+          serverId: activeSid,
+          currentPath: state.path,
+          localRoots: ref.read(localRootsProvider),
+          isAndroid: ref.read(isAndroidHostProvider),
+        );
+        if (!atRoot) {
           ref.read(browserProvider.notifier).goUp();
+        } else {
+          _openSection(DesktopContentSection.hub);
         }
       }
       return;
@@ -424,8 +522,8 @@ extension _DesktopShellTabs on _DesktopShellState {
                     )),
                   )
                   .value ??
-              defaultAccountPermissions)
-        : defaultAccountPermissions;
+              loadingReadOnlyPermissions)
+        : loadingReadOnlyPermissions;
     final canCopyToSplit =
         _splitViewOpen &&
         activeServerId != null &&
@@ -523,6 +621,7 @@ extension _DesktopShellTabs on _DesktopShellState {
           context: context,
           ref: ref,
           targetPath: state.path,
+          serverId: ref.read(activeServerIdProvider),
         );
       case 'toggle_view':
         _toggleViewMode();

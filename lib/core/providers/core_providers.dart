@@ -12,6 +12,7 @@ import 'package:orbis/core/security/secret_store.dart';
 import 'package:orbis/features/preview/media3_backend.dart';
 import 'package:orbis/features/preview/media_kit_backend.dart';
 import 'package:orbis/features/preview/player_backend.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 /// Subtitle text encoding fallback used by `libmpv` to prevent CJK mojibake.
 enum SubtitleCodepagePreference {
@@ -35,8 +36,12 @@ enum SubtitleCodepagePreference {
   /// Exact value passed to `libmpv` `sub-codepage`.
   final String mpvValue;
 
-  /// Human-readable label shown in Settings.
+  /// Human-readable fallback label.
   final String label;
+
+  /// Localized label shown in Settings.
+  String localizedLabel(AppStrings strings) =>
+      this == auto ? strings.l10n.subtitleCodepageAuto : label;
 }
 
 /// Monotonic counter bumped whenever playback progress is saved to SQLite,
@@ -75,6 +80,45 @@ final nativeAndroidTvProvider = Provider<bool>((ref) => false);
 final isAndroidHostProvider = Provider<bool>(
   (ref) => !kIsWeb && Platform.isAndroid,
 );
+
+/// Fallback semantic version (without leading `v`) used when host package
+/// metadata is unavailable (e.g. headless widget tests without platform channels).
+const String kAppFallbackVersion = '3.0.4';
+
+/// Formats a raw semantic version string as a display label (e.g. `v3.0.4`).
+String formatAppVersionLabel(String? rawVersion) {
+  var trimmed = (rawVersion ?? '').trim();
+  if (trimmed.startsWith('v') || trimmed.startsWith('V')) {
+    trimmed = trimmed.substring(1).trim();
+  }
+  if (trimmed.isEmpty) return 'v$kAppFallbackVersion';
+  return 'v$trimmed';
+}
+
+/// Platform metadata reader behind [appVersionProvider] (overridable in tests
+/// without mutating [PackageInfo]'s global static cache).
+final packageVersionReaderProvider = Provider<Future<String?> Function()>(
+  (ref) =>
+      () async => (await PackageInfo.fromPlatform()).version,
+);
+
+/// Reads the host application's display version (`vX.Y.Z`) from
+/// `package_info_plus`, falling back cleanly to `v$kAppFallbackVersion`
+/// when platform metadata is unavailable.
+final appVersionProvider = FutureProvider<String>((ref) async {
+  final reader = ref.watch(packageVersionReaderProvider);
+  try {
+    return formatAppVersionLabel(await reader());
+  } catch (_) {
+    return 'v$kAppFallbackVersion';
+  }
+});
+
+/// Synchronous display version label (`vX.Y.Z`) backed by [appVersionProvider],
+/// immediately returning `v$kAppFallbackVersion` while loading or in tests.
+final appVersionLabelProvider = Provider<String>((ref) {
+  return ref.watch(appVersionProvider).asData?.value ?? 'v$kAppFallbackVersion';
+});
 
 /// Persisted theme mode proxy (delegates to [appSettingsProvider]).
 class ThemeModeNotifier extends Notifier<ThemeMode> {

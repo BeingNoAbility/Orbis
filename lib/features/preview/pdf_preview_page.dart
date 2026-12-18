@@ -71,7 +71,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
       setState(() {
-        _error = 'No server selected';
+        _error = ref.read(appStringsProvider).l10n.noServerSelectedError;
         _resolving = false;
       });
       return;
@@ -115,10 +115,46 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
     );
   }
 
+  Future<String?> _promptPdfPassword() async {
+    if (!mounted) return null;
+    final strings = ref.read(appStringsProvider);
+    final ctrl = TextEditingController();
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(strings.l10n.pdfPasswordPromptTitle),
+          content: TextField(
+            controller: ctrl,
+            autofocus: true,
+            obscureText: true,
+            decoration: InputDecoration(
+              labelText: strings.l10n.pdfPasswordPromptHint,
+            ),
+            onSubmitted: (v) => Navigator.of(ctx).pop(v),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(strings.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+              child: Text(strings.l10n.unlock),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      ctrl.dispose();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
     final proxyUrl = _proxyUrl;
+    final isNarrow = MediaQuery.sizeOf(context).width < 520;
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
@@ -157,6 +193,17 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
                 valueListenable: _pageNotifier,
                 builder: (context, page, _) {
                   if (page.total <= 0) return const SizedBox.shrink();
+                  if (isNarrow) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Text(
+                          '${page.current}/${page.total}',
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                      ),
+                    );
+                  }
                   return Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -251,44 +298,185 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
                 ? _buildErrorView(context, _error!)
                 : (_resolving || proxyUrl == null)
                 ? const Center(child: CircularProgressIndicator())
-                : PdfViewer.uri(
-                    Uri.parse(proxyUrl),
-                    key: ValueKey<String>('$proxyUrl#$_reloadToken'),
-                    controller: _controller,
-                    preferRangeAccess: true,
-                    useProgressiveLoading: true,
-                    params: PdfViewerParams(
-                      onViewerReady: (document, controller) {
-                        if (!mounted) return;
-                        _pageNotifier.value = (
-                          current: controller.pageNumber ?? 1,
-                          total: document.pages.length,
-                        );
-                      },
-                      onPageChanged: (pageNumber) {
-                        if (!mounted || pageNumber == null) return;
-                        final prev = _pageNotifier.value;
-                        if (prev.current != pageNumber) {
-                          _pageNotifier.value = (
-                            current: pageNumber,
-                            total: prev.total,
-                          );
-                        }
-                      },
-                      loadingBannerBuilder:
-                          (context, bytesDownloaded, totalBytes) {
-                            final progress =
-                                (totalBytes != null && totalBytes > 0)
-                                ? (bytesDownloaded / totalBytes).clamp(0.0, 1.0)
-                                : null;
-                            return Center(
-                              child: CircularProgressIndicator(value: progress),
+                : Stack(
+                    children: [
+                      PdfViewer.uri(
+                        Uri.parse(proxyUrl),
+                        key: ValueKey<String>('$proxyUrl#$_reloadToken'),
+                        controller: _controller,
+                        passwordProvider: _promptPdfPassword,
+                        preferRangeAccess: true,
+                        useProgressiveLoading: true,
+                        params: PdfViewerParams(
+                          onViewerReady: (document, controller) {
+                            if (!mounted) return;
+                            _pageNotifier.value = (
+                              current: controller.pageNumber ?? 1,
+                              total: document.pages.length,
                             );
                           },
-                      errorBannerBuilder: (context, error, _, _) {
-                        return _buildErrorView(context, error.toString());
-                      },
-                    ),
+                          onPageChanged: (pageNumber) {
+                            if (!mounted || pageNumber == null) return;
+                            final prev = _pageNotifier.value;
+                            if (prev.current != pageNumber) {
+                              _pageNotifier.value = (
+                                current: pageNumber,
+                                total: prev.total,
+                              );
+                            }
+                          },
+                          loadingBannerBuilder:
+                              (context, bytesDownloaded, totalBytes) {
+                                final progress =
+                                    (totalBytes != null && totalBytes > 0)
+                                    ? (bytesDownloaded / totalBytes).clamp(
+                                        0.0,
+                                        1.0,
+                                      )
+                                    : null;
+                                return Center(
+                                  child: CircularProgressIndicator(
+                                    value: progress,
+                                  ),
+                                );
+                              },
+                          errorBannerBuilder: (context, error, _, _) {
+                            return _buildErrorView(context, error.toString());
+                          },
+                        ),
+                      ),
+                      if (isNarrow)
+                        Positioned(
+                          left: 12,
+                          right: 12,
+                          bottom: 12,
+                          child: SafeArea(
+                            top: false,
+                            child: Center(
+                              child:
+                                  ValueListenableBuilder<
+                                    ({int current, int total})
+                                  >(
+                                    valueListenable: _pageNotifier,
+                                    builder: (context, page, _) {
+                                      if (page.total <= 0) {
+                                        return const SizedBox.shrink();
+                                      }
+                                      return AppTheme.frostedPanel(
+                                        context,
+                                        elevated: true,
+                                        borderRadius: 999,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 2,
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              if (page.total > 1)
+                                                IconButton(
+                                                  tooltip:
+                                                      strings.l10n.previousPage,
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  onPressed: page.current > 1
+                                                      ? () => unawaited(
+                                                          _controller.goToPage(
+                                                            pageNumber:
+                                                                page.current -
+                                                                1,
+                                                          ),
+                                                        )
+                                                      : null,
+                                                  icon: const Icon(
+                                                    Icons.chevron_left_rounded,
+                                                    size: 20,
+                                                  ),
+                                                ),
+                                              IconButton(
+                                                tooltip: strings.l10n.zoomOut,
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                onPressed: () {
+                                                  if (_controller.isReady) {
+                                                    unawaited(
+                                                      _controller.zoomDown(),
+                                                    );
+                                                  }
+                                                },
+                                                icon: const Icon(
+                                                  Icons.zoom_out_rounded,
+                                                  size: 19,
+                                                ),
+                                              ),
+                                              IconButton(
+                                                tooltip: strings.l10n.fitPage,
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                onPressed: () {
+                                                  if (_controller.isReady) {
+                                                    unawaited(
+                                                      _controller.setZoom(
+                                                        _controller
+                                                            .centerPosition,
+                                                        _controller.minScale,
+                                                      ),
+                                                    );
+                                                  }
+                                                },
+                                                icon: const Icon(
+                                                  Icons.fit_screen_rounded,
+                                                  size: 18,
+                                                ),
+                                              ),
+                                              IconButton(
+                                                tooltip: strings.l10n.zoomIn,
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                onPressed: () {
+                                                  if (_controller.isReady) {
+                                                    unawaited(
+                                                      _controller.zoomUp(),
+                                                    );
+                                                  }
+                                                },
+                                                icon: const Icon(
+                                                  Icons.zoom_in_rounded,
+                                                  size: 19,
+                                                ),
+                                              ),
+                                              if (page.total > 1)
+                                                IconButton(
+                                                  tooltip:
+                                                      strings.l10n.nextPage,
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  onPressed:
+                                                      page.current < page.total
+                                                      ? () => unawaited(
+                                                          _controller.goToPage(
+                                                            pageNumber:
+                                                                page.current +
+                                                                1,
+                                                          ),
+                                                        )
+                                                      : null,
+                                                  icon: const Icon(
+                                                    Icons.chevron_right_rounded,
+                                                    size: 20,
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
           ),
         ),

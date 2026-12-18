@@ -125,7 +125,7 @@ final RegExp _reNcxEntry = RegExp(
   dotAll: true,
 );
 final RegExp _reNavBlock = RegExp(
-  r'<nav\b[^>]*>(.*?)</nav>',
+  r'<nav\b([^>]*)>(.*?)</nav>',
   caseSensitive: false,
   dotAll: true,
 );
@@ -140,13 +140,18 @@ final RegExp _reBodyTag = RegExp(
   dotAll: true,
 );
 final RegExp _reHtmlComment = RegExp(r'<!--.*?-->', dotAll: true);
+final RegExp _reSelfClosingStrip = RegExp(
+  r'<(?:head|script|style|rt|rp)\b[^>]*/>',
+  caseSensitive: false,
+);
 final RegExp _reStripElements = RegExp(
-  r'<(head|script|style|rt|rp)\b[^>]*>.*?</\1>',
+  r'<(head|script|style|rt|rp)\b[^>]*?(?<!/)>.*?</\1>',
   caseSensitive: false,
   dotAll: true,
 );
 final RegExp _reBlockElement = RegExp(
-  r'<(h1|h2|h3|h4|blockquote|p|li)\b[^>]*>(.*?)</\1>',
+  r'<(h1|h2|h3|h4|blockquote|p|li)\b[^>]*?(?<!/)>(.*?)</\1>'
+  r'|<div\b[^>]*?(?<!/)>((?:(?!</?div\b|<(?:h[1-4]|p|blockquote|li)\b).)*?)</div>',
   caseSensitive: false,
   dotAll: true,
 );
@@ -323,10 +328,27 @@ Map<String, String> parseTocTitles(String ncxOrNavXml, String tocZipPath) {
     titles.putIfAbsent(zipPath, () => label);
   }
 
-  // EPUB 3 NAV: <a href="...">TITLE</a> (preferring inside <nav> if present)
+  // EPUB 3 NAV: <a href="...">TITLE</a> (preferring <nav epub:type="toc"> over landmarks)
   if (titles.isEmpty) {
-    final navMatch = _reNavBlock.firstMatch(ncxOrNavXml);
-    final scope = navMatch?.group(1) ?? ncxOrNavXml;
+    final navMatches = _reNavBlock.allMatches(ncxOrNavXml).toList();
+    RegExpMatch? tocNav;
+    for (final m in navMatches) {
+      final attrs = m.group(1) ?? '';
+      final epubType =
+          (_readXmlAttr(attrs, 'epub:type') ??
+                  _readXmlAttr(attrs, 'type') ??
+                  _readXmlAttr(attrs, 'role') ??
+                  '')
+              .toLowerCase();
+      final tokens = epubType.split(_reWhitespace);
+      if (tokens.contains('toc') || tokens.contains('doc-toc')) {
+        tocNav = m;
+        break;
+      }
+    }
+    final navMatch =
+        tocNav ?? (navMatches.isNotEmpty ? navMatches.first : null);
+    final scope = navMatch?.group(2) ?? ncxOrNavXml;
     for (final match in _reAnchorTag.allMatches(scope)) {
       final href = _readXmlAttr(match.group(1) ?? '', 'href');
       final label = _cleanInlineText(match.group(2) ?? '');
@@ -349,15 +371,16 @@ List<EpubTextBlock> parseXhtmlToBlocks(String xhtml) {
     content = bodyMatch.group(1) ?? content;
   }
 
-  // Strip comments, head, scripts, styles, and ruby furigana annotations.
+  // Strip comments, self-closing annotations, head, scripts, styles, and ruby furigana.
   content = content
       .replaceAll(_reHtmlComment, '')
+      .replaceAll(_reSelfClosingStrip, '')
       .replaceAll(_reStripElements, '');
 
   final blocks = <EpubTextBlock>[];
   for (final match in _reBlockElement.allMatches(content)) {
-    final tag = (match.group(1) ?? '').toLowerCase();
-    final inner = match.group(2) ?? '';
+    final tag = match.group(1)?.toLowerCase();
+    final inner = tag != null ? (match.group(2) ?? '') : (match.group(3) ?? '');
     final text = _cleanBlockText(inner);
     if (text.isEmpty) continue;
     final kind = switch (tag) {

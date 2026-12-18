@@ -88,8 +88,16 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
     if (backend == null || _isAudio) return;
     final status = backend.status;
     final strings = ref.read(appStringsProvider);
+    final sidecarNames = _sidecarSubtitles
+        .map((c) => c.entry.name.trim().toLowerCase())
+        .toSet();
     final embedded = status.subtitleTracks
-        .where((t) => !t.isExternal)
+        .where((t) {
+          if (t.isExternal) return false;
+          final label = (t.title ?? '').trim().toLowerCase();
+          if (label.isNotEmpty && sidecarNames.contains(label)) return false;
+          return true;
+        })
         .toList(growable: false);
     final totalChoices = embedded.length + _sidecarSubtitles.length;
     if (totalChoices == 0) {
@@ -127,7 +135,7 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
       unawaited(backend.setSubtitleTrack(track.id));
       _updateState(() => _activeSidecarPath = null);
       _showHud(
-        '${strings.subtitles}: ${track.displayLabel}',
+        '${strings.subtitles}: ${friendlyTrackLabel(track, isZh: strings.isZh)}',
         icon: Icons.subtitles_outlined,
       );
     } else {
@@ -147,11 +155,19 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
       return;
     }
     _activeVerticalAction = action;
+    final seq = ++_verticalDragSeq;
+    _verticalDragMoved = false;
     if (action == PlayerVerticalSwipeAction.brightness) {
       if (!kIsWeb && Platform.isAndroid) {
         unawaited(
           AndroidPlatformBridge.getScreenBrightness().then((v) {
-            if (mounted && v != null && v >= 0 && v <= 1) {
+            if (mounted &&
+                seq == _verticalDragSeq &&
+                !_verticalDragMoved &&
+                _activeVerticalAction == PlayerVerticalSwipeAction.brightness &&
+                v != null &&
+                v >= 0 &&
+                v <= 1) {
               _currentBrightness = v;
             }
           }),
@@ -166,7 +182,13 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
       if (!kIsWeb && Platform.isAndroid) {
         unawaited(
           AndroidPlatformBridge.getMediaVolume().then((v) {
-            if (mounted && v != null && v >= 0 && v <= 1) {
+            if (mounted &&
+                seq == _verticalDragSeq &&
+                !_verticalDragMoved &&
+                _activeVerticalAction == PlayerVerticalSwipeAction.volume &&
+                v != null &&
+                v >= 0 &&
+                v <= 1) {
               _currentVolume = v;
             }
           }),
@@ -182,6 +204,7 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
   ) {
     final action = _activeVerticalAction;
     if (action == null || action == PlayerVerticalSwipeAction.off) return;
+    _verticalDragMoved = true;
     final denom = (stageHeight * 0.65).clamp(160.0, 720.0);
     final delta = -details.delta.dy / denom;
     final zh = ref.read(appStringsProvider).isZh;
@@ -221,10 +244,18 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
   void _onVerticalDragEnd(DragEndDetails details) {
     if (_activeVerticalAction == null) return;
     _activeVerticalAction = null;
+    _verticalDragMoved = false;
     _hudTimer?.cancel();
     _hudTimer = Timer(const Duration(milliseconds: 700), () {
       if (mounted) _clearGestureHud();
     });
+  }
+
+  void _endLongPressBoost(PlayerBackend backend) {
+    if (!_longPressActive) return;
+    _longPressActive = false;
+    unawaited(backend.setRate(_rateBeforeLongPress));
+    _clearGestureHud();
   }
 
   void _togglePlayPause() {
@@ -235,7 +266,12 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
       unawaited(backend.pause());
       _showHud(AppStrings.l10nFor(zh).paused);
     } else {
-      unawaited(backend.play());
+      if (backend.status.state == PlaybackState.completed) {
+        _awaitingExternalSeek = false;
+        unawaited(backend.seek(Duration.zero).then((_) => backend.play()));
+      } else {
+        unawaited(backend.play());
+      }
       _showHud(AppStrings.l10nFor(zh).playing);
       _scheduleAutoHide();
     }
@@ -262,6 +298,7 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
       final commitTarget = _pendingSeekNotifier.value?.target;
       final activeBackend = _backend;
       if (commitTarget != null && activeBackend != null) {
+        _awaitingExternalSeek = false;
         _pendingEngineResumePos = null;
         _engineResumeSeekIssued = false;
         _lastKnownGoodPosition = commitTarget;
@@ -344,8 +381,19 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
     final syncedPosMs = result.positionMs;
     if (syncEnabled && syncedPosMs != null && syncedPosMs > 0) {
       final syncedPos = Duration(milliseconds: syncedPosMs);
+      final syncedDurMs = (result.durationMs != null && result.durationMs! > 0)
+          ? result.durationMs!
+          : (_lastKnownDurationMs > 0
+                ? _lastKnownDurationMs
+                : (knownDur?.inMilliseconds ?? 0));
       _lastSavedPositionMs = syncedPosMs;
       _lastKnownGoodPosition = syncedPos;
+      _externalSyncedPositionMs = syncedPosMs;
+      _externalSyncedDurationMs = syncedDurMs;
+      if (syncedDurMs > 0) {
+        _lastKnownDurationMs = syncedDurMs;
+      }
+      _awaitingExternalSeek = true;
       final activeBackend = _backend;
       if (activeBackend != null &&
           activeBackend.status.state != PlaybackState.error &&

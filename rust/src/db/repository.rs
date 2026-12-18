@@ -35,11 +35,18 @@ pub struct DirCacheRow {
 
 impl DirCacheRow {
     /// Builds a [`DirPage`] from this cache row, marking it as cache-served.
+    /// Slices cached entries to `per_page` when `per_page > 0` so page 2 pagination
+    /// never duplicates or skips entries.
     pub fn to_dir_page(&self, page: i32, per_page: i32) -> DirPage {
+        let entries = if per_page > 0 && self.entries.len() > per_page as usize {
+            self.entries[..per_page as usize].to_vec()
+        } else {
+            self.entries.clone()
+        };
         let has_more = per_page > 0 && i64::from(page) * i64::from(per_page) < self.total;
         DirPage {
             path: self.path.clone(),
-            entries: self.entries.clone(),
+            entries,
             total: self.total,
             page,
             per_page,
@@ -125,21 +132,45 @@ impl Database {
     }
 
     /// Persists a user-defined display ordering for configured sites inside one transaction.
+    /// Any server not present in `ordered_ids` is appended deterministically after the listed
+    /// ones instead of colliding at `sort_order = 0`.
     pub fn reorder_servers(&self, ordered_ids: &[String]) -> CoreResult<()> {
         if ordered_ids.is_empty() {
             return Ok(());
         }
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
+            let mut seen = std::collections::HashSet::<String>::new();
             let mut next_order: i64 = 0;
             for id in ordered_ids {
                 let trimmed = id.trim();
-                if trimmed.is_empty() {
+                if trimmed.is_empty() || !seen.insert(trimmed.to_string()) {
+                    continue;
+                }
+                let updated = tx.execute(
+                    "UPDATE servers SET sort_order = ?1 WHERE id = ?2",
+                    params![next_order, trimmed],
+                )?;
+                if updated > 0 {
+                    next_order += 1;
+                }
+            }
+            let remaining: Vec<String> = {
+                let mut stmt = tx.prepare(
+                    "SELECT id FROM servers ORDER BY sort_order ASC, created_at ASC, id ASC",
+                )?;
+                let rows = stmt
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                rows
+            };
+            for id in remaining {
+                if seen.contains(&id) {
                     continue;
                 }
                 tx.execute(
                     "UPDATE servers SET sort_order = ?1 WHERE id = ?2",
-                    params![next_order, trimmed],
+                    params![next_order, id],
                 )?;
                 next_order += 1;
             }
@@ -229,8 +260,15 @@ impl Database {
                 return Ok(None);
             }
         }
-        let entries: Vec<FileEntry> = serde_json::from_str(&entries_json)
-            .map_err(|e| CoreError::Database(format!("corrupt dir cache payload: {e}")))?;
+        let entries: Vec<FileEntry> = match serde_json::from_str(&entries_json) {
+            Ok(parsed) => parsed,
+            Err(_) => {
+                // Degrade gracefully on corrupt cache payload: drop the broken row and
+                // treat it as a cache miss instead of permanently blocking browsing.
+                let _ = self.invalidate_dir_cache(server_id, Some(dir_path));
+                return Ok(None);
+            }
+        };
         Ok(Some(DirCacheRow {
             path,
             entries,
@@ -359,6 +397,7 @@ impl Database {
         password: &str,
         updated_at: i64,
     ) -> CoreResult<()> {
+        let norm_prefix = normalize_virtual_path(path_prefix);
         let stored_value = match self.folder_key() {
             Some(ref key) => crate::crypto::seal_secret(key, password),
             None => password.to_string(),
@@ -370,7 +409,7 @@ impl Database {
                  ON CONFLICT(server_id, path_prefix) DO UPDATE SET
                     password = excluded.password,
                     updated_at = excluded.updated_at",
-                params![server_id, path_prefix, stored_value, updated_at],
+                params![server_id, norm_prefix, stored_value, updated_at],
             )?;
             Ok(())
         })
@@ -382,11 +421,12 @@ impl Database {
         server_id: &str,
         path_prefix: &str,
     ) -> CoreResult<Option<String>> {
+        let norm_prefix = normalize_virtual_path(path_prefix);
         let raw = self.with_read_conn(|conn| {
             let found = conn
                 .query_row(
                     "SELECT password FROM folder_passwords WHERE server_id = ?1 AND path_prefix = ?2",
-                    params![server_id, path_prefix],
+                    params![server_id, norm_prefix],
                     |row| row.get::<_, String>(0),
                 )
                 .optional()?;
@@ -479,6 +519,43 @@ impl Database {
                 ],
             )?;
             Ok(())
+        })
+    }
+
+    /// Updates an existing transfer task row in place without ever resurrecting a
+    /// deleted row. Returns `true` when the row existed and was updated.
+    pub fn update_transfer_task_if_exists(&self, task: &TransferTask) -> CoreResult<bool> {
+        self.with_conn(|conn| {
+            let updated = conn.execute(
+                "UPDATE transfer_tasks
+                 SET server_id = ?2,
+                     direction = ?3,
+                     remote_path = ?4,
+                     local_path = ?5,
+                     file_name = ?6,
+                     total_bytes = ?7,
+                     transferred_bytes = ?8,
+                     status = ?9,
+                     error_message = ?10,
+                     etag = ?11,
+                     updated_at = ?12
+                 WHERE id = ?1",
+                params![
+                    task.id,
+                    task.server_id,
+                    task.direction.as_str(),
+                    task.remote_path,
+                    task.local_path,
+                    task.file_name,
+                    task.total_bytes,
+                    task.transferred_bytes,
+                    task.status.as_str(),
+                    task.error_message,
+                    task.etag,
+                    task.updated_at,
+                ],
+            )?;
+            Ok(updated > 0)
         })
     }
 
@@ -807,6 +884,123 @@ impl Database {
         })
     }
 
+    /// Removes saved playback progress rows for `path` and any descendant paths
+    /// (when a file or folder is deleted).
+    pub fn delete_playback_progress_subtree(&self, server_id: &str, path: &str) -> CoreResult<()> {
+        let norm = normalize_virtual_path(path);
+        let like_pattern = if norm == "/" {
+            "/%".to_string()
+        } else {
+            format!("{}/%", Self::escape_like(&norm))
+        };
+        if server_id == crate::models::LOCAL_SERVER_ID {
+            return self.with_conn(|conn| {
+                conn.execute(
+                    "DELETE FROM local_playback_progress
+                     WHERE remote_path = ?1 OR remote_path LIKE ?2 ESCAPE '\\'",
+                    params![norm, like_pattern],
+                )?;
+                Ok(())
+            });
+        }
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM playback_progress
+                 WHERE server_id = ?1
+                   AND (remote_path = ?2 OR remote_path LIKE ?3 ESCAPE '\\')",
+                params![server_id, norm, like_pattern],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Migrates saved playback progress rows from `old_path` (and its descendants)
+    /// to `new_path` when a file or folder is renamed or moved within the same site.
+    pub fn migrate_playback_progress_subtree(
+        &self,
+        server_id: &str,
+        old_path: &str,
+        new_path: &str,
+    ) -> CoreResult<()> {
+        let old_norm = normalize_virtual_path(old_path);
+        let new_norm = normalize_virtual_path(new_path);
+        if old_norm == new_norm || old_norm == "/" {
+            return Ok(());
+        }
+        let like_pattern = format!("{}/%", Self::escape_like(&old_norm));
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            if server_id == crate::models::LOCAL_SERVER_ID {
+                let rows: Vec<(String, i64, i64, i64)> = {
+                    let mut stmt = tx.prepare(
+                        "SELECT remote_path, position_ms, duration_ms, updated_at
+                         FROM local_playback_progress
+                         WHERE remote_path = ?1 OR remote_path LIKE ?2 ESCAPE '\\'",
+                    )?;
+                    let collected = stmt
+                        .query_map(params![old_norm, like_pattern], |row| {
+                            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                        })?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    collected
+                };
+                for (orig, pos, dur, updated_at) in rows {
+                    let suffix = orig.strip_prefix(&old_norm).unwrap_or("");
+                    let target = format!("{new_norm}{suffix}");
+                    tx.execute(
+                        "DELETE FROM local_playback_progress WHERE remote_path = ?1",
+                        params![orig],
+                    )?;
+                    tx.execute(
+                        "INSERT INTO local_playback_progress
+                            (remote_path, position_ms, duration_ms, updated_at)
+                         VALUES (?1, ?2, ?3, ?4)
+                         ON CONFLICT(remote_path) DO UPDATE SET
+                            position_ms = excluded.position_ms,
+                            duration_ms = excluded.duration_ms,
+                            updated_at = excluded.updated_at",
+                        params![target, pos, dur, updated_at],
+                    )?;
+                }
+            } else {
+                let rows: Vec<(String, i64, i64, i64)> = {
+                    let mut stmt = tx.prepare(
+                        "SELECT remote_path, position_ms, duration_ms, updated_at
+                         FROM playback_progress
+                         WHERE server_id = ?1
+                           AND (remote_path = ?2 OR remote_path LIKE ?3 ESCAPE '\\')",
+                    )?;
+                    let collected = stmt
+                        .query_map(params![server_id, old_norm, like_pattern], |row| {
+                            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                        })?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    collected
+                };
+                for (orig, pos, dur, updated_at) in rows {
+                    let suffix = orig.strip_prefix(&old_norm).unwrap_or("");
+                    let target = format!("{new_norm}{suffix}");
+                    tx.execute(
+                        "DELETE FROM playback_progress WHERE server_id = ?1 AND remote_path = ?2",
+                        params![server_id, orig],
+                    )?;
+                    tx.execute(
+                        "INSERT INTO playback_progress
+                            (server_id, remote_path, position_ms, duration_ms, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5)
+                         ON CONFLICT(server_id, remote_path) DO UPDATE SET
+                            position_ms = excluded.position_ms,
+                            duration_ms = excluded.duration_ms,
+                            updated_at = excluded.updated_at",
+                        params![server_id, target, pos, dur, updated_at],
+                    )?;
+                }
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
     /// Lists recently played items for `server_id` (most recent first) for TV/Mobile Continue Watching.
     pub fn list_recent_playback_progress(
         &self,
@@ -819,7 +1013,7 @@ impl Database {
                 let mut stmt = conn.prepare(
                     "SELECT remote_path, position_ms, duration_ms, updated_at
                      FROM local_playback_progress
-                     WHERE position_ms > 0
+                     WHERE position_ms > 0 AND LOWER(remote_path) NOT LIKE '%.epub'
                      ORDER BY updated_at DESC
                      LIMIT ?1",
                 )?;
@@ -843,7 +1037,7 @@ impl Database {
             let mut stmt = conn.prepare(
                 "SELECT server_id, remote_path, position_ms, duration_ms, updated_at
                  FROM playback_progress
-                 WHERE server_id = ?1 AND position_ms > 0
+                 WHERE server_id = ?1 AND position_ms > 0 AND LOWER(remote_path) NOT LIKE '%.epub'
                  ORDER BY updated_at DESC
                  LIMIT ?2",
             )?;

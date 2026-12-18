@@ -48,6 +48,14 @@ const MAX_PASSTHROUGH_SESSIONS: usize = 256;
 /// non-UTF-8 -> UTF-8 transcoding; larger files transparently fall back to raw streaming.
 pub const MAX_SUBTITLE_TRANSCODE_BYTES: usize = 16 * 1024 * 1024;
 
+/// Global RAM ceiling across all cached transcoded subtitle sessions (32 MiB; clamped to
+/// `max_cache_bytes` on low-RAM TV devices).
+const MAX_GLOBAL_SUBTITLE_CACHE_BYTES: usize = 32 * 1024 * 1024;
+
+/// Prefix sample size (64 KiB) used to detect legacy subtitle charsets before performing
+/// a single full decode pass.
+const SUBTITLE_DETECT_SAMPLE_BYTES: usize = 64 * 1024;
+
 /// Response headers that are safe to forward to the player.
 const FORWARDED_HEADERS: [&str; 5] = [
     "content-type",
@@ -98,6 +106,49 @@ pub enum StreamKind {
 struct TranscodedSubtitle {
     bytes: Bytes,
     content_type: String,
+}
+
+/// Global byte-bounded FIFO cache for transcoded external text subtitles.
+#[derive(Default)]
+struct SubtitleCachePool {
+    entries: HashMap<String, TranscodedSubtitle>,
+    order: VecDeque<String>,
+    total_bytes: usize,
+}
+
+impl SubtitleCachePool {
+    fn get(&self, session_id: &str) -> Option<TranscodedSubtitle> {
+        self.entries.get(session_id).cloned()
+    }
+
+    fn insert(&mut self, session_id: String, sub: TranscodedSubtitle, max_total_bytes: usize) {
+        let entry_len = sub.bytes.len();
+        if entry_len > max_total_bytes {
+            return;
+        }
+        if let Some(prev) = self.entries.remove(&session_id) {
+            self.total_bytes = self.total_bytes.saturating_sub(prev.bytes.len());
+            self.order.retain(|k| k != &session_id);
+        }
+        while self.total_bytes.saturating_add(entry_len) > max_total_bytes {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(evicted) = self.entries.remove(&oldest) {
+                self.total_bytes = self.total_bytes.saturating_sub(evicted.bytes.len());
+            }
+        }
+        self.total_bytes = self.total_bytes.saturating_add(entry_len);
+        self.order.push_back(session_id.clone());
+        self.entries.insert(session_id, sub);
+    }
+
+    fn remove(&mut self, session_id: &str) {
+        if let Some(prev) = self.entries.remove(session_id) {
+            self.total_bytes = self.total_bytes.saturating_sub(prev.bytes.len());
+            self.order.retain(|k| k != session_id);
+        }
+    }
 }
 
 /// Callback used by the proxy to transparently refresh an expired 302 direct link
@@ -168,7 +219,7 @@ struct ProxySession {
     allow_insecure_tls: bool,
     re_resolve_lock: AsyncMutex<()>,
     cache: AsyncMutex<BlockCache>,
-    subtitle_cache: AsyncMutex<Option<TranscodedSubtitle>>,
+    subtitle_fetch_lock: AsyncMutex<()>,
     last_block: AtomicU64,
     seek_generation: AtomicU64,
     /// Broadcasts seek generation advances so in-flight background prefetches abort immediately.
@@ -191,7 +242,7 @@ impl ProxySession {
             allow_insecure_tls,
             re_resolve_lock: AsyncMutex::new(()),
             cache: AsyncMutex::new(BlockCache::new(max_blocks)),
-            subtitle_cache: AsyncMutex::new(None),
+            subtitle_fetch_lock: AsyncMutex::new(()),
             last_block: AtomicU64::new(u64::MAX),
             seek_generation: AtomicU64::new(0),
             seek_watch,
@@ -229,6 +280,8 @@ struct ProxyState {
     access_token: String,
     media_sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>>,
     passthrough_sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>>,
+    subtitle_cache_pool: Arc<AsyncMutex<SubtitleCachePool>>,
+    max_cache_bytes: Arc<AtomicUsize>,
     client: reqwest::Client,
     insecure_client: reqwest::Client,
     config: ProxyConfig,
@@ -246,6 +299,12 @@ impl ProxyState {
             .get(session_id)
             .cloned()
     }
+
+    fn subtitle_cache_budget(&self) -> usize {
+        self.max_cache_bytes
+            .load(Ordering::SeqCst)
+            .min(MAX_GLOBAL_SUBTITLE_CACHE_BYTES)
+    }
 }
 
 /// A running loopback proxy with isolated Media and Passthrough session pools.
@@ -256,6 +315,7 @@ pub struct LocalProxyServer {
     media_order: Arc<AsyncMutex<VecDeque<String>>>,
     passthrough_sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>>,
     passthrough_order: Arc<AsyncMutex<VecDeque<String>>>,
+    subtitle_cache_pool: Arc<AsyncMutex<SubtitleCachePool>>,
     config: ProxyConfig,
     max_cache_bytes: Arc<AtomicUsize>,
 }
@@ -330,11 +390,15 @@ impl LocalProxyServer {
             Arc::new(RwLock::new(HashMap::new()));
         let passthrough_sessions: Arc<RwLock<HashMap<String, Arc<ProxySession>>>> =
             Arc::new(RwLock::new(HashMap::new()));
+        let subtitle_cache_pool = Arc::new(AsyncMutex::new(SubtitleCachePool::default()));
+        let max_cache_bytes = Arc::new(AtomicUsize::new(config.max_cache_bytes));
 
         let state = ProxyState {
             access_token: access_token.clone(),
             media_sessions: Arc::clone(&media_sessions),
             passthrough_sessions: Arc::clone(&passthrough_sessions),
+            subtitle_cache_pool: Arc::clone(&subtitle_cache_pool),
+            max_cache_bytes: Arc::clone(&max_cache_bytes),
             client,
             insecure_client,
             config: config.clone(),
@@ -352,7 +416,6 @@ impl LocalProxyServer {
             let _ = axum::serve(listener, app).await;
         }));
 
-        let max_cache_bytes = Arc::new(AtomicUsize::new(config.max_cache_bytes));
         Ok(Self {
             port,
             access_token,
@@ -360,6 +423,7 @@ impl LocalProxyServer {
             media_order: Arc::new(AsyncMutex::new(VecDeque::new())),
             passthrough_sessions,
             passthrough_order: Arc::new(AsyncMutex::new(VecDeque::new())),
+            subtitle_cache_pool,
             config,
             max_cache_bytes,
         })
@@ -472,9 +536,14 @@ impl LocalProxyServer {
                             map.remove(&evicted);
                         }
                     }
-                    // Keep RAM strictly bounded: only the most recent MAX_WARM_MEDIA_CACHES
-                    // media sessions retain cached blocks; older ones free their RAM blocks.
-                    let warm_cutoff = order.len().saturating_sub(MAX_WARM_MEDIA_CACHES);
+                    // Keep total RAM strictly bounded: on low-RAM TV targets (<= 16 MiB cap),
+                    // retain only 1 warm media cache so aggregate usage stays <= 16 MiB.
+                    let warm_limit = if max_bytes <= 16 * 1024 * 1024 {
+                        1
+                    } else {
+                        MAX_WARM_MEDIA_CACHES
+                    };
+                    let warm_cutoff = order.len().saturating_sub(warm_limit);
                     order
                         .iter()
                         .take(warm_cutoff)
@@ -486,13 +555,23 @@ impl LocalProxyServer {
                 }
             }
             StreamKind::Passthrough | StreamKind::SubtitleText => {
-                let mut order = self.passthrough_order.lock().await;
-                let mut map = self.passthrough_sessions.write().await;
-                map.insert(session_id.clone(), session);
-                order.push_back(session_id.clone());
-                while order.len() > MAX_PASSTHROUGH_SESSIONS {
-                    if let Some(evicted) = order.pop_front() {
-                        map.remove(&evicted);
+                let mut evicted_ids = Vec::new();
+                {
+                    let mut order = self.passthrough_order.lock().await;
+                    let mut map = self.passthrough_sessions.write().await;
+                    map.insert(session_id.clone(), session);
+                    order.push_back(session_id.clone());
+                    while order.len() > MAX_PASSTHROUGH_SESSIONS {
+                        if let Some(evicted) = order.pop_front() {
+                            map.remove(&evicted);
+                            evicted_ids.push(evicted);
+                        }
+                    }
+                }
+                if !evicted_ids.is_empty() {
+                    let mut sub_pool = self.subtitle_cache_pool.lock().await;
+                    for id in evicted_ids {
+                        sub_pool.remove(&id);
                     }
                 }
             }
@@ -529,6 +608,9 @@ impl LocalProxyServer {
 pub(crate) fn build_proxy_client(allow_insecure_tls: bool) -> reqwest::Client {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        // Disable automatic `Accept-Encoding: gzip` so upstream servers preserve exact
+        // byte `Content-Length` and Range offsets for compressible files (.srt/.txt/.pdf/.epub).
+        .no_gzip()
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(20))
         .danger_accept_invalid_certs(allow_insecure_tls)
@@ -632,7 +714,7 @@ async fn send_with_refresh(
         state.config.max_redirects,
     )
     .await
-    .map_err(|e| format!("upstream request failed: {e}"))?;
+    .map_err(|e| format!("upstream request failed: {}", e.without_url()))?;
 
     if matches!(resp.status().as_u16(), 401 | 403 | 410) && session.resolver.is_some() {
         if let Ok((fresh, _)) = session.refresh_stream(epoch).await {
@@ -644,7 +726,7 @@ async fn send_with_refresh(
                 state.config.max_redirects,
             )
             .await
-            .map_err(|e| format!("upstream retry failed: {e}"));
+            .map_err(|e| format!("upstream retry failed: {}", e.without_url()));
         }
     }
     Ok(resp)
@@ -796,8 +878,9 @@ async fn fetch_block(
                     let mut stream = resp.bytes_stream();
                     let mut buf = BytesMut::with_capacity(want_len.min(block_size as usize));
                     while let Some(chunk_res) = stream.next().await {
-                        let chunk = chunk_res
-                            .map_err(|e| format!("failed reading block {block_idx}: {e}"))?;
+                        let chunk = chunk_res.map_err(|e| {
+                            format!("failed reading block {block_idx}: {}", e.without_url())
+                        })?;
                         if buf.len().saturating_add(chunk.len()) >= want_len {
                             let remaining = want_len.saturating_sub(buf.len());
                             buf.extend_from_slice(&chunk[..remaining]);
@@ -926,8 +1009,11 @@ fn parse_byte_range(raw: &str, total_len: u64) -> Option<(u64, u64)> {
     let first = spec.split(',').next()?.trim();
     let (s, e) = first.split_once('-')?;
     if s.is_empty() {
-        // Suffix range `bytes=-N`
+        // Suffix range `bytes=-N` (RFC 9110 §14.1.2: `bytes=-0` is unsatisfiable).
         let suffix: u64 = e.trim().parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
         let start = total_len.saturating_sub(suffix);
         return Some((start, total_len - 1));
     }
@@ -1010,35 +1096,48 @@ pub fn transcode_text_subtitle_utf8(raw: &[u8]) -> (Bytes, bool) {
         return (Bytes::copy_from_slice(raw), true);
     }
 
-    // 5. Legacy charset detection & transcoding: score GB18030, Big5, Shift-JIS, Windows-1252.
-    let (gb_text, _) = encoding_rs::GB18030.decode_without_bom_handling(raw);
-    let gb_score = score_gb18030(raw, &gb_text);
+    // 5. Legacy charset detection & transcoding: sample up to 64 KiB (snapping to a
+    // clean newline boundary when available) to pick the winning encoding, then decode
+    // the full buffer once instead of allocating 4 full-file decoded strings simultaneously.
+    let sample = if raw.len() > SUBTITLE_DETECT_SAMPLE_BYTES {
+        let prefix = &raw[..SUBTITLE_DETECT_SAMPLE_BYTES];
+        match prefix.iter().rposition(|&b| b == b'\n') {
+            Some(nl) if nl > 0 => &prefix[..=nl],
+            _ => prefix,
+        }
+    } else {
+        raw
+    };
 
-    let (big5_text, _) = encoding_rs::BIG5.decode_without_bom_handling(raw);
-    let big5_score = score_big5(raw, &big5_text);
+    let (gb_sample, _) = encoding_rs::GB18030.decode_without_bom_handling(sample);
+    let gb_score = score_gb18030(sample, &gb_sample);
 
-    let (sjis_text, _) = encoding_rs::SHIFT_JIS.decode_without_bom_handling(raw);
-    let sjis_score = score_shift_jis(&sjis_text);
+    let (big5_sample, _) = encoding_rs::BIG5.decode_without_bom_handling(sample);
+    let big5_score = score_big5(sample, &big5_sample);
 
-    let (win_text, _) = encoding_rs::WINDOWS_1252.decode_without_bom_handling(raw);
-    let win_score = score_windows_1252(raw);
+    let (sjis_sample, _) = encoding_rs::SHIFT_JIS.decode_without_bom_handling(sample);
+    let sjis_score = score_shift_jis(&sjis_sample);
+
+    let (_win_sample, _) = encoding_rs::WINDOWS_1252.decode_without_bom_handling(sample);
+    let win_score = score_windows_1252(sample);
 
     let mut best_score = gb_score;
-    let mut best_text = gb_text;
+    let mut best_encoding: &'static encoding_rs::Encoding = encoding_rs::GB18030;
 
     if big5_score > best_score {
         best_score = big5_score;
-        best_text = big5_text;
+        best_encoding = encoding_rs::BIG5;
     }
     if sjis_score > best_score {
         best_score = sjis_score;
-        best_text = sjis_text;
+        best_encoding = encoding_rs::SHIFT_JIS;
     }
     if win_score > best_score {
-        best_text = win_text;
+        best_encoding = encoding_rs::WINDOWS_1252;
     }
 
-    (Bytes::from(best_text.into_owned().into_bytes()), true)
+    let (decoded, _) = best_encoding.decode_without_bom_handling(raw);
+    (Bytes::from(decoded.into_owned().into_bytes()), true)
 }
 
 fn count_bad_decoded_chars(decoded: &str) -> (i64, i64) {
@@ -1166,6 +1265,17 @@ fn score_windows_1252(raw: &[u8]) -> i64 {
     score
 }
 
+fn range_not_satisfiable_response(total_len: u64) -> Response {
+    let mut response = Response::new(Body::empty());
+    *response.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
+    if let Ok(v) = HeaderValue::from_str(&format!("bytes */{total_len}")) {
+        response
+            .headers_mut()
+            .insert(axum::http::header::CONTENT_RANGE, v);
+    }
+    response
+}
+
 fn build_bytes_response(
     data: &Bytes,
     content_type: &str,
@@ -1180,7 +1290,7 @@ fn build_bytes_response(
                 data.slice(s as usize..=(e as usize)),
                 Some(format!("bytes {s}-{e}/{total_len}")),
             ),
-            None => return StatusCode::RANGE_NOT_SATISFIABLE.into_response(),
+            None => return range_not_satisfiable_response(total_len),
         },
         _ => (StatusCode::OK, data.clone(), None),
     };
@@ -1239,14 +1349,21 @@ async fn handle_remote_passthrough(
 }
 
 /// Serves an external text subtitle stream, transparently transcoding non-UTF-8 files
-/// (<= [`MAX_SUBTITLE_TRANSCODE_BYTES`]) to UTF-8 with accurate `Content-Length` & Range support.
+/// (<= [`MAX_SUBTITLE_TRANSCODE_BYTES`]) to UTF-8 with accurate `Content-Length` & Range support,
+/// singleflight fetch coalescing, off-runtime blocking transcode, and a global cache RAM budget.
 async fn serve_text_subtitle(
     state: &ProxyState,
+    session_id: &str,
     session: &ProxySession,
     range_str: Option<&str>,
     head_only: bool,
 ) -> Response {
-    if let Some(cached) = session.subtitle_cache.lock().await.clone() {
+    if let Some(cached) = state.subtitle_cache_pool.lock().await.get(session_id) {
+        return build_bytes_response(&cached.bytes, &cached.content_type, range_str, head_only);
+    }
+
+    let _singleflight = session.subtitle_fetch_lock.lock().await;
+    if let Some(cached) = state.subtitle_cache_pool.lock().await.get(session_id) {
         return build_bytes_response(&cached.bytes, &cached.content_type, range_str, head_only);
     }
 
@@ -1261,7 +1378,10 @@ async fn serve_text_subtitle(
         let Ok(raw) = tokio::fs::read(local_path).await else {
             return StatusCode::NOT_FOUND.into_response();
         };
-        let (payload, is_utf8_text) = transcode_text_subtitle_utf8(&raw);
+        let (payload, is_utf8_text) =
+            tokio::task::spawn_blocking(move || transcode_text_subtitle_utf8(&raw))
+                .await
+                .unwrap_or_else(|_| (Bytes::new(), true));
         let content_type = if is_utf8_text {
             "text/plain; charset=utf-8".to_string()
         } else {
@@ -1271,7 +1391,11 @@ async fn serve_text_subtitle(
             bytes: payload,
             content_type,
         };
-        *session.subtitle_cache.lock().await = Some(cached.clone());
+        state.subtitle_cache_pool.lock().await.insert(
+            session_id.to_string(),
+            cached.clone(),
+            state.subtitle_cache_budget(),
+        );
         return build_bytes_response(&cached.bytes, &cached.content_type, range_str, head_only);
     }
 
@@ -1331,7 +1455,10 @@ async fn serve_text_subtitle(
             Err(e) => {
                 return (
                     StatusCode::BAD_GATEWAY,
-                    Body::from(format!("failed reading subtitle upstream: {e}")),
+                    Body::from(format!(
+                        "failed reading subtitle upstream: {}",
+                        e.without_url()
+                    )),
                 )
                     .into_response();
             }
@@ -1364,7 +1491,10 @@ async fn serve_text_subtitle(
         return response;
     }
 
-    let (payload, is_utf8_text) = transcode_text_subtitle_utf8(&raw);
+    let (payload, is_utf8_text) =
+        tokio::task::spawn_blocking(move || transcode_text_subtitle_utf8(&raw))
+            .await
+            .unwrap_or_else(|_| (Bytes::new(), true));
     let content_type = if is_utf8_text {
         "text/plain; charset=utf-8".to_string()
     } else {
@@ -1378,7 +1508,11 @@ async fn serve_text_subtitle(
         bytes: payload,
         content_type,
     };
-    *session.subtitle_cache.lock().await = Some(cached.clone());
+    state.subtitle_cache_pool.lock().await.insert(
+        session_id.to_string(),
+        cached.clone(),
+        state.subtitle_cache_budget(),
+    );
     build_bytes_response(&cached.bytes, &cached.content_type, range_str, head_only)
 }
 
@@ -1387,14 +1521,14 @@ async fn handle_head(
     State(state): State<ProxyState>,
     Path((token, session_id)): Path<(String, String)>,
 ) -> Response {
-    if token != state.access_token {
+    if !crate::crypto::ct_eq(token.as_bytes(), state.access_token.as_bytes()) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let Some(session) = state.find_session(&session_id).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
     if session.kind == StreamKind::SubtitleText {
-        return serve_text_subtitle(&state, &session, None, true).await;
+        return serve_text_subtitle(&state, &session_id, &session, None, true).await;
     }
     let (resolved, _) = session.current_stream().await;
     if let Some(local_path) = resolved.url.strip_prefix("local://") {
@@ -1410,9 +1544,10 @@ async fn handle_head(
 async fn handle_stream(
     State(state): State<ProxyState>,
     Path((token, session_id)): Path<(String, String)>,
+    uri: axum::http::Uri,
     headers: HeaderMap,
 ) -> Response {
-    if token != state.access_token {
+    if !crate::crypto::ct_eq(token.as_bytes(), state.access_token.as_bytes()) {
         return StatusCode::FORBIDDEN.into_response();
     }
 
@@ -1425,7 +1560,14 @@ async fn handle_stream(
         .and_then(|v| v.to_str().ok());
 
     if session.kind == StreamKind::SubtitleText {
-        return serve_text_subtitle(&state, &session, range_str, false).await;
+        return serve_text_subtitle(&state, &session_id, &session, range_str, false).await;
+    }
+
+    if uri
+        .query()
+        .is_some_and(|q| q.split('&').any(|pair| pair == "decode_text=1"))
+    {
+        return serve_decoded_text_preview(&state, &session, range_str).await;
     }
 
     let (resolved, _) = session.current_stream().await;
@@ -1445,7 +1587,7 @@ async fn handle_stream(
                     )
                     .await;
                 }
-                return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+                return range_not_satisfiable_response(total_len);
             }
         }
     }
@@ -1453,6 +1595,117 @@ async fn handle_stream(
     // Pass-through path (Passthrough sessions, full-body GET, or sub-block files)
     // with manual cross-origin-safe redirects & 401/403/410 refresh.
     handle_remote_passthrough(&state, &session, range_str, false).await
+}
+
+/// Serves a bounded text preview slice (`<= 256 KiB + 16`), automatically
+/// decoding UTF-16LE/BE, GB18030/GBK, Big5, Shift-JIS, and Windows-1252 to
+/// UTF-8 while preserving binary files verbatim so the UI can detect them.
+async fn serve_decoded_text_preview(
+    state: &ProxyState,
+    session: &Arc<ProxySession>,
+    _range_str: Option<&str>,
+) -> Response {
+    use tokio::io::AsyncReadExt;
+
+    // Read 16 extra bytes past 256 KiB so trimming an incomplete multi-byte
+    // sequence at the read cap never drops below 256 KiB + 1 (which the UI
+    // uses to detect truncation) and never causes valid UTF-8 to fail
+    // `std::str::from_utf8` and fall back to legacy GB18030 mojibake.
+    const MAX_PREVIEW_READ: usize = 256 * 1024 + 16;
+    const PREVIEW_RANGE_HDR: &str = "bytes=0-262159";
+    let (resolved, _) = session.current_stream().await;
+    let mut raw = if let Some(local_path) = resolved.url.strip_prefix("local://") {
+        let Ok(file) = tokio::fs::File::open(local_path).await else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        let mut buf = Vec::with_capacity(16 * 1024);
+        let mut limited = file.take(MAX_PREVIEW_READ as u64);
+        if limited.read_to_end(&mut buf).await.is_err() {
+            return StatusCode::BAD_GATEWAY.into_response();
+        }
+        buf
+    } else {
+        let upstream = match send_with_refresh(
+            state,
+            session,
+            reqwest::Method::GET,
+            Some(PREVIEW_RANGE_HDR),
+        )
+        .await
+        {
+            Ok(r) => r,
+            Err(msg) => return (StatusCode::BAD_GATEWAY, Body::from(msg)).into_response(),
+        };
+        let status =
+            StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        if !status.is_success() {
+            return (status, Body::empty()).into_response();
+        }
+        let mut buf = Vec::with_capacity(16 * 1024);
+        let mut stream = upstream.bytes_stream();
+        while let Some(chunk_res) = stream.next().await {
+            match chunk_res {
+                Ok(chunk) => {
+                    let remain = MAX_PREVIEW_READ.saturating_sub(buf.len());
+                    if remain == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..chunk.len().min(remain)]);
+                    if buf.len() >= MAX_PREVIEW_READ {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    return (
+                        StatusCode::BAD_GATEWAY,
+                        Body::from(format!("failed reading text preview: {}", e.without_url())),
+                    )
+                        .into_response();
+                }
+            }
+        }
+        buf
+    };
+
+    let has_utf16_bom = (raw.len() >= 2 && raw[0] == 0xFF && raw[1] == 0xFE)
+        || (raw.len() >= 2 && raw[0] == 0xFE && raw[1] == 0xFF);
+    let sample_len = raw.len().min(4096);
+    let nul_count = raw[..sample_len].iter().filter(|&&b| b == 0).count();
+    let looks_binary = !has_utf16_bom && nul_count >= 2;
+
+    if looks_binary {
+        return build_bytes_response(&Bytes::from(raw), "application/octet-stream", None, false);
+    }
+
+    if has_utf16_bom {
+        if raw.len() % 2 == 1 {
+            raw.pop();
+        }
+        if raw.len() >= MAX_PREVIEW_READ - 1 && raw.len() >= 4 {
+            let last_u16 = if raw[0] == 0xFF && raw[1] == 0xFE {
+                u16::from_le_bytes([raw[raw.len() - 2], raw[raw.len() - 1]])
+            } else {
+                u16::from_be_bytes([raw[raw.len() - 2], raw[raw.len() - 1]])
+            };
+            if (0xD800..=0xDBFF).contains(&last_u16) {
+                raw.truncate(raw.len() - 2);
+            }
+        }
+    } else if raw.len() >= MAX_PREVIEW_READ {
+        // Trim an incomplete trailing UTF-8 codepoint split by our bounded read
+        // so valid >256 KiB UTF-8 files stay UTF-8 instead of falling through
+        // to legacy charset heuristics.
+        if let Err(err) = std::str::from_utf8(&raw) {
+            if err.error_len().is_none() && err.valid_up_to() > 0 {
+                raw.truncate(err.valid_up_to());
+            }
+        }
+    }
+
+    let decoded = tokio::task::spawn_blocking(move || transcode_text_subtitle_utf8(&raw).0)
+        .await
+        .unwrap_or_default();
+    build_bytes_response(&decoded, "text/plain; charset=utf-8", None, false)
 }
 
 /// Streams a local OS file with full HTTP 206 byte-range support so every Orbis
@@ -1478,7 +1731,7 @@ async fn serve_local_file(fs_path: &str, range_str: Option<&str>, head_only: boo
                 e - s + 1,
                 Some(format!("bytes {s}-{e}/{total_len}")),
             ),
-            None => return StatusCode::RANGE_NOT_SATISFIABLE.into_response(),
+            None => return range_not_satisfiable_response(total_len),
         },
         _ => (StatusCode::OK, 0, total_len, None),
     };
@@ -1541,22 +1794,27 @@ async fn serve_from_window_cache(
 ) -> Response {
     let start_block = req_start / block_size;
     let end_block = req_end / block_size;
-
-    // Detect seeks outside the current sliding window and cancel obsolete read-ahead tasks.
-    let prev_block = session.last_block.swap(start_block, Ordering::SeqCst);
-    let window = state.config.read_ahead_blocks as u64 + 2;
-    let is_seek = prev_block != u64::MAX
-        && (start_block < prev_block || start_block > prev_block.saturating_add(window));
-    let generation = if is_seek {
-        let next = session.seek_generation.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = session.seek_watch.send(next);
-        next
-    } else {
-        session.seek_generation.load(Ordering::SeqCst)
-    };
-
     let response_len = req_end - req_start + 1;
     let is_small_probe = start_block == end_block && response_len <= 128 * 1024;
+
+    // Detect seeks outside the current sliding window and cancel obsolete read-ahead tasks,
+    // EXCEPT for tiny metadata probes (e.g. tail MP4 moov / MKV Cues <= 128 KiB) which must
+    // never bump `seek_generation` or perturb `last_block` and starve the main playback stream.
+    let generation = if is_small_probe {
+        session.seek_generation.load(Ordering::SeqCst)
+    } else {
+        let prev_block = session.last_block.swap(start_block, Ordering::SeqCst);
+        let window = state.config.read_ahead_blocks as u64 + 2;
+        let is_seek = prev_block != u64::MAX
+            && (start_block < prev_block || start_block > prev_block.saturating_add(window));
+        if is_seek {
+            let next = session.seek_generation.fetch_add(1, Ordering::SeqCst) + 1;
+            let _ = session.seek_watch.send(next);
+            next
+        } else {
+            session.seek_generation.load(Ordering::SeqCst)
+        }
+    };
 
     // Kick off concurrent read-ahead right after `start_block` — NOT `end_block + 1`!
     // Video players send open-ended `Range: bytes=0-` where `end_block == last_file_block`.

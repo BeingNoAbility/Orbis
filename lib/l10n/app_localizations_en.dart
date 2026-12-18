@@ -3149,4 +3149,129 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get tvPressBackWhenDone => 'Back when done';
+
+  @override
+  String get invalidServerUrl =>
+      'Please enter a valid http:// or https:// server address.';
+
+  @override
+  String get localFilePathLabel => 'Local device file path';
+
+  @override
+  String get siteRemovedBadge => 'Site removed';
+
+  @override
+  String get siteRemovedCannotOpen =>
+      'This site has been removed and can no longer be opened.';
+
+  @override
+  String get pdfPasswordPromptTitle => 'Encrypted PDF';
+
+  @override
+  String get pdfPasswordPromptHint => 'Enter PDF password';
+
+  @override
+  String archiveBinaryEntryNotice(Object size) {
+    return 'Binary file ($size) cannot be previewed as plain text.';
+  }
+
+  @override
+  String get tapToShowControls => 'Show playback controls';
+
+  @override
+  String get qrCodeSemanticLabel => 'Configuration QR code';
+
+  @override
+  String get sortAscending => 'Ascending';
+
+  @override
+  String get sortDescending => 'Descending';
+
+  @override
+  String get retryAction => 'Retry';
+
+  @override
+  String get unlockFolderAction => 'Unlock Folder';
+
+  @override
+  String get verifyTwoFactorAction => 'Verify 2FA';
+
+  @override
+  String get noSavedAdminPasswordHint =>
+      'No saved admin password available to embed.';
+
+  @override
+  String get tvUnsupportedLocalSiteNotice =>
+      'Local storage favorites from another device cannot be opened on TV.';
+
+  @override
+  String get editAction => 'Edit';
+
+  @override
+  String get noOpenListSiteYet => 'No OpenList site yet';
+
+  @override
+  String get noOpenListSiteOfflineHint =>
+      'Add an OpenList site to view and manage cloud offline download tasks here.';
+
+  @override
+  String get noServerSelectedError => 'No server selected';
+
+  @override
+  String failedToLoadImage(Object error) {
+    return 'Failed to load image: $error';
+  }
+
+  @override
+  String get failedToLoadSubtitle => 'Failed to load subtitle';
+
+  @override
+  String get formatPdfDocument => 'PDF Document';
+
+  @override
+  String get formatEpubEbook => 'EPUB eBook';
+
+  @override
+  String get formatArchiveNonZip => 'Archive (Non-ZIP)';
+
+  @override
+  String get formatBinaryFile => 'Binary / File';
+
+  @override
+  String get subtitleCodepageAuto => 'Auto (UTF-8 / GBK / Big5)';
+
+  @override
+  String get noPlayerAvailable => 'No player available';
+
+  @override
+  String get hardwareDecodingOn => 'Hardware decoding ON';
+
+  @override
+  String get softwareDecodingOn => 'Software decoding ON';
+
+  @override
+  String get externalSubtitle => 'External subtitle';
+
+  @override
+  String trackLabel(Object id) {
+    return 'Track $id';
+  }
+
+  @override
+  String get anomalyDecoderFallback => 'Switched to a compatible audio track';
+
+  @override
+  String anomalyDecoderFallbackCodec(Object codec) {
+    return 'Audio codec ($codec) unsupported — switched to a compatible track';
+  }
+
+  @override
+  String anomalyDecoderFallbackTrack(Object codec, Object track) {
+    return 'Audio codec ($codec) unsupported — switched to $track';
+  }
+
+  @override
+  String anomalyDecoderFallbackTrackMedia3(Object codec, Object track) {
+    return 'Audio codec ($codec) unsupported — switched to $track (switch to Media3 for native decoding)';
+  }
 }

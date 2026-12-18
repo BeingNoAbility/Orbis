@@ -33,6 +33,7 @@ class MobileSettingsView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(appSettingsProvider);
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
+    final appVersion = ref.watch(appVersionLabelProvider);
     final strings = ref.watch(appStringsProvider);
     final vault = ref.watch(secretStoreProvider);
     final isMedia3Only = capabilities.supportsMedia3Engine;
@@ -268,10 +269,10 @@ class MobileSettingsView extends ConsumerWidget {
               InlineAccordionSelector<SubtitleCodepagePreference>(
                 icon: Icons.closed_caption_outlined,
                 title: strings.subtitleEncodingTitle,
-                currentLabel: subCodepage.label,
+                currentLabel: subCodepage.localizedLabel(strings),
                 selectedValue: subCodepage,
                 options: SubtitleCodepagePreference.values
-                    .map((p) => (p, p.label, null))
+                    .map((p) => (p, p.localizedLabel(strings), null))
                     .toList(growable: false),
                 onSelected: (v) =>
                     ref.read(subtitleCodepageProvider.notifier).select(v),
@@ -281,7 +282,7 @@ class MobileSettingsView extends ConsumerWidget {
                 icon: Icons.font_download_outlined,
                 title: strings.subtitleFontTitle,
                 currentLabel: subFont.isEmpty
-                    ? (strings.l10n.themeSystem)
+                    ? (strings.l10n.systemDefault)
                     : subFont,
                 selectedValue: subFont,
                 options: <(String, String, String?)>[
@@ -472,7 +473,7 @@ class MobileSettingsView extends ConsumerWidget {
               leading: const Icon(Icons.info_outline),
               title: const Text('Orbis'),
               trailing: Text(
-                'v3.0.3',
+                appVersion,
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                   fontWeight: FontWeight.w600,

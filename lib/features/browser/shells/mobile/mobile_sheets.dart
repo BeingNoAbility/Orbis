@@ -260,10 +260,10 @@ Future<void> showMobileEntryActionSheet({
       if (serverId != null) {
         ref
             .read(remoteClipboardProvider.notifier)
-            .setItems(
+            .setEntries(
               serverId: serverId,
-              srcDir: ref.read(browserProvider).path,
-              names: <String>[entry.name],
+              fallbackDir: ref.read(browserProvider).path,
+              entries: <FileEntry>[entry],
               isCut: false,
             );
       }
@@ -271,10 +271,10 @@ Future<void> showMobileEntryActionSheet({
       if (serverId != null) {
         ref
             .read(remoteClipboardProvider.notifier)
-            .setItems(
+            .setEntries(
               serverId: serverId,
-              srcDir: ref.read(browserProvider).path,
-              names: <String>[entry.name],
+              fallbackDir: ref.read(browserProvider).path,
+              entries: <FileEntry>[entry],
               isCut: true,
             );
       }
@@ -289,6 +289,7 @@ Future<void> showMobileEntryActionSheet({
         context: context,
         strings: strings,
         entries: <FileEntry>[entry],
+        isLocal: isLocal,
       );
       if (confirmed) {
         await ref.read(browserProvider.notifier).delete(<FileEntry>[entry]);
@@ -323,21 +324,23 @@ class MobileSelectionBar extends ConsumerWidget {
     return SafeArea(
       top: false,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         color: AppTheme.chromeSurface(context),
         child: Row(
           children: [
             IconButton(
               tooltip: strings.l10n.copy2,
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
               onPressed: () {
                 final sid = ref.read(activeServerIdProvider);
                 if (sid != null && selected.isNotEmpty) {
                   ref
                       .read(remoteClipboardProvider.notifier)
-                      .setItems(
+                      .setEntries(
                         serverId: sid,
-                        srcDir: state.path,
-                        names: selected.map((e) => e.name).toList(),
+                        fallbackDir: state.path,
+                        entries: selected,
                         isCut: false,
                       );
                   onClearSelection();
@@ -348,15 +351,17 @@ class MobileSelectionBar extends ConsumerWidget {
             if (perms.canMove)
               IconButton(
                 tooltip: strings.l10n.cut,
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
                 onPressed: () {
                   final sid = ref.read(activeServerIdProvider);
                   if (sid != null && selected.isNotEmpty) {
                     ref
                         .read(remoteClipboardProvider.notifier)
-                        .setItems(
+                        .setEntries(
                           serverId: sid,
-                          srcDir: state.path,
-                          names: selected.map((e) => e.name).toList(),
+                          fallbackDir: state.path,
+                          entries: selected,
                           isCut: true,
                         );
                     onClearSelection();
@@ -364,38 +369,61 @@ class MobileSelectionBar extends ConsumerWidget {
                 },
                 icon: const Icon(Icons.content_cut_rounded, size: 20),
               ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 4),
             Expanded(
               child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 10,
+                  ),
+                  minimumSize: const Size(0, 40),
+                ),
                 onPressed: !canDownload
                     ? null
                     : () async {
                         await onDownloadSelected(selected);
                         onClearSelection();
                       },
-                icon: const Icon(Icons.download_outlined, size: 18),
-                label: Text(strings.download),
+                icon: const Icon(Icons.download_outlined, size: 17),
+                label: Text(
+                  strings.download,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ),
             if (perms.canDelete) ...[
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Expanded(
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
                     backgroundColor: Theme.of(context).colorScheme.error,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 10,
+                    ),
+                    minimumSize: const Size(0, 40),
                   ),
                   onPressed: () async {
                     final confirmed = await confirmDeleteEntries(
                       context: context,
                       strings: strings,
                       entries: selected,
+                      isLocal: isLocal,
                     );
                     if (!confirmed) return;
                     await ref.read(browserProvider.notifier).delete(selected);
                     onClearSelection();
                   },
-                  icon: const Icon(Icons.delete_outline, size: 18),
-                  label: Text(strings.delete),
+                  icon: const Icon(Icons.delete_outline, size: 17),
+                  label: Text(
+                    strings.delete,
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
             ],

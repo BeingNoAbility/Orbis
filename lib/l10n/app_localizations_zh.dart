@@ -3036,4 +3036,124 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get tvPressBackWhenDone => '按返回键完成';
+
+  @override
+  String get invalidServerUrl => '请输入有效的 http:// 或 https:// 服务器地址。';
+
+  @override
+  String get localFilePathLabel => '本机文件路径';
+
+  @override
+  String get siteRemovedBadge => '站点已删除';
+
+  @override
+  String get siteRemovedCannotOpen => '该站点已被删除，无法打开。';
+
+  @override
+  String get pdfPasswordPromptTitle => '加密 PDF';
+
+  @override
+  String get pdfPasswordPromptHint => '输入 PDF 打开密码';
+
+  @override
+  String archiveBinaryEntryNotice(Object size) {
+    return '二进制文件（$size）无法按纯文本预览。';
+  }
+
+  @override
+  String get tapToShowControls => '显示播放控制栏';
+
+  @override
+  String get qrCodeSemanticLabel => '配置二维码';
+
+  @override
+  String get sortAscending => '升序';
+
+  @override
+  String get sortDescending => '降序';
+
+  @override
+  String get retryAction => '重试';
+
+  @override
+  String get unlockFolderAction => '解锁目录';
+
+  @override
+  String get verifyTwoFactorAction => '验证 2FA';
+
+  @override
+  String get noSavedAdminPasswordHint => '当前没有可嵌入的已保存管理员密码。';
+
+  @override
+  String get tvUnsupportedLocalSiteNotice => '跨设备同步的本机存储收藏无法在电视端打开。';
+
+  @override
+  String get editAction => '编辑';
+
+  @override
+  String get noOpenListSiteYet => '暂无 OpenList 站点';
+
+  @override
+  String get noOpenListSiteOfflineHint => '添加 OpenList 站点后即可在此统一查看和管理云端离线下载任务。';
+
+  @override
+  String get noServerSelectedError => '未选择站点';
+
+  @override
+  String failedToLoadImage(Object error) {
+    return '图片加载失败：$error';
+  }
+
+  @override
+  String get failedToLoadSubtitle => '字幕加载失败';
+
+  @override
+  String get formatPdfDocument => 'PDF 文档';
+
+  @override
+  String get formatEpubEbook => 'EPUB 电子书';
+
+  @override
+  String get formatArchiveNonZip => '压缩包（非 ZIP）';
+
+  @override
+  String get formatBinaryFile => '二进制文件';
+
+  @override
+  String get subtitleCodepageAuto => '自动识别（UTF-8 / GBK / Big5）';
+
+  @override
+  String get noPlayerAvailable => '暂无可用播放器';
+
+  @override
+  String get hardwareDecodingOn => '硬件解码已开启';
+
+  @override
+  String get softwareDecodingOn => '软件解码已开启';
+
+  @override
+  String get externalSubtitle => '外挂字幕';
+
+  @override
+  String trackLabel(Object id) {
+    return '轨道 $id';
+  }
+
+  @override
+  String get anomalyDecoderFallback => '已自动切换至兼容音轨';
+
+  @override
+  String anomalyDecoderFallbackCodec(Object codec) {
+    return '音频编码（$codec）不受支持，已自动切换至兼容音轨';
+  }
+
+  @override
+  String anomalyDecoderFallbackTrack(Object codec, Object track) {
+    return '音频编码（$codec）不受支持，已自动切换至 $track';
+  }
+
+  @override
+  String anomalyDecoderFallbackTrackMedia3(Object codec, Object track) {
+    return '音频编码（$codec）不受支持，已自动切换至 $track（切换 Media3 可原生解码）';
+  }
 }

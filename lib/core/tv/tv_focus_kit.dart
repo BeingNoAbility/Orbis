@@ -181,7 +181,10 @@ class TvFocusableSurface extends StatefulWidget {
     this.clampLeft = false,
     this.clampRight = false,
     this.tooltip,
+    this.excludeTooltipFromSemantics = false,
     this.selected,
+    this.toggled,
+    this.checked,
     super.key,
   });
 
@@ -255,8 +258,18 @@ class TvFocusableSurface extends StatefulWidget {
   /// Optional tooltip text.
   final String? tooltip;
 
+  /// When `true`, hides [tooltip] from screen readers to avoid announcing the
+  /// same label twice when the surface already renders identical visible text.
+  final bool excludeTooltipFromSemantics;
+
   /// Optional semantic selected state exposed to screen readers.
   final bool? selected;
+
+  /// Optional semantic toggled (switch) state exposed to screen readers.
+  final bool? toggled;
+
+  /// Optional semantic checked (checkbox) state exposed to screen readers.
+  final bool? checked;
 
   @override
   State<TvFocusableSurface> createState() => _TvFocusableSurfaceState();
@@ -376,9 +389,11 @@ class _TvFocusableSurfaceState extends State<TvFocusableSurface> {
         : (widget.borderColor ?? Colors.white.withValues(alpha: 0.14));
 
     final surface = Semantics(
-      button: true,
+      button: widget.toggled == null && widget.checked == null,
       enabled: widget.enabled,
       selected: widget.selected,
+      toggled: widget.toggled,
+      checked: widget.checked,
       child: Focus(
         focusNode: widget.focusNode,
         autofocus: widget.autofocus && widget.enabled,
@@ -427,7 +442,11 @@ class _TvFocusableSurfaceState extends State<TvFocusableSurface> {
     );
 
     return widget.tooltip != null && widget.tooltip!.isNotEmpty
-        ? Tooltip(message: widget.tooltip!, child: surface)
+        ? Tooltip(
+            message: widget.tooltip!,
+            excludeFromSemantics: widget.excludeTooltipFromSemantics,
+            child: surface,
+          )
         : surface;
   }
 }
@@ -668,13 +687,30 @@ class _TvEditableFieldState extends State<TvEditableField>
   final FocusNode _inputNode = FocusNode(debugLabel: 'tv-editable-input');
   bool _editing = false;
   bool _sawSoftKeyboardOpen = false;
+  bool _inputEverFocused = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _inputNode.addListener(_onInputFocusChanged);
     widget.controller.addListener(_onTextChanged);
     widget.exitEditSignal?.addListener(_onExternalExit);
+  }
+
+  void _onInputFocusChanged() {
+    if (_inputNode.hasFocus) {
+      _inputEverFocused = true;
+      return;
+    }
+    if (_editing && _inputEverFocused) {
+      _inputEverFocused = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _editing && !_inputNode.hasFocus) {
+          _exitEditing(restoreFocus: false);
+        }
+      });
+    }
   }
 
   @override
@@ -711,13 +747,28 @@ class _TvEditableFieldState extends State<TvEditableField>
       widget.exitEditSignal?.addListener(_onExternalExit);
     }
     if (!widget.enabled && _editing) {
-      _exitEditing(restoreFocus: false);
+      // Never call setState() or parent callbacks synchronously inside
+      // didUpdateWidget (prevents "setState() called during build").
+      _editing = false;
+      _sawSoftKeyboardOpen = false;
+      _inputEverFocused = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(
+          SystemChannels.textInput
+              .invokeMethod<void>('TextInput.hide')
+              .catchError((_) {}),
+        );
+        if (mounted) {
+          widget.onEditingChanged?.call(false);
+        }
+      });
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _inputNode.removeListener(_onInputFocusChanged);
     widget.controller.removeListener(_onTextChanged);
     widget.exitEditSignal?.removeListener(_onExternalExit);
     _inputNode.dispose();
@@ -739,6 +790,7 @@ class _TvEditableFieldState extends State<TvEditableField>
   void _enterEditing() {
     if (!widget.enabled || _editing) return;
     _sawSoftKeyboardOpen = false;
+    _inputEverFocused = false;
     setState(() => _editing = true);
     widget.onEditingChanged?.call(true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -763,6 +815,7 @@ class _TvEditableFieldState extends State<TvEditableField>
   void _exitEditing({bool restoreFocus = true}) {
     if (!_editing) return;
     _sawSoftKeyboardOpen = false;
+    _inputEverFocused = false;
     unawaited(
       SystemChannels.textInput
           .invokeMethod<void>('TextInput.hide')
@@ -793,6 +846,34 @@ class _TvEditableFieldState extends State<TvEditableField>
               event.logicalKey == LogicalKeyboardKey.escape) {
             _exitEditing();
             return KeyEventResult.handled;
+          }
+          // Intercept vertical D-pad navigation in edit mode so focus never
+          // leaks out of `_inputNode` while `_editing` remains stuck at `true`.
+          if (event is KeyDownEvent || event is KeyRepeatEvent) {
+            if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+              if (event is KeyDownEvent) {
+                final moveUp = widget.onMoveUp;
+                _exitEditing(restoreFocus: moveUp == null);
+                if (moveUp != null) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) moveUp();
+                  });
+                }
+              }
+              return KeyEventResult.handled;
+            }
+            if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+              if (event is KeyDownEvent) {
+                final moveDown = widget.onMoveDown;
+                _exitEditing(restoreFocus: moveDown == null);
+                if (moveDown != null) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) moveDown();
+                  });
+                }
+              }
+              return KeyEventResult.handled;
+            }
           }
           return KeyEventResult.ignored;
         },

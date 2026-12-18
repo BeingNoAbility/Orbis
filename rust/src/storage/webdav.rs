@@ -64,13 +64,21 @@ impl WebDavProvider {
             ));
         }
         let (origin, raw_base_path) = split_origin_and_path(&base_url);
+        let decoded_raw_base = percent_decode_str(&raw_base_path)
+            .decode_utf8_lossy()
+            .to_string();
+        let norm_raw_base = if decoded_raw_base.is_empty() || decoded_raw_base == "/" {
+            String::new()
+        } else {
+            normalize_virtual_path(&decoded_raw_base)
+        };
         let norm_root = normalize_virtual_path(&config.root_path);
         let base_path = if norm_root == "/" {
-            raw_base_path
-        } else if raw_base_path.is_empty() {
+            norm_raw_base
+        } else if norm_raw_base.is_empty() {
             norm_root
         } else {
-            format!("{}{}", raw_base_path.trim_end_matches('/'), norm_root)
+            format!("{}{}", norm_raw_base.trim_end_matches('/'), norm_root)
         };
         let authorization = if config.username.trim().is_empty() {
             None
@@ -90,11 +98,15 @@ impl WebDavProvider {
         })
     }
 
-    /// Builds the absolute URL of a virtual path, encoding every segment.
+    /// Builds the absolute URL of a virtual path, encoding every segment
+    /// (including segments inside `base_path` / `root_path`).
     pub fn url_for(&self, path: &str) -> String {
         let mut url = String::new();
         url.push_str(&self.base_url);
-        url.push_str(&self.base_path);
+        for segment in self.base_path.split('/').filter(|s| !s.is_empty()) {
+            url.push('/');
+            url.push_str(&utf8_percent_encode(segment, SEGMENT_SAFE).to_string());
+        }
         let normalized = normalize_virtual_path(path);
         for segment in normalized.split('/').filter(|s| !s.is_empty()) {
             url.push('/');
@@ -556,7 +568,14 @@ impl StorageProvider for WebDavProvider {
     ) -> CoreResult<ResolvedStream> {
         let target = normalize_virtual_path(path);
         let url = self.url_for(&target);
-        let head = self.authorize(self.http.head(&url)).send().await?;
+        let head = self
+            .authorize(
+                self.http
+                    .head(&url)
+                    .header(reqwest::header::ACCEPT_ENCODING, "identity"),
+            )
+            .send()
+            .await?;
         let status = head.status();
         if status.as_u16() == 429 {
             return Err(CoreError::RateLimited {
@@ -806,7 +825,10 @@ pub fn parse_multistatus(
     base_path: &str,
     request_path: &str,
 ) -> CoreResult<Vec<DavEntry>> {
-    parse_multistatus_inner(xml, base_path, Some(request_path))
+    let decoded_base = percent_decode_str(base_path)
+        .decode_utf8_lossy()
+        .to_string();
+    parse_multistatus_inner(xml, &decoded_base, Some(request_path))
 }
 
 fn parse_multistatus_inner(
@@ -815,7 +837,10 @@ fn parse_multistatus_inner(
     exclude_request_path: Option<&str>,
 ) -> CoreResult<Vec<DavEntry>> {
     let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
+    // Do NOT enable `trim_text(true)`: in quick-xml 0.38, XML entities such as `&amp;`
+    // are split into `Event::GeneralRef` between adjacent `Event::Text` chunks, so
+    // trimming text chunks silently strips spaces around `&` (e.g. `Tom &amp; Jerry`).
+    reader.config_mut().trim_text(false);
 
     let mut entries: Vec<DavEntry> = Vec::new();
     let mut current: Option<DavEntry> = None;
@@ -873,6 +898,22 @@ fn parse_multistatus_inner(
                     buffer.push_str(unescaped.as_ref());
                 }
             }
+            Ok(Event::GeneralRef(event)) => {
+                if capture.is_some() {
+                    if let Ok(Some(ch)) = event.resolve_char_ref() {
+                        buffer.push(ch);
+                    } else if let Ok(name) = event.decode() {
+                        if let Some(resolved) = quick_xml::escape::resolve_xml_entity(name.as_ref())
+                        {
+                            buffer.push_str(resolved);
+                        } else {
+                            buffer.push('&');
+                            buffer.push_str(name.as_ref());
+                            buffer.push(';');
+                        }
+                    }
+                }
+            }
             Ok(Event::CData(event)) => {
                 if capture.is_some() {
                     buffer.push_str(&String::from_utf8_lossy(&event));
@@ -889,23 +930,25 @@ fn parse_multistatus_inner(
                     || tag.eq_ignore_ascii_case(b"status")
                 {
                     if let Some(field) = capture {
-                        let value = buffer.trim().to_string();
+                        let trimmed = buffer.trim().to_string();
                         match field {
                             "href" => {
                                 if let Some(entry) = current.as_mut() {
                                     if entry.href.is_empty() {
-                                        entry.href = value;
+                                        entry.href = trimmed;
                                     }
                                 }
                             }
                             "status" => {
                                 if let Some(ps) = propstat.as_mut() {
-                                    ps.status_line = value;
+                                    ps.status_line = trimmed;
                                 }
                             }
                             "displayname" => {
+                                // Preserve literal spaces in filenames; only strip XML line breaks.
+                                let raw_name = buffer.trim_matches(['\r', '\n']);
                                 let decoded =
-                                    percent_decode_str(&value).decode_utf8_lossy().to_string();
+                                    percent_decode_str(raw_name).decode_utf8_lossy().to_string();
                                 if let Some(ps) = propstat.as_mut() {
                                     ps.display_name = Some(decoded);
                                 } else if let Some(entry) = current.as_mut() {
@@ -913,7 +956,7 @@ fn parse_multistatus_inner(
                                 }
                             }
                             "getcontentlength" => {
-                                if let Ok(len) = value.parse::<i64>() {
+                                if let Ok(len) = trimmed.parse::<i64>() {
                                     if let Some(ps) = propstat.as_mut() {
                                         ps.content_length = Some(len);
                                     } else if let Some(entry) = current.as_mut() {
@@ -922,7 +965,7 @@ fn parse_multistatus_inner(
                                 }
                             }
                             "getlastmodified" => {
-                                let ts = parse_http_date(&value);
+                                let ts = parse_http_date(&trimmed);
                                 if let Some(ps) = propstat.as_mut() {
                                     ps.modified_at = Some(ts);
                                 } else if let Some(entry) = current.as_mut() {
@@ -930,7 +973,11 @@ fn parse_multistatus_inner(
                                 }
                             }
                             "getetag" => {
-                                let et = if value.is_empty() { None } else { Some(value) };
+                                let et = if trimmed.is_empty() {
+                                    None
+                                } else {
+                                    Some(trimmed)
+                                };
                                 if let Some(ps) = propstat.as_mut() {
                                     ps.etag = et;
                                 } else if let Some(entry) = current.as_mut() {
@@ -974,7 +1021,7 @@ fn parse_multistatus_inner(
     Ok(entries)
 }
 
-/// Converts a raw `href` into a normalized virtual path.
+/// Converts a raw `href` into a normalized virtual path, stripping an already-decoded `base_path`.
 fn href_to_virtual_path(href: &str, base_path: &str) -> String {
     let without_scheme = match href.find("://") {
         Some(idx) => match href[idx + 3..].find('/') {
@@ -990,13 +1037,22 @@ fn href_to_virtual_path(href: &str, base_path: &str) -> String {
         None => without_scheme,
     };
     let decoded = percent_decode_str(raw_path).decode_utf8_lossy().to_string();
-    let stripped = if base_path.is_empty() {
-        decoded
+    let norm_decoded = normalize_virtual_path(&decoded);
+    let norm_base = if base_path.is_empty() || base_path == "/" {
+        String::new()
     } else {
-        match decoded.strip_prefix(base_path) {
-            Some(rest) => rest.to_string(),
-            None => decoded,
+        normalize_virtual_path(base_path)
+    };
+    let stripped = if norm_base.is_empty() {
+        norm_decoded
+    } else if let Some(rest) = norm_decoded.strip_prefix(&norm_base) {
+        if rest.is_empty() || rest.starts_with('/') {
+            rest.to_string()
+        } else {
+            norm_decoded
         }
+    } else {
+        norm_decoded
     };
     normalize_virtual_path(&stripped)
 }
@@ -1051,7 +1107,10 @@ fn custom_method(verb: &str) -> CoreResult<reqwest::Method> {
 /// `PROPFIND` `Depth: 0` multistatus XML response (ignoring non-200 propstats).
 fn parse_webdav_quota(xml: &str) -> Option<StorageSpaceInfo> {
     let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
+    // Do NOT enable `trim_text(true)`: in quick-xml 0.38, XML entities such as `&amp;`
+    // are split into `Event::GeneralRef` between adjacent `Event::Text` chunks, so
+    // trimming text chunks silently strips spaces around `&` (e.g. `Tom &amp; Jerry`).
+    reader.config_mut().trim_text(false);
     let mut buf = Vec::new();
     let mut capture: Option<&'static str> = None;
     let mut buffer = String::new();

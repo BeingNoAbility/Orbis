@@ -65,15 +65,17 @@ final effectiveOfflineServerProvider = Provider<ServerConfig?>((ref) {
 });
 
 /// Available server-side OpenList offline download tools for [serverId].
-final offlineDownloadToolsProvider =
-    FutureProvider.family<List<String>, String>((ref, serverId) async {
-      try {
-        return await ref
-            .read(coreRepositoryProvider)
-            .listOfflineDownloadTools(serverId);
-      } catch (_) {
-        return const <String>[];
+/// Auto-disposed and tied to [serverSessionEpochProvider] so 2FA unlocks or
+/// transient offline failures never poison the tool list until app restart.
+final offlineDownloadToolsProvider = FutureProvider.autoDispose
+    .family<List<String>, String>((ref, serverId) async {
+      ref.watch(serverSessionEpochProvider.select((m) => m[serverId] ?? 0));
+      if (serverId != kLocalServerId) {
+        await ref.watch(serverListProvider.future);
       }
+      return ref
+          .read(coreRepositoryProvider)
+          .listOfflineDownloadTools(serverId);
     });
 
 /// Synchronous tool list for the currently active site (empty on WebDAV/Local).
@@ -119,19 +121,25 @@ bool isOfflineTaskFailed(int state) => state == 5 || state == 6 || state == 7;
 /// Manages server-side OpenList offline download tasks for the effective
 /// OpenList site with automatic 3-second polling while any task is still running.
 class OfflineTasksNotifier extends AsyncNotifier<List<OfflineDownloadTask>> {
+  static const int _maxSilentPollFailures = 3;
+
   Timer? _pollTimer;
+  int _silentPollFailures = 0;
 
   @override
   Future<List<OfflineDownloadTask>> build() async {
     ref.onDispose(_stopPolling);
+    _silentPollFailures = 0;
     final target = ref.watch(effectiveOfflineServerProvider);
     if (target == null) {
       _stopPolling();
       return const <OfflineDownloadTask>[];
     }
+    ref.watch(serverSessionEpochProvider.select((m) => m[target.id] ?? 0));
     final tasks = await ref
         .read(coreRepositoryProvider)
         .listOfflineTasks(target.id);
+    if (!ref.mounted) return tasks;
     _syncPolling(tasks);
     return tasks;
   }
@@ -142,19 +150,27 @@ class OfflineTasksNotifier extends AsyncNotifier<List<OfflineDownloadTask>> {
   }
 
   void _syncPolling(List<OfflineDownloadTask> tasks) {
+    if (!ref.mounted) {
+      _stopPolling();
+      return;
+    }
     final hasActive = tasks.any((t) => isOfflineTaskActive(t.state));
     if (!hasActive) {
       _stopPolling();
       return;
     }
-    _pollTimer ??= Timer.periodic(
-      const Duration(seconds: 3),
-      (_) => unawaited(reload(silent: true)),
-    );
+    _pollTimer ??= Timer.periodic(const Duration(seconds: 3), (_) {
+      if (!ref.mounted) {
+        _stopPolling();
+        return;
+      }
+      unawaited(reload(silent: true));
+    });
   }
 
   /// Refreshes the task list from OpenList.
   Future<void> reload({bool silent = false}) async {
+    if (!ref.mounted) return;
     final target = ref.read(effectiveOfflineServerProvider);
     if (target == null) {
       _stopPolling();
@@ -168,6 +184,21 @@ class OfflineTasksNotifier extends AsyncNotifier<List<OfflineDownloadTask>> {
       () => ref.read(coreRepositoryProvider).listOfflineTasks(target.id),
     );
     if (!ref.mounted) return;
+    if (result.hasError) {
+      if (silent && state.hasValue) {
+        // Keep the last visible list intact during transient silent poll blips
+        // and halt polling after repeated failures instead of hammering forever.
+        _silentPollFailures += 1;
+        if (_silentPollFailures >= _maxSilentPollFailures) {
+          _stopPolling();
+        }
+        return;
+      }
+      _stopPolling();
+      state = result;
+      return;
+    }
+    _silentPollFailures = 0;
     state = result;
     final list = result.value;
     if (list != null) {
@@ -183,11 +214,9 @@ class OfflineTasksNotifier extends AsyncNotifier<List<OfflineDownloadTask>> {
     required String deletePolicy,
     String? serverId,
   }) async {
-    final targetId = serverId ?? ref.read(effectiveOfflineServerProvider)?.id;
+    final prevTargetId = ref.read(effectiveOfflineServerProvider)?.id;
+    final targetId = serverId ?? prevTargetId;
     if (targetId == null) return const <OfflineDownloadTask>[];
-    if (serverId != null) {
-      ref.read(selectedOfflineServerIdProvider.notifier).select(serverId);
-    }
     final created = await ref
         .read(coreRepositoryProvider)
         .addOfflineDownload(
@@ -197,6 +226,13 @@ class OfflineTasksNotifier extends AsyncNotifier<List<OfflineDownloadTask>> {
           tool: tool,
           deletePolicy: deletePolicy,
         );
+    if (!ref.mounted) return created;
+    if (serverId != null && serverId != prevTargetId) {
+      // Switching selected offline server triggers a clean rebuild for `serverId`;
+      // do not invoke `reload()` on this about-to-be-invalidated notifier instance.
+      ref.read(selectedOfflineServerIdProvider.notifier).select(serverId);
+      return created;
+    }
     await reload(silent: true);
     return created;
   }
@@ -208,6 +244,7 @@ class OfflineTasksNotifier extends AsyncNotifier<List<OfflineDownloadTask>> {
     await ref
         .read(coreRepositoryProvider)
         .cancelOfflineTask(serverId: target.id, tid: tid);
+    if (!ref.mounted) return;
     await reload(silent: true);
   }
 
@@ -218,6 +255,7 @@ class OfflineTasksNotifier extends AsyncNotifier<List<OfflineDownloadTask>> {
     await ref
         .read(coreRepositoryProvider)
         .deleteOfflineTask(serverId: target.id, tid: tid);
+    if (!ref.mounted) return;
     await reload(silent: true);
   }
 
@@ -228,6 +266,7 @@ class OfflineTasksNotifier extends AsyncNotifier<List<OfflineDownloadTask>> {
     await ref
         .read(coreRepositoryProvider)
         .retryOfflineTask(serverId: target.id, tid: tid);
+    if (!ref.mounted) return;
     await reload(silent: true);
   }
 
@@ -236,6 +275,7 @@ class OfflineTasksNotifier extends AsyncNotifier<List<OfflineDownloadTask>> {
     final target = ref.read(effectiveOfflineServerProvider);
     if (target == null) return;
     await ref.read(coreRepositoryProvider).clearDoneOfflineTasks(target.id);
+    if (!ref.mounted) return;
     await reload(silent: true);
   }
 }

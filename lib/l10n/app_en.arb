@@ -1898,5 +1898,89 @@
   "tvContinueAndFavorites": "Continue Watching · Favorites",
   "tvFormHintLegend": "D-pad to move · OK to edit · Back to exit edit",
   "tvPressOkToEdit": "OK to edit",
-  "tvPressBackWhenDone": "Back when done"
+  "tvPressBackWhenDone": "Back when done",
+  "invalidServerUrl": "Please enter a valid http:// or https:// server address.",
+  "localFilePathLabel": "Local device file path",
+  "siteRemovedBadge": "Site removed",
+  "siteRemovedCannotOpen": "This site has been removed and can no longer be opened.",
+  "pdfPasswordPromptTitle": "Encrypted PDF",
+  "pdfPasswordPromptHint": "Enter PDF password",
+  "archiveBinaryEntryNotice": "Binary file ({size}) cannot be previewed as plain text.",
+  "@archiveBinaryEntryNotice": {
+    "placeholders": {
+      "size": {
+        "type": "Object"
+      }
+    }
+  },
+  "tapToShowControls": "Show playback controls",
+  "qrCodeSemanticLabel": "Configuration QR code",
+  "sortAscending": "Ascending",
+  "sortDescending": "Descending",
+  "retryAction": "Retry",
+  "unlockFolderAction": "Unlock Folder",
+  "verifyTwoFactorAction": "Verify 2FA",
+  "noSavedAdminPasswordHint": "No saved admin password available to embed.",
+  "tvUnsupportedLocalSiteNotice": "Local storage favorites from another device cannot be opened on TV.",
+  "editAction": "Edit",
+  "noOpenListSiteYet": "No OpenList site yet",
+  "noOpenListSiteOfflineHint": "Add an OpenList site to view and manage cloud offline download tasks here.",
+  "noServerSelectedError": "No server selected",
+  "failedToLoadImage": "Failed to load image: {error}",
+  "@failedToLoadImage": {
+    "placeholders": {
+      "error": {
+        "type": "Object"
+      }
+    }
+  },
+  "failedToLoadSubtitle": "Failed to load subtitle",
+  "formatPdfDocument": "PDF Document",
+  "formatEpubEbook": "EPUB eBook",
+  "formatArchiveNonZip": "Archive (Non-ZIP)",
+  "formatBinaryFile": "Binary / File",
+  "subtitleCodepageAuto": "Auto (UTF-8 / GBK / Big5)",
+  "noPlayerAvailable": "No player available",
+  "hardwareDecodingOn": "Hardware decoding ON",
+  "softwareDecodingOn": "Software decoding ON",
+  "externalSubtitle": "External subtitle",
+  "trackLabel": "Track {id}",
+  "@trackLabel": {
+    "placeholders": {
+      "id": {
+        "type": "Object"
+      }
+    }
+  },
+  "anomalyDecoderFallback": "Switched to a compatible audio track",
+  "anomalyDecoderFallbackCodec": "Audio codec ({codec}) unsupported — switched to a compatible track",
+  "@anomalyDecoderFallbackCodec": {
+    "placeholders": {
+      "codec": {
+        "type": "Object"
+      }
+    }
+  },
+  "anomalyDecoderFallbackTrack": "Audio codec ({codec}) unsupported — switched to {track}",
+  "@anomalyDecoderFallbackTrack": {
+    "placeholders": {
+      "codec": {
+        "type": "Object"
+      },
+      "track": {
+        "type": "Object"
+      }
+    }
+  },
+  "anomalyDecoderFallbackTrackMedia3": "Audio codec ({codec}) unsupported — switched to {track} (switch to Media3 for native decoding)",
+  "@anomalyDecoderFallbackTrackMedia3": {
+    "placeholders": {
+      "codec": {
+        "type": "Object"
+      },
+      "track": {
+        "type": "Object"
+      }
+    }
+  }
 }

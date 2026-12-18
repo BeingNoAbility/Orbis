@@ -205,6 +205,8 @@ pub(crate) async fn run_download(
             http,
             config,
             resolved,
+            probe.accept_ranges,
+            probe.content_length,
             probe.etag,
             task_id,
             remote_path,
@@ -309,7 +311,7 @@ async fn download_chunked(
         task.status = TransferStatus::Running;
         task.etag = upstream_etag;
         task.updated_at = now_ms();
-        db.upsert_transfer_task(&task)?;
+        let _ = db.update_transfer_task_if_exists(&task)?;
     }
 
     let part_open = part_path.clone();
@@ -335,6 +337,7 @@ async fn download_chunked(
     let transferred_total = Arc::new(AtomicI64::new(already_downloaded));
     let progress_gate = Arc::new(Mutex::new((Instant::now(), already_downloaded)));
 
+    let (abort_tx, _) = tokio::sync::watch::channel(false);
     let mut join_set = JoinSet::new();
     for chunk in chunks {
         if chunk.completed {
@@ -352,6 +355,7 @@ async fn download_chunked(
         let rate_limiter = Arc::clone(rate_limiter);
         let tx = tx.clone();
         let task_id = task_id.to_string();
+        let abort_rx = abort_tx.subscribe();
 
         join_set.spawn(async move {
             download_single_chunk(
@@ -364,6 +368,7 @@ async fn download_chunked(
                 &transferred_total,
                 &progress_gate,
                 &control,
+                abort_rx,
                 &rate_limiter,
                 &tx,
                 &task_id,
@@ -379,19 +384,27 @@ async fn download_chunked(
         match res {
             Ok(Ok(())) => {}
             Ok(Err(err)) => {
-                first_err = Some(err);
-                join_set.abort_all();
-                break;
+                if first_err.is_none() {
+                    first_err = Some(err);
+                }
+                // On pause or cancel, NEVER call `join_set.abort_all()` — let sibling
+                // chunks observe `control.stopped()` cooperatively so each flushes its
+                // buffer & SQLite checkpoint and releases its `Arc<File>` cleanly before
+                // returning (avoiding lost progress & Windows `ERROR_SHARING_VIOLATION`).
+                // On a non-stop fatal chunk failure, signal siblings via `abort_tx` so
+                // they also exit cooperatively without detaching `spawn_blocking` writes.
+                if !control.is_stopped() {
+                    let _ = abort_tx.send(true);
+                }
             }
             Err(join_err) => {
-                first_err = Some(CoreError::Io(format!("chunk worker panicked: {join_err}")));
-                join_set.abort_all();
-                break;
+                if first_err.is_none() {
+                    first_err = Some(CoreError::Io(format!("chunk worker panicked: {join_err}")));
+                }
+                let _ = abort_tx.send(true);
             }
         }
     }
-    // Drain aborted handles so no background task still holds a clone of `file`.
-    while join_set.join_next().await.is_some() {}
 
     if let Some(err) = first_err {
         drop(file);
@@ -400,6 +413,15 @@ async fn download_chunked(
             return Err(CoreError::Cancelled);
         }
         if control.is_paused() {
+            let saved = transferred_total.load(Ordering::SeqCst);
+            let _ = db.update_transfer_progress(
+                task_id,
+                saved,
+                total_bytes,
+                TransferStatus::Paused,
+                None,
+                now_ms(),
+            );
             return Err(CoreError::Cancelled);
         }
         return Err(err);
@@ -434,6 +456,34 @@ async fn download_chunked(
     Ok((final_bytes, total_bytes))
 }
 
+async fn wait_sibling_abort(rx: &mut tokio::sync::watch::Receiver<bool>) {
+    if *rx.borrow() {
+        return;
+    }
+    while rx.changed().await.is_ok() {
+        if *rx.borrow() {
+            return;
+        }
+    }
+    std::future::pending::<()>().await;
+}
+
+async fn sleep_or_interrupt(
+    duration: Duration,
+    control: &TaskControl,
+    abort_rx: &mut tokio::sync::watch::Receiver<bool>,
+) -> bool {
+    if control.is_stopped() || *abort_rx.borrow() {
+        return true;
+    }
+    tokio::select! {
+        biased;
+        _ = control.stopped() => true,
+        _ = wait_sibling_abort(abort_rx) => true,
+        _ = tokio::time::sleep(duration) => control.is_stopped() || *abort_rx.borrow(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn download_single_chunk(
     db: &Arc<Database>,
@@ -445,6 +495,7 @@ async fn download_single_chunk(
     transferred_total: &Arc<AtomicI64>,
     progress_gate: &Arc<Mutex<(Instant, i64)>>,
     control: &Arc<TaskControl>,
+    mut abort_rx: tokio::sync::watch::Receiver<bool>,
     rate_limiter: &Arc<SharedRateLimiter>,
     tx: &broadcast::Sender<TransferProgressEvent>,
     task_id: &str,
@@ -456,35 +507,51 @@ async fn download_single_chunk(
     let mut attempt = 0usize;
 
     while chunk_downloaded < expected_len {
-        if control.is_stopped() {
+        if control.is_stopped() || *abort_rx.borrow() {
             return Err(CoreError::Cancelled);
         }
 
-        let _permit = aimd.acquire(control).await?;
+        let _permit = tokio::select! {
+            biased;
+            _ = wait_sibling_abort(&mut abort_rx) => return Err(CoreError::Cancelled),
+            res = aimd.acquire(control) => res?,
+        };
         let (resolved, epoch) = shared_stream.current().await;
         let range_start = chunk.start_byte + chunk_downloaded;
         let range_end = chunk.end_byte;
         let range_hdr = format!("bytes={range_start}-{range_end}");
 
-        let resp = match tokio::time::timeout(
-            config.stall_timeout,
-            send_preserving_headers(
-                http,
-                reqwest::Method::GET,
-                &resolved,
-                Some(&range_hdr),
-                MAX_REDIRECT_HOPS,
-            ),
-        )
-        .await
-        {
+        let send_outcome = tokio::select! {
+            biased;
+            _ = control.stopped() => return Err(CoreError::Cancelled),
+            _ = wait_sibling_abort(&mut abort_rx) => return Err(CoreError::Cancelled),
+            res = tokio::time::timeout(
+                config.stall_timeout,
+                send_preserving_headers(
+                    http,
+                    reqwest::Method::GET,
+                    &resolved,
+                    Some(&range_hdr),
+                    MAX_REDIRECT_HOPS,
+                ),
+            ) => res,
+        };
+        let resp = match send_outcome {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
                 attempt += 1;
                 if attempt > config.max_chunk_retries {
-                    return Err(CoreError::Network(e.to_string()));
+                    return Err(CoreError::Network(e.without_url().to_string()));
                 }
-                tokio::time::sleep(backoff_delay(config.base_backoff, attempt)).await;
+                if sleep_or_interrupt(
+                    backoff_delay(config.base_backoff, attempt),
+                    control,
+                    &mut abort_rx,
+                )
+                .await
+                {
+                    return Err(CoreError::Cancelled);
+                }
                 continue;
             }
             Err(_) => {
@@ -495,7 +562,15 @@ async fn download_single_chunk(
                         chunk.chunk_index
                     )));
                 }
-                tokio::time::sleep(backoff_delay(config.base_backoff, attempt)).await;
+                if sleep_or_interrupt(
+                    backoff_delay(config.base_backoff, attempt),
+                    control,
+                    &mut abort_rx,
+                )
+                .await
+                {
+                    return Err(CoreError::Cancelled);
+                }
                 continue;
             }
         };
@@ -518,7 +593,9 @@ async fn download_single_chunk(
                 .map(|s| Duration::from_secs(s).min(Duration::from_secs(30)))
                 .unwrap_or_else(|| backoff_delay(config.base_backoff, attempt));
             drop(_permit);
-            tokio::time::sleep(wait).await;
+            if sleep_or_interrupt(wait, control, &mut abort_rx).await {
+                return Err(CoreError::Cancelled);
+            }
             continue;
         }
 
@@ -542,7 +619,15 @@ async fn download_single_chunk(
                     message: format!("unexpected status {status} for chunk {}", chunk.chunk_index),
                 });
             }
-            tokio::time::sleep(backoff_delay(config.base_backoff, attempt)).await;
+            if sleep_or_interrupt(
+                backoff_delay(config.base_backoff, attempt),
+                control,
+                &mut abort_rx,
+            )
+            .await
+            {
+                return Err(CoreError::Cancelled);
+            }
             continue;
         }
 
@@ -555,23 +640,62 @@ async fn download_single_chunk(
             if chunk_downloaded + write_buf.len() as i64 >= expected_len {
                 break;
             }
-            if control.is_stopped() {
-                let _ = flush_chunk_buffer(
-                    &mut write_buf,
-                    chunk.start_byte,
-                    &mut chunk_downloaded,
-                    file,
-                )
-                .await;
-                let _ = db.update_transfer_chunk_progress(
-                    task_id,
-                    chunk.chunk_index,
-                    chunk_downloaded,
-                    false,
-                );
+            if control.is_stopped() || *abort_rx.borrow() {
+                if !control.is_cancelled() && !*abort_rx.borrow() {
+                    let _ = flush_chunk_buffer(
+                        &mut write_buf,
+                        chunk.start_byte,
+                        &mut chunk_downloaded,
+                        file,
+                    )
+                    .await;
+                    let _ = db.update_transfer_chunk_progress(
+                        task_id,
+                        chunk.chunk_index,
+                        chunk_downloaded,
+                        false,
+                    );
+                }
                 return Err(CoreError::Cancelled);
             }
-            let next_item = tokio::time::timeout(config.stall_timeout, body_stream.next()).await;
+            let next_item = tokio::select! {
+                biased;
+                _ = control.stopped() => {
+                    if !control.is_cancelled() {
+                        let _ = flush_chunk_buffer(
+                            &mut write_buf,
+                            chunk.start_byte,
+                            &mut chunk_downloaded,
+                            file,
+                        )
+                        .await;
+                        let _ = db.update_transfer_chunk_progress(
+                            task_id,
+                            chunk.chunk_index,
+                            chunk_downloaded,
+                            false,
+                        );
+                    }
+                    return Err(CoreError::Cancelled);
+                }
+                _ = wait_sibling_abort(&mut abort_rx) => {
+                    let _ = flush_chunk_buffer(
+                        &mut write_buf,
+                        chunk.start_byte,
+                        &mut chunk_downloaded,
+                        file,
+                    )
+                    .await;
+                    let _ = db.update_transfer_chunk_progress(
+                        task_id,
+                        chunk.chunk_index,
+                        chunk_downloaded,
+                        false,
+                    );
+                    return Err(CoreError::Cancelled);
+                }
+                res = tokio::time::timeout(config.stall_timeout, body_stream.next()) => res,
+            };
             let bytes = match next_item {
                 Ok(Some(Ok(b))) => b,
                 Ok(Some(Err(_))) | Err(_) => {
@@ -615,7 +739,7 @@ async fn download_single_chunk(
             }
         }
 
-        if !write_buf.is_empty() {
+        if !write_buf.is_empty() && !control.is_cancelled() {
             flush_chunk_buffer(
                 &mut write_buf,
                 chunk.start_byte,
@@ -623,6 +747,18 @@ async fn download_single_chunk(
                 file,
             )
             .await?;
+        }
+
+        if control.is_stopped() || *abort_rx.borrow() {
+            if !control.is_cancelled() {
+                let _ = db.update_transfer_chunk_progress(
+                    task_id,
+                    chunk.chunk_index,
+                    chunk_downloaded,
+                    chunk_downloaded >= expected_len,
+                );
+            }
+            return Err(CoreError::Cancelled);
         }
 
         if chunk_downloaded >= expected_len {
@@ -640,7 +776,15 @@ async fn download_single_chunk(
                 chunk.chunk_index
             )));
         }
-        tokio::time::sleep(backoff_delay(config.base_backoff, attempt)).await;
+        if sleep_or_interrupt(
+            backoff_delay(config.base_backoff, attempt),
+            control,
+            &mut abort_rx,
+        )
+        .await
+        {
+            return Err(CoreError::Cancelled);
+        }
     }
 
     Ok(())
@@ -755,6 +899,8 @@ async fn download_single_stream(
     http: &reqwest::Client,
     config: &TransferConfig,
     resolved: ResolvedStream,
+    probe_accept_ranges: bool,
+    probed_total: Option<i64>,
     probed_etag: Option<String>,
     task_id: &str,
     remote_path: &str,
@@ -765,38 +911,74 @@ async fn download_single_stream(
 ) -> CoreResult<(i64, i64)> {
     let part_path = part_path_for(local_path);
     let existing_task = db.get_transfer_task(task_id)?;
-    let existing_part_len = tokio::fs::metadata(&part_path)
-        .await
-        .map(|m| m.len() as i64)
-        .unwrap_or(0);
+    let had_chunked_rows = !db.list_transfer_chunks(task_id)?.is_empty();
+    if had_chunked_rows {
+        // Prior attempt preallocated a sparse `.part` file for multi-chunk mode.
+        // Never append to a sparse chunked `.part` in single-stream mode!
+        let _ = db.save_transfer_chunks(task_id, &[]);
+        let _ = tokio::fs::remove_file(&part_path).await;
+    }
+    let existing_part_len = if had_chunked_rows {
+        0
+    } else {
+        tokio::fs::metadata(&part_path)
+            .await
+            .map(|m| m.len() as i64)
+            .unwrap_or(0)
+    };
     let stored_etag = existing_task.as_ref().and_then(|t| t.etag.clone());
     let etag_ok = match (&stored_etag, &probed_etag) {
         (Some(old), Some(cur)) => old == cur,
         (None, _) | (_, None) => true,
     };
-    let resume_offset = if existing_part_len > 0 && etag_ok && resolved.accept_ranges {
+    let expected_total = probed_total
+        .filter(|&n| n > 0)
+        .or_else(|| resolved.content_length.filter(|&n| n > 0))
+        .or_else(|| {
+            existing_task
+                .as_ref()
+                .map(|t| t.total_bytes)
+                .filter(|&n| n > 0)
+        });
+    let effective_accept_ranges = probe_accept_ranges && resolved.accept_ranges;
+    let mut resume_offset = if existing_part_len > 0
+        && etag_ok
+        && effective_accept_ranges
+        && expected_total.is_none_or(|tot| existing_part_len < tot)
+    {
         existing_part_len
     } else {
         0
     };
-    let range_hdr = if resume_offset > 0 {
-        Some(format!("bytes={resume_offset}-"))
-    } else {
-        None
-    };
 
-    let response = tokio::time::timeout(
-        config.stall_timeout,
-        send_preserving_headers(
-            http,
-            reqwest::Method::GET,
-            &resolved,
-            range_hdr.as_deref(),
-            MAX_REDIRECT_HOPS,
-        ),
-    )
-    .await
-    .map_err(|_| CoreError::Network(format!("connect/response stalled for {remote_path}")))??;
+    let response = loop {
+        let range_hdr = if resume_offset > 0 {
+            Some(format!("bytes={resume_offset}-"))
+        } else {
+            None
+        };
+        let resp = tokio::select! {
+            biased;
+            _ = control.stopped() => return Err(CoreError::Cancelled),
+            res = tokio::time::timeout(
+                config.stall_timeout,
+                send_preserving_headers(
+                    http,
+                    reqwest::Method::GET,
+                    &resolved,
+                    range_hdr.as_deref(),
+                    MAX_REDIRECT_HOPS,
+                ),
+            ) => res.map_err(|_| CoreError::Network(format!("connect/response stalled for {remote_path}")))??,
+        };
+        if resp.status().as_u16() == 416 && resume_offset > 0 {
+            // Stale `.part` size >= remote size: discard `.part` and retry cleanly from 0.
+            resume_offset = 0;
+            let _ = tokio::fs::remove_file(&part_path).await;
+            continue;
+        }
+        break resp;
+    };
 
     let status = response.status();
     if status.as_u16() == 429 {
@@ -844,7 +1026,7 @@ async fn download_single_stream(
         updated.status = TransferStatus::Running;
         updated.etag = etag;
         updated.updated_at = now_ms();
-        db.upsert_transfer_task(&updated)?;
+        let _ = db.update_transfer_task_if_exists(&updated)?;
     }
 
     let raw_file = if resumed {
@@ -873,11 +1055,40 @@ async fn download_single_stream(
         if control.is_paused() {
             let _ = file.flush().await;
             drop(file);
+            let _ = db.update_transfer_progress(
+                task_id,
+                transferred,
+                total,
+                TransferStatus::Paused,
+                None,
+                now_ms(),
+            );
             return Err(CoreError::Cancelled);
         }
-        let next = tokio::time::timeout(config.stall_timeout, stream.next())
-            .await
-            .map_err(|_| CoreError::Network(format!("stream stalled for {remote_path}")))?;
+        let next = tokio::select! {
+            biased;
+            _ = control.stopped() => {
+                if control.is_cancelled() {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(&part_path).await;
+                } else {
+                    let _ = file.flush().await;
+                    drop(file);
+                    let _ = db.update_transfer_progress(
+                        task_id,
+                        transferred,
+                        total,
+                        TransferStatus::Paused,
+                        None,
+                        now_ms(),
+                    );
+                }
+                return Err(CoreError::Cancelled);
+            }
+            res = tokio::time::timeout(config.stall_timeout, stream.next()) => {
+                res.map_err(|_| CoreError::Network(format!("stream stalled for {remote_path}")))?
+            }
+        };
         let Some(chunk) = next else {
             break;
         };

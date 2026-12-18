@@ -59,14 +59,20 @@ class MediaKitBackend implements PlayerBackend {
       _player.stream.position.listen((position) {
         // Double-lock start-position guard: while libmpv is opening with a
         // target startPosition, never let early 00:00 ticks clobber the locked
-        // resume anchor. Once duration is known, verify convergence and retry
-        // seek if libmpv started near zero.
+        // resume anchor. Once duration is known, verify convergence, retry up
+        // to twice, and release via a post-duration convergence timer (~2.5s)
+        // so neither slow remote opens nor large-GOP files break resume/clock.
         final pendingStart = _pendingStartPosition;
         if (_awaitingStartPosition && pendingStart != null) {
-          if (_status.duration > Duration.zero &&
-              (position - pendingStart).abs() <= const Duration(seconds: 5)) {
-            _awaitingStartPosition = false;
-            _pendingStartPosition = null;
+          final timedOut =
+              _startPositionReadyAt != null &&
+              DateTime.now().difference(_startPositionReadyAt!) >=
+                  const Duration(milliseconds: 2500);
+          final closeEnough =
+              _status.duration > Duration.zero &&
+              (position - pendingStart).abs() <= const Duration(seconds: 5);
+          if (closeEnough || timedOut) {
+            _clearStartPositionGuard();
           } else {
             if (_status.duration > Duration.zero &&
                 position < const Duration(seconds: 3) &&
@@ -93,13 +99,30 @@ class MediaKitBackend implements PlayerBackend {
         if (_awaitingStartPosition &&
             pendingStart != null &&
             duration > Duration.zero) {
+          final clampedStart =
+              (duration > const Duration(seconds: 2) &&
+                  pendingStart >= duration)
+              ? duration - const Duration(seconds: 2)
+              : pendingStart;
+          if (clampedStart != pendingStart) {
+            _pendingStartPosition = clampedStart;
+          }
+          // Start the 2.5s convergence timeout ONLY once media headers & duration
+          // are known, so slow remote network opens (>2.5s) never drop resume.
+          if (_startPositionReadyAt == null) {
+            _startPositionReadyAt = DateTime.now();
+            _startPositionGuardTimer?.cancel();
+            _startPositionGuardTimer = Timer(
+              const Duration(milliseconds: 2500),
+              _clearStartPositionGuard,
+            );
+          }
           final currentPos = _player.state.position;
-          if ((currentPos - pendingStart).abs() <= const Duration(seconds: 5)) {
-            _awaitingStartPosition = false;
-            _pendingStartPosition = null;
+          if ((currentPos - clampedStart).abs() <= const Duration(seconds: 5)) {
+            _clearStartPositionGuard();
           } else if (_startSeekRetries < 2) {
             _startSeekRetries += 1;
-            unawaited(_player.seek(pendingStart));
+            unawaited(_player.seek(clampedStart));
           }
         }
       }),
@@ -214,6 +237,16 @@ class MediaKitBackend implements PlayerBackend {
   Duration? _pendingStartPosition;
   bool _awaitingStartPosition = false;
   int _startSeekRetries = 0;
+  DateTime? _startPositionReadyAt;
+  Timer? _startPositionGuardTimer;
+
+  void _clearStartPositionGuard() {
+    _startPositionGuardTimer?.cancel();
+    _startPositionGuardTimer = null;
+    _awaitingStartPosition = false;
+    _pendingStartPosition = null;
+    _startPositionReadyAt = null;
+  }
 
   /// The controller the `Video` widget renders.
   VideoController get videoController => _controller;
@@ -249,18 +282,17 @@ class MediaKitBackend implements PlayerBackend {
     _lastAutoSwitchedFromId = active.id;
     _pendingFailedAudioCodec = null;
     unawaited(setAudioTrack(fallback.id));
-    final media3Hint = Platform.isAndroid
-        ? ' (Switch to Media3 for native TrueHD)'
-        : '';
+    final codecName =
+        PlayerErrorClassifier.formatCodecDisplayName(failedCodec) ??
+        failedCodec;
     _emit(
       _status.copyWith(
-        warningMessage:
-            'Audio codec "$failedCodec" unsupported — switched to ${fallback.displayLabel}$media3Hint',
+        warningMessage: codecName,
         warning: PlaybackWarning(
           code: PlaybackWarningCode.decoderFallback,
-          codec: PlayerErrorClassifier.formatCodecDisplayName(failedCodec),
-          message:
-              'Audio codec "$failedCodec" unsupported — switched to ${fallback.displayLabel}$media3Hint',
+          codec: codecName,
+          fallbackTrack: fallback,
+          suggestMedia3: Platform.isAndroid,
           suggestExternal: false,
         ),
       ),
@@ -276,6 +308,7 @@ class MediaKitBackend implements PlayerBackend {
   }) async {
     _pendingFailedAudioCodec = null;
     _lastAutoSwitchedFromId = null;
+    _clearStartPositionGuard();
     final effectiveStart =
         (startPosition != null && startPosition > Duration.zero)
         ? startPosition
@@ -289,6 +322,9 @@ class MediaKitBackend implements PlayerBackend {
         position: effectiveStart ?? Duration.zero,
         duration: Duration.zero,
         subtitleDelay: Duration.zero,
+        audioTracks: const <MediaTrackInfo>[],
+        subtitleTracks: const <MediaTrackInfo>[],
+        clearAudioTrack: true,
         clearError: true,
         clearWarning: true,
         clearSubtitleTrack: true,
@@ -296,6 +332,12 @@ class MediaKitBackend implements PlayerBackend {
     );
     try {
       await _configReady;
+      final platform = _player.platform;
+      if (platform is NativePlayer) {
+        try {
+          await platform.setProperty('sub-delay', '0');
+        } catch (_) {}
+      }
       await _player.open(Media(url, start: effectiveStart), play: autoPlay);
       // Do NOT prematurely synthesize PlaybackState.playing here: libmpv opens
       // asynchronously, and emitting a fake playing state before demuxer headers
@@ -304,8 +346,7 @@ class MediaKitBackend implements PlayerBackend {
         _emit(_status.copyWith(state: PlaybackState.paused, clearError: true));
       }
     } catch (error) {
-      _awaitingStartPosition = false;
-      _pendingStartPosition = null;
+      _clearStartPositionGuard();
       _emit(
         _status.copyWith(
           state: PlaybackState.error,
@@ -327,8 +368,7 @@ class MediaKitBackend implements PlayerBackend {
 
   @override
   Future<void> seek(Duration position) async {
-    _awaitingStartPosition = false;
-    _pendingStartPosition = null;
+    _clearStartPositionGuard();
     await _player.seek(position);
   }
 
@@ -437,6 +477,7 @@ class MediaKitBackend implements PlayerBackend {
 
   @override
   Future<void> dispose() async {
+    _clearStartPositionGuard();
     for (final subscription in _subscriptions) {
       await subscription.cancel();
     }

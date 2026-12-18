@@ -98,10 +98,11 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
     }
     final backend = _backend;
     if (backend == null) {
-      return const Center(
+      final strings = ref.watch(appStringsProvider);
+      return Center(
         child: Text(
-          'No player available',
-          style: TextStyle(color: Colors.white70),
+          strings.l10n.noPlayerAvailable,
+          style: const TextStyle(color: Colors.white70),
         ),
       );
     }
@@ -130,80 +131,104 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  _updateState(() => _controlsVisible = !_controlsVisible);
-                  if (_controlsVisible) _scheduleAutoHide();
-                },
-                onDoubleTapDown: (details) {
-                  _lastDoubleTapDx = details.localPosition.dx;
-                },
-                onDoubleTap: () {
-                  final dx = _lastDoubleTapDx;
-                  if (ref.read(appSettingsProvider).playerDoubleTapSidesSeek &&
-                      dx != null &&
-                      stageWidth > 0) {
-                    if (dx < stageWidth / 3) {
-                      _seekRelativeDebounced(-seekStep);
-                      return;
-                    }
-                    if (dx > stageWidth * 2 / 3) {
-                      _seekRelativeDebounced(seekStep);
-                      return;
-                    }
+              Listener(
+                onPointerCancel: (_) {
+                  _endLongPressBoost(backend);
+                  if (_activeVerticalAction != null) {
+                    _onVerticalDragEnd(DragEndDetails());
                   }
-                  _togglePlayPause();
                 },
-                onHorizontalDragStart: (_) => _dragSeekDeltaSec = 0,
-                onHorizontalDragUpdate: (details) {
-                  _dragSeekDeltaSec += details.delta.dx * 0.25;
-                  final sec = _dragSeekDeltaSec.round();
-                  _showHud(
-                    sec >= 0 ? '+${sec}s' : '${sec}s',
-                    sticky: true,
-                    icon: sec >= 0
-                        ? Icons.fast_forward_rounded
-                        : Icons.fast_rewind_rounded,
-                  );
-                },
-                onHorizontalDragEnd: (_) {
-                  final status = backend.status;
-                  final deltaMs = (_dragSeekDeltaSec * 1000).round();
-                  final totalMs = status.duration.inMilliseconds;
-                  final targetMs = (status.position.inMilliseconds + deltaMs)
-                      .clamp(0, totalMs > 0 ? totalMs : 3600000);
-                  final target = Duration(milliseconds: targetMs);
-                  _pendingEngineResumePos = null;
-                  _engineResumeSeekIssued = false;
-                  _lastKnownGoodPosition = target;
-                  unawaited(backend.seek(target));
-                  _clearGestureHud();
-                },
-                onVerticalDragStart: (d) => _onVerticalDragStart(d, stageWidth),
-                onVerticalDragUpdate: (d) =>
-                    _onVerticalDragUpdate(d, stageHeight, backend),
-                onVerticalDragEnd: _onVerticalDragEnd,
-                onLongPressStart: (_) {
-                  _rateBeforeLongPress = backend.status.rate;
-                  final boostRate = ref
-                      .read(appSettingsProvider)
-                      .playerLongPressRate;
-                  unawaited(backend.setRate(boostRate));
-                  _showHud(
-                    '${formatPlayerRate(boostRate)}x',
-                    sticky: true,
-                    icon: Icons.speed_rounded,
-                  );
-                },
-                onLongPressEnd: (_) {
-                  unawaited(backend.setRate(_rateBeforeLongPress));
-                  _clearGestureHud();
-                },
-                child: ValueListenableBuilder<_PlayerStageSnapshot>(
-                  valueListenable: _stageStatusNotifier,
-                  builder: (context, stageStatus, _) =>
-                      _buildStage(context, backend, stageStatus),
+                child: Semantics(
+                  label: _controlsVisible
+                      ? null
+                      : ref.watch(appStringsProvider).l10n.tapToShowControls,
+                  button: !_controlsVisible,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      _updateState(() => _controlsVisible = !_controlsVisible);
+                      if (_controlsVisible) _scheduleAutoHide();
+                    },
+                    onDoubleTapDown: (details) {
+                      _lastDoubleTapDx = details.localPosition.dx;
+                    },
+                    onDoubleTap: () {
+                      final dx = _lastDoubleTapDx;
+                      if (ref
+                              .read(appSettingsProvider)
+                              .playerDoubleTapSidesSeek &&
+                          dx != null &&
+                          stageWidth > 0) {
+                        if (dx < stageWidth / 3) {
+                          _seekRelativeDebounced(-seekStep);
+                          return;
+                        }
+                        if (dx > stageWidth * 2 / 3) {
+                          _seekRelativeDebounced(seekStep);
+                          return;
+                        }
+                      }
+                      _togglePlayPause();
+                    },
+                    onHorizontalDragStart: (_) => _dragSeekDeltaSec = 0,
+                    onHorizontalDragUpdate: (details) {
+                      _dragSeekDeltaSec += details.delta.dx * 0.25;
+                      final sec = _dragSeekDeltaSec.round();
+                      _showHud(
+                        sec >= 0 ? '+${sec}s' : '${sec}s',
+                        sticky: true,
+                        icon: sec >= 0
+                            ? Icons.fast_forward_rounded
+                            : Icons.fast_rewind_rounded,
+                      );
+                    },
+                    onHorizontalDragEnd: (_) {
+                      final status = backend.status;
+                      final deltaMs = (_dragSeekDeltaSec * 1000).round();
+                      final totalMs = status.duration.inMilliseconds;
+                      final targetMs =
+                          (status.position.inMilliseconds + deltaMs).clamp(
+                            0,
+                            totalMs > 0 ? totalMs : 3600000,
+                          );
+                      final target = Duration(milliseconds: targetMs);
+                      _awaitingExternalSeek = false;
+                      _pendingEngineResumePos = null;
+                      _engineResumeSeekIssued = false;
+                      _lastKnownGoodPosition = target;
+                      unawaited(backend.seek(target));
+                      _clearGestureHud();
+                    },
+                    onHorizontalDragCancel: _clearGestureHud,
+                    onVerticalDragStart: (d) =>
+                        _onVerticalDragStart(d, stageWidth),
+                    onVerticalDragUpdate: (d) =>
+                        _onVerticalDragUpdate(d, stageHeight, backend),
+                    onVerticalDragEnd: _onVerticalDragEnd,
+                    onVerticalDragCancel: () =>
+                        _onVerticalDragEnd(DragEndDetails()),
+                    onLongPressStart: (_) {
+                      final boostRate = ref
+                          .read(appSettingsProvider)
+                          .playerLongPressRate;
+                      if (boostRate <= 0.0) return;
+                      _rateBeforeLongPress = backend.status.rate;
+                      _longPressActive = true;
+                      unawaited(backend.setRate(boostRate));
+                      _showHud(
+                        '${formatPlayerRate(boostRate)}x',
+                        sticky: true,
+                        icon: Icons.speed_rounded,
+                      );
+                    },
+                    onLongPressEnd: (_) => _endLongPressBoost(backend),
+                    onLongPressCancel: () => _endLongPressBoost(backend),
+                    child: ValueListenableBuilder<_PlayerStageSnapshot>(
+                      valueListenable: _stageStatusNotifier,
+                      builder: (context, stageStatus, _) =>
+                          _buildStage(context, backend, stageStatus),
+                    ),
+                  ),
                 ),
               ),
               if (showCenterTransport)
@@ -484,7 +509,11 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                                           enabled: enabled,
                                         ),
                                       );
-                                      _showHud(enabled ? 'HW ON' : 'SW ON');
+                                      _showHud(
+                                        enabled
+                                            ? strings.l10n.hardwareDecodingOn
+                                            : strings.l10n.softwareDecodingOn,
+                                      );
                                     },
                                     activeEngineLabel: includeEngineInMore
                                         ? (_activeUseMedia3
@@ -595,12 +624,32 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
             ? l10n.anomalyAudioUnsupportedCodec(codec)
             : l10n.anomalyAudioUnsupported,
       PlaybackWarningCode.videoNoFirstFrame => l10n.anomalyVideoNoFirstFrame,
-      PlaybackWarningCode.decoderFallback => warning.message,
+      PlaybackWarningCode.decoderFallback => _decoderFallbackMessage(
+        warning,
+        strings,
+      ),
       PlaybackWarningCode.generic =>
         warning.message.trim().isNotEmpty
             ? warning.message
             : l10n.anomalyGenericHint,
     };
+  }
+
+  String _decoderFallbackMessage(PlaybackWarning warning, AppStrings strings) {
+    final l10n = strings.l10n;
+    final codec = warning.codec?.trim();
+    final hasCodec = codec != null && codec.isNotEmpty;
+    final fallbackTrack = warning.fallbackTrack;
+    if (hasCodec && fallbackTrack != null) {
+      final trackLabel = friendlyTrackLabel(fallbackTrack, isZh: strings.isZh);
+      return warning.suggestMedia3
+          ? l10n.anomalyDecoderFallbackTrackMedia3(codec, trackLabel)
+          : l10n.anomalyDecoderFallbackTrack(codec, trackLabel);
+    }
+    if (hasCodec) {
+      return l10n.anomalyDecoderFallbackCodec(codec);
+    }
+    return l10n.anomalyDecoderFallback;
   }
 
   Widget _buildAnomalyBanner(

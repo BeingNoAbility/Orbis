@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -122,6 +123,10 @@ class Media3PlayerController(
     private var keepScreenOnActive: Boolean = false
     private var hiddenFlutterSurfaceRef: WeakReference<FlutterSurfaceView>? = null
     private var hideFlutterSurfaceRetries: Int = 0
+    private var hideFlutterSurfaceGeneration: Long = 0L
+    private var pendingHideRunnable: Runnable? = null
+    private var sessionGeneration: Long = 0L
+    private var pendingFfmpegFallbackRunnable: Runnable? = null
 
     // Double-lock resume guards so repeated HW/SW toggles or mid-buffer rebuilds
     // NEVER regress playback position back to 00:00.
@@ -344,14 +349,19 @@ class Media3PlayerController(
         if (keepOn == keepScreenOnActive) return
         keepScreenOnActive = keepOn
         val act = activityRef.get()
-        mainHandler.post {
+        val apply = Runnable {
             activeSurfaceView?.keepScreenOn = keepOn
-            val win = act?.window ?: return@post
+            val win = act?.window ?: return@Runnable
             if (keepOn) {
                 win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             } else {
                 win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            apply.run()
+        } else {
+            mainHandler.post(apply)
         }
     }
 
@@ -391,6 +401,9 @@ class Media3PlayerController(
      */
     internal fun setFlutterSurfaceHidden(hidden: Boolean) {
         val act = activityRef.get() ?: return
+        hideFlutterSurfaceGeneration += 1
+        pendingHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingHideRunnable = null
         if (!hidden) {
             hideFlutterSurfaceRetries = 0
             val restore = Runnable {
@@ -409,25 +422,31 @@ class Media3PlayerController(
             return
         }
         hideFlutterSurfaceRetries = 0
-        fun attemptHide() {
-            if (activeSurfaceView == null) return
-            val decor = act.window?.decorView ?: return
+        val expectedGen = hideFlutterSurfaceGeneration
+        lateinit var attemptHide: Runnable
+        attemptHide = Runnable {
+            if (hideFlutterSurfaceGeneration != expectedGen) return@Runnable
+            pendingHideRunnable = null
+            if (activeSurfaceView == null) return@Runnable
+            val decor = act.window?.decorView ?: return@Runnable
             if (!hasFlutterImageView(decor)) {
                 if (hideFlutterSurfaceRetries < 12) {
                     hideFlutterSurfaceRetries += 1
-                    mainHandler.postDelayed({ attemptHide() }, 40L)
+                    pendingHideRunnable = attemptHide
+                    mainHandler.postDelayed(attemptHide, 40L)
                 }
-                return
+                return@Runnable
             }
             val fsv = hiddenFlutterSurfaceRef?.get()
                 ?: findFlutterSurfaceView(decor)
-                ?: return
+                ?: return@Runnable
             hiddenFlutterSurfaceRef = WeakReference(fsv)
             if (fsv.visibility == View.VISIBLE) {
                 fsv.visibility = View.INVISIBLE
             }
         }
-        mainHandler.post { attemptHide() }
+        pendingHideRunnable = attemptHide
+        mainHandler.post(attemptHide)
     }
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
@@ -477,7 +496,12 @@ class Media3PlayerController(
                 }
             }
             "play" -> {
-                exoPlayer?.play()
+                exoPlayer?.let { p ->
+                    if (p.playbackState == Player.STATE_ENDED) {
+                        p.seekTo(0L)
+                    }
+                    p.play()
+                }
                 updateKeepScreenOn(true)
                 result.success(null)
             }
@@ -659,6 +683,9 @@ class Media3PlayerController(
         initialSubTitle: String? = null,
         initialSubLang: String? = null,
     ): Long? {
+        sessionGeneration += 1
+        pendingFfmpegFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingFfmpegFallbackRunnable = null
         hardwareDecode = hwdec
         hdrToneMappingMode = when (hdrToneMap) {
             "force", "off" -> hdrToneMap
@@ -720,11 +747,38 @@ class Media3PlayerController(
             null
         }
 
+        val appVersion = runCatching {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(0),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            }
+            info.versionName?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull() ?: "3.0.4"
+        val userAgent = "Orbis-Media3/$appVersion"
+
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
-            .setUserAgent("Orbis-Media3/3.0.3")
+            .setUserAgent(userAgent)
+        val supProbeHttpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(3_000)
+            .setReadTimeoutMs(4_000)
+            .setUserAgent(userAgent)
+
+        val fontAm = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val fontMemClassMb = fontAm?.memoryClass ?: 256
+        val maxFontBudgetBytes = when {
+            fontMemClassMb <= 128 -> 24 * 1024 * 1024
+            fontMemClassMb <= 256 -> 48 * 1024 * 1024
+            else -> 96 * 1024 * 1024
+        }
 
         // Route embedded MKV ASS/SSA + font attachments + zlib-compressed subtitle tracks
         // (OrbisMatroskaExtractorsFactory), external ASS/SSA (NextLib libass 0.17.5),
@@ -732,13 +786,14 @@ class Media3PlayerController(
         // embedded PGS/VobSub/DVB subtitles through a unified non-blocking Media3 pipeline.
         val baseMediaSourceFactory = DefaultMediaSourceFactory(
             context,
-            OrbisMatroskaExtractorsFactory(),
+            OrbisMatroskaExtractorsFactory(maxTotalFontBytes = maxFontBudgetBytes),
         )
             .setDataSourceFactory(httpFactory)
             .withFfmpegSubtitles(httpFactory)
         val mediaSourceFactory = OrbisSupSubtitleSourceFactory(
             delegate = baseMediaSourceFactory,
             dataSourceFactory = httpFactory,
+            probeDataSourceFactory = supProbeHttpFactory,
         )
 
         // Use NextRenderersFactory (FFmpeg audio/video + libass text extension) with
@@ -1123,7 +1178,13 @@ class Media3PlayerController(
                     val resumeMs = captureResumePosition(player)
                     val shouldPlay = player.playWhenReady
                     val activeUrl = currentUrl!!
-                    mainHandler.post {
+                    val expectedSessionGen = sessionGeneration
+                    pendingFfmpegFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+                    val fallbackRunnable = Runnable {
+                        pendingFfmpegFallbackRunnable = null
+                        if (sessionGeneration != expectedSessionGen || currentUrl != activeUrl) {
+                            return@Runnable
+                        }
                         try {
                             rebuildPlayer(activeUrl, shouldPlay, resumeMs, useFfmpegDemuxer = true)
                         } catch (fallbackErr: Throwable) {
@@ -1138,6 +1199,8 @@ class Media3PlayerController(
                             )
                         }
                     }
+                    pendingFfmpegFallbackRunnable = fallbackRunnable
+                    mainHandler.post(fallbackRunnable)
                     return
                 }
                 updateKeepScreenOn(false)
@@ -1327,6 +1390,9 @@ class Media3PlayerController(
     }
 
     private fun releaseInternal() {
+        sessionGeneration += 1
+        pendingFfmpegFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingFfmpegFallbackRunnable = null
         stopTicker()
         updateKeepScreenOn(false)
         setFlutterSurfaceHidden(false)
@@ -1363,6 +1429,14 @@ class Media3PlayerController(
     fun destroy() {
         releaseInternal()
         mainHandler.removeCallbacksAndMessages(null)
+        // Ensure FLAG_KEEP_SCREEN_ON is cleared on the main thread even if `destroy()`
+        // was invoked off-main-thread and the queued runnable was just flushed above.
+        activityRef.get()?.runOnUiThread {
+            try {
+                activityRef.get()?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } catch (_: Throwable) {
+            }
+        }
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)
     }

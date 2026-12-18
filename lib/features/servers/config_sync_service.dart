@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
+import 'package:orbis/core/providers/local_openlist_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/security/secret_store.dart';
 import 'package:orbis/features/preview/player_backend.dart';
@@ -80,6 +81,11 @@ abstract final class ConfigSyncService {
   }) async {
     final exportedServers = <Map<String, Object?>>[];
     for (final s in servers) {
+      // Never export machine-local pseudo/sidecar servers (127.0.0.1) to other
+      // devices where they would be unreachable and pollute the site list.
+      if (s.id == kLocalOpenListServerId || s.id == kLocalServerId) {
+        continue;
+      }
       var password = '';
       if (includePasswords) {
         final stored = await secretStore.readPassword(s.id);

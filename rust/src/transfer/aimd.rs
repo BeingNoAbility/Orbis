@@ -29,6 +29,10 @@ impl TaskControl {
 
     pub(crate) async fn stopped(&self) {
         let notified = self.stop_notify.notified();
+        tokio::pin!(notified);
+        // Pin + enable BEFORE checking atomics so a concurrent `notify_waiters()`
+        // can never slip in between the flag read and awaiting the future.
+        notified.as_mut().enable();
         if self.is_stopped() {
             return;
         }
@@ -71,6 +75,9 @@ impl AimdController {
 
     pub(crate) async fn acquire(self: &Arc<Self>, control: &TaskControl) -> CoreResult<AimdPermit> {
         loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if control.is_stopped() {
                 return Err(CoreError::Cancelled);
             }
@@ -89,8 +96,9 @@ impl AimdController {
                 continue;
             }
             tokio::select! {
-                _ = self.notify.notified() => {}
+                biased;
                 _ = control.stopped() => {}
+                _ = notified => {}
             }
         }
     }

@@ -55,6 +55,13 @@ String formatCoreError(
   if (raw.startsWith('[ERROR]')) {
     raw = raw.substring('[ERROR]'.length).trim();
   }
+  if (lower.contains('builder error') ||
+      lower.contains('relative url without a base') ||
+      lower.contains('empty host') ||
+      lower.contains('invalid url') ||
+      lower.contains('invalid port number')) {
+    return strings.l10n.invalidServerUrl;
+  }
   if (lower.contains('connection failed') || lower.contains('timed out')) {
     return strings.l10n.networkConnectionFailedOrTimed;
   }

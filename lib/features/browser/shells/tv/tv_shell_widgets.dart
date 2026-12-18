@@ -22,8 +22,8 @@ class _TvHeroBanner extends StatelessWidget {
         : (AppStrings.l10nFor(isZh).playView);
 
     return Container(
-      height: 108,
-      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
+      constraints: const BoxConstraints(minHeight: 108),
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.centerLeft,
@@ -173,6 +173,11 @@ class _TvHeaderPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final duplicateTooltipLabel =
+        tooltip != null &&
+        tooltip!.isNotEmpty &&
+        label.isNotEmpty &&
+        tooltip!.trim() == label.trim();
     return TvFocusableSurface(
       focusNode: focusNode,
       autofocus: autofocus,
@@ -203,14 +208,17 @@ class _TvHeaderPill extends StatelessWidget {
             const SizedBox(width: 7),
             ConstrainedBox(
               constraints: BoxConstraints(maxWidth: maxLabelWidth),
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: focused ? Colors.white : Colors.white70,
+              child: ExcludeSemantics(
+                excluding: duplicateTooltipLabel,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: focused ? Colors.white : Colors.white70,
+                  ),
                 ),
               ),
             ),
@@ -373,70 +381,78 @@ class _TvAlphabetStrip extends StatelessWidget {
     return SizedBox(
       height: 36,
       child: FocusTraversalGroup(
-        child: ListView.separated(
+        child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          itemCount: kTvJumpBuckets.length,
-          separatorBuilder: (_, _) => const SizedBox(width: 6),
-          itemBuilder: (context, index) {
-            final bucket = kTvJumpBuckets[index];
-            final selected = selectedBucket == bucket;
-            final isEmptyBucket =
-                bucket != 'ALL' &&
-                !selected &&
-                !hasMore &&
-                populatedBuckets.isNotEmpty &&
-                !populatedBuckets.contains(bucket);
-            return TvFocusableSurface(
-              focusNode: nodes[index],
-              enabled: !isEmptyBucket,
-              height: 36,
-              borderRadius: 10,
-              borderWidth: 2,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              backgroundColor: selected
-                  ? AppTheme.focusRing
-                  : isEmptyBucket
-                  ? Colors.white.withValues(alpha: 0.025)
-                  : Colors.white.withValues(alpha: 0.06),
-              focusedBackgroundColor: selected
-                  ? AppTheme.focusRing
-                  : AppTheme.focusRing.withValues(alpha: 0.24),
-              borderColor: selected
-                  ? AppTheme.focusRing
-                  : isEmptyBucket
-                  ? Colors.white.withValues(alpha: 0.05)
-                  : Colors.white.withValues(alpha: 0.12),
-              focusedBorderColor: Colors.white,
-              onPressed: isEmptyBucket ? null : () => onSelect(bucket),
-              onDirectionalKey: (event) => TvLinearFocusHelper.handleRowKey(
-                event,
-                current: nodes[index],
-                nodes: nodes,
-                onMoveUp: onMoveUp,
-                onMoveDown: onMoveDown,
-                clampHorizontal: true,
-                clampUp: true,
-                clampDown: true,
-              ),
-              builder: (context, focused) => Center(
-                child: Text(
-                  _labelFor(bucket),
-                  style: TextStyle(
-                    color: selected
-                        ? const Color(0xFF07111F)
-                        : focused
-                        ? Colors.white
-                        : isEmptyBucket
-                        ? Colors.white30
-                        : Colors.white70,
-                    fontSize: 13,
-                    // Constant font weight prevents horizontal reflow across A-Z chips on focus.
-                    fontWeight: FontWeight.w700,
-                  ),
+          child: Row(
+            children: <Widget>[
+              for (var index = 0; index < kTvJumpBuckets.length; index++) ...[
+                if (index > 0) const SizedBox(width: 6),
+                Builder(
+                  builder: (context) {
+                    final bucket = kTvJumpBuckets[index];
+                    final selected = selectedBucket == bucket;
+                    final isEmptyBucket =
+                        bucket != 'ALL' &&
+                        !selected &&
+                        !hasMore &&
+                        populatedBuckets.isNotEmpty &&
+                        !populatedBuckets.contains(bucket);
+                    return TvFocusableSurface(
+                      focusNode: nodes[index],
+                      enabled: !isEmptyBucket,
+                      height: 36,
+                      borderRadius: 10,
+                      borderWidth: 2,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      backgroundColor: selected
+                          ? AppTheme.focusRing
+                          : isEmptyBucket
+                          ? Colors.white.withValues(alpha: 0.025)
+                          : Colors.white.withValues(alpha: 0.06),
+                      focusedBackgroundColor: selected
+                          ? AppTheme.focusRing
+                          : AppTheme.focusRing.withValues(alpha: 0.24),
+                      borderColor: selected
+                          ? AppTheme.focusRing
+                          : isEmptyBucket
+                          ? Colors.white.withValues(alpha: 0.05)
+                          : Colors.white.withValues(alpha: 0.12),
+                      focusedBorderColor: Colors.white,
+                      onPressed: isEmptyBucket ? null : () => onSelect(bucket),
+                      onDirectionalKey: (event) =>
+                          TvLinearFocusHelper.handleRowKey(
+                            event,
+                            current: nodes[index],
+                            nodes: nodes,
+                            onMoveUp: onMoveUp,
+                            onMoveDown: onMoveDown,
+                            clampHorizontal: true,
+                            clampUp: true,
+                            clampDown: true,
+                          ),
+                      builder: (context, focused) => Center(
+                        child: Text(
+                          _labelFor(bucket),
+                          style: TextStyle(
+                            color: selected
+                                ? const Color(0xFF07111F)
+                                : focused
+                                ? Colors.white
+                                : isEmptyBucket
+                                ? Colors.white30
+                                : Colors.white70,
+                            fontSize: 13,
+                            // Constant font weight prevents horizontal reflow across A-Z chips on focus.
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
-              ),
-            );
-          },
+              ],
+            ],
+          ),
         ),
       ),
     );

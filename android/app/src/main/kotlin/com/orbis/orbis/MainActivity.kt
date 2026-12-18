@@ -3,6 +3,7 @@ package com.orbis.orbis
 import android.Manifest
 import android.app.Activity
 import android.app.UiModeManager
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -34,7 +35,132 @@ class MainActivity : FlutterActivity() {
         private const val REQ_ALL_FILES_ACCESS = 4102
         private const val REQ_LEGACY_STORAGE = 4103
         private const val REQ_EXTERNAL_PLAYER = 4104
+        private const val REQ_POST_NOTIFICATIONS = 4105
         private const val STALE_UPLOAD_MAX_AGE_MS = 12L * 60L * 60L * 1000L
+        private const val MIN_FREE_SPACE_BYTES = 16L * 1024L * 1024L
+        private const val SPACE_RECHECK_INTERVAL_BYTES = 4L * 1024L * 1024L
+
+        private enum class StageResultStatus { OK, INSUFFICIENT_SPACE, FAILED }
+
+        private data class StagedFileResult(
+            val status: StageResultStatus,
+            val path: String? = null,
+            val stagedInCache: Boolean = false,
+        )
+
+        /**
+         * Resolves a SAF `content://` URI to a direct local filesystem path when the
+         * URI points to primary external storage and is directly readable by Rust.
+         * Defined in `companion object` so background `ioExecutor` lambdas never capture
+         * a reference to `MainActivity`.
+         */
+        private fun resolveDirectFilePathIfReadable(appContext: Context, uri: Uri): String? {
+            return try {
+                if ("file".equals(uri.scheme, ignoreCase = true)) {
+                    val f = uri.path?.let(::File)
+                    if (f != null && f.exists() && f.isFile && f.canRead()) {
+                        return f.absolutePath
+                    }
+                }
+                if (DocumentsContract.isDocumentUri(appContext, uri) &&
+                    uri.authority == "com.android.externalstorage.documents"
+                ) {
+                    val docId = DocumentsContract.getDocumentId(uri)
+                    val parts = docId.split(":", limit = 2)
+                    if (parts.size == 2 && "primary".equals(parts[0], ignoreCase = true)) {
+                        val candidate = File(Environment.getExternalStorageDirectory(), parts[1])
+                        if (candidate.exists() && candidate.isFile && candidate.canRead()) {
+                            return candidate.absolutePath
+                        }
+                    }
+                }
+                null
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        private fun materializeContentUri(
+            appContext: Context,
+            uri: Uri,
+            batchId: Long,
+            index: Int,
+        ): StagedFileResult {
+            resolveDirectFilePathIfReadable(appContext, uri)?.let {
+                return StagedFileResult(StageResultStatus.OK, it, stagedInCache = false)
+            }
+
+            var displayName = "upload_${batchId}_$index"
+            var declaredSize = -1L
+            appContext.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val candidate = cursor.getString(idx)
+                        if (!candidate.isNullOrBlank()) {
+                            displayName = candidate.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                        }
+                    }
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        declaredSize = cursor.getLong(sizeIdx)
+                    }
+                }
+            }
+            val stageDir = File(File(appContext.cacheDir, "orbis_uploads"), "${batchId}_$index").apply {
+                mkdirs()
+            }
+            if (declaredSize > 0) {
+                if (stageDir.usableSpace < declaredSize + MIN_FREE_SPACE_BYTES) {
+                    return StagedFileResult(StageResultStatus.INSUFFICIENT_SPACE)
+                }
+            } else if (stageDir.usableSpace < MIN_FREE_SPACE_BYTES * 2L) {
+                // Unknown size (e.g. cloud SAF provider): require headroom before starting.
+                return StagedFileResult(StageResultStatus.INSUFFICIENT_SPACE)
+            }
+            val dst = File(stageDir, displayName)
+            return try {
+                var bytesSinceCheck = 0L
+                var insufficientSpace = false
+                val stream = appContext.contentResolver.openInputStream(uri)
+                    ?: return StagedFileResult(StageResultStatus.FAILED)
+                stream.use { input ->
+                    FileOutputStream(dst).use { output ->
+                        val buffer = ByteArray(256 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            bytesSinceCheck += read.toLong()
+                            if (declaredSize <= 0 && bytesSinceCheck >= SPACE_RECHECK_INTERVAL_BYTES) {
+                                bytesSinceCheck = 0L
+                                if (stageDir.usableSpace < MIN_FREE_SPACE_BYTES) {
+                                    insufficientSpace = true
+                                    break
+                                }
+                            }
+                            output.write(buffer, 0, read)
+                        }
+                        if (!insufficientSpace) {
+                            output.flush()
+                        }
+                    }
+                }
+                if (insufficientSpace) {
+                    dst.delete()
+                    return StagedFileResult(StageResultStatus.INSUFFICIENT_SPACE)
+                }
+                StagedFileResult(StageResultStatus.OK, dst.absolutePath, stagedInCache = true)
+            } catch (_: Exception) {
+                dst.delete()
+                StagedFileResult(StageResultStatus.FAILED)
+            }
+        }
     }
 
     private var media3Controller: Media3PlayerController? = null
@@ -44,6 +170,7 @@ class MainActivity : FlutterActivity() {
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingStoragePermResult: MethodChannel.Result? = null
     private var pendingExternalPlayResult: MethodChannel.Result? = null
+    private var notificationPermRequested: Boolean = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -78,6 +205,7 @@ class MainActivity : FlutterActivity() {
                     val title = call.argument<String>("title") ?: "Orbis Transfers"
                     val activeCount = call.argument<Int>("activeCount") ?: 1
                     val progress = call.argument<Int>("progress") ?: -1
+                    ensureNotificationPermissionRequested()
                     TransferForegroundService.update(applicationContext, title, activeCount, progress)
                     result.success(null)
                 }
@@ -234,6 +362,32 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
             }
+        }
+    }
+
+    private fun ensureNotificationPermissionRequested() {
+        if (notificationPermRequested || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return
+        }
+        val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val isTv = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+            packageManager.hasSystemFeature("android.software.leanback")
+        if (isTv) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+            == PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermRequested = true
+            return
+        }
+        notificationPermRequested = true
+        try {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                REQ_POST_NOTIFICATIONS,
+            )
+        } catch (_: Throwable) {
+            // Non-fatal if activity cannot prompt right now.
         }
     }
 
@@ -399,7 +553,7 @@ class MainActivity : FlutterActivity() {
             if (!subtitles.isNullOrEmpty()) {
                 val subUris = ArrayList<Uri>(subtitles.size)
                 val subTitles = ArrayList<String>(subtitles.size)
-                var hasLocalGrant = false
+                val localGrantUris = ArrayList<Uri>()
                 for (sub in subtitles) {
                     val raw = (sub["uri"] as? String)?.trim().orEmpty()
                     if (raw.isEmpty()) continue
@@ -408,8 +562,18 @@ class MainActivity : FlutterActivity() {
                     val uri = if (isLocal) {
                         val f = File(raw)
                         if (!f.exists() || !f.isFile) continue
-                        hasLocalGrant = true
-                        FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", f)
+                        val contentUri = try {
+                            FileProvider.getUriForFile(
+                                this@MainActivity,
+                                "$packageName.fileprovider",
+                                f,
+                            )
+                        } catch (_: IllegalArgumentException) {
+                            // Never let an unshareable subtitle path abort launching the video.
+                            continue
+                        }
+                        localGrantUris.add(contentUri)
+                        contentUri
                     } else {
                         Uri.parse(raw)
                     }
@@ -417,8 +581,15 @@ class MainActivity : FlutterActivity() {
                     subTitles.add(subTitle.ifEmpty { "Subtitle ${subUris.size}" })
                 }
                 if (subUris.isNotEmpty()) {
-                    if (hasLocalGrant) {
+                    if (localGrantUris.isNotEmpty()) {
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        // Android only propagates FLAG_GRANT_READ_URI_PERMISSION for `data`
+                        // and `clipData`, NOT custom extras (`subs`, `subtitles_location`).
+                        val clip = ClipData.newRawUri("subtitles", localGrantUris.first())
+                        for (i in 1 until localGrantUris.size) {
+                            clip.addItem(ClipData.Item(localGrantUris[i]))
+                        }
+                        clipData = clip
                     }
                     // MX Player / Nova Video Player / JustPlayer / mpv-android standard extras.
                     putExtra("subs", subUris.toTypedArray())
@@ -633,100 +804,6 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /**
-     * Resolves a SAF `content://` URI to a direct local filesystem path when the
-     * URI points to primary external storage and is directly readable by Rust,
-     * avoiding multi-GB cache duplication. Falls back to streaming copy with
-     * free-space guard when scoped storage or third-party providers require it.
-     */
-    private fun resolveDirectFilePathIfReadable(uri: Uri): String? {
-        return try {
-            if ("file".equals(uri.scheme, ignoreCase = true)) {
-                val f = uri.path?.let(::File)
-                if (f != null && f.exists() && f.isFile && f.canRead()) {
-                    return f.absolutePath
-                }
-            }
-            if (DocumentsContract.isDocumentUri(this, uri) &&
-                uri.authority == "com.android.externalstorage.documents"
-            ) {
-                val docId = DocumentsContract.getDocumentId(uri)
-                val parts = docId.split(":", limit = 2)
-                if (parts.size == 2 && "primary".equals(parts[0], ignoreCase = true)) {
-                    val candidate = File(Environment.getExternalStorageDirectory(), parts[1])
-                    if (candidate.exists() && candidate.isFile && candidate.canRead()) {
-                        return candidate.absolutePath
-                    }
-                }
-            }
-            null
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    private enum class StageResultStatus { OK, INSUFFICIENT_SPACE, FAILED }
-
-    private data class StagedFileResult(
-        val status: StageResultStatus,
-        val path: String? = null,
-    )
-
-    private fun materializeContentUri(appContext: Context, uri: Uri, batchId: Long, index: Int): StagedFileResult {
-        resolveDirectFilePathIfReadable(uri)?.let {
-            return StagedFileResult(StageResultStatus.OK, it)
-        }
-
-        var displayName = "upload_${batchId}_$index"
-        var declaredSize = -1L
-        appContext.contentResolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) {
-                    val candidate = cursor.getString(idx)
-                    if (!candidate.isNullOrBlank()) {
-                        displayName = candidate.replace(Regex("[\\\\/:*?\"<>|]"), "_")
-                    }
-                }
-                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
-                    declaredSize = cursor.getLong(sizeIdx)
-                }
-            }
-        }
-        // Unique per-batch subdirectory prevents filename collisions while preserving original displayName.
-        val stageDir = File(File(appContext.cacheDir, "orbis_uploads"), "${batchId}_$index").apply {
-            mkdirs()
-        }
-        if (declaredSize > 0 && stageDir.usableSpace < declaredSize + (16L * 1024L * 1024L)) {
-            return StagedFileResult(StageResultStatus.INSUFFICIENT_SPACE)
-        }
-        val dst = File(stageDir, displayName)
-        return try {
-            appContext.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(dst).use { output ->
-                    val buffer = ByteArray(256 * 1024)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        output.write(buffer, 0, read)
-                    }
-                    output.flush()
-                }
-            } ?: return StagedFileResult(StageResultStatus.FAILED)
-            StagedFileResult(StageResultStatus.OK, dst.absolutePath)
-        } catch (_: Exception) {
-            dst.delete()
-            StagedFileResult(StageResultStatus.FAILED)
-        }
-    }
-
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -747,24 +824,40 @@ class MainActivity : FlutterActivity() {
                 } else {
                     data.data?.let(uris::add)
                 }
-                // Copy/resolve SAF URIs off the main thread and deliver via main Looper so
-                // brief Activity config changes never silently drop the MethodChannel result.
+                // Copy/resolve SAF URIs off the main thread without capturing `MainActivity`.
                 val appCtx = applicationContext
                 val mainHandler = Handler(Looper.getMainLooper())
                 val batchId = System.currentTimeMillis()
                 ioExecutor.execute {
-                    val staged = uris.mapIndexed { idx, u ->
-                        materializeContentUri(appCtx, u, batchId, idx)
+                    val staged = ArrayList<StagedFileResult>(uris.size)
+                    var hitSpaceLimit = false
+                    for ((idx, u) in uris.withIndex()) {
+                        val res = materializeContentUri(appCtx, u, batchId, idx)
+                        staged.add(res)
+                        if (res.status == StageResultStatus.INSUFFICIENT_SPACE) {
+                            hitSpaceLimit = true
+                            break
+                        }
+                    }
+                    if (hitSpaceLimit) {
+                        // Clean up any partial staged copies from this batch rather than
+                        // silently dropping failed files from the user's multi-selection.
+                        for (item in staged) {
+                            if (item.stagedInCache && item.path != null) {
+                                try {
+                                    File(item.path).delete()
+                                } catch (_: Throwable) {
+                                }
+                            }
+                        }
                     }
                     val paths = staged.mapNotNull { it.path }
-                    val hitSpaceLimit =
-                        paths.isEmpty() && staged.any { it.status == StageResultStatus.INSUFFICIENT_SPACE }
                     mainHandler.post {
                         try {
                             if (hitSpaceLimit) {
                                 callback.error(
                                     "INSUFFICIENT_STORAGE",
-                                    "Not enough free storage space to stage selected file",
+                                    "Not enough free storage space to stage selected file(s)",
                                     null,
                                 )
                             } else {
@@ -813,6 +906,20 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        pendingPickResult?.let { stale ->
+            try {
+                stale.success(emptyList<String>())
+            } catch (_: Throwable) {
+            }
+        }
+        pendingPickResult = null
+        pendingStoragePermResult?.let { stale ->
+            try {
+                stale.success(false)
+            } catch (_: Throwable) {
+            }
+        }
+        pendingStoragePermResult = null
         pendingExternalPlayResult?.let { stale ->
             try {
                 stale.success(mapOf("launched" to true))

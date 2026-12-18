@@ -62,6 +62,14 @@ class SiteConnectionForm extends ConsumerStatefulWidget {
   /// while a text field is editing.
   final Listenable? exitEditSignal;
 
+  /// Normalizes common full-width CJK punctuation and missing scheme in a URL.
+  static String normalizeUrlInput(String raw) =>
+      _SiteConnectionFormState.normalizeUrlInput(raw);
+
+  /// Validates that [raw] normalizes to a well-formed `http://` or `https://` URL.
+  static bool isValidServerUrl(String raw) =>
+      _SiteConnectionFormState.isValidServerUrl(raw);
+
   @override
   ConsumerState<SiteConnectionForm> createState() => _SiteConnectionFormState();
 }
@@ -123,7 +131,7 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
     _type = existing?.serverType ?? ServerType.openList;
     _allowInsecureTls = existing?.allowInsecureTls ?? false;
     _showAdvanced = existing != null && existing.rootPath != '/';
-    if (existing != null) {
+    if (existing != null && existing.id.isNotEmpty) {
       if (existing.password.isEmpty) {
         unawaited(_hydratePasswordFromVault(existing.id));
       }
@@ -134,18 +142,29 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
   }
 
   Future<void> _hydratePasswordFromVault(String serverId) async {
-    final secret = await ref.read(secretStoreProvider).readPassword(serverId);
-    if (!mounted || _passwordEdited || secret == null || secret.isEmpty) return;
-    _password.text = secret;
+    try {
+      final secret = await ref.read(secretStoreProvider).readPassword(serverId);
+      if (!mounted || _passwordEdited || secret == null || secret.isEmpty) {
+        return;
+      }
+      _password.text = secret;
+    } catch (_) {
+      // Transient Keystore/Keychain error: keep the form responsive; saving
+      // or testing will surface an explicit error if credentials cannot be read.
+    }
   }
 
   Future<void> _hydrateTotpFromVault(String serverId) async {
-    final totp = await ref.read(secretStoreProvider).readTotpSecret(serverId);
-    if (!mounted || _totpEdited || totp == null || totp.isEmpty) return;
-    setState(() {
-      _totpSecret.text = totp;
-      _showAdvanced = true;
-    });
+    try {
+      final totp = await ref.read(secretStoreProvider).readTotpSecret(serverId);
+      if (!mounted || _totpEdited || totp == null || totp.isEmpty) return;
+      setState(() {
+        _totpSecret.text = totp;
+        _showAdvanced = true;
+      });
+    } catch (_) {
+      // Transient Keystore/Keychain error: do not crash unawaited hydration.
+    }
   }
 
   @override
@@ -178,12 +197,45 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
   }
 
   static String normalizeUrlInput(String raw) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) return '';
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-      return trimmed;
+    // Normalize common full-width CJK punctuation so users typing with a
+    // Chinese IME (e.g. `HTTP：//media。example。com：5244／dav`) do not hit opaque
+    // Rust reqwest `builder error` failures.
+    var cleaned = raw
+        .replaceAll('\u3000', ' ')
+        .replaceAll('：', ':')
+        .replaceAll('／', '/')
+        .replaceAll('。', '.')
+        .replaceAll('？', '?')
+        .replaceAll('＃', '#')
+        .replaceAll('＠', '@')
+        .trim();
+    if (cleaned.isEmpty) return '';
+    final schemeMatch = RegExp(
+      r'^(https?)://',
+      caseSensitive: false,
+    ).firstMatch(cleaned);
+    if (schemeMatch != null) {
+      final lowerScheme = schemeMatch.group(1)!.toLowerCase();
+      cleaned = '$lowerScheme://${cleaned.substring(schemeMatch.end)}';
+      return cleaned;
     }
-    return 'http://$trimmed';
+    return 'http://$cleaned';
+  }
+
+  /// Validates that [raw] normalizes to a well-formed `http://` or `https://`
+  /// URI with a non-empty host and no embedded whitespace.
+  static bool isValidServerUrl(String raw) {
+    final normalized = normalizeUrlInput(raw);
+    if (normalized.isEmpty || RegExp(r'\s').hasMatch(normalized)) {
+      return false;
+    }
+    final uri = Uri.tryParse(normalized);
+    if (uri == null || !uri.hasScheme) return false;
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'http' && scheme != 'https') return false;
+    if (uri.host.trim().isEmpty) return false;
+    if (uri.hasPort && (uri.port < 1 || uri.port > 65535)) return false;
+    return true;
   }
 
   static String inferDisplayName(String rawUrl, ServerType type) {
@@ -206,7 +258,10 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
   Future<ServerConfig> _buildResolvedConfig() async {
     final existing = widget.existing;
     var pwd = _password.text;
-    if (existing != null && !_passwordEdited && pwd.isEmpty) {
+    if (existing != null &&
+        existing.id.isNotEmpty &&
+        !_passwordEdited &&
+        pwd.isEmpty) {
       pwd = await ref.read(secretStoreProvider).readPassword(existing.id) ?? '';
     }
     final normalizedUrl = normalizeUrlInput(_baseUrl.text);
@@ -255,6 +310,13 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
         lower.contains('handshake')) {
       return strings.l10n.tlsHandshakeFailedEnableAllow;
     }
+    if (lower.contains('builder error') ||
+        lower.contains('relative url without a base') ||
+        lower.contains('empty host') ||
+        lower.contains('invalid url') ||
+        lower.contains('invalid port number')) {
+      return strings.l10n.invalidServerUrl;
+    }
     if (lower.contains('timed out') ||
         lower.contains('timeout') ||
         lower.contains('connection refused') ||
@@ -270,6 +332,13 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
       setState(() {
         _testSucceeded = false;
         _testMessage = strings.l10n.pleaseEnterAServerUrl;
+      });
+      return;
+    }
+    if (!isValidServerUrl(_baseUrl.text)) {
+      setState(() {
+        _testSucceeded = false;
+        _testMessage = strings.l10n.invalidServerUrl;
       });
       return;
     }
@@ -350,6 +419,13 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
       });
       return;
     }
+    if (!isValidServerUrl(_baseUrl.text)) {
+      setState(() {
+        _testSucceeded = false;
+        _testMessage = strings.l10n.invalidServerUrl;
+      });
+      return;
+    }
     setState(() {
       _busy = true;
       _testMessage = null;
@@ -375,11 +451,20 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
             );
         authToken = testResult.authToken;
       }
+      final existing = widget.existing;
+      final credentialsChanged =
+          existing != null &&
+          existing.id.isNotEmpty &&
+          (existing.baseUrl != config.baseUrl ||
+              existing.username != config.username ||
+              _passwordEdited ||
+              existing.serverType != config.serverType);
       final stored = await ref
           .read(serverListProvider.notifier)
           .save(
             config,
             authToken: authToken,
+            clearAuthToken: authToken == null && credentialsChanged,
             totpSecret: _totpEdited || cleanTotp.isNotEmpty ? cleanTotp : null,
             clearTotpSecret: _totpEdited && cleanTotp.isEmpty,
           );
@@ -679,9 +764,13 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
                     clampLeft: true,
                     clampRight: true,
                     onPressed: () {
+                      _otpCode.clear();
                       setState(() {
                         _type = ServerType.webDav;
                         _showOtpField = false;
+                        _verifiedAuthToken = null;
+                        _testMessage = null;
+                        _testSucceeded = null;
                       });
                       WidgetsBinding.instance.addPostFrameCallback((_) {
                         if (mounted && _tvUrlNode.context != null) {
@@ -1054,18 +1143,22 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
           ),
         ],
         const SizedBox(height: 12),
-        // Bottom Action Row: Cancel | Test Connection | Save (pinned)
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
+        // Bottom Action Row: Cancel | Test Connection | Save (wraps cleanly at 1.5x scale)
+        Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 10,
+          runSpacing: 8,
           children: [
-            if (widget.onCancel != null) ...[
+            if (widget.onCancel != null)
               TvFocusableSurface(
                 focusNode: _tvCancelNode,
                 enabled: !_busy,
-                height: 44,
                 borderRadius: 12,
                 borderWidth: 2.2,
-                padding: const EdgeInsets.symmetric(horizontal: 18),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
                 backgroundColor: Colors.white.withValues(alpha: 0.06),
                 focusedBackgroundColor: Colors.white.withValues(alpha: 0.16),
                 borderColor: Colors.white.withValues(alpha: 0.16),
@@ -1079,26 +1172,21 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
                   clampDown: true,
                 ),
                 onPressed: _busy ? null : widget.onCancel,
-                builder: (context, focused) => Center(
-                  child: Text(
-                    strings.cancel,
-                    style: TextStyle(
-                      color: focused ? Colors.white : const Color(0xFFCBD5E1),
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w700,
-                    ),
+                builder: (context, focused) => Text(
+                  strings.cancel,
+                  style: TextStyle(
+                    color: focused ? Colors.white : const Color(0xFFCBD5E1),
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
-            ],
             TvFocusableSurface(
               focusNode: _tvTestNode,
               enabled: !_busy,
-              height: 44,
               borderRadius: 12,
               borderWidth: 2.2,
-              padding: const EdgeInsets.symmetric(horizontal: 18),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               backgroundColor: Colors.white.withValues(alpha: 0.08),
               focusedBackgroundColor: AppTheme.focusRing.withValues(
                 alpha: 0.24,
@@ -1149,14 +1237,12 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
                 ],
               ),
             ),
-            const SizedBox(width: 10),
             TvFocusableSurface(
               focusNode: _tvSaveNode,
               enabled: !_busy,
-              height: 44,
               borderRadius: 12,
               borderWidth: 2.2,
-              padding: const EdgeInsets.symmetric(horizontal: 22),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
               backgroundColor: AppTheme.focusRing.withValues(alpha: 0.28),
               focusedBackgroundColor: AppTheme.focusRing,
               borderColor: AppTheme.focusRing.withValues(alpha: 0.72),
@@ -1296,7 +1382,16 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
                 strings.l10n.detectedDavPathSwitchTo,
                 style: theme.textTheme.labelMedium,
               ),
-              onPressed: () => setState(() => _type = ServerType.webDav),
+              onPressed: () {
+                _otpCode.clear();
+                setState(() {
+                  _type = ServerType.webDav;
+                  _showOtpField = false;
+                  _verifiedAuthToken = null;
+                  _testMessage = null;
+                  _testSucceeded = null;
+                });
+              },
             ),
           ),
         ],
@@ -1443,38 +1538,49 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
         ],
         if (_testMessage != null) ...[
           const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: (_testSucceeded == true ? Colors.green : scheme.error)
-                  .withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              border: Border.all(
-                color: (_testSucceeded == true ? Colors.green : scheme.error)
-                    .withValues(alpha: 0.35),
-              ),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  _testSucceeded == true
-                      ? Icons.check_circle_outline_rounded
-                      : Icons.error_outline_rounded,
-                  size: 18,
-                  color: _testSucceeded == true ? Colors.green : scheme.error,
+          Builder(
+            builder: (context) {
+              final successColor = theme.brightness == Brightness.dark
+                  ? const Color(0xFF34D399)
+                  : const Color(0xFF15803D);
+              final statusColor = _testSucceeded == true
+                  ? successColor
+                  : scheme.error;
+              return Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    _testMessage!,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurface,
-                    ),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  border: Border.all(
+                    color: statusColor.withValues(alpha: 0.42),
                   ),
                 ),
-              ],
-            ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      _testSucceeded == true
+                          ? Icons.check_circle_outline_rounded
+                          : Icons.error_outline_rounded,
+                      size: 18,
+                      color: statusColor,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _testMessage!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
         ],
         const SizedBox(height: 14),

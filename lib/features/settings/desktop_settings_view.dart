@@ -33,6 +33,7 @@ class DesktopSettingsView extends ConsumerWidget {
     final strings = ref.watch(appStringsProvider);
     final secretStore = ref.watch(secretStoreProvider);
     final library = ref.watch(libraryProvider);
+    final appVersion = ref.watch(appVersionLabelProvider);
     final isMedia3Only = capabilities.supportsMedia3Engine;
     final normalizedAndroidHwdec = settings.hwdecMode == HwdecMode.disabled
         ? HwdecMode.disabled
@@ -446,7 +447,7 @@ class DesktopSettingsView extends ConsumerWidget {
                   : strings.l10n.subtitlesAntiGarble,
               subtitle: isMedia3Only
                   ? '${(settings.subtitleScale * 100).round()}% · ${settings.subtitlePos}%'
-                  : '${subCodepage.label} · ${subFont.isEmpty ? (strings.l10n.system) : subFont}',
+                  : '${subCodepage.localizedLabel(strings)} · ${subFont.isEmpty ? (strings.l10n.system) : subFont}',
               children: [
                 if (isMedia3Only) ...[
                   const Divider(height: 1),
@@ -464,10 +465,10 @@ class DesktopSettingsView extends ConsumerWidget {
                     icon: Icons.closed_caption_outlined,
                     title: strings.subtitleEncodingTitle,
                     subtitle: strings.subtitleEncodingSubtitle,
-                    currentLabel: subCodepage.label,
+                    currentLabel: subCodepage.localizedLabel(strings),
                     selectedValue: subCodepage,
                     options: SubtitleCodepagePreference.values
-                        .map((p) => (p, p.label, null))
+                        .map((p) => (p, p.localizedLabel(strings), null))
                         .toList(growable: false),
                     onSelected: (v) =>
                         ref.read(subtitleCodepageProvider.notifier).select(v),
@@ -656,7 +657,7 @@ class DesktopSettingsView extends ConsumerWidget {
               icon: Icons.shield_outlined,
               title: strings.l10n.privacySecurityAbout,
               subtitle:
-                  'Orbis v3.0.3 · ${secretStore.localizedBackendLabel(isZh: strings.isZh)}',
+                  'Orbis $appVersion · ${secretStore.localizedBackendLabel(isZh: strings.isZh)}',
               children: [
                 const Divider(height: 1),
                 SwitchListTile(

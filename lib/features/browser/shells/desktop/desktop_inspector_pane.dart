@@ -317,11 +317,11 @@ class DesktopInspectorPane extends ConsumerWidget {
           value: formatFileSize(totalBytes),
         ),
         const SizedBox(height: 16),
-        if (fileCount > 0 && onBatchDownload != null)
+        if (selectedEntries.isNotEmpty && onBatchDownload != null)
           FilledButton.icon(
             onPressed: onBatchDownload,
             icon: const Icon(Icons.download_outlined, size: 16),
-            label: Text(strings.l10n.download2(fileCount)),
+            label: Text(strings.l10n.download2(selectedEntries.length)),
           ),
         if (canDelete && onBatchDelete != null) ...[
           const SizedBox(height: 8),

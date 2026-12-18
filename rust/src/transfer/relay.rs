@@ -29,6 +29,7 @@ use crate::transfer::uploader::run_streaming_upload;
 pub(crate) async fn run_streaming_relay(
     db: &Arc<Database>,
     http: &reqwest::Client,
+    src_server_id: &str,
     src_provider: Arc<dyn StorageProvider>,
     dst_provider: Arc<dyn StorageProvider>,
     task_id: &str,
@@ -49,10 +50,20 @@ pub(crate) async fn run_streaming_relay(
         error_message: None,
     });
 
-    let resolved = src_provider.resolve_stream(src_path, None).await?;
-    let resp = send_preserving_headers(http, reqwest::Method::GET, &resolved, None, 5)
-        .await
-        .map_err(|e| CoreError::Network(format!("relay source GET failed: {e}")))?;
+    let folder_password = db
+        .get_folder_password_for_path(src_server_id, src_path)
+        .ok()
+        .flatten();
+    let resolved = src_provider
+        .resolve_stream(src_path, folder_password.as_deref())
+        .await?;
+    let resp = tokio::select! {
+        biased;
+        _ = control.stopped() => return Err(CoreError::Cancelled),
+        res = send_preserving_headers(http, reqwest::Method::GET, &resolved, None, 5) => {
+            res.map_err(|e| CoreError::Network(format!("relay source GET failed: {}", e.without_url())))?
+        }
+    };
 
     let status = resp.status().as_u16();
     if !(200..300).contains(&status) {
@@ -99,9 +110,19 @@ pub(crate) async fn run_streaming_relay(
                             "relay stopped",
                         ));
                     }
-                    match src_stream.next().await {
+                    let next_chunk = tokio::select! {
+                        biased;
+                        _ = ctrl_c.stopped() => {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::Interrupted,
+                                "relay stopped",
+                            ));
+                        }
+                        item = src_stream.next() => item,
+                    };
+                    match next_chunk {
                         None => Ok(None),
-                        Some(Err(err)) => Err(std::io::Error::other(err.to_string())),
+                        Some(Err(err)) => Err(std::io::Error::other(err.without_url().to_string())),
                         Some(Ok(chunk)) => {
                             let n = chunk.len();
                             lim_c.acquire(n, &ctrl_c).await;
@@ -150,22 +171,42 @@ pub(crate) async fn run_streaming_relay(
         }
     } else {
         // Fallback for chunked sources without Content-Length: stage to temp file, upload, clean up.
+        // Drop the file handle BEFORE removing the temp file on every exit path (Windows sharing safety).
         let tmp_path = std::env::temp_dir().join(format!("orbis_relay_{task_id}.tmp"));
-        let mut out = tokio::fs::File::create(&tmp_path).await?;
-        let mut src_stream = resp.bytes_stream();
-        let mut written: i64 = 0;
-        while let Some(chunk) = src_stream.next().await {
-            if control.is_stopped() {
-                let _ = tokio::fs::remove_file(&tmp_path).await;
-                return Err(CoreError::Cancelled);
+        let staged_len: CoreResult<i64> = async {
+            let mut out = tokio::fs::File::create(&tmp_path).await?;
+            let mut src_stream = resp.bytes_stream();
+            let mut written: i64 = 0;
+            loop {
+                if control.is_stopped() {
+                    return Err(CoreError::Cancelled);
+                }
+                let next_chunk = tokio::select! {
+                    biased;
+                    _ = control.stopped() => return Err(CoreError::Cancelled),
+                    item = src_stream.next() => item,
+                };
+                let Some(chunk) = next_chunk else {
+                    break;
+                };
+                let bytes = chunk.map_err(|e| CoreError::Network(e.without_url().to_string()))?;
+                rate_limiter.acquire(bytes.len(), control).await;
+                out.write_all(&bytes).await?;
+                written += bytes.len() as i64;
             }
-            let bytes = chunk.map_err(|e| CoreError::Network(e.to_string()))?;
-            rate_limiter.acquire(bytes.len(), control).await;
-            out.write_all(&bytes).await?;
-            written += bytes.len() as i64;
+            out.flush().await?;
+            Ok(written)
         }
-        out.flush().await?;
-        drop(out);
+        .await;
+
+        let written = match staged_len {
+            Ok(n) => n,
+            Err(err) => {
+                // `out` has already been dropped when leaving the async block above.
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+                return Err(err);
+            }
+        };
 
         let tmp_str = tmp_path.to_string_lossy().to_string();
         let res = run_streaming_upload(

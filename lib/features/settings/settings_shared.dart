@@ -958,27 +958,25 @@ class TempCacheDirSettingsTile extends ConsumerWidget {
 /// - Image & cover thumbnail cache (RAM + disk `thumbnails/`)
 /// - Remote archive & index cache (Rust `archive_cache`)
 Future<void> showGranularCacheManagerDialog(
-  BuildContext context,
-  WidgetRef ref,
-) async {
+  BuildContext context, [
+  WidgetRef? ref,
+]) async {
   await showDialog<void>(
     context: context,
-    builder: (ctx) => _GranularCacheManagerDialog(parentRef: ref),
+    builder: (ctx) => const _GranularCacheManagerDialog(),
   );
 }
 
-class _GranularCacheManagerDialog extends StatefulWidget {
-  const _GranularCacheManagerDialog({required this.parentRef});
-
-  final WidgetRef parentRef;
+class _GranularCacheManagerDialog extends ConsumerStatefulWidget {
+  const _GranularCacheManagerDialog();
 
   @override
-  State<_GranularCacheManagerDialog> createState() =>
+  ConsumerState<_GranularCacheManagerDialog> createState() =>
       _GranularCacheManagerDialogState();
 }
 
 class _GranularCacheManagerDialogState
-    extends State<_GranularCacheManagerDialog> {
+    extends ConsumerState<_GranularCacheManagerDialog> {
   bool _loading = true;
   bool _clearing = false;
   CacheDiskUsage _disk = const CacheDiskUsage();
@@ -1025,8 +1023,8 @@ class _GranularCacheManagerDialogState
 
   Future<void> _refreshStats() async {
     setState(() => _loading = true);
-    final customDir = widget.parentRef.read(appSettingsProvider).tempCacheDir;
-    final repo = widget.parentRef.read(coreRepositoryProvider);
+    final customDir = ref.read(appSettingsProvider).tempCacheDir;
+    final repo = ref.read(coreRepositoryProvider);
     CacheDiskUsage disk = const CacheDiskUsage();
     CacheStats stats = const CacheStats(
       dirCacheEntries: 0,
@@ -1066,9 +1064,9 @@ class _GranularCacheManagerDialogState
   }) async {
     if (_clearing) return;
     setState(() => _clearing = true);
-    final customDir = widget.parentRef.read(appSettingsProvider).tempCacheDir;
-    final repo = widget.parentRef.read(coreRepositoryProvider);
-    final strings = widget.parentRef.read(appStringsProvider);
+    final customDir = ref.read(appSettingsProvider).tempCacheDir;
+    final repo = ref.read(coreRepositoryProvider);
+    final strings = ref.read(appStringsProvider);
     final clearedParts = <String>[];
 
     if (clearExternal) {
@@ -1084,7 +1082,7 @@ class _GranularCacheManagerDialogState
     if (clearArtwork) {
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
-      widget.parentRef.read(artworkCacheEpochProvider.notifier).invalidate();
+      ref.read(artworkCacheEpochProvider.notifier).invalidate();
       await NativeFileBridge.clearThumbnailDiskCache(customDir);
       clearedParts.add(strings.l10n.artworkCache);
     }
@@ -1105,10 +1103,10 @@ class _GranularCacheManagerDialogState
 
   @override
   Widget build(BuildContext context) {
-    final strings = widget.parentRef.watch(appStringsProvider);
+    final strings = ref.watch(appStringsProvider);
     final isTv =
         const bool.fromEnvironment('ORBIS_FORCE_TV') ||
-        widget.parentRef.watch(nativeAndroidTvProvider);
+        ref.watch(nativeAndroidTvProvider);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final imgCacheBytes = PaintingBinding.instance.imageCache.currentSizeBytes;
@@ -1173,62 +1171,75 @@ class _GranularCacheManagerDialogState
             ],
           ),
           const SizedBox(height: 14),
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 28),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else ...[
-            _CacheCategoryCheckTile(
-              icon: Icons.open_in_new_rounded,
-              title: strings.l10n.externalOpenPreviewStaging,
-              subtitle: strings.l10n.files3(
-                _disk.externalFiles,
-                formatFileSize(_disk.externalBytes),
-              ),
-              value: _selExternal,
-              onChanged: (v) => setState(() => _selExternal = v),
-            ),
-            const SizedBox(height: 6),
-            _CacheCategoryCheckTile(
-              icon: Icons.folder_copy_outlined,
-              title: strings.l10n.directoryListingCache,
-              subtitle: strings.l10n.cachedDirs(
-                _coreStats.dirCacheEntries,
-                formatFileSize(_coreStats.dirCacheBytes),
-              ),
-              value: _selDirCache,
-              onChanged: (v) => setState(() => _selDirCache = v),
-            ),
-            const SizedBox(height: 6),
-            _CacheCategoryCheckTile(
-              icon: Icons.image_outlined,
-              title: strings.l10n.imageCoverThumbnailCache,
-              subtitle: strings.l10n.ramImgsCoversDisk(
-                _ramImages,
-                formatFileSize(imgCacheBytes),
-                _ramCovers,
-                formatFileSize(_disk.thumbnailBytes),
-              ),
-              value: _selArtwork,
-              onChanged: (v) => setState(() => _selArtwork = v),
-            ),
-            const SizedBox(height: 6),
-            _CacheCategoryCheckTile(
-              icon: Icons.archive_outlined,
-              title: strings.l10n.archiveIndexCache,
-              subtitle: strings.l10n.parsedArchiveCentralDirectories(
-                _coreStats.archiveCacheEntries,
-              ),
-              value: _selArchive,
-              onChanged: (v) => setState(() => _selArchive = v),
-            ),
-          ],
+          Flexible(
+            child: _loading
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 28),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                : SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _CacheCategoryCheckTile(
+                          icon: Icons.open_in_new_rounded,
+                          title: strings.l10n.externalOpenPreviewStaging,
+                          subtitle: strings.l10n.files3(
+                            _disk.externalFiles,
+                            formatFileSize(_disk.externalBytes),
+                          ),
+                          value: _selExternal,
+                          onChanged: (v) => setState(() => _selExternal = v),
+                        ),
+                        const SizedBox(height: 6),
+                        _CacheCategoryCheckTile(
+                          icon: Icons.folder_copy_outlined,
+                          title: strings.l10n.directoryListingCache,
+                          subtitle: strings.l10n.cachedDirs(
+                            _coreStats.dirCacheEntries,
+                            formatFileSize(_coreStats.dirCacheBytes),
+                          ),
+                          value: _selDirCache,
+                          onChanged: (v) => setState(() => _selDirCache = v),
+                        ),
+                        const SizedBox(height: 6),
+                        _CacheCategoryCheckTile(
+                          icon: Icons.image_outlined,
+                          title: strings.l10n.imageCoverThumbnailCache,
+                          subtitle: strings.l10n.ramImgsCoversDisk(
+                            _ramImages,
+                            formatFileSize(imgCacheBytes),
+                            _ramCovers,
+                            formatFileSize(_disk.thumbnailBytes),
+                          ),
+                          value: _selArtwork,
+                          onChanged: (v) => setState(() => _selArtwork = v),
+                        ),
+                        const SizedBox(height: 6),
+                        _CacheCategoryCheckTile(
+                          icon: Icons.archive_outlined,
+                          title: strings.l10n.archiveIndexCache,
+                          subtitle: strings.l10n
+                              .parsedArchiveCentralDirectories(
+                                _coreStats.archiveCacheEntries,
+                              ),
+                          value: _selArchive,
+                          onChanged: (v) => setState(() => _selArchive = v),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
           const SizedBox(height: 16),
-          Row(
+          Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
             children: [
               TextButton(
-                onPressed: _clearing
+                onPressed: (_clearing || _loading)
                     ? null
                     : () => _runClear(
                         clearExternal: true,
@@ -1238,12 +1249,10 @@ class _GranularCacheManagerDialogState
                       ),
                 child: Text(strings.l10n.clearAll),
               ),
-              const Spacer(),
               TextButton(
                 onPressed: _clearing ? null : () => Navigator.of(context).pop(),
                 child: Text(strings.cancel),
               ),
-              const SizedBox(width: 8),
               FilledButton(
                 onPressed: (_clearing || _loading || !hasAnySelected)
                     ? null
@@ -1317,7 +1326,7 @@ class _GranularCacheManagerDialogState
     ];
     final canClearSelected = !_clearing && !_loading && hasAnySelected;
     final footerNodes = <FocusNode>[
-      if (!_clearing) _tvClearAllNode,
+      if (!_clearing && !_loading) _tvClearAllNode,
       if (!_clearing) _tvCancelNode,
       if (canClearSelected) _tvClearSelNode,
     ];
@@ -1404,7 +1413,7 @@ class _GranularCacheManagerDialogState
                                 TvFocusableSurface(
                                   focusNode: _tvRowNodes[i],
                                   autofocus: i == 0,
-                                  selected: rows[i].$4,
+                                  checked: rows[i].$4,
                                   borderRadius: 14,
                                   borderWidth: 2.2,
                                   padding: const EdgeInsets.symmetric(
@@ -1508,7 +1517,7 @@ class _GranularCacheManagerDialogState
                     Flexible(
                       child: TvFocusableSurface(
                         focusNode: _tvClearAllNode,
-                        enabled: !_clearing,
+                        enabled: !_clearing && !_loading,
                         height: 44,
                         borderRadius: 12,
                         borderWidth: 2.2,
@@ -1532,7 +1541,7 @@ class _GranularCacheManagerDialogState
                               clampUp: true,
                               clampDown: true,
                             ),
-                        onPressed: _clearing
+                        onPressed: (_clearing || _loading)
                             ? null
                             : () => _runClear(
                                 clearExternal: true,

@@ -8,6 +8,7 @@ import 'package:orbis/core/bridge/rust_core_repository.dart';
 import 'package:orbis/core/platform/android_platform_bridge.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
+import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/src/rust/frb_generated.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -42,9 +43,11 @@ Future<void> main() async {
   final settingsStorage = FileSettingsStorage(
     supportDirectory: supportDirectory,
   );
-  final (_, preloadedSettings) = await (
+  final libraryStorage = FileLibraryStorage(supportDirectory: supportDirectory);
+  final (_, preloadedSettings, preloadedLibrary) = await (
     const RustCoreRepository().initCore(dataDir),
-    settingsStorage.read(),
+    settingsStorage.read().catchError((Object _) => null),
+    libraryStorage.read().catchError((Object _) => null),
   ).wait;
 
   runApp(
@@ -52,8 +55,11 @@ Future<void> main() async {
       overrides: [
         nativeAndroidTvProvider.overrideWithValue(isAndroidTv),
         settingsStorageProvider.overrideWithValue(settingsStorage),
+        libraryStorageProvider.overrideWithValue(libraryStorage),
         if (preloadedSettings != null)
           initialAppSettingsProvider.overrideWithValue(preloadedSettings),
+        if (preloadedLibrary != null)
+          initialLibraryStateProvider.overrideWithValue(preloadedLibrary),
       ],
       child: const OrbisApp(),
     ),

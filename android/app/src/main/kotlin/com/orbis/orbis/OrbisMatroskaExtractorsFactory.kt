@@ -2,6 +2,7 @@ package com.orbis.orbis
 
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.annotation.VisibleForTesting
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.Metadata
@@ -50,6 +51,7 @@ import java.util.zip.Inflater
 internal class OrbisMatroskaExtractorsFactory(
     private val delegate: DefaultExtractorsFactory = DefaultExtractorsFactory(),
     private val matroskaFlags: Int = 0,
+    private val maxTotalFontBytes: Int = DEFAULT_MAX_TOTAL_FONT_BYTES,
 ) : ExtractorsFactory {
 
     private var parsers: SubtitleParser.Factory = DefaultSubtitleParserFactory()
@@ -84,7 +86,11 @@ internal class OrbisMatroskaExtractorsFactory(
         Array(extractors.size) { idx ->
             val extractor = extractors[idx]
             if (extractor is MatroskaExtractor) {
-                val matroska = OrbisZlibSubtitleMatroskaExtractor(parsers, matroskaFlags)
+                val matroska = OrbisZlibSubtitleMatroskaExtractor(
+                    parsers = parsers,
+                    flags = matroskaFlags,
+                    maxTotalFontBytes = maxTotalFontBytes,
+                )
                 object : Extractor by matroska {
                     override fun init(output: ExtractorOutput) {
                         val target: ExtractorOutput = if (transcode) {
@@ -106,17 +112,26 @@ internal class OrbisMatroskaExtractorsFactory(
 
                     override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int =
                         matroska.read(input, seekPosition)
+
+                    override fun release() {
+                        matroska.clearAttachmentBuffers()
+                        matroska.release()
+                    }
                 }
             } else {
                 extractor
             }
         }
+    companion object {
+        const val DEFAULT_MAX_TOTAL_FONT_BYTES = 48 * 1024 * 1024
+    }
 }
 
 @OptIn(UnstableApi::class)
 internal class OrbisZlibSubtitleMatroskaExtractor(
     parsers: SubtitleParser.Factory,
     flags: Int = 0,
+    private val maxTotalFontBytes: Int = OrbisMatroskaExtractorsFactory.DEFAULT_MAX_TOTAL_FONT_BYTES,
 ) : MatroskaExtractor(parsers, flags or FLAG_EMIT_RAW_SUBTITLE_DATA) {
 
     // Embedded MKV font attachment state (matches NextLib's MATROSKA_FONT_ID contract).
@@ -124,6 +139,8 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
     private val ssaOutputs = mutableListOf<Pair<TrackOutput, Format>>()
     private var attachmentPosition: Long = -1L
     private var currentAttachment: ByteArray? = null
+    private var currentAttachmentName: String? = null
+    private var currentAttachmentMime: String? = null
     private var totalFontBytes: Int = 0
 
     // Per-track ContentCompression (zlib) tracking state.
@@ -166,6 +183,7 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
 
     override fun getElementType(id: Int): Int = when (id) {
         ID_ATTACHMENTS, ID_ATTACHED_FILE -> EbmlProcessor.ELEMENT_TYPE_MASTER
+        ID_FILE_NAME, ID_FILE_MIME_TYPE -> EbmlProcessor.ELEMENT_TYPE_STRING
         ID_FILE_DATA -> EbmlProcessor.ELEMENT_TYPE_BINARY
         else -> super.getElementType(id)
     }
@@ -198,6 +216,8 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
             ID_ATTACHED_FILE -> {
                 attachmentPosition = contentPosition
                 currentAttachment = null
+                currentAttachmentName = null
+                currentAttachmentMime = null
             }
         }
     }
@@ -229,10 +249,20 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
     }
 
     override fun stringElement(id: Int, value: String) {
-        if (id == ID_CODEC_ID) {
-            currentCodecId = value
-            if (value == "D_WEBVTT/SUBTITLES" || value == "D_WEBVTT/CAPTIONS") {
-                super.stringElement(id, "S_TEXT/WEBVTT")
+        when (id) {
+            ID_CODEC_ID -> {
+                currentCodecId = value
+                if (value == "D_WEBVTT/SUBTITLES" || value == "D_WEBVTT/CAPTIONS") {
+                    super.stringElement(id, "S_TEXT/WEBVTT")
+                    return
+                }
+            }
+            ID_FILE_NAME -> {
+                currentAttachmentName = value
+                return
+            }
+            ID_FILE_MIME_TYPE -> {
+                currentAttachmentMime = value
                 return
             }
         }
@@ -242,10 +272,23 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
     override fun binaryElement(id: Int, contentSize: Int, input: ExtractorInput) {
         when (id) {
             ID_FILE_DATA -> {
+                val perFontCap = minOf(MAX_SINGLE_FONT_BYTES, maxTotalFontBytes)
+                val classified = classifyFontAttachment(currentAttachmentMime, currentAttachmentName)
+                val maybeFont = when {
+                    classified != null -> classified
+                    contentSize >= 4 -> {
+                        val magic = ByteArray(4)
+                        input.peekFully(magic, 0, 4)
+                        input.resetPeekPosition()
+                        looksLikeFontMagic(magic)
+                    }
+                    else -> false
+                }
                 if (
-                    contentSize in 1..MAX_FONT_BYTES &&
+                    maybeFont &&
+                    contentSize in 1..perFontCap &&
                     !fonts.containsKey(attachmentPosition) &&
-                    totalFontBytes + contentSize <= MAX_TOTAL_FONT_BYTES
+                    totalFontBytes.toLong() + contentSize.toLong() <= maxTotalFontBytes.toLong()
                 ) {
                     val data = ByteArray(contentSize)
                     input.readFully(data, 0, contentSize)
@@ -282,7 +325,7 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
             }
 
             ID_BLOCK, ID_SIMPLE_BLOCK -> {
-                if (zlibFrameTracks.isEmpty() || contentSize < 5) {
+                if (zlibFrameTracks.isEmpty() || contentSize < 5 || contentSize > MAX_COMPRESSED_BLOCK_BYTES) {
                     super.binaryElement(id, contentSize, input)
                     return
                 }
@@ -342,10 +385,18 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
         when (id) {
             ID_ATTACHED_FILE -> {
                 currentAttachment?.let { data ->
-                    fonts[attachmentPosition] = data
-                    totalFontBytes += data.size
+                    // Re-check font classification in case FileName/FileMimeType arrived after FileData.
+                    // Accept explicit font metadata or valid font magic when MIME is generic (e.g. octet-stream).
+                    val classified = classifyFontAttachment(currentAttachmentMime, currentAttachmentName)
+                    val accepted = classified ?: looksLikeFontMagic(data)
+                    if (accepted && totalFontBytes.toLong() + data.size.toLong() <= maxTotalFontBytes.toLong()) {
+                        fonts[attachmentPosition] = data
+                        totalFontBytes += data.size
+                    }
                 }
                 currentAttachment = null
+                currentAttachmentName = null
+                currentAttachmentMime = null
             }
             ID_ATTACHMENTS -> {
                 if (fonts.isNotEmpty()) {
@@ -360,6 +411,17 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
     override fun seek(position: Long, timeUs: Long) {
         super.seek(position, timeUs)
         currentAttachment = null
+        currentAttachmentName = null
+        currentAttachmentMime = null
+    }
+
+    internal fun clearAttachmentBuffers() {
+        fonts.clear()
+        ssaOutputs.clear()
+        currentAttachment = null
+        currentAttachmentName = null
+        currentAttachmentMime = null
+        totalFontBytes = 0
     }
 
     companion object {
@@ -378,13 +440,91 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
 
         private const val ID_ATTACHMENTS = 0x1941A469
         private const val ID_ATTACHED_FILE = 0x61A7
+        private const val ID_FILE_NAME = 0x466E
+        private const val ID_FILE_MIME_TYPE = 0x4660
         private const val ID_FILE_DATA = 0x465C
 
-        private const val MAX_FONT_BYTES = 32 * 1024 * 1024
-        private const val MAX_TOTAL_FONT_BYTES = 128 * 1024 * 1024
-        private const val MAX_INFLATED_BLOCK_BYTES = 4 * 1024 * 1024
+        internal const val MAX_SINGLE_FONT_BYTES = 16 * 1024 * 1024
+        internal const val MAX_COMPRESSED_BLOCK_BYTES = 4 * 1024 * 1024
+        internal const val MAX_INFLATED_BLOCK_BYTES = 4 * 1024 * 1024
 
-        private fun looksLikeZlib(bytes: ByteArray): Boolean {
+        /**
+         * Classifies an MKV attachment by MIME type and filename:
+         * - `true`: known font MIME or font file extension
+         * - `false`: explicitly non-font MIME or known non-font extension (cover art, PDF, text, etc.)
+         * - `null`: unknown/generic (e.g. `application/octet-stream` or metadata arriving after `FileData`),
+         *   in which case callers should inspect binary font magic headers.
+         */
+        @VisibleForTesting
+        internal fun classifyFontAttachment(mime: String?, fileName: String?): Boolean? {
+            val m = mime?.trim()?.lowercase()
+            if (m != null) {
+                if (m.startsWith("font/") ||
+                    m == "application/x-truetype-font" ||
+                    m == "application/vnd.ms-opentype" ||
+                    m == "application/font-sfnt" ||
+                    m == "application/font-woff" ||
+                    m == "application/font-woff2" ||
+                    m == "application/x-font-ttf" ||
+                    m == "application/x-font-otf" ||
+                    m == "application/x-font-truetype" ||
+                    m == "application/x-font"
+                ) {
+                    return true
+                }
+                // Explicit non-font MIME (e.g. image/jpeg cover art, application/pdf booklet).
+                if (m.startsWith("image/") ||
+                    m.startsWith("text/") ||
+                    m.startsWith("audio/") ||
+                    m.startsWith("video/") ||
+                    m == "application/pdf"
+                ) {
+                    return false
+                }
+            }
+            val n = fileName?.trim()?.lowercase()
+            if (n != null) {
+                if (n.endsWith(".ttf") ||
+                    n.endsWith(".otf") ||
+                    n.endsWith(".ttc") ||
+                    n.endsWith(".otc") ||
+                    n.endsWith(".woff") ||
+                    n.endsWith(".woff2")
+                ) {
+                    return true
+                }
+                if (n.endsWith(".jpg") ||
+                    n.endsWith(".jpeg") ||
+                    n.endsWith(".png") ||
+                    n.endsWith(".webp") ||
+                    n.endsWith(".gif") ||
+                    n.endsWith(".pdf") ||
+                    n.endsWith(".txt") ||
+                    n.endsWith(".xml")
+                ) {
+                    return false
+                }
+            }
+            return null
+        }
+
+        @VisibleForTesting
+        internal fun looksLikeFontMagic(magic: ByteArray): Boolean {
+            if (magic.size < 4) return false
+            val b0 = magic[0].toInt() and 0xFF
+            val b1 = magic[1].toInt() and 0xFF
+            val b2 = magic[2].toInt() and 0xFF
+            val b3 = magic[3].toInt() and 0xFF
+            // TrueType (00 01 00 00), OpenType (OTTO), TrueType Collection (ttcf), Apple (true), WOFF/WOFF2.
+            return (b0 == 0x00 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) ||
+                (b0 == 'O'.code && b1 == 'T'.code && b2 == 'T'.code && b3 == 'O'.code) ||
+                (b0 == 't'.code && b1 == 't'.code && b2 == 'c'.code && b3 == 'f'.code) ||
+                (b0 == 't'.code && b1 == 'r'.code && b2 == 'u'.code && b3 == 'e'.code) ||
+                (b0 == 'w'.code && b1 == 'O'.code && b2 == 'F'.code && (b3 == 'F'.code || b3 == '2'.code))
+        }
+
+        @VisibleForTesting
+        internal fun looksLikeZlib(bytes: ByteArray): Boolean {
             if (bytes.size < 2) return false
             val cmf = bytes[0].toInt() and 0xFF
             val flg = bytes[1].toInt() and 0xFF
@@ -392,7 +532,8 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
             return (cmf and 0x0F) == 8 && (cmf ushr 4) <= 7 && (((cmf shl 8) or flg) % 31) == 0
         }
 
-        private fun readEbmlVint(buf: ByteArray, offset: Int, limit: Int): Pair<Int, Int> {
+        @VisibleForTesting
+        internal fun readEbmlVint(buf: ByteArray, offset: Int, limit: Int): Pair<Int, Int> {
             if (offset >= limit) return -1 to 0
             val first = buf[offset].toInt() and 0xFF
             if (first == 0) return -1 to 0
@@ -410,19 +551,27 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
             return value to length
         }
 
-        private fun inflateZlib(src: ByteArray, offset: Int = 0, len: Int = src.size - offset): ByteArray? {
-            if (len <= 0 || offset < 0 || offset + len > src.size) return null
+        @VisibleForTesting
+        internal fun inflateZlib(
+            src: ByteArray,
+            offset: Int = 0,
+            len: Int = src.size - offset,
+            maxBytes: Int = MAX_INFLATED_BLOCK_BYTES,
+        ): ByteArray? {
+            if (len <= 0 || offset < 0 || offset.toLong() + len.toLong() > src.size.toLong() || maxBytes <= 0) {
+                return null
+            }
             val inflater = Inflater()
             try {
                 inflater.setInput(src, offset, len)
-                val out = ByteArrayOutputStream(minOf(len * 4, 4096))
+                val out = ByteArrayOutputStream(minOf(len.toLong() * 4L, 4096L).toInt())
                 val tmp = ByteArray(2048)
                 var total = 0
                 while (!inflater.finished()) {
                     val n = inflater.inflate(tmp)
                     if (n > 0) {
                         total += n
-                        if (total > MAX_INFLATED_BLOCK_BYTES) return null
+                        if (total > maxBytes) return null
                         out.write(tmp, 0, n)
                     } else {
                         if (inflater.needsInput() || inflater.needsDictionary()) break
@@ -441,7 +590,8 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
          * Decompresses a Matroska `Block` / `SimpleBlock` whose payload frames are zlib-compressed.
          * Supports unlaced blocks (`lacing == 0`) as well as Xiph/Fixed/EBML laced blocks.
          */
-        private fun decompressBlockPayload(raw: ByteArray, trackVintLen: Int): ByteArray? {
+        @VisibleForTesting
+        internal fun decompressBlockPayload(raw: ByteArray, trackVintLen: Int): ByteArray? {
             val headerLen = trackVintLen + 3 // TrackNumber VINT + 2-byte timecode + 1-byte flags
             if (raw.size <= headerLen) return null
             val flags = raw[trackVintLen + 2].toInt() and 0xFF
@@ -455,7 +605,8 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
                 return out
             }
 
-            // Laced block: extract compressed frame sizes, inflate each frame, and re-pack as Xiph lacing.
+            // Laced block: extract compressed frame sizes using 64-bit arithmetic to prevent
+            // integer overflow, enforce a whole-block inflated budget, and re-pack as Xiph lacing.
             if (raw.size <= headerLen + 1) return null
             val frameCount = (raw[headerLen].toInt() and 0xFF) + 1
             var cursor = headerLen + 1
@@ -463,20 +614,27 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
             when (lacing) {
                 1 -> {
                     // Xiph lacing
-                    var sum = 0
+                    var sum = 0L
                     for (i in 0 until frameCount - 1) {
-                        var sz = 0
+                        var sz = 0L
+                        var terminated = false
                         while (cursor < raw.size) {
                             val b = raw[cursor++].toInt() and 0xFF
-                            sz += b
-                            if (b != 0xFF) break
+                            sz += b.toLong()
+                            if (sz > raw.size.toLong()) return null
+                            if (b != 0xFF) {
+                                terminated = true
+                                break
+                            }
                         }
-                        compSizes[i] = sz
+                        if (!terminated) return null
+                        compSizes[i] = sz.toInt()
                         sum += sz
+                        if (sum > raw.size.toLong()) return null
                     }
-                    val last = raw.size - cursor - sum
-                    if (last < 0) return null
-                    compSizes[frameCount - 1] = last
+                    val last = raw.size.toLong() - cursor.toLong() - sum
+                    if (last < 0L || last > raw.size.toLong()) return null
+                    compSizes[frameCount - 1] = last.toInt()
                 }
                 2 -> {
                     // Fixed-size lacing
@@ -487,38 +645,54 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
                 }
                 3 -> {
                     // EBML lacing
-                    val (firstSize, firstLen) = readEbmlVint(raw, cursor, raw.size)
-                    if (firstLen <= 0) return null
-                    cursor += firstLen
-                    compSizes[0] = firstSize
-                    var prev = firstSize
-                    var sum = firstSize
-                    for (i in 1 until frameCount - 1) {
-                        val (deltaRaw, deltaLen) = readEbmlVint(raw, cursor, raw.size)
-                        if (deltaLen <= 0) return null
-                        cursor += deltaLen
-                        val bias = (1 shl (7 * deltaLen - 1)) - 1
-                        val cur = prev + (deltaRaw - bias)
-                        if (cur < 0) return null
-                        compSizes[i] = cur
-                        prev = cur
-                        sum += cur
+                    if (frameCount == 1) {
+                        val rem = raw.size - cursor
+                        if (rem < 0) return null
+                        compSizes[0] = rem
+                    } else {
+                        val (firstSize, firstLen) = readEbmlVint(raw, cursor, raw.size)
+                        if (firstLen <= 0 || firstSize < 0) return null
+                        cursor += firstLen
+                        compSizes[0] = firstSize
+                        var prev = firstSize.toLong()
+                        var sum = firstSize.toLong()
+                        for (i in 1 until frameCount - 1) {
+                            val (deltaRaw, deltaLen) = readEbmlVint(raw, cursor, raw.size)
+                            if (deltaLen <= 0) return null
+                            cursor += deltaLen
+                            val bias = (1L shl (7 * deltaLen - 1)) - 1L
+                            val cur = prev + (deltaRaw.toLong() - bias)
+                            if (cur < 0L || cur > raw.size.toLong()) return null
+                            compSizes[i] = cur.toInt()
+                            prev = cur
+                            sum += cur
+                            if (sum > raw.size.toLong()) return null
+                        }
+                        val last = raw.size.toLong() - cursor.toLong() - sum
+                        if (last < 0L || last > raw.size.toLong()) return null
+                        compSizes[frameCount - 1] = last.toInt()
                     }
-                    val last = raw.size - cursor - sum
-                    if (last < 0) return null
-                    compSizes[frameCount - 1] = last
                 }
             }
 
             val frames = ArrayList<ByteArray>(frameCount)
+            var totalInflated = 0
             for (sz in compSizes) {
-                if (cursor + sz > raw.size) return null
-                val inflated = inflateZlib(raw, cursor, sz) ?: return null
+                if (sz < 0 || cursor.toLong() + sz.toLong() > raw.size.toLong()) return null
+                val budget = MAX_INFLATED_BLOCK_BYTES - totalInflated
+                if (budget <= 0) return null
+                val inflated = inflateZlib(raw, cursor, sz, budget) ?: return null
+                totalInflated += inflated.size
+                if (totalInflated > MAX_INFLATED_BLOCK_BYTES) return null
                 frames.add(inflated)
                 cursor += sz
             }
 
-            val bos = ByteArrayOutputStream(raw.size * 3)
+            val initialCap = minOf(
+                totalInflated.toLong() + headerLen.toLong() + frameCount.toLong() * 8L,
+                MAX_INFLATED_BLOCK_BYTES.toLong(),
+            ).toInt().coerceAtLeast(64)
+            val bos = ByteArrayOutputStream(initialCap)
             bos.write(raw, 0, trackVintLen + 2)
             if (frames.size == 1) {
                 bos.write(flags and 0xF9) // Clear lacing bits
@@ -568,7 +742,7 @@ private class ByteArrayExtractorInput(
     }
 
     override fun readFully(target: ByteArray, offset: Int, length: Int, allowEndOfInput: Boolean): Boolean {
-        if (pos + length > data.size) {
+        if (length < 0 || pos.toLong() + length.toLong() > data.size.toLong()) {
             if (allowEndOfInput) return false
             throw EOFException()
         }
@@ -592,7 +766,7 @@ private class ByteArrayExtractorInput(
     }
 
     override fun skipFully(length: Int, allowEndOfInput: Boolean): Boolean {
-        if (pos + length > data.size) {
+        if (length < 0 || pos.toLong() + length.toLong() > data.size.toLong()) {
             if (allowEndOfInput) return false
             throw EOFException()
         }
@@ -615,7 +789,7 @@ private class ByteArrayExtractorInput(
     }
 
     override fun peekFully(target: ByteArray, offset: Int, length: Int, allowEndOfInput: Boolean): Boolean {
-        if (peekPos + length > data.size) {
+        if (length < 0 || peekPos.toLong() + length.toLong() > data.size.toLong()) {
             if (allowEndOfInput) return false
             throw EOFException()
         }
@@ -629,7 +803,7 @@ private class ByteArrayExtractorInput(
     }
 
     override fun advancePeekPosition(length: Int, allowEndOfInput: Boolean): Boolean {
-        if (peekPos + length > data.size) {
+        if (length < 0 || peekPos.toLong() + length.toLong() > data.size.toLong()) {
             if (allowEndOfInput) return false
             throw EOFException()
         }

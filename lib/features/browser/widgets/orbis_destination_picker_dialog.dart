@@ -165,7 +165,10 @@ class _OrbisDestinationPickerDialogState
     return _targetServerId;
   }
 
+  int _loadGeneration = 0;
+
   Future<void> _loadFolders() async {
+    final gen = ++_loadGeneration;
     setState(() {
       _loading = true;
       _error = null;
@@ -180,7 +183,7 @@ class _OrbisDestinationPickerDialogState
             perPage: 200,
             refresh: false,
           );
-      if (!mounted) return;
+      if (!mounted || gen != _loadGeneration) return;
       final dirs = page.entries.where((e) => e.isDir).toList(growable: false);
       setState(() {
         _folders = dirs;
@@ -191,7 +194,7 @@ class _OrbisDestinationPickerDialogState
         _folderScrollController.jumpTo(0);
       }
     } catch (err) {
-      if (!mounted) return;
+      if (!mounted || gen != _loadGeneration) return;
       final strings = ref.read(appStringsProvider);
       setState(() {
         _error = formatCoreError(err, strings);
@@ -300,7 +303,7 @@ class _OrbisDestinationPickerDialogState
               )),
             )
             .value ??
-        defaultAccountPermissions;
+        loadingReadOnlyPermissions;
     final canConfirm =
         widget.pickAnyLocation ||
         canAcceptTransferInto(
@@ -700,9 +703,15 @@ class _OrbisDestinationPickerDialogState
   ) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final normRoot = root.path.length > 1 && root.path.endsWith('/')
+        ? root.path.substring(0, root.path.length - 1)
+        : root.path;
     final selected =
         _targetServerId == kLocalServerId &&
-        (_targetPath == root.path || _targetPath.startsWith('${root.path}/'));
+        (normRoot == '/'
+            ? _targetPath == '/'
+            : (_targetPath == normRoot ||
+                  _targetPath.startsWith('$normRoot/')));
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: Material(
@@ -803,7 +812,15 @@ class _OrbisDestinationPickerDialogState
               separatorBuilder: (_, _) => const SizedBox(width: 6),
               itemBuilder: (_, idx) {
                 final r = roots[idx];
-                final active = _targetPath == r.path;
+                final normRoot = r.path.length > 1 && r.path.endsWith('/')
+                    ? r.path.substring(0, r.path.length - 1)
+                    : r.path;
+                final active =
+                    _targetServerId == kLocalServerId &&
+                    (normRoot == '/'
+                        ? _targetPath == '/'
+                        : (_targetPath == normRoot ||
+                              _targetPath.startsWith('$normRoot/')));
                 return Semantics(
                   button: true,
                   selected: active,

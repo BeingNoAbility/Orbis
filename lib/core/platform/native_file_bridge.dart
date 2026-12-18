@@ -163,13 +163,24 @@ abstract final class NativeFileBridge {
     'com.orbis.orbis/native_file',
   );
 
+  static const String _kIsolatedCustomSubdir = 'orbis_cache';
+  static const String _kCacheMarkerFile = '.orbis_cache_marker';
   static const String _kExternalOpenSubdir = 'external_open';
   static const String _kThumbnailsSubdir = 'thumbnails';
   static const String _kPreviewTempSubdir = 'preview_temp';
 
   static String _cacheRootPath([String? customCacheDir]) {
     final trimmed = (customCacheDir ?? '').trim();
-    if (trimmed.isNotEmpty) return trimmed;
+    if (trimmed.isNotEmpty) {
+      // Isolate custom cache inside a dedicated `orbis_cache` subdirectory so
+      // selecting an existing non-empty user folder (e.g. `~/Downloads`) can
+      // never mix user files with regenerable Orbis caches.
+      final cleaned = p.normalize(trimmed);
+      if (p.basename(cleaned).toLowerCase() == _kIsolatedCustomSubdir) {
+        return cleaned;
+      }
+      return p.join(cleaned, _kIsolatedCustomSubdir);
+    }
     if (!kIsWeb && Platform.isLinux) {
       // Never default to world-writable `/tmp/orbis_cache` on Linux (symlink risk
       // + cleared on reboot). Prefer XDG_CACHE_HOME/orbis or $HOME/.cache/orbis.
@@ -208,6 +219,12 @@ abstract final class NativeFileBridge {
         }
       }
     }
+    try {
+      final marker = File(p.join(dir.path, _kCacheMarkerFile));
+      if (!marker.existsSync()) {
+        marker.writeAsStringSync('orbis_cache_v1\n', flush: true);
+      }
+    } catch (_) {}
     return dir;
   }
 
@@ -316,15 +333,11 @@ abstract final class NativeFileBridge {
           final (c, b) = _measureDirSync(entity);
           thumbFiles += c;
           thumbBytes += b;
-        } else if (entity is Directory) {
+        } else if (entity is Directory &&
+            (name == _kExternalOpenSubdir || name == _kPreviewTempSubdir)) {
           final (c, b) = _measureDirSync(entity);
           extFiles += c;
           extBytes += b;
-        } else if (entity is File) {
-          extFiles += 1;
-          try {
-            extBytes += entity.lengthSync();
-          } catch (_) {}
         }
       }
       return CacheDiskUsage(
@@ -345,16 +358,11 @@ abstract final class NativeFileBridge {
         final (c, b) = await _measureDirAsync(entity);
         thumbFiles += c;
         thumbBytes += b;
-      } else if (entity is Directory) {
+      } else if (entity is Directory &&
+          (name == _kExternalOpenSubdir || name == _kPreviewTempSubdir)) {
         final (c, b) = await _measureDirAsync(entity);
         extFiles += c;
         extBytes += b;
-      } else if (entity is File) {
-        // Legacy top-level cached files count as external/preview temp.
-        extFiles += 1;
-        try {
-          extBytes += await entity.length();
-        } catch (_) {}
       }
     }
     return CacheDiskUsage(
@@ -365,27 +373,22 @@ abstract final class NativeFileBridge {
     );
   }
 
-  /// Clears external-open & preview temp files (including legacy top-level files)
-  /// without touching the `thumbnails/` cache asynchronously.
+  /// Clears external-open & preview temp files strictly inside `external_open/`
+  /// and `preview_temp/` without touching `thumbnails/` or any unrelated files.
   static Future<int> clearExternalOpenCache([String? customCacheDir]) async {
     final root = Directory(_cacheRootPath(customCacheDir));
     if (_isFlutterTest) {
       if (!root.existsSync()) return 0;
       var removed = 0;
-      for (final entity in root.listSync(followLinks: false)) {
-        final name = p.basename(entity.path);
-        if (entity is Directory && name == _kThumbnailsSubdir) continue;
-        if (entity is Directory &&
-            (name == _kExternalOpenSubdir || name == _kPreviewTempSubdir)) {
-          for (final child in entity.listSync(followLinks: false)) {
-            try {
-              child.deleteSync(recursive: true);
-              removed += 1;
-            } catch (_) {}
-          }
-        } else {
+      for (final subdirName in const <String>[
+        _kExternalOpenSubdir,
+        _kPreviewTempSubdir,
+      ]) {
+        final subdir = Directory(p.join(root.path, subdirName));
+        if (!subdir.existsSync()) continue;
+        for (final child in subdir.listSync(followLinks: false)) {
           try {
-            entity.deleteSync(recursive: true);
+            child.deleteSync(recursive: true);
             removed += 1;
           } catch (_) {}
         }
@@ -394,20 +397,15 @@ abstract final class NativeFileBridge {
     }
     if (!await root.exists()) return 0;
     var removed = 0;
-    await for (final entity in root.list(followLinks: false)) {
-      final name = p.basename(entity.path);
-      if (entity is Directory && name == _kThumbnailsSubdir) continue;
-      if (entity is Directory &&
-          (name == _kExternalOpenSubdir || name == _kPreviewTempSubdir)) {
-        await for (final child in entity.list(followLinks: false)) {
-          try {
-            await child.delete(recursive: true);
-            removed += 1;
-          } catch (_) {}
-        }
-      } else {
+    for (final subdirName in const <String>[
+      _kExternalOpenSubdir,
+      _kPreviewTempSubdir,
+    ]) {
+      final subdir = Directory(p.join(root.path, subdirName));
+      if (!await subdir.exists()) continue;
+      await for (final child in subdir.list(followLinks: false)) {
         try {
-          await entity.delete(recursive: true);
+          await child.delete(recursive: true);
           removed += 1;
         } catch (_) {}
       }
@@ -478,7 +476,8 @@ abstract final class NativeFileBridge {
     required String serverId,
     required FileEntry entry,
   }) async {
-    final customDir = ref.read(appSettingsProvider).tempCacheDir;
+    final container = ProviderScope.containerOf(ref.context, listen: false);
+    final customDir = container.read(appSettingsProvider).tempCacheDir;
     final localPath = tempCachePathFor(
       serverId: serverId,
       remotePath: entry.path,
@@ -490,14 +489,29 @@ abstract final class NativeFileBridge {
       return localPath;
     }
 
-    final repo = ref.read(coreRepositoryProvider);
+    final repo = container.read(coreRepositoryProvider);
+    final transferNotifier = container.read(transferListProvider.notifier);
     final completer = Completer<String>();
     String? taskId;
+    var observedTask = false;
 
-    void inspectTasks(List<TransferTask> tasks) {
+    void inspectTasks(List<TransferTask> tasks, {bool failIfMissing = false}) {
       if (completer.isCompleted || taskId == null) return;
       final match = tasks.where((t) => t.id == taskId).firstOrNull;
-      if (match == null) return;
+      if (match == null) {
+        if (observedTask || failIfMissing) {
+          if (existing.existsSync() &&
+              (entry.size <= 0 || isStagedFileFresh(existing, entry))) {
+            completer.complete(localPath);
+          } else {
+            completer.completeError(
+              StateError('Download removed from transfer queue'),
+            );
+          }
+        }
+        return;
+      }
+      observedTask = true;
       switch (match.status) {
         case TransferStatus.completed:
           completer.complete(localPath);
@@ -514,9 +528,10 @@ abstract final class NativeFileBridge {
       }
     }
 
-    // Reuse the existing global transfer queue provider instead of opening an
-    // ad-hoc FRB StreamSink subscription whose cancel() can block on idle streams.
-    final subscription = ref.listenManual<AsyncValue<List<TransferTask>>>(
+    // Bind to the app-scoped ProviderContainer rather than a transient WidgetRef
+    // so navigating away from the initiating page never kills the listener or
+    // throws StateError while the transfer is still running.
+    final subscription = container.listen<AsyncValue<List<TransferTask>>>(
       transferListProvider,
       (_, next) {
         final tasks = next.value;
@@ -525,22 +540,20 @@ abstract final class NativeFileBridge {
     );
 
     try {
-      final task = await ref
-          .read(transferListProvider.notifier)
-          .enqueueDownload(
-            serverId: serverId,
-            remotePath: entry.path,
-            localPath: localPath,
-          );
+      final task = await transferNotifier.enqueueDownload(
+        serverId: serverId,
+        remotePath: entry.path,
+        localPath: localPath,
+      );
       taskId = task.id;
       inspectTasks(<TransferTask>[task]);
       if (!completer.isCompleted) {
-        final current = ref.read(transferListProvider).value;
+        final current = container.read(transferListProvider).value;
         if (current != null) inspectTasks(current);
       }
       if (!completer.isCompleted) {
         final latest = await repo.listTransfers();
-        inspectTasks(latest);
+        inspectTasks(latest, failIfMissing: true);
       }
       return await completer.future;
     } finally {
@@ -801,35 +814,8 @@ abstract final class NativeFileBridge {
             ? explicit
             : await detectDesktopExternalPlayer();
         if (player != null && player.isNotEmpty) {
-          final lower = p.basename(player).toLowerCase();
-          if (Platform.isMacOS && player.endsWith('.app')) {
-            final args = <String>['-a', player];
-            if (lower.contains('iina') || lower.contains('mpv')) {
-              args.addAll(<String>['--args', trimmed]);
-              if (startPos != null) {
-                args.add('--mpv-start=${startPos.inSeconds}');
-              }
-              if (headers.isNotEmpty) {
-                final joined = headers.entries
-                    .map((e) => '${e.key}: ${e.value}')
-                    .join(',');
-                args.add('--mpv-http-header-fields=$joined');
-              }
-              for (final sub in subtitleTracks) {
-                args.add('--mpv-sub-files-append=${sub.uriOrPath}');
-              }
-              for (final aud in audioTracks) {
-                args.add('--mpv-audio-files-append=${aud.uriOrPath}');
-              }
-            } else {
-              args.add(trimmed);
-            }
-            await Process.start('open', args, mode: ProcessStartMode.detached);
-            return const ExternalMediaLaunchResult(launched: true);
-          }
-
-          // Validate URL/path before passing to an external binary to prevent
-          // argument injection (e.g. a crafted `-` prefixed target acting as a flag).
+          // Validate URL/path BEFORE any platform branch (including macOS `.app`)
+          // to prevent scheme abuse or leading-`-` argument injection.
           final parsedTarget = Uri.tryParse(trimmed);
           final hasSafeScheme =
               parsedTarget != null &&
@@ -846,6 +832,42 @@ abstract final class NativeFileBridge {
 
           String sanitizeCliValue(String raw) =>
               raw.replaceAll(RegExp(r'[\r\n\x00]'), ' ');
+
+          final lower = p.basename(player).toLowerCase();
+          if (Platform.isMacOS && player.endsWith('.app')) {
+            final args = <String>['-a', player];
+            if (lower.contains('iina') || lower.contains('mpv')) {
+              final flagPrefix = lower.contains('iina') ? '--mpv-' : '--';
+              args.addAll(<String>['--args', trimmed]);
+              if (title != null && title.isNotEmpty) {
+                args.add(
+                  '${flagPrefix}force-media-title=${sanitizeCliValue(title)}',
+                );
+              }
+              if (startPos != null) {
+                args.add('${flagPrefix}start=${startPos.inSeconds}');
+              }
+              for (final entry in headers.entries) {
+                args.add(
+                  '${flagPrefix}http-header-fields-append=${sanitizeCliValue(entry.key)}: ${sanitizeCliValue(entry.value)}',
+                );
+              }
+              for (final sub in subtitleTracks) {
+                args.add(
+                  '${flagPrefix}sub-files-append=${sanitizeCliValue(sub.uriOrPath)}',
+                );
+              }
+              for (final aud in audioTracks) {
+                args.add(
+                  '${flagPrefix}audio-files-append=${sanitizeCliValue(aud.uriOrPath)}',
+                );
+              }
+            } else {
+              args.add(trimmed);
+            }
+            await Process.start('open', args, mode: ProcessStartMode.detached);
+            return const ExternalMediaLaunchResult(launched: true);
+          }
 
           final args = <String>[];
           if (lower.contains('mpv')) {
@@ -1091,6 +1113,11 @@ abstract final class NativeFileBridge {
           parentDir,
         ], mode: ProcessStartMode.detached);
         return true;
+      }
+      if (Platform.isAndroid) {
+        // Android 7+ throws FileUriExposedException for raw `file://` directory
+        // URIs; return false cleanly so callers show the local file path.
+        return false;
       }
       return await launchUrl(
         Uri.directory(parentDir),

@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
 
 import 'package:flutter/foundation.dart';
@@ -55,7 +57,7 @@ abstract final class SmartExternalOpener {
 
   static Future<({Duration? startPosition, int fallbackDurationMs})>
   _resolveSavedResume({
-    required WidgetRef ref,
+    required CoreRepository repo,
     required String serverId,
     required FileEntry entry,
     Duration? initialPosition,
@@ -69,8 +71,7 @@ abstract final class SmartExternalOpener {
         : 0;
     if (startPos == null || durMs <= 0) {
       try {
-        final saved = await ref
-            .read(coreRepositoryProvider)
+        final saved = await repo
             .getPlaybackProgress(serverId: serverId, remotePath: entry.path)
             .timeout(const Duration(milliseconds: 800));
         if (saved != null) {
@@ -89,7 +90,8 @@ abstract final class SmartExternalOpener {
   }
 
   static Future<ExternalMediaLaunchResult> _handleExternalProgressReturn({
-    required WidgetRef ref,
+    required CoreRepository repo,
+    required PlaybackProgressRevisionNotifier revNotifier,
     required String serverId,
     required FileEntry entry,
     required ExternalMediaLaunchResult result,
@@ -119,18 +121,16 @@ abstract final class SmartExternalOpener {
       return result;
     }
     try {
-      await ref
-          .read(coreRepositoryProvider)
-          .savePlaybackProgress(
-            PlaybackProgress(
-              serverId: serverId,
-              remotePath: entry.path,
-              positionMs: targetPosMs,
-              durationMs: effectiveDurationMs,
-              updatedAt: DateTime.now().millisecondsSinceEpoch,
-            ),
-          );
-      ref.read(playbackProgressRevisionProvider.notifier).bump();
+      await repo.savePlaybackProgress(
+        PlaybackProgress(
+          serverId: serverId,
+          remotePath: entry.path,
+          positionMs: targetPosMs,
+          durationMs: effectiveDurationMs,
+          updatedAt: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+      revNotifier.bump();
       notify(
         result.isCompleted
             ? AppStrings.l10nFor(zh).syncedExternalCompleted
@@ -166,8 +166,10 @@ abstract final class SmartExternalOpener {
     final strings = ref.read(appStringsProvider);
     final zh = strings.isZh;
     final repo = ref.read(coreRepositoryProvider);
+    final revNotifier = ref.read(playbackProgressRevisionProvider.notifier);
     final appSettings = ref.read(appSettingsProvider);
     final customPlayer = appSettings.externalPlayerPath;
+    final customCacheDir = appSettings.tempCacheDir;
     final syncProgress = appSettings.externalPlayerSyncProgress;
 
     void notify(String msg) {
@@ -196,7 +198,7 @@ abstract final class SmartExternalOpener {
       if (target.isLocal) {
         if (isMedia) {
           final resume = await _resolveSavedResume(
-            ref: ref,
+            repo: repo,
             serverId: serverId,
             entry: entry,
             initialPosition: initialPosition,
@@ -216,7 +218,8 @@ abstract final class SmartExternalOpener {
             return launchResult;
           }
           return await _handleExternalProgressReturn(
-            ref: ref,
+            repo: repo,
+            revNotifier: revNotifier,
             serverId: serverId,
             entry: entry,
             result: launchResult,
@@ -239,7 +242,7 @@ abstract final class SmartExternalOpener {
       // 2. Video / Audio -> direct upstream URL passthrough first (zero download!).
       if (isMedia) {
         final resume = await _resolveSavedResume(
-          ref: ref,
+          repo: repo,
           serverId: serverId,
           entry: entry,
           initialPosition: initialPosition,
@@ -262,7 +265,8 @@ abstract final class SmartExternalOpener {
               target.mimeType.startsWith('video/');
           final companions = isVideo
               ? await _resolveCompanionTracks(
-                  ref: ref,
+                  repo: repo,
+                  customCacheDir: customCacheDir,
                   serverId: serverId,
                   entry: entry,
                   password: password,
@@ -295,6 +299,8 @@ abstract final class SmartExternalOpener {
             return await _showStreamFallbackDialog(
               context: context,
               ref: ref,
+              repo: repo,
+              revNotifier: revNotifier,
               serverId: serverId,
               entry: entry,
               target: target,
@@ -309,7 +315,8 @@ abstract final class SmartExternalOpener {
             );
           }
           return await _handleExternalProgressReturn(
-            ref: ref,
+            repo: repo,
+            revNotifier: revNotifier,
             serverId: serverId,
             entry: entry,
             result: launchResult,
@@ -327,7 +334,8 @@ abstract final class SmartExternalOpener {
             target.mimeType.startsWith('video/');
         final companions = isVideo
             ? await _resolveCompanionTracks(
-                ref: ref,
+                repo: repo,
+                customCacheDir: customCacheDir,
                 serverId: serverId,
                 entry: entry,
                 password: password,
@@ -339,6 +347,8 @@ abstract final class SmartExternalOpener {
         return await _showStreamFallbackDialog(
           context: context,
           ref: ref,
+          repo: repo,
+          revNotifier: revNotifier,
           serverId: serverId,
           entry: entry,
           target: target,
@@ -444,13 +454,13 @@ abstract final class SmartExternalOpener {
   }
 
   static Future<_ResolvedCompanions> _resolveCompanionTracks({
-    required WidgetRef ref,
+    required CoreRepository repo,
+    required String customCacheDir,
     required String serverId,
     required FileEntry entry,
     String? password,
   }) async {
     try {
-      final repo = ref.read(coreRepositoryProvider);
       final idx = entry.path.lastIndexOf('/');
       final parentDir = idx <= 0 ? '/' : entry.path.substring(0, idx);
       final page = await repo
@@ -476,7 +486,6 @@ abstract final class SmartExternalOpener {
           ).take(2).toList(growable: false);
 
       final subtitles = <ExternalCompanionTrack>[];
-      final customCacheDir = ref.read(appSettingsProvider).tempCacheDir;
 
       for (final candidate in subCandidates) {
         try {
@@ -609,17 +618,34 @@ abstract final class SmartExternalOpener {
         if (resp.statusCode < 200 || resp.statusCode >= 300) return null;
         final sink = file.openWrite();
         var written = 0;
-        await for (final chunk in resp) {
-          written += chunk.length;
-          if (written > 5 * 1024 * 1024) {
-            await sink.close();
-            if (file.existsSync()) file.deleteSync();
-            return null;
+        var succeeded = false;
+        try {
+          await for (final chunk in resp.timeout(
+            const Duration(seconds: 8),
+            onTimeout: (s) {
+              s.addError(TimeoutException('Subtitle download timed out'));
+              s.close();
+            },
+          )) {
+            written += chunk.length;
+            if (written > 5 * 1024 * 1024) {
+              return null;
+            }
+            sink.add(chunk);
           }
-          sink.add(chunk);
+          await sink.flush();
+          succeeded = written > 0;
+        } finally {
+          try {
+            await sink.close();
+          } catch (_) {}
+          if (!succeeded) {
+            try {
+              if (file.existsSync()) file.deleteSync();
+            } catch (_) {}
+          }
         }
-        await sink.close();
-        return written > 0 ? localPath : null;
+        return succeeded ? localPath : null;
       } finally {
         client.close(force: true);
       }
@@ -631,6 +657,8 @@ abstract final class SmartExternalOpener {
   static Future<ExternalMediaLaunchResult> _showStreamFallbackDialog({
     required BuildContext context,
     required WidgetRef ref,
+    required CoreRepository repo,
+    required PlaybackProgressRevisionNotifier revNotifier,
     required String serverId,
     required FileEntry entry,
     required ExternalLaunchTarget target,
@@ -749,7 +777,8 @@ abstract final class SmartExternalOpener {
         return launchResult;
       }
       return _handleExternalProgressReturn(
-        ref: ref,
+        repo: repo,
+        revNotifier: revNotifier,
         serverId: serverId,
         entry: entry,
         result: launchResult,
@@ -776,7 +805,8 @@ abstract final class SmartExternalOpener {
         return launchResult;
       }
       return _handleExternalProgressReturn(
-        ref: ref,
+        repo: repo,
+        revNotifier: revNotifier,
         serverId: serverId,
         entry: entry,
         result: launchResult,

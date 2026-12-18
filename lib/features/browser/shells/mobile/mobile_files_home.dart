@@ -185,11 +185,15 @@ class MobileFilesHomeView extends ConsumerWidget {
                         Expanded(
                           child: Row(
                             children: [
-                              Text(
-                                strings.l10n.cloudSites,
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  color: scheme.primary,
+                              Flexible(
+                                child: Text(
+                                  strings.l10n.cloudSites,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    color: scheme.primary,
+                                  ),
                                 ),
                               ),
                               if (servers.isNotEmpty) ...[
@@ -200,15 +204,17 @@ class MobileFilesHomeView extends ConsumerWidget {
                                     vertical: 1.5,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: scheme.primary.withValues(
-                                      alpha: 0.12,
-                                    ),
+                                    color: theme.brightness == Brightness.dark
+                                        ? scheme.primary.withValues(alpha: 0.16)
+                                        : const Color(0xFFDBEAFE),
                                     borderRadius: BorderRadius.circular(999),
                                   ),
                                   child: Text(
                                     '${servers.length}',
                                     style: theme.textTheme.labelSmall?.copyWith(
-                                      color: scheme.primary,
+                                      color: theme.brightness == Brightness.dark
+                                          ? scheme.primary
+                                          : const Color(0xFF1D4ED8),
                                       fontWeight: FontWeight.w700,
                                     ),
                                   ),
@@ -476,33 +482,30 @@ class _LocalStorageHomeCard extends ConsumerWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                Flexible(
-                                  child: Text(
-                                    title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 15,
-                                    ),
+                                Text(
+                                  title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 15,
                                   ),
                                 ),
-                                if (isStartup) ...[
-                                  const SizedBox(width: 6),
+                                if (isStartup)
                                   _HomeMetaBadge(
                                     label: strings.l10n.startupLocationBadge,
                                     color: scheme.primary,
                                   ),
-                                ],
-                                if (!hasAllFiles) ...[
-                                  const SizedBox(width: 6),
+                                if (!hasAllFiles)
                                   _HomeMetaBadge(
                                     label: strings.l10n.permissionRequiredBadge,
                                     color: scheme.error,
                                   ),
-                                ],
                               ],
                             ),
                             if (!hasAllFiles || subtitleOverride != null) ...[
@@ -690,33 +693,30 @@ class _SiteHomeCard extends ConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            Flexible(
-                              child: Text(
-                                server.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 15,
-                                ),
+                            Text(
+                              server.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
                               ),
                             ),
-                            if (isStartup) ...[
-                              const SizedBox(width: 6),
+                            if (isStartup)
                               _HomeMetaBadge(
                                 label: strings.l10n.startupLocationBadge,
                                 color: scheme.primary,
                               ),
-                            ],
-                            if (isReadOnly) ...[
-                              const SizedBox(width: 6),
+                            if (isReadOnly)
                               _HomeMetaBadge(
                                 label: strings.l10n.readOnly,
                                 color: scheme.secondary,
                               ),
-                            ],
                           ],
                         ),
                         const SizedBox(height: 2),

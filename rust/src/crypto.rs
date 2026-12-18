@@ -223,7 +223,7 @@ fn xor_keystream(enc_key: &[u8; 32], nonce: &[u8; 16], data: &[u8]) -> Vec<u8> {
     out
 }
 
-fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -454,12 +454,20 @@ pub fn base32_decode(raw: &str) -> Option<Vec<u8>> {
     }
 }
 
+/// Supported RFC 6238 TOTP HMAC hash algorithms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TotpAlgorithm {
+    Sha1,
+    Sha256,
+}
+
 /// Parsed RFC 6238 TOTP parameters (from raw Base32 secret or `otpauth://totp/...` URI).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TotpConfig {
     pub secret_bytes: Vec<u8>,
     pub digits: u32,
     pub period_secs: u64,
+    pub algorithm: TotpAlgorithm,
 }
 
 /// Parses either a raw Base32 TOTP secret or an `otpauth://totp/...` URI.
@@ -470,6 +478,7 @@ pub fn parse_totp_secret(raw: &str) -> Option<TotpConfig> {
     }
     let mut digits = 6u32;
     let mut period_secs = 30u64;
+    let mut algorithm = TotpAlgorithm::Sha1;
     let secret_str = if trimmed.to_ascii_lowercase().starts_with("otpauth://") {
         let parsed = url::Url::parse(trimmed).ok()?;
         let mut found_secret: Option<String> = None;
@@ -488,6 +497,13 @@ pub fn parse_totp_secret(raw: &str) -> Option<TotpConfig> {
                         period_secs = p;
                     }
                 }
+            } else if k.eq_ignore_ascii_case("algorithm") {
+                let norm_alg = v.trim().to_ascii_uppercase();
+                algorithm = match norm_alg.as_str() {
+                    "SHA1" | "SHA-1" => TotpAlgorithm::Sha1,
+                    "SHA256" | "SHA-256" => TotpAlgorithm::Sha256,
+                    _ => return None,
+                };
             }
         }
         found_secret?
@@ -499,19 +515,24 @@ pub fn parse_totp_secret(raw: &str) -> Option<TotpConfig> {
         secret_bytes,
         digits,
         period_secs,
+        algorithm,
     })
 }
 
-/// Generates an RFC 6238 TOTP code for `unix_secs` using HMAC-SHA1.
+/// Generates an RFC 6238 TOTP code for `unix_secs` using the configured HMAC algorithm.
 pub fn generate_totp_code(raw_secret: &str, unix_secs: u64) -> Option<String> {
     let cfg = parse_totp_secret(raw_secret)?;
     let counter = unix_secs / cfg.period_secs.max(1);
-    let mac = hmac_sha1(&cfg.secret_bytes, &counter.to_be_bytes());
-    let offset = (mac[19] & 0x0f) as usize;
-    let binary = (((mac[offset] & 0x7f) as u32) << 24)
-        | ((mac[offset + 1] as u32) << 16)
-        | ((mac[offset + 2] as u32) << 8)
-        | (mac[offset + 3] as u32);
+    let counter_bytes = counter.to_be_bytes();
+    let mac_vec: Vec<u8> = match cfg.algorithm {
+        TotpAlgorithm::Sha1 => hmac_sha1(&cfg.secret_bytes, &counter_bytes).to_vec(),
+        TotpAlgorithm::Sha256 => hmac_sha256(&cfg.secret_bytes, &counter_bytes).to_vec(),
+    };
+    let offset = (*mac_vec.last()? & 0x0f) as usize;
+    let binary = (((mac_vec[offset] & 0x7f) as u32) << 24)
+        | ((mac_vec[offset + 1] as u32) << 16)
+        | ((mac_vec[offset + 2] as u32) << 8)
+        | (mac_vec[offset + 3] as u32);
     let modulo = 10u32.pow(cfg.digits);
     let code = binary % modulo;
     Some(format!("{code:0width$}", width = cfg.digits as usize))

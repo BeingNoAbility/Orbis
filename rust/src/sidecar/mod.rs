@@ -209,23 +209,29 @@ pub fn patch_openlist_config(config_path: &Path, address: &str, http_port: u16) 
     Ok(())
 }
 
-/// Finds an available TCP port starting with `preferred`, falling back to
+/// Finds an available TCP port on `127.0.0.1` starting with `preferred`, falling back to
 /// `DEFAULT_SIDECAR_PORT..=MAX_SIDECAR_PORT`.
 pub fn find_available_port(preferred: u16) -> CoreResult<u16> {
+    find_available_port_on(preferred, "127.0.0.1")
+}
+
+/// Finds an available TCP port on `bind_addr` (e.g. `"0.0.0.0"` when `bind_lan = true`,
+/// or `"127.0.0.1"` for loopback-only), starting with `preferred`.
+pub fn find_available_port_on(preferred: u16, bind_addr: &str) -> CoreResult<u16> {
     let clamped = preferred.clamp(1024, 65000);
-    if std::net::TcpListener::bind(("127.0.0.1", clamped)).is_ok() {
+    if std::net::TcpListener::bind((bind_addr, clamped)).is_ok() {
         return Ok(clamped);
     }
     for candidate in DEFAULT_SIDECAR_PORT..=MAX_SIDECAR_PORT {
         if candidate == clamped {
             continue;
         }
-        if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
+        if std::net::TcpListener::bind((bind_addr, candidate)).is_ok() {
             return Ok(candidate);
         }
     }
     Err(CoreError::Io(format!(
-        "no available local port found near {clamped}"
+        "no available port found near {clamped} on {bind_addr}"
     )))
 }
 
@@ -340,7 +346,7 @@ mod desktop_impl {
         op_lock: Mutex<()>,
         state: Arc<Mutex<SidecarRuntime>>,
         events: broadcast::Sender<LocalOpenListStatus>,
-        cached_lan_ip: std::sync::OnceLock<String>,
+        cached_lan_ip: std::sync::Mutex<Option<(Instant, String)>>,
         probe_5244_cache: Mutex<Option<(Instant, bool)>>,
     }
 
@@ -407,7 +413,7 @@ mod desktop_impl {
                     process: None,
                 })),
                 events,
-                cached_lan_ip: std::sync::OnceLock::new(),
+                cached_lan_ip: std::sync::Mutex::new(None),
                 probe_5244_cache: Mutex::new(None),
             }
         }
@@ -713,7 +719,8 @@ mod desktop_impl {
                 (guard.meta.preferred_port, guard.meta.bind_lan, init_needed)
             };
 
-            let port = find_available_port(preferred_port)?;
+            let bind_addr = if bind_lan { "0.0.0.0" } else { "127.0.0.1" };
+            let port = find_available_port_on(preferred_port, bind_addr)?;
 
             let mut initial_password: Option<String> = None;
             if needs_init {
@@ -728,7 +735,6 @@ mod desktop_impl {
                 initial_password = Some(pwd);
             }
 
-            let bind_addr = if bind_lan { "0.0.0.0" } else { "127.0.0.1" };
             patch_openlist_config(&data_dir.join("config.json"), bind_addr, port)?;
 
             let mut cmd = Command::new(&bin);
@@ -1075,40 +1081,53 @@ mod desktop_impl {
 
             let total = resp.content_length().unwrap_or(0) as i64;
             let archive_path = self.root_dir.join(format!("{asset_name}.download"));
-            let mut file = tokio::fs::File::create(&archive_path)
-                .await
-                .map_err(|e| CoreError::Io(format!("failed creating archive temp file: {e}")))?;
-
             let mut md5_hasher = Md5::new();
             let mut sha256_hasher = crate::crypto::Sha256::new();
-            let mut done: i64 = 0;
-            let mut last_emit = Instant::now();
-            let mut stream = resp.bytes_stream();
-            while let Some(chunk_res) = stream.next().await {
-                let chunk = chunk_res.map_err(|e| {
-                    CoreError::Network(format!("stream error downloading OpenList: {e}"))
+            let download_res: CoreResult<i64> = async {
+                let mut file = tokio::fs::File::create(&archive_path).await.map_err(|e| {
+                    CoreError::Io(format!("failed creating archive temp file: {e}"))
                 })?;
-                match expected_checksum {
-                    ExpectedChecksum::Sha256(_) => sha256_hasher.update(&chunk),
-                    ExpectedChecksum::Md5(_) => md5_hasher.update(&chunk),
+                let mut done: i64 = 0;
+                let mut last_emit = Instant::now();
+                let mut stream = resp.bytes_stream();
+                while let Some(chunk_res) = stream.next().await {
+                    let chunk = chunk_res.map_err(|e| {
+                        CoreError::Network(format!(
+                            "stream error downloading OpenList: {}",
+                            e.without_url()
+                        ))
+                    })?;
+                    match expected_checksum {
+                        ExpectedChecksum::Sha256(_) => sha256_hasher.update(&chunk),
+                        ExpectedChecksum::Md5(_) => md5_hasher.update(&chunk),
+                    }
+                    file.write_all(&chunk)
+                        .await
+                        .map_err(|e| CoreError::Io(format!("failed writing archive chunk: {e}")))?;
+                    done += chunk.len() as i64;
+                    if last_emit.elapsed() >= Duration::from_millis(120)
+                        || (total > 0 && done >= total)
+                    {
+                        last_emit = Instant::now();
+                        let mut guard = self.state.lock().await;
+                        guard.download_done_bytes = done;
+                        guard.download_total_bytes = total;
+                        let _ = self.events.send(self.build_snapshot(&guard, false));
+                    }
                 }
-                file.write_all(&chunk)
+                file.flush()
                     .await
-                    .map_err(|e| CoreError::Io(format!("failed writing archive chunk: {e}")))?;
-                done += chunk.len() as i64;
-                if last_emit.elapsed() >= Duration::from_millis(120) || (total > 0 && done >= total)
-                {
-                    last_emit = Instant::now();
-                    let mut guard = self.state.lock().await;
-                    guard.download_done_bytes = done;
-                    guard.download_total_bytes = total;
-                    let _ = self.events.send(self.build_snapshot(&guard, false));
-                }
+                    .map_err(|e| CoreError::Io(format!("failed flushing archive: {e}")))?;
+                Ok(done)
             }
-            file.flush()
-                .await
-                .map_err(|e| CoreError::Io(format!("failed flushing archive: {e}")))?;
-            drop(file);
+            .await;
+            let done = match download_res {
+                Ok(n) => n,
+                Err(err) => {
+                    let _ = std::fs::remove_file(&archive_path);
+                    return Err(err);
+                }
+            };
 
             match expected_checksum {
                 ExpectedChecksum::Sha256(expected) => {
@@ -1246,7 +1265,7 @@ mod desktop_impl {
                 .unwrap_or(rt.active_port);
             let local_url = format!("http://127.0.0.1:{port}");
             let lan_url = if rt.meta.bind_lan && rt.phase != SidecarPhase::Downloading {
-                let ip = self.cached_lan_ip.get_or_init(detect_lan_ip);
+                let ip = self.fresh_lan_ip();
                 format!("http://{ip}:{port}")
             } else {
                 String::new()
@@ -1275,6 +1294,21 @@ mod desktop_impl {
                 download_done_bytes: rt.download_done_bytes,
                 download_total_bytes: rt.download_total_bytes,
             }
+        }
+
+        fn fresh_lan_ip(&self) -> String {
+            const LAN_IP_TTL: Duration = Duration::from_secs(10);
+            if let Ok(mut guard) = self.cached_lan_ip.lock() {
+                if let Some((ts, ref ip)) = *guard {
+                    if ts.elapsed() < LAN_IP_TTL {
+                        return ip.clone();
+                    }
+                }
+                let ip = detect_lan_ip();
+                *guard = Some((Instant::now(), ip.clone()));
+                return ip;
+            }
+            detect_lan_ip()
         }
     }
 
@@ -1440,6 +1474,7 @@ mod desktop_impl {
     async fn probe_binary_version(bin: &Path) -> CoreResult<String> {
         let mut cmd = Command::new(bin);
         cmd.arg("version")
+            .kill_on_drop(true)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -1480,6 +1515,7 @@ mod desktop_impl {
             .arg(data_dir)
             .arg("--log-std")
             .env("OPENLIST_ADMIN_PASSWORD", password)
+            .kill_on_drop(true)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

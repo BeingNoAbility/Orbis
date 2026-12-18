@@ -30,6 +30,23 @@ class TransferSpeedsNotifier extends Notifier<Map<String, int>> {
     final next = Map<String, int>.from(state)..[taskId] = speedBps;
     state = Map<String, int>.unmodifiable(next);
   }
+
+  /// Clears the cached speed for a single task (on pause/cancel/remove).
+  void clear(String taskId) {
+    if (!state.containsKey(taskId)) return;
+    final next = Map<String, int>.from(state)..remove(taskId);
+    state = Map<String, int>.unmodifiable(next);
+  }
+
+  /// Drops speeds for any task ID not present in [activeIds].
+  void retainOnly(Set<String> activeIds) {
+    if (state.keys.every(activeIds.contains)) return;
+    final next = <String, int>{
+      for (final entry in state.entries)
+        if (activeIds.contains(entry.key)) entry.key: entry.value,
+    };
+    state = Map<String, int>.unmodifiable(next);
+  }
 }
 
 /// Live speed map (`taskId -> bytesPerSec`).
@@ -40,12 +57,21 @@ final transferSpeedsProvider =
 
 /// The transfer queue, kept in sync with the engine's progress stream.
 class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
+  static const int _maxEarlyEvents = 64;
+
   bool _fgsActive = false;
   DateTime _lastFgsUpdate = DateTime.fromMillisecondsSinceEpoch(0);
   int _lastFgsActiveCount = 0;
 
+  /// Buffers progress events that arrive from Rust BEFORE the async FFI return
+  /// of `enqueueDownload` / `enqueueUpload` invokes `_prependTask`, preventing
+  /// ultra-fast small transfers from getting stuck at `pending (0%)`.
+  final Map<String, TransferProgressEvent> _earlyEvents =
+      <String, TransferProgressEvent>{};
+
   @override
   Future<List<TransferTask>> build() async {
+    _earlyEvents.clear();
     final repository = ref.read(coreRepositoryProvider);
     ref.listen<AsyncValue<TransferProgressEvent>>(
       transferProgressStreamProvider,
@@ -54,7 +80,50 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
         if (event != null) _applyEvent(event);
       },
     );
-    final tasks = await repository.listTransfers();
+    final rawTasks = await repository.listTransfers();
+    if (!ref.mounted) return rawTasks;
+    final tasks = <TransferTask>[
+      for (final t in rawTasks)
+        () {
+          final buffered = _earlyEvents.remove(t.id);
+          if (buffered == null) return t;
+          // Merge any progress/terminal event that arrived while `listTransfers()`
+          // was in-flight so fast completions are never discarded.
+          if (t.status.isTerminal && !buffered.status.isTerminal) return t;
+          if (t.direction == TransferDirection.upload &&
+              buffered.status.isTerminal) {
+            unawaited(
+              NativeFileBridge.cleanupStagedUploads(<String>[t.localPath]),
+            );
+          }
+          ref
+              .read(transferSpeedsProvider.notifier)
+              .update(
+                buffered.taskId,
+                buffered.speedBytesPerSec,
+                buffered.status,
+              );
+          return TransferTask(
+            id: t.id,
+            serverId: t.serverId,
+            direction: t.direction,
+            remotePath: t.remotePath,
+            localPath: t.localPath,
+            fileName: t.fileName,
+            totalBytes: buffered.totalBytes > 0
+                ? buffered.totalBytes
+                : t.totalBytes,
+            transferredBytes: buffered.transferredBytes > t.transferredBytes
+                ? buffered.transferredBytes
+                : t.transferredBytes,
+            status: buffered.status,
+            errorMessage: buffered.errorMessage ?? t.errorMessage,
+            etag: t.etag,
+            createdAt: t.createdAt,
+            updatedAt: t.updatedAt,
+          );
+        }(),
+    ];
     _syncForegroundService(tasks);
     return tasks;
   }
@@ -108,6 +177,7 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
     final repository = ref.read(coreRepositoryProvider);
     await repository.pauseTransfer(taskId);
     if (!ref.mounted) return;
+    ref.read(transferSpeedsProvider.notifier).clear(taskId);
     _replaceStatus(taskId, TransferStatus.paused);
   }
 
@@ -142,6 +212,7 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
       );
     }
     if (!ref.mounted) return;
+    ref.read(transferSpeedsProvider.notifier).clear(taskId);
     _replaceStatus(taskId, TransferStatus.cancelled);
   }
 
@@ -156,6 +227,8 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
       );
     }
     if (!ref.mounted) return;
+    _earlyEvents.remove(taskId);
+    ref.read(transferSpeedsProvider.notifier).clear(taskId);
     final current = state.value ?? const <TransferTask>[];
     final next = current.where((t) => t.id != taskId).toList(growable: false);
     state = AsyncValue<List<TransferTask>>.data(next);
@@ -171,15 +244,48 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
     final next = current
         .where((t) => !t.status.isTerminal)
         .toList(growable: false);
+    ref
+        .read(transferSpeedsProvider.notifier)
+        .retainOnly(next.map((t) => t.id).toSet());
     state = AsyncValue<List<TransferTask>>.data(next);
     _syncForegroundService(next);
   }
 
   void _prependTask(TransferTask task) {
+    final buffered = _earlyEvents.remove(task.id);
+    var effectiveTask = task;
+    if (buffered != null) {
+      effectiveTask = TransferTask(
+        id: task.id,
+        serverId: task.serverId,
+        direction: task.direction,
+        remotePath: task.remotePath,
+        localPath: task.localPath,
+        fileName: task.fileName,
+        totalBytes: buffered.totalBytes > 0
+            ? buffered.totalBytes
+            : task.totalBytes,
+        transferredBytes: buffered.transferredBytes,
+        status: buffered.status,
+        errorMessage: buffered.errorMessage ?? task.errorMessage,
+        etag: task.etag,
+        createdAt: task.createdAt,
+        updatedAt: task.updatedAt,
+      );
+      if (task.direction == TransferDirection.upload &&
+          buffered.status.isTerminal) {
+        unawaited(
+          NativeFileBridge.cleanupStagedUploads(<String>[task.localPath]),
+        );
+      }
+      ref
+          .read(transferSpeedsProvider.notifier)
+          .update(buffered.taskId, buffered.speedBytesPerSec, buffered.status);
+    }
     final current = state.value ?? const <TransferTask>[];
     final next = <TransferTask>[
-      task,
-      ...current.where((existing) => existing.id != task.id),
+      effectiveTask,
+      ...current.where((existing) => existing.id != effectiveTask.id),
     ];
     state = AsyncValue<List<TransferTask>>.data(next);
     _syncForegroundService(next);
@@ -212,9 +318,20 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
     _syncForegroundService(next);
   }
 
+  void _bufferEarlyEvent(TransferProgressEvent event) {
+    _earlyEvents.remove(event.taskId);
+    _earlyEvents[event.taskId] = event;
+    while (_earlyEvents.length > _maxEarlyEvents) {
+      _earlyEvents.remove(_earlyEvents.keys.first);
+    }
+  }
+
   void _applyEvent(TransferProgressEvent event) {
     final current = state.value;
-    if (current == null) return;
+    if (current == null) {
+      _bufferEarlyEvent(event);
+      return;
+    }
     var matched = false;
     String? completedUploadLocalPath;
     final next = <TransferTask>[
@@ -248,7 +365,10 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
         else
           task,
     ];
-    if (!matched) return;
+    if (!matched) {
+      _bufferEarlyEvent(event);
+      return;
+    }
     if (completedUploadLocalPath != null) {
       unawaited(
         NativeFileBridge.cleanupStagedUploads(<String>[

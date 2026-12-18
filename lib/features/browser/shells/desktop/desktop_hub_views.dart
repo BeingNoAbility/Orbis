@@ -346,106 +346,109 @@ class _HubSiteCard extends ConsumerWidget {
             }
           }
         },
-        child: Material(
-          color: active
-              ? scheme.primary.withValues(alpha: 0.11)
-              : AppTheme.panelSurface(context),
-          borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-          child: InkWell(
-            onTap: onTap,
+        child: Semantics(
+          selected: active,
+          child: Material(
+            color: active
+                ? scheme.primary.withValues(alpha: 0.11)
+                : AppTheme.panelSurface(context),
             borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-            child: Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                border: Border.all(
-                  color: active
-                      ? scheme.primary.withValues(alpha: 0.4)
-                      : AppTheme.hairline(context),
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+                  border: Border.all(
+                    color: active
+                        ? scheme.primary.withValues(alpha: 0.4)
+                        : AppTheme.hairline(context),
+                  ),
                 ),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      color: scheme.primary.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(12),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(
+                        server.serverType == ServerType.openList
+                            ? Icons.cloud_outlined
+                            : Icons.dns_outlined,
+                        size: 22,
+                        color: scheme.primary,
+                      ),
                     ),
-                    child: Icon(
-                      server.serverType == ServerType.openList
-                          ? Icons.cloud_outlined
-                          : Icons.dns_outlined,
-                      size: 22,
-                      color: scheme.primary,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                server.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                            if (isReadOnly)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 1.5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: scheme.secondaryContainer.withValues(
-                                    alpha: 0.85,
-                                  ),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
                                 child: Text(
-                                  strings.l10n.ro,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: scheme.onSecondaryContainer,
+                                  server.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleSmall?.copyWith(
                                     fontWeight: FontWeight.w700,
-                                    fontSize: 10.5,
                                   ),
                                 ),
                               ),
+                              if (isReadOnly)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: scheme.secondaryContainer.withValues(
+                                      alpha: 0.85,
+                                    ),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    strings.l10n.ro,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: scheme.onSecondaryContainer,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 10.5,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            proto,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            server.baseUrl,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                          if (space != null && space.totalBytes > 0) ...[
+                            const SizedBox(height: 8),
+                            StorageCapacityBar(space: space, compact: true),
                           ],
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          proto,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: scheme.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 1),
-                        Text(
-                          server.baseUrl,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                        if (space != null && space.totalBytes > 0) ...[
-                          const SizedBox(height: 8),
-                          StorageCapacityBar(space: space, compact: true),
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -652,10 +655,14 @@ class DesktopLibraryView extends ConsumerWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-          child: Row(
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              SizedBox(
-                width: 280,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 320, minWidth: 220),
                 child: OrbisSegmentedPill<int>(
                   options: <OrbisSegmentOption<int>>[
                     OrbisSegmentOption<int>(
@@ -673,33 +680,39 @@ class DesktopLibraryView extends ConsumerWidget {
                   onChanged: onChangeTab,
                 ),
               ),
-              const Spacer(),
-              if (activeTab == 1) ...[
-                TextButton.icon(
-                  onPressed: () => ref
-                      .read(libraryProvider.notifier)
-                      .setHistoryEnabled(!library.historyEnabled),
-                  icon: Icon(
-                    library.historyEnabled
-                        ? Icons.visibility_outlined
-                        : Icons.visibility_off_outlined,
-                    size: 16,
-                  ),
-                  label: Text(
-                    library.historyEnabled
-                        ? (strings.l10n.pauseHistory2)
-                        : (strings.l10n.resumeHistory2),
-                  ),
+              if (activeTab == 1)
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () => ref
+                          .read(libraryProvider.notifier)
+                          .setHistoryEnabled(!library.historyEnabled),
+                      icon: Icon(
+                        library.historyEnabled
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                        size: 16,
+                      ),
+                      label: Text(
+                        library.historyEnabled
+                            ? (strings.l10n.pauseHistory2)
+                            : (strings.l10n.resumeHistory2),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: library.history.isEmpty
+                          ? null
+                          : () => ref
+                                .read(libraryProvider.notifier)
+                                .clearHistory(),
+                      icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+                      label: Text(strings.l10n.clearHistory),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 6),
-                TextButton.icon(
-                  onPressed: library.history.isEmpty
-                      ? null
-                      : () => ref.read(libraryProvider.notifier).clearHistory(),
-                  icon: const Icon(Icons.delete_sweep_outlined, size: 16),
-                  label: Text(strings.l10n.clearHistory),
-                ),
-              ],
             ],
           ),
         ),

@@ -41,14 +41,22 @@ class ArchiveItemView {
   /// ZIP compression method (`0` = STORE, `8` = DEFLATE).
   final int compressionMethod;
 
-  /// Whether this entry is a supported comic/image page.
+  /// Whether this entry is a supported comic/image page (excluding macOS
+  /// AppleDouble `._*` and `__MACOSX/` resource-fork metadata junk).
   bool get isImage {
-    final lower = name.toLowerCase();
-    return !isDir &&
-        (lower.endsWith('.jpg') ||
-            lower.endsWith('.jpeg') ||
-            lower.endsWith('.png') ||
-            lower.endsWith('.webp'));
+    if (isDir) return false;
+    final lower = name.toLowerCase().replaceAll('\\', '/');
+    if (lower.startsWith('__macosx/') || lower.contains('/__macosx/')) {
+      return false;
+    }
+    final base = lower.contains('/')
+        ? lower.substring(lower.lastIndexOf('/') + 1)
+        : lower;
+    if (base.startsWith('._')) return false;
+    return lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.png') ||
+        lower.endsWith('.webp');
   }
 
   /// Compression label.
@@ -105,6 +113,10 @@ class _LiveArchivePreviewPageState
   bool _loading = true;
   bool _comicMode = false;
   int _comicPageIndex = 0;
+  bool _comicZoomed = false;
+  PageController? _comicPageController;
+  final Map<int, TransformationController> _comicTransforms =
+      <int, TransformationController>{};
 
   /// Bounded LRU cache of extracted comic page bytes (capped at 8 pages).
   final LinkedHashMap<String, Uint8List> _pageCache =
@@ -113,6 +125,9 @@ class _LiveArchivePreviewPageState
   /// Deduplicates concurrent extractions for the same comic page.
   final Set<String> _inFlightPages = <String>{};
 
+  /// Deduplicates concurrent single-entry extraction dialogs.
+  final Set<String> _extractingEntries = <String>{};
+
   /// Tracks per-page extraction error messages so failed pages can be retried.
   final Map<String, String> _pageErrors = <String, String>{};
 
@@ -120,6 +135,66 @@ class _LiveArchivePreviewPageState
   void initState() {
     super.initState();
     unawaited(_loadEntries());
+  }
+
+  @override
+  void dispose() {
+    _comicPageController?.dispose();
+    for (final ctrl in _comicTransforms.values) {
+      ctrl.dispose();
+    }
+    _comicTransforms.clear();
+    super.dispose();
+  }
+
+  PageController _ensureComicController(int initialPage) {
+    final existing = _comicPageController;
+    if (existing != null) return existing;
+    final created = PageController(initialPage: initialPage);
+    _comicPageController = created;
+    return created;
+  }
+
+  TransformationController _comicTransformFor(int index) {
+    return _comicTransforms.putIfAbsent(index, () {
+      final ctrl = TransformationController();
+      ctrl.addListener(() {
+        if (!mounted || index != _comicPageIndex) return;
+        final zoomed = ctrl.value.getMaxScaleOnAxis() > 1.01;
+        if (zoomed != _comicZoomed) {
+          setState(() => _comicZoomed = zoomed);
+        }
+      });
+      return ctrl;
+    });
+  }
+
+  void _goComicPage(int target, List<ArchiveItemView> imagePages) {
+    if (imagePages.isEmpty) return;
+    final clamped = target.clamp(0, imagePages.length - 1);
+    if (clamped == _comicPageIndex) return;
+    final ctrl = _comicPageController;
+    if (ctrl != null && ctrl.hasClients) {
+      if (MediaQuery.disableAnimationsOf(context)) {
+        ctrl.jumpToPage(clamped);
+      } else {
+        unawaited(
+          ctrl.animateToPage(
+            clamped,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+          ),
+        );
+      }
+    } else {
+      setState(() {
+        _comicPageIndex = clamped;
+        _comicZoomed =
+            (_comicTransforms[clamped]?.value.getMaxScaleOnAxis() ?? 1.0) >
+            1.01;
+      });
+      _ensureComicPageWindow(imagePages, clamped);
+    }
   }
 
   Uint8List? _cacheGet(String entryName) {
@@ -165,19 +240,35 @@ class _LiveArchivePreviewPageState
           .read(coreRepositoryProvider)
           .peekArchive(serverId: serverId, remotePath: widget.remotePath);
       if (!mounted) return;
+      final nextEntries = <ArchiveItemView>[
+        for (final item in raw)
+          ArchiveItemView(
+            name: item.name,
+            isDir: item.isDir,
+            compressedSize: item.compressedSize,
+            uncompressedSize: item.uncompressedSize,
+            compressionMethod: item.compressionMethod,
+          ),
+      ];
+      final nextImages = nextEntries
+          .where((e) => e.isImage)
+          .toList(growable: false);
+      final nextSafeIdx = nextImages.isEmpty
+          ? 0
+          : _comicPageIndex.clamp(0, nextImages.length - 1);
       setState(() {
-        _entries = <ArchiveItemView>[
-          for (final item in raw)
-            ArchiveItemView(
-              name: item.name,
-              isDir: item.isDir,
-              compressedSize: item.compressedSize,
-              uncompressedSize: item.uncompressedSize,
-              compressionMethod: item.compressionMethod,
-            ),
-        ];
+        _entries = nextEntries;
+        _comicPageIndex = nextSafeIdx;
+        _comicZoomed = false;
         _loading = false;
       });
+      if (_comicMode && nextImages.isNotEmpty) {
+        final ctrl = _comicPageController;
+        if (ctrl != null && ctrl.hasClients) {
+          ctrl.jumpToPage(nextSafeIdx);
+        }
+        _ensureComicPageWindow(nextImages, nextSafeIdx);
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -230,8 +321,12 @@ class _LiveArchivePreviewPageState
   }
 
   Future<void> _extractAndPreview(ArchiveItemView item) async {
+    if (!_extractingEntries.add(item.name)) return;
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
-    if (serverId == null) return;
+    if (serverId == null) {
+      _extractingEntries.remove(item.name);
+      return;
+    }
     try {
       final bytes = await ref
           .read(coreRepositoryProvider)
@@ -248,22 +343,73 @@ class _LiveArchivePreviewPageState
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(strings.l10n.extractFailed(error))),
       );
+    } finally {
+      _extractingEntries.remove(item.name);
     }
   }
 
   static const int _maxExtractedTextPreviewBytes = 256 * 1024;
 
+  static bool _looksBinaryPayload(Uint8List bytes) {
+    if (bytes.length >= 2 &&
+        ((bytes[0] == 0xFF && bytes[1] == 0xFE) ||
+            (bytes[0] == 0xFE && bytes[1] == 0xFF))) {
+      return false;
+    }
+    final sample = bytes.length > 4096 ? 4096 : bytes.length;
+    var nulCount = 0;
+    for (var i = 0; i < sample; i++) {
+      if (bytes[i] == 0) {
+        nulCount++;
+        if (nulCount >= 2) return true;
+      }
+    }
+    return false;
+  }
+
+  static String _decodeExtractedText(List<int> slice) {
+    if (slice.length >= 2 && slice[0] == 0xFF && slice[1] == 0xFE) {
+      final len = (slice.length - 2) ~/ 2;
+      final units = List<int>.filled(len, 0);
+      for (var i = 0; i < len; i++) {
+        units[i] = slice[2 + i * 2] | (slice[3 + i * 2] << 8);
+      }
+      return String.fromCharCodes(units);
+    }
+    if (slice.length >= 2 && slice[0] == 0xFE && slice[1] == 0xFF) {
+      final len = (slice.length - 2) ~/ 2;
+      final units = List<int>.filled(len, 0);
+      for (var i = 0; i < len; i++) {
+        units[i] = (slice[2 + i * 2] << 8) | slice[3 + i * 2];
+      }
+      return String.fromCharCodes(units);
+    }
+    final start =
+        (slice.length >= 3 &&
+            slice[0] == 0xEF &&
+            slice[1] == 0xBB &&
+            slice[2] == 0xBF)
+        ? 3
+        : 0;
+    return utf8.decode(
+      start == 0 ? slice : slice.sublist(start),
+      allowMalformed: true,
+    );
+  }
+
   Future<void> _showExtractedDialog(ArchiveItemView item, Uint8List bytes) {
     final strings = ref.read(appStringsProvider);
+    final isBinary = !item.isImage && _looksBinaryPayload(bytes);
     final isTruncatedText =
-        !item.isImage && bytes.length > _maxExtractedTextPreviewBytes;
-    final previewText = item.isImage
+        !item.isImage &&
+        !isBinary &&
+        bytes.length > _maxExtractedTextPreviewBytes;
+    final previewText = (item.isImage || isBinary)
         ? null
-        : utf8.decode(
+        : _decodeExtractedText(
             isTruncatedText
                 ? bytes.sublist(0, _maxExtractedTextPreviewBytes)
                 : bytes,
-            allowMalformed: true,
           );
     return showDialog<void>(
       context: context,
@@ -276,10 +422,17 @@ class _LiveArchivePreviewPageState
                   bytes,
                   cacheWidth: 960,
                   fit: BoxFit.contain,
+                  semanticLabel: item.name,
                   errorBuilder: (_, _, _) => Text(
                     strings.l10n.extractedImagePreviewUnavailable(
                       formatFileSize(bytes.length),
                     ),
+                  ),
+                )
+              : isBinary
+              ? Text(
+                  strings.l10n.archiveBinaryEntryNotice(
+                    formatFileSize(bytes.length),
                   ),
                 )
               : SingleChildScrollView(
@@ -315,18 +468,48 @@ class _LiveArchivePreviewPageState
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
-    final isLocal = ref.watch(isLocalStorageActiveProvider);
+    final effectiveServerId =
+        widget.serverId ?? ref.watch(activeServerIdProvider);
+    final isLocal = effectiveServerId == kLocalServerId;
     final title = widget.displayName.isEmpty
         ? widget.remotePath
         : widget.displayName;
+    final entries = _entries ?? const <ArchiveItemView>[];
+    final imagePages = entries.where((e) => e.isImage).toList(growable: false);
     Widget wrapEsc(Widget child) => CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.escape): () {
           if (_comicMode) {
-            setState(() => _comicMode = false);
+            setState(() {
+              _comicMode = false;
+              _comicZoomed = false;
+            });
           } else {
             Navigator.of(context).maybePop();
           }
+        },
+        if (_comicMode &&
+            imagePages.isNotEmpty) ...<ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
+            if (!_comicZoomed && _comicPageIndex > 0) {
+              _goComicPage(_comicPageIndex - 1, imagePages);
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.pageUp): () {
+            if (_comicPageIndex > 0) {
+              _goComicPage(_comicPageIndex - 1, imagePages);
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () {
+            if (!_comicZoomed && _comicPageIndex + 1 < imagePages.length) {
+              _goComicPage(_comicPageIndex + 1, imagePages);
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.pageDown): () {
+            if (_comicPageIndex + 1 < imagePages.length) {
+              _goComicPage(_comicPageIndex + 1, imagePages);
+            }
+          },
         },
       },
       child: Focus(autofocus: true, child: child),
@@ -352,10 +535,9 @@ class _LiveArchivePreviewPageState
         ),
       );
     }
-    final entries = _entries ?? const <ArchiveItemView>[];
-    final imagePages = entries.where((e) => e.isImage).toList(growable: false);
     if (_comicMode && imagePages.isNotEmpty) {
       final safeIdx = _comicPageIndex.clamp(0, imagePages.length - 1);
+      final pageCtrl = _ensureComicController(safeIdx);
       return wrapEsc(
         Scaffold(
           backgroundColor: const Color(0xFF0B0E14),
@@ -369,67 +551,117 @@ class _LiveArchivePreviewPageState
               ),
               IconButton(
                 tooltip: strings.l10n.archiveListView,
-                onPressed: () => setState(() => _comicMode = false),
+                onPressed: () => setState(() {
+                  _comicMode = false;
+                  _comicZoomed = false;
+                }),
                 icon: const Icon(Icons.view_list_outlined),
               ),
             ],
           ),
-          body: PageView.builder(
-            itemCount: imagePages.length,
-            onPageChanged: (index) {
-              setState(() => _comicPageIndex = index);
-              _ensureComicPageWindow(imagePages, index);
-            },
-            itemBuilder: (context, index) {
-              final item = imagePages[index];
-              final bytes = _pageCache[item.name];
-              final err = _pageErrors[item.name];
-              if (err != null) {
-                return Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        err,
-                        style: const TextStyle(color: Colors.white70),
-                        textAlign: TextAlign.center,
+          body: Stack(
+            children: [
+              PageView.builder(
+                controller: pageCtrl,
+                physics: _comicZoomed
+                    ? const NeverScrollableScrollPhysics()
+                    : const BouncingScrollPhysics(),
+                itemCount: imagePages.length,
+                onPageChanged: (index) {
+                  setState(() {
+                    _comicPageIndex = index;
+                    _comicZoomed =
+                        (_comicTransforms[index]?.value.getMaxScaleOnAxis() ??
+                            1.0) >
+                        1.01;
+                  });
+                  _ensureComicPageWindow(imagePages, index);
+                },
+                itemBuilder: (context, index) {
+                  final item = imagePages[index];
+                  final bytes = _pageCache[item.name];
+                  final err = _pageErrors[item.name];
+                  if (err != null) {
+                    return Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            err,
+                            style: const TextStyle(color: Colors.white70),
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 12),
+                          FilledButton(
+                            onPressed: () =>
+                                unawaited(_loadComicPage(item.name)),
+                            child: Text(strings.l10n.retry),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 12),
-                      FilledButton(
-                        onPressed: () => unawaited(_loadComicPage(item.name)),
-                        child: Text(strings.l10n.retry),
+                    );
+                  }
+                  if (bytes == null) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final widthPx =
+                      MediaQuery.sizeOf(context).width *
+                      MediaQuery.devicePixelRatioOf(context);
+                  final cacheWidth = widthPx.round().clamp(1080, 2560);
+                  return InteractiveViewer(
+                    transformationController: _comicTransformFor(index),
+                    minScale: 0.7,
+                    maxScale: 4,
+                    child: Center(
+                      child: Image.memory(
+                        bytes,
+                        cacheWidth: cacheWidth,
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                        semanticLabel:
+                            '${index + 1}/${imagePages.length} ${item.name}',
+                        errorBuilder: (_, _, _) => Text(
+                          strings.l10n.page(
+                            index + 1,
+                            item.name,
+                            formatFileSize(bytes.length),
+                          ),
+                          style: const TextStyle(color: Colors.white70),
+                        ),
                       ),
-                    ],
-                  ),
-                );
-              }
-              if (bytes == null) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              final widthPx =
-                  MediaQuery.sizeOf(context).width *
-                  MediaQuery.devicePixelRatioOf(context);
-              final cacheWidth = widthPx.round().clamp(1080, 2560);
-              return InteractiveViewer(
-                minScale: 0.7,
-                maxScale: 4,
-                child: Center(
-                  child: Image.memory(
-                    bytes,
-                    cacheWidth: cacheWidth,
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, _, _) => Text(
-                      strings.l10n.page(
-                        index + 1,
-                        item.name,
-                        formatFileSize(bytes.length),
-                      ),
-                      style: const TextStyle(color: Colors.white70),
+                    ),
+                  );
+                },
+              ),
+              if (imagePages.length > 1 && safeIdx > 0 && !_comicZoomed)
+                Positioned(
+                  left: 12,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: IconButton.filledTonal(
+                      tooltip: strings.l10n.previousPage,
+                      onPressed: () => _goComicPage(safeIdx - 1, imagePages),
+                      icon: const Icon(Icons.chevron_left_rounded),
                     ),
                   ),
                 ),
-              );
-            },
+              if (imagePages.length > 1 &&
+                  safeIdx + 1 < imagePages.length &&
+                  !_comicZoomed)
+                Positioned(
+                  right: 12,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: IconButton.filledTonal(
+                      tooltip: strings.l10n.nextPage,
+                      onPressed: () => _goComicPage(safeIdx + 1, imagePages),
+                      icon: const Icon(Icons.chevron_right_rounded),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
       );
@@ -449,9 +681,12 @@ class _LiveArchivePreviewPageState
         onRefresh: () => unawaited(_loadEntries(clearCache: true)),
         onOpenComicReader: imagePages.isNotEmpty
             ? () {
+                _comicPageController?.dispose();
+                _comicPageController = PageController(initialPage: 0);
                 setState(() {
                   _comicMode = true;
                   _comicPageIndex = 0;
+                  _comicZoomed = false;
                 });
                 _ensureComicPageWindow(imagePages, 0);
               }

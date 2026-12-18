@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,7 @@ use crate::storage::{
 use crate::transfer::manager::{TransferConfig, TransferManager};
 
 static APP_CORE: OnceLock<Arc<AppCore>> = OnceLock::new();
+static APP_CORE_INIT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Maximum number of remote ZIP/CBZ archives cached in RAM (central directory + proxy URL).
 const MAX_CACHED_ARCHIVES: usize = 8;
@@ -57,6 +59,9 @@ pub struct AppCore {
     pub sidecar: Arc<SidecarManager>,
     /// Cached providers keyed by `server_id` so JWT tokens and singleflight locks persist.
     providers: RwLock<HashMap<String, Arc<dyn StorageProvider>>>,
+    /// Monotonic epoch incremented on any credential/config invalidation so an in-flight
+    /// `provider_for()` build can never overwrite `providers` with stale credentials.
+    provider_epoch: AtomicU64,
     /// In-memory-only server passwords hydrated from OS Keychain (never written to SQLite).
     server_secrets: RwLock<HashMap<String, String>>,
     /// In-memory-only OpenList JWT session tokens hydrated from OS Keychain.
@@ -67,6 +72,11 @@ pub struct AppCore {
     archive_cache: Mutex<VecDeque<((String, String), CachedArchive)>>,
     /// Bounded TTL cache of folders known to have no cover artwork.
     cover_misses: Mutex<HashMap<(String, String), Instant>>,
+    /// Per-directory invalidation generations so stale SWR background refreshes
+    /// started before a delete/rename/move/refresh can never resurrect deleted entries.
+    dir_invalidation_seq: AtomicU64,
+    dir_invalidation_watermark: AtomicU64,
+    dir_invalidation_marks: Mutex<HashMap<(String, String), u64>>,
     /// Pre-warmed host local filesystem roots so sync `list_local_roots` never stalls UI thread.
     cached_local_roots: std::sync::RwLock<Option<Vec<LocalRootEntry>>>,
     /// Tracks active Stale-While-Revalidate background refreshes `(server_id, dir_path)`.
@@ -93,8 +103,13 @@ impl std::fmt::Debug for AppCore {
 }
 
 impl AppCore {
-    /// Initializes the singleton. Calling it twice is a no-op (`Ok(())`).
+    /// Initializes the singleton. Calling it concurrently or twice is a no-op (`Ok(())`)
+    /// and never leaks duplicate proxy listeners.
     pub async fn init(data_dir: &str) -> CoreResult<()> {
+        if APP_CORE.get().is_some() {
+            return Ok(());
+        }
+        let _init_guard = APP_CORE_INIT_LOCK.lock().await;
         if APP_CORE.get().is_some() {
             return Ok(());
         }
@@ -128,11 +143,15 @@ impl AppCore {
             proxy,
             sidecar,
             providers: RwLock::new(HashMap::new()),
+            provider_epoch: AtomicU64::new(0),
             server_secrets: RwLock::new(HashMap::new()),
             server_tokens: RwLock::new(HashMap::new()),
             server_totp_secrets: RwLock::new(HashMap::new()),
             archive_cache: Mutex::new(VecDeque::new()),
             cover_misses: Mutex::new(HashMap::new()),
+            dir_invalidation_seq: AtomicU64::new(0),
+            dir_invalidation_watermark: AtomicU64::new(0),
+            dir_invalidation_marks: Mutex::new(HashMap::new()),
             cached_local_roots: std::sync::RwLock::new(None),
             swr_in_flight: Mutex::new(HashSet::new()),
             dir_updates,
@@ -154,6 +173,9 @@ impl AppCore {
                 match rx_ev.recv().await {
                     Ok(ev) if ev.total < 0 => {
                         core_ev
+                            .bump_dir_cache_generation(&ev.server_id, &ev.path)
+                            .await;
+                        core_ev
                             .invalidate_cover_misses_prefix(&ev.server_id, &ev.path)
                             .await;
                         core_ev
@@ -162,7 +184,9 @@ impl AppCore {
                     }
                     Ok(_) => {}
                     Err(broadcast::error::RecvError::Lagged(_)) => {
+                        core_ev.bump_all_dir_cache_generations().await;
                         core_ev.clear_all_cover_misses().await;
+                        let _ = core_ev.clear_archive_cache().await;
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
@@ -283,9 +307,40 @@ impl AppCore {
                 .or_insert_with(|| Arc::clone(&local));
             return Ok(Arc::clone(entry));
         }
-        if let Some(cached) = self.providers.read().await.get(server_id).cloned() {
-            return Ok(cached);
+        for _attempt in 0..3 {
+            if let Some(cached) = self.providers.read().await.get(server_id).cloned() {
+                return Ok(cached);
+            }
+            let epoch_before = self.provider_epoch.load(Ordering::SeqCst);
+            let mut config = self
+                .db
+                .get_server(server_id)?
+                .ok_or_else(|| CoreError::NotFound(format!("server {server_id}")))?;
+            if let Some(secret) = self.server_secrets.read().await.get(server_id) {
+                if !secret.is_empty() {
+                    config.password = secret.clone();
+                }
+            }
+            let initial_token = self.server_tokens.read().await.get(server_id).cloned();
+            let totp_secret = self
+                .server_totp_secrets
+                .read()
+                .await
+                .get(server_id)
+                .cloned();
+            let built = self.build_provider_with_auth(&config, initial_token, totp_secret)?;
+            let mut cache = self.providers.write().await;
+            if self.provider_epoch.load(Ordering::SeqCst) != epoch_before {
+                // Credentials or site config changed concurrently while we were building;
+                // never poison the cache with a stale provider.
+                continue;
+            }
+            let entry = cache
+                .entry(server_id.to_string())
+                .or_insert_with(|| Arc::clone(&built));
+            return Ok(Arc::clone(entry));
         }
+        // Final fallback under rare sustained concurrent mutation: build fresh without caching stale state.
         let mut config = self
             .db
             .get_server(server_id)?
@@ -302,12 +357,7 @@ impl AppCore {
             .await
             .get(server_id)
             .cloned();
-        let built = self.build_provider_with_auth(&config, initial_token, totp_secret)?;
-        let mut cache = self.providers.write().await;
-        let entry = cache
-            .entry(server_id.to_string())
-            .or_insert_with(|| Arc::clone(&built));
-        Ok(Arc::clone(entry))
+        self.build_provider_with_auth(&config, initial_token, totp_secret)
     }
 
     /// Looks up a previously peeked archive's Central Directory + proxy stream,
@@ -368,13 +418,50 @@ impl AppCore {
 
     /// Evicts a cached provider after its configuration or credentials change.
     pub async fn invalidate_provider(&self, server_id: &str) {
-        self.providers.write().await.remove(server_id);
+        {
+            let mut cache = self.providers.write().await;
+            self.provider_epoch.fetch_add(1, Ordering::SeqCst);
+            cache.remove(server_id);
+        }
         let mut archives = self.archive_cache.lock().await;
         archives.retain(|((sid, _), _)| sid != server_id);
         self.cover_misses
             .lock()
             .await
             .retain(|(sid, _), _| sid != server_id);
+    }
+
+    /// Advances the invalidation generation for `(server_id, dir_prefix)` so any
+    /// in-flight SWR refresh started earlier cannot overwrite fresh mutations.
+    pub async fn bump_dir_cache_generation(&self, server_id: &str, dir_prefix: &str) {
+        let norm = crate::models::normalize_virtual_path(dir_prefix);
+        let seq = self.dir_invalidation_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut marks = self.dir_invalidation_marks.lock().await;
+        if marks.len() >= 512 {
+            self.dir_invalidation_watermark.store(seq, Ordering::SeqCst);
+            marks.clear();
+        }
+        marks.insert((server_id.to_string(), norm), seq);
+    }
+
+    /// Advances the global directory invalidation watermark (e.g., on clear-all or event lag).
+    pub async fn bump_all_dir_cache_generations(&self) {
+        let seq = self.dir_invalidation_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        self.dir_invalidation_watermark.store(seq, Ordering::SeqCst);
+        self.dir_invalidation_marks.lock().await.clear();
+    }
+
+    /// Reads the effective invalidation generation for `(server_id, dir_path)`.
+    pub async fn current_dir_cache_generation(&self, server_id: &str, dir_path: &str) -> u64 {
+        let norm = crate::models::normalize_virtual_path(dir_path);
+        let mut gen = self.dir_invalidation_watermark.load(Ordering::SeqCst);
+        let marks = self.dir_invalidation_marks.lock().await;
+        for ((sid, prefix), &seq) in marks.iter() {
+            if sid == server_id && Self::path_matches_prefix(&norm, prefix) && seq > gen {
+                gen = seq;
+            }
+        }
+        gen
     }
 
     /// Returns `true` if `(server_id, dir_path)` recently failed cover discovery.
@@ -470,6 +557,17 @@ impl AppCore {
     pub async fn clear_pairing_server(&self) {
         if let Some(old) = self.pairing_server.lock().await.take() {
             old.shutdown();
+        }
+    }
+
+    /// Stops and clears the active pairing server ONLY if it is the exact `target` instance,
+    /// preventing a finishing older pairing task from tearing down a newly restarted session.
+    pub async fn clear_pairing_server_if_same(&self, target: &Arc<PairingServer>) {
+        let mut guard = self.pairing_server.lock().await;
+        if guard.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, target)) {
+            if let Some(old) = guard.take() {
+                old.shutdown();
+            }
         }
     }
 

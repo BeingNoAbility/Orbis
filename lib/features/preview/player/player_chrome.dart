@@ -93,8 +93,8 @@ class PlayerTopBar extends ConsumerWidget {
           borderRadius: AppTheme.radiusLg,
           enableBlur: !isTv,
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          child: SizedBox(
-            height: 44,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
             child: Row(
               children: [
                 TvFocusableSurface(
@@ -121,7 +121,7 @@ class PlayerTopBar extends ConsumerWidget {
                   onFocusChange: (f) {
                     if (f) onFocusActivity?.call();
                   },
-                  onPressed: () => Navigator.of(context).maybePop(),
+                  onPressed: () => Navigator.of(context).pop(),
                   builder: (_, focused) => Center(
                     child: Icon(
                       Icons.arrow_back_rounded,

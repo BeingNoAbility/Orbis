@@ -57,15 +57,6 @@ android {
 
     buildTypes {
         release {
-            val isTaggedCiRelease =
-                System.getenv("CI") == "true" &&
-                (System.getenv("GITHUB_REF") ?: "").startsWith("refs/tags/v")
-            if (isTaggedCiRelease && !hasReleaseKeystore) {
-                throw GradleException(
-                    "Orbis release build aborted: release keystore is required for tagged CI releases " +
-                    "(configure ANDROID_KEYSTORE_FILE / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD or android/key.properties)."
-                )
-            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -78,6 +69,31 @@ android {
                 signingConfigs.getByName("debug")
             }
         }
+    }
+}
+
+// Fail fast before compiling when a tagged CI build packages or signs a Release
+// APK/AAB without a release keystore, while still allowing tag-dispatched CI
+// checks (`compileReleaseKotlin` + `testDebugUnitTest`) to run without secrets.
+val appProjectPath = project.path
+gradle.taskGraph.whenReady {
+    val isTaggedCiRelease =
+        System.getenv("CI") == "true" &&
+        (System.getenv("GITHUB_REF") ?: "").startsWith("refs/tags/v")
+    val packagesReleaseArtifact = allTasks.any { task ->
+        task.project.path == appProjectPath && (
+            task.name.equals("validateSigningRelease", ignoreCase = true) ||
+            task.name.equals("packageRelease", ignoreCase = true) ||
+            task.name.equals("assembleRelease", ignoreCase = true) ||
+            task.name.equals("bundleRelease", ignoreCase = true) ||
+            task.name.equals("signReleaseBundle", ignoreCase = true)
+        )
+    }
+    if (isTaggedCiRelease && packagesReleaseArtifact && !hasReleaseKeystore) {
+        throw GradleException(
+            "Orbis release build aborted: release keystore is required for tagged CI releases " +
+            "(configure ANDROID_KEYSTORE_FILE / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD or android/key.properties)."
+        )
     }
 }
 
@@ -103,6 +119,8 @@ dependencies {
     // - Full libass SSA/ASS subtitle rendering (incl. MKV embedded fonts) & offset delay
     // - FFmpeg software video fallback (Hi10P) & rare-container demuxing
     implementation("io.github.anilbeesetti:nextlib-media3ext:$media3Version-0.19.0")
+
+    testImplementation("junit:junit:4.13.2")
 }
 
 flutter {

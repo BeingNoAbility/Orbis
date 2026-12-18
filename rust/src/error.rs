@@ -72,12 +72,15 @@ impl From<std::io::Error> for CoreError {
 
 impl From<reqwest::Error> for CoreError {
     fn from(value: reqwest::Error) -> Self {
-        if value.is_timeout() {
-            CoreError::Network(format!("request timed out: {value}"))
-        } else if value.is_connect() {
-            CoreError::Network(format!("connection failed: {value}"))
+        let is_timeout = value.is_timeout();
+        let is_connect = value.is_connect();
+        let sanitized = value.without_url();
+        if is_timeout {
+            CoreError::Network(format!("request timed out: {sanitized}"))
+        } else if is_connect {
+            CoreError::Network(format!("connection failed: {sanitized}"))
         } else {
-            CoreError::Network(value.to_string())
+            CoreError::Network(sanitized.to_string())
         }
     }
 }
