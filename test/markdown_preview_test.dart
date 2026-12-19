@@ -2,16 +2,19 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/preview/markdown_document.dart';
 import 'package:orbis/features/preview/markdown_preview_view.dart';
 import 'package:orbis/features/preview/text_preview_page.dart';
@@ -1014,7 +1017,7 @@ final superLongLine = "${'x' * 160}";
     );
 
     testWidgets(
-      'Android TV mode excludes interactive controls from focus and preserves D-pad scrolling',
+      'Android TV mode skips SelectionArea, exposes focusable TV top bar & banner, keeps copy-code excluded, and preserves D-pad scrolling',
       (tester) async {
         final longMd = StringBuffer('# TV Scroll Test\n\n');
         longMd.writeln('![Remote](https://example.com/banner.png)\n');
@@ -1070,18 +1073,36 @@ final superLongLine = "${'x' * 160}";
           return false;
         }
 
-        expect(
-          hasActiveExcludeFocusAncestor(
-            find.byKey(const ValueKey<String>('markdown-mode-toggle')),
-          ),
-          isTrue,
+        // TV skips SelectionArea and GPU BackdropFilter blur.
+        expect(find.byType(SelectionArea), findsNothing);
+        expect(find.byType(BackdropFilter), findsNothing);
+
+        // Top-bar Back, mode toggle, and remote-image CTA are focusable
+        // TvFocusableSurface controls (never blocked by ExcludeFocus).
+        final backFinder = find.byKey(
+          const ValueKey<String>('text-preview-back'),
         );
-        expect(
-          hasActiveExcludeFocusAncestor(
-            find.byKey(const ValueKey<String>('markdown-load-remote-images')),
-          ),
-          isTrue,
+        final toggleFinder = find.byKey(
+          const ValueKey<String>('markdown-mode-toggle'),
         );
+        final bannerBtnFinder = find.byKey(
+          const ValueKey<String>('markdown-load-remote-images'),
+        );
+        expect(backFinder, findsOneWidget);
+        expect(tester.widget(backFinder), isA<TvFocusableSurface>());
+        expect(tester.getSize(backFinder), const Size(40, 40));
+        expect(hasActiveExcludeFocusAncestor(backFinder), isFalse);
+
+        expect(toggleFinder, findsOneWidget);
+        expect(tester.widget(toggleFinder), isA<TvFocusableSurface>());
+        expect(tester.getSize(toggleFinder), const Size(40, 40));
+        expect(hasActiveExcludeFocusAncestor(toggleFinder), isFalse);
+
+        expect(bannerBtnFinder, findsOneWidget);
+        expect(tester.widget(bannerBtnFinder), isA<TvFocusableSurface>());
+        expect(hasActiveExcludeFocusAncestor(bannerBtnFinder), isFalse);
+
+        // Copy-code button remains excluded on TV (no clipboard workflow).
         expect(
           hasActiveExcludeFocusAncestor(
             find.byKey(const ValueKey<String>('markdown-copy-code')),
@@ -2034,6 +2055,1300 @@ final ok = true;
           find.textContaining('UTF-8 Slice', findRichText: true),
           findsOneWidget,
         );
+      },
+    );
+  });
+
+  group('Desktop horizontal scrollbars & Android TV D-pad navigation', () {
+    Future<void> pressKey(WidgetTester tester, LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(key);
+      await tester.sendKeyUpEvent(key);
+      await tester.pump();
+    }
+
+    ScrollableState findVerticalScrollable(
+      WidgetTester tester,
+      String listKey,
+    ) {
+      return tester.state<ScrollableState>(
+        find.descendant(
+          of: find.byKey(ValueKey<String>(listKey)),
+          matching: find.byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          ),
+        ),
+      );
+    }
+
+    Finder horizontalScrollableAncestor(Finder child) {
+      return find.ancestor(
+        of: child,
+        matching: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.right,
+        ),
+      );
+    }
+
+    Finder horizontalScrollbarAncestor(Finder child) {
+      return find.ancestor(of: child, matching: find.byType(Scrollbar)).first;
+    }
+
+    testWidgets(
+      'Desktop wide table & code block show interactive horizontal scrollbars, support thumb drag + Shift+wheel inside SelectionArea, hide on narrow tables, and survive resize without remounting',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+        tester.view.physicalSize = const Size(1024, 960);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final mdDoc =
+            '''
+# Desktop Horizontal Scrollbar Verification
+
+| Col 1 | Col 2 | Col 3 | Col 4 | Col 5 | Col 6 Far Right |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Alpha wide content value one | Beta wide content value two | Gamma wide content value three | Delta wide content value four | Epsilon wide content value five | RightmostCellToken |
+| Row2 Alpha content | Row2 Beta content | Row2 Gamma content | Row2 Delta content | Row2 Epsilon content | RightmostRow2 |
+
+| Short A | Short B |
+| :--- | :--- |
+| Tiny 1 | Tiny 2 |
+
+| MCol1 | MCol2 | MCol3 | MCol4 |
+| :--- | :--- | :--- | :--- |
+| MedValA | MedValB | MedValC | MedValD |
+
+```dart
+final desktopVeryLongHorizontalCodeLine = "${'segment_' * 28}_END_CODE_TOKEN";
+```
+
+${List<String>.generate(25, (i) => 'Trailing paragraph $i to ensure vertical scrolling is available.\n').join('\n')}
+''';
+
+        final repo = _TrackingImageRepository();
+        final container = ProviderContainer(
+          overrides: [
+            coreRepositoryProvider.overrideWithValue(repo),
+            settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+            appStringsProvider.overrideWithValue(
+              const AppStrings(AppLanguage.en),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        container.read(activeServerIdProvider.notifier).select('srv-openlist');
+
+        final previousClient = HttpClientFactory.instance();
+        HttpClientFactory.override(_StringFakeHttpClient.utf8(mdDoc));
+        addTearDown(() => HttpClientFactory.override(previousClient));
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.light().copyWith(platform: TargetPlatform.linux),
+              home: const TextPreviewPage(
+                remotePath: '/Docs/desktop_tables.md',
+                displayName: 'desktop_tables.md',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SelectionArea), findsOneWidget);
+
+        // Identify the wide table, narrow table, and wide code block.
+        final wideTable = find
+            .ancestor(
+              of: find.textContaining('RightmostCellToken', findRichText: true),
+              matching: find.byType(Table),
+            )
+            .first;
+        final narrowTable = find
+            .ancestor(
+              of: find.textContaining('Tiny 1', findRichText: true),
+              matching: find.byType(Table),
+            )
+            .first;
+        final wideCodeText = find.textContaining('END_CODE_TOKEN');
+
+        final wideTableScrollbar = tester.widget<Scrollbar>(
+          horizontalScrollbarAncestor(wideTable),
+        );
+        final narrowTableScrollbar = tester.widget<Scrollbar>(
+          horizontalScrollbarAncestor(narrowTable),
+        );
+        final wideCodeScrollbar = tester.widget<Scrollbar>(
+          horizontalScrollbarAncestor(wideCodeText),
+        );
+
+        expect(wideTableScrollbar.thumbVisibility, isTrue);
+        expect(wideTableScrollbar.trackVisibility, isTrue);
+        expect(wideTableScrollbar.interactive, isTrue);
+
+        expect(narrowTableScrollbar.thumbVisibility, isFalse);
+        expect(narrowTableScrollbar.trackVisibility, isFalse);
+
+        expect(wideCodeScrollbar.thumbVisibility, isTrue);
+        expect(wideCodeScrollbar.trackVisibility, isTrue);
+        expect(wideCodeScrollbar.interactive, isTrue);
+
+        final wideTableScrollable = tester.state<ScrollableState>(
+          horizontalScrollableAncestor(wideTable),
+        );
+        final wideCodeScrollable = tester.state<ScrollableState>(
+          horizontalScrollableAncestor(wideCodeText),
+        );
+        final verticalScrollable = findVerticalScrollable(
+          tester,
+          'markdown-rendered-list',
+        );
+
+        expect(wideTableScrollable.position.maxScrollExtent, greaterThan(100));
+        expect(wideCodeScrollable.position.maxScrollExtent, greaterThan(100));
+        expect(verticalScrollable.position.pixels, 0.0);
+
+        // 1. Mouse drag on the horizontal scrollbar thumb inside SelectionArea.
+        final scrollbarBox = tester.getRect(
+          horizontalScrollbarAncestor(wideTable),
+        );
+        final thumbStart = Offset(
+          scrollbarBox.left + 40,
+          scrollbarBox.bottom - 5,
+        );
+        final mouseDrag = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+        );
+        await mouseDrag.addPointer(location: thumbStart);
+        await tester.pump();
+        await mouseDrag.down(thumbStart);
+        await tester.pump();
+        await mouseDrag.moveBy(const Offset(180, 0));
+        await tester.pump();
+        await mouseDrag.up();
+        await tester.pumpAndSettle();
+        await mouseDrag.removePointer();
+
+        final afterThumbDrag = wideTableScrollable.position.pixels;
+        expect(afterThumbDrag, greaterThan(0.0));
+        expect(verticalScrollable.position.pixels, 0.0);
+
+        // 2. Native Shift + vertical mouse wheel scrolls table horizontally
+        //    without triggering vertical page scroll.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        final wheelTarget = scrollbarBox.center;
+        tester.binding.handlePointerEvent(
+          PointerScrollEvent(
+            position: wheelTarget,
+            kind: PointerDeviceKind.mouse,
+            scrollDelta: const Offset(0, 120),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pump();
+
+        expect(
+          wideTableScrollable.position.pixels,
+          greaterThan(afterThumbDrag),
+        );
+        expect(verticalScrollable.position.pixels, 0.0);
+
+        // 3. Can scroll all the way to the rightmost column cleanly.
+        wideTableScrollable.position.jumpTo(
+          wideTableScrollable.position.maxScrollExtent,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          wideTableScrollable.position.pixels,
+          wideTableScrollable.position.maxScrollExtent,
+        );
+
+        // 4. Text drag selection inside SelectionArea still works cleanly.
+        final selectDrag = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+        );
+        final cellPos = Offset(scrollbarBox.left + 32, scrollbarBox.top + 18);
+        await selectDrag.addPointer(location: cellPos);
+        await tester.pump();
+        await selectDrag.down(cellPos);
+        await tester.pump();
+        await selectDrag.moveBy(const Offset(120, 0));
+        await tester.pump();
+        await selectDrag.up();
+        await tester.pumpAndSettle();
+        await selectDrag.removePointer();
+        expect(tester.takeException(), isNull);
+
+        // 5. Window resize transitions a medium table cleanly across
+        //    fits (false) -> overflows (true) -> fits (false) without ever
+        //    unmounting SingleChildScrollView, and preserves scroll offset.
+        final mediumTable = find
+            .ancestor(
+              of: find.textContaining('MedValA', findRichText: true),
+              matching: find.byType(Table),
+            )
+            .first;
+        final mediumStateBefore = tester.state<ScrollableState>(
+          horizontalScrollableAncestor(mediumTable),
+        );
+        expect(
+          tester
+              .widget<Scrollbar>(horizontalScrollbarAncestor(mediumTable))
+              .thumbVisibility,
+          isFalse,
+        );
+
+        final wideStateBeforeResize = wideTableScrollable;
+        tester.view.physicalSize = const Size(440, 960);
+        await tester.pumpAndSettle();
+        final wideStateAfterShrink = tester.state<ScrollableState>(
+          horizontalScrollableAncestor(wideTable),
+        );
+        final mediumStateWhenOverflow = tester.state<ScrollableState>(
+          horizontalScrollableAncestor(mediumTable),
+        );
+        expect(identical(wideStateBeforeResize, wideStateAfterShrink), isTrue);
+        expect(identical(mediumStateBefore, mediumStateWhenOverflow), isTrue);
+        expect(
+          tester
+              .widget<Scrollbar>(horizontalScrollbarAncestor(mediumTable))
+              .thumbVisibility,
+          isTrue,
+        );
+        expect(
+          tester
+              .widget<Scrollbar>(horizontalScrollbarAncestor(mediumTable))
+              .trackVisibility,
+          isTrue,
+        );
+
+        // Scroll wide table horizontally, resize slightly (still overflowing) ->
+        // keeps state and scroll offset; resize back to 1024 -> medium table
+        // hides scrollbar again without remounting.
+        wideStateAfterShrink.position.jumpTo(140);
+        await tester.pump();
+        tester.view.physicalSize = const Size(640, 960);
+        await tester.pumpAndSettle();
+        final wideStateAfterWiden = tester.state<ScrollableState>(
+          horizontalScrollableAncestor(wideTable),
+        );
+        expect(identical(wideStateAfterShrink, wideStateAfterWiden), isTrue);
+        expect(wideStateAfterWiden.position.pixels, closeTo(140, 1.0));
+
+        tester.view.physicalSize = const Size(1024, 960);
+        await tester.pumpAndSettle();
+        expect(
+          identical(
+            mediumStateBefore,
+            tester.state<ScrollableState>(
+              horizontalScrollableAncestor(mediumTable),
+            ),
+          ),
+          isTrue,
+        );
+        expect(
+          tester
+              .widget<Scrollbar>(horizontalScrollbarAncestor(mediumTable))
+              .thumbVisibility,
+          isFalse,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Android TV D-pad scrolls tall 40-row wide table & wide code block horizontally via viewport intersection, and never hijacks Left/Right to top bar',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 720);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final buf = StringBuffer('# TV Wide Table Reading\n\n');
+        for (var i = 0; i < 12; i++) {
+          buf.writeln(
+            'Intro paragraph $i before any wide table enters the TV viewport.\n',
+          );
+        }
+        buf.writeln(
+          '| Column One | Column Two | Column Three | Column Four | Column Five | Column Six Far |',
+        );
+        buf.writeln('| :--- | :--- | :--- | :--- | :--- | :--- |');
+        for (var r = 0; r < 40; r++) {
+          buf.writeln(
+            '| TallRow$r Alpha cell text | TallRow$r Beta cell text | TallRow$r Gamma cell text | TallRow$r Delta cell text | TallRow$r Epsilon cell text | TallRow$r RightEnd |',
+          );
+        }
+        buf.writeln();
+        buf.writeln('```dart');
+        buf.writeln(
+          'final shortCodeBlockAfterTallTable = "${'wide_token_' * 22}_CODE_END";',
+        );
+        buf.writeln('```\n');
+        for (var i = 0; i < 20; i++) {
+          buf.writeln(
+            'Footer paragraph $i well below both the wide table and wide code block.\n',
+          );
+        }
+
+        final repo = _TrackingImageRepository();
+        final container = ProviderContainer(
+          overrides: [
+            coreRepositoryProvider.overrideWithValue(repo),
+            settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+            formFactorOverrideProvider.overrideWithValue(AppFormFactor.tv),
+            appStringsProvider.overrideWithValue(
+              const AppStrings(AppLanguage.en),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        container.read(activeServerIdProvider.notifier).select('srv-openlist');
+
+        final previousClient = HttpClientFactory.instance();
+        HttpClientFactory.override(_StringFakeHttpClient.utf8(buf.toString()));
+        addTearDown(() => HttpClientFactory.override(previousClient));
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: const TextPreviewPage(
+                remotePath: '/TV/wide_table.md',
+                displayName: 'wide_table.md',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Initial focus lands on body reading pane.
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-body',
+        );
+
+        // At top (no wide block visible), Left/Right are clamped without
+        // unexpectedly jumping focus to the top bar; holding ArrowUp repeat at
+        // offset 0 also stays clamped instead of overshooting to top bar.
+        await pressKey(tester, LogicalKeyboardKey.arrowLeft);
+        await pressKey(tester, LogicalKeyboardKey.arrowRight);
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pump();
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-body',
+        );
+
+        // Scroll down until BOTH the bottom portion of the tall 40-row wide
+        // table AND the short wide code block right below it are on screen,
+        // with the tall table still occupying most of the viewport.
+        final vertical = findVerticalScrollable(
+          tester,
+          'markdown-rendered-list',
+        );
+        final listRect = tester.getRect(
+          find.byKey(const ValueKey<String>('markdown-rendered-list')),
+        );
+        var foundOverlapFrame = false;
+        for (var step = 0; step < 30; step++) {
+          await pressKey(tester, LogicalKeyboardKey.arrowDown);
+          await tester.pump();
+          final codeFinder = find.textContaining('CODE_END');
+          final tableFinder = find.byType(Table);
+          if (codeFinder.evaluate().isNotEmpty &&
+              tableFinder.evaluate().isNotEmpty) {
+            final tableRect = tester.getRect(
+              horizontalScrollableAncestor(tableFinder.first),
+            );
+            final codeRect = tester.getRect(
+              horizontalScrollableAncestor(codeFinder.first),
+            );
+            final tableVisible =
+                (tableRect.bottom.clamp(listRect.top, listRect.bottom) -
+                tableRect.top.clamp(listRect.top, listRect.bottom));
+            final codeVisible =
+                (codeRect.bottom.clamp(listRect.top, listRect.bottom) -
+                codeRect.top.clamp(listRect.top, listRect.bottom));
+            if (tableVisible > 250 && codeVisible >= 24) {
+              foundOverlapFrame = true;
+              break;
+            }
+          }
+        }
+        expect(foundOverlapFrame, isTrue);
+
+        final tableScrollable = tester.state<ScrollableState>(
+          horizontalScrollableAncestor(find.byType(Table).first),
+        );
+        final codeScrollable = tester.state<ScrollableState>(
+          horizontalScrollableAncestor(find.textContaining('CODE_END')),
+        );
+        expect(tableScrollable.position.pixels, 0.0);
+        expect(codeScrollable.position.pixels, 0.0);
+
+        // Active tall table highlights its horizontal scrollbar thumb with
+        // AppTheme.focusRing, while the inactive peeking code block does not.
+        Color? thumbColorFor(Finder target) {
+          final theme = tester.widget<ScrollbarTheme>(
+            find
+                .ancestor(of: target, matching: find.byType(ScrollbarTheme))
+                .first,
+          );
+          return theme.data.thumbColor?.resolve(const <WidgetState>{});
+        }
+
+        expect(thumbColorFor(find.byType(Table).first), AppTheme.focusRing);
+        expect(
+          thumbColorFor(find.textContaining('CODE_END')),
+          isNot(AppTheme.focusRing),
+        );
+
+        // Pressing ArrowRight (and holding KeyRepeatEvent) must scroll the tall
+        // 40-row table (whose clipped visible intersection dominates the
+        // viewport), NOT the short peeking code block at the bottom.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        expect(tableScrollable.position.pixels, closeTo(180.0, 0.1));
+        expect(codeScrollable.position.pixels, 0.0);
+
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        expect(tableScrollable.position.pixels, greaterThan(180.0));
+        expect(codeScrollable.position.pixels, 0.0);
+
+        await pressKey(tester, LogicalKeyboardKey.arrowLeft);
+        await pressKey(tester, LogicalKeyboardKey.arrowLeft);
+        expect(tableScrollable.position.pixels, 0.0);
+
+        // Scroll further down until the tall table leaves the viewport and the
+        // short wide code block is centered -> ArrowRight now scrolls code and
+        // highlights the code block's horizontal scrollbar thumb.
+        for (var step = 0; step < 8; step++) {
+          await pressKey(tester, LogicalKeyboardKey.arrowDown);
+          await tester.pump();
+          final tableFinder = find.byType(Table);
+          final tableStillVisible =
+              tableFinder.evaluate().isNotEmpty &&
+              tester.getRect(tableFinder.first).bottom > listRect.top + 24;
+          if (!tableStillVisible &&
+              find.textContaining('CODE_END').evaluate().isNotEmpty) {
+            break;
+          }
+        }
+        await tester.pump();
+        expect(
+          thumbColorFor(find.textContaining('CODE_END')),
+          AppTheme.focusRing,
+        );
+        await pressKey(tester, LogicalKeyboardKey.arrowRight);
+        expect(codeScrollable.position.pixels, greaterThan(0.0));
+
+        // Scroll past both to footer paragraphs -> Left/Right stay clamped on body.
+        vertical.position.jumpTo(vertical.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        await pressKey(tester, LogicalKeyboardKey.arrowLeft);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-body',
+        );
+      },
+    );
+
+    testWidgets(
+      'Android TV deterministic two-zone focus: top-up to banner & top bar, banner load returns focus, toggle keeps focus, mid-doc Select preserves scroll, Back pops, and null-focus recovers cleanly',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 720);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final requestedUris = <Uri>[];
+        debugNetworkImageHttpClientProvider = () =>
+            _FakePngHttpClient(requestedUris);
+        addTearDown(() => debugNetworkImageHttpClientProvider = null);
+
+        final doc = StringBuffer('# TV Full Focus Flow\n\n');
+        doc.writeln('![RemoteBanner](https://example.com/tv_hero.png)\n');
+        for (var i = 0; i < 45; i++) {
+          doc.writeln('Paragraph $i in TV focus verification document.\n');
+        }
+
+        final repo = _TrackingImageRepository();
+        final container = ProviderContainer(
+          overrides: [
+            coreRepositoryProvider.overrideWithValue(repo),
+            settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+            nativeAndroidTvProvider.overrideWithValue(true),
+            appStringsProvider.overrideWithValue(
+              const AppStrings(AppLanguage.en),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        container.read(activeServerIdProvider.notifier).select('srv-openlist');
+
+        final previousClient = HttpClientFactory.instance();
+        HttpClientFactory.override(_StringFakeHttpClient.utf8(doc.toString()));
+        addTearDown(() => HttpClientFactory.override(previousClient));
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: Center(
+                    child: ElevatedButton(
+                      key: const ValueKey<String>('open-preview'),
+                      onPressed: () {
+                        Navigator.of(context).push<void>(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const TextPreviewPage(
+                              remotePath: '/TV/focus.md',
+                              displayName: 'focus.md',
+                            ),
+                          ),
+                        );
+                      },
+                      child: const Text('Open'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey<String>('open-preview')));
+        await tester.pumpAndSettle();
+
+        // 1. Initial focus lands on body.
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-body',
+        );
+
+        // 2. At top (offset == 0), ArrowUp moves sequentially:
+        //    body -> remote-image banner -> top-bar Back.
+        await pressKey(tester, LogicalKeyboardKey.arrowUp);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-banner',
+        );
+        await pressKey(tester, LogicalKeyboardKey.arrowUp);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-back',
+        );
+
+        // ArrowDown from top bar at top returns to remote-image banner.
+        await pressKey(tester, LogicalKeyboardKey.arrowDown);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-banner',
+        );
+
+        // Pressing Select on remote-image banner loads images and hands focus
+        // safely back to body before the banner unmounts (zero dangling focus).
+        await pressKey(tester, LogicalKeyboardKey.select);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey<String>('markdown-remote-image-banner')),
+          findsNothing,
+        );
+        expect(
+          requestedUris.any(
+            (u) => u.toString() == 'https://example.com/tv_hero.png',
+          ),
+          isTrue,
+        );
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-body',
+        );
+
+        // 3. With banner gone, ArrowUp at top focuses Back; ArrowRight focuses
+        //    Toggle; Select switches to source view & keeps focus on Toggle.
+        await pressKey(tester, LogicalKeyboardKey.arrowUp);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-back',
+        );
+        // Clamp left at Back.
+        await pressKey(tester, LogicalKeyboardKey.arrowLeft);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-back',
+        );
+
+        await pressKey(tester, LogicalKeyboardKey.arrowRight);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-toggle',
+        );
+        // Clamp right at Toggle.
+        await pressKey(tester, LogicalKeyboardKey.arrowRight);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-toggle',
+        );
+
+        await pressKey(tester, LogicalKeyboardKey.select);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey<String>('text-source-list')),
+          findsOneWidget,
+        );
+        expect(find.byType(SelectionArea), findsNothing);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-toggle',
+        );
+
+        // ArrowDown from Toggle enters source body and scrolls source text.
+        await pressKey(tester, LogicalKeyboardKey.arrowDown);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-body',
+        );
+        await pressKey(tester, LogicalKeyboardKey.arrowDown);
+        expect(
+          findVerticalScrollable(tester, 'text-source-list').position.pixels,
+          closeTo(160.0, 0.1),
+        );
+
+        // Switch back to rendered Markdown view via Select shortcut -> Toggle.
+        await pressKey(tester, LogicalKeyboardKey.select);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-toggle',
+        );
+        await pressKey(tester, LogicalKeyboardKey.select);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey<String>('markdown-rendered-list')),
+          findsOneWidget,
+        );
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-toggle',
+        );
+
+        // 4. Return to body (stepping past the freshly mounted remote banner at
+        //    offset == 0), scroll mid-document, press Select to enter top bar,
+        //    then press ArrowDown -> skips banner because offset > 24.0 and
+        //    returns straight to body with exact scroll offset preserved.
+        await pressKey(tester, LogicalKeyboardKey.arrowDown);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-banner',
+        );
+        await pressKey(tester, LogicalKeyboardKey.arrowDown);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-body',
+        );
+        for (var i = 0; i < 3; i++) {
+          await pressKey(tester, LogicalKeyboardKey.arrowDown);
+        }
+        final renderedScroll = findVerticalScrollable(
+          tester,
+          'markdown-rendered-list',
+        );
+        final savedOffset = renderedScroll.position.pixels;
+        expect(savedOffset, closeTo(480.0, 0.1));
+
+        await pressKey(tester, LogicalKeyboardKey.select);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-toggle',
+        );
+        await pressKey(tester, LogicalKeyboardKey.arrowDown);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-body',
+        );
+        expect(renderedScroll.position.pixels, closeTo(savedOffset, 0.1));
+
+        // 5a. Simulate focus dropping to page FocusScope -> pressing ArrowDown
+        //     automatically restores focus to body and scrolls exactly 1 step.
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pump();
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-scope',
+        );
+
+        await pressKey(tester, LogicalKeyboardKey.arrowDown);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-body',
+        );
+        expect(
+          renderedScroll.position.pixels,
+          closeTo(savedOffset + 160.0, 0.1),
+        );
+
+        // 5b. Simulate focus escaping completely above page FocusScope (e.g.
+        //     to route/root scope) -> HardwareKeyboard recovery restores body
+        //     focus and scrolls exactly 1 step without double-handling.
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pump();
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pump();
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          isNot('text-preview-body'),
+        );
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          isNot('text-preview-scope'),
+        );
+
+        await pressKey(tester, LogicalKeyboardKey.arrowDown);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-body',
+        );
+        expect(
+          renderedScroll.position.pixels,
+          closeTo(savedOffset + 320.0, 0.1),
+        );
+
+        // 6. Jump to top bar via ContextMenu, move left to Back, press Select
+        //    -> pops back to home route cleanly.
+        await pressKey(tester, LogicalKeyboardKey.contextMenu);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-toggle',
+        );
+        await pressKey(tester, LogicalKeyboardKey.arrowLeft);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-back',
+        );
+        await pressKey(tester, LogicalKeyboardKey.select);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey<String>('open-preview')),
+          findsOneWidget,
+        );
+        expect(find.byType(TextPreviewPage), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'Android TV plain .txt preview focuses Back cleanly without Markdown toggle button',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 720);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final repo = _TrackingImageRepository();
+        final container = ProviderContainer(
+          overrides: [
+            coreRepositoryProvider.overrideWithValue(repo),
+            settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+            nativeAndroidTvProvider.overrideWithValue(true),
+            appStringsProvider.overrideWithValue(
+              const AppStrings(AppLanguage.en),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        container.read(activeServerIdProvider.notifier).select('srv-openlist');
+
+        final previousClient = HttpClientFactory.instance();
+        HttpClientFactory.override(
+          _StringFakeHttpClient.utf8(
+            List<String>.generate(60, (i) => 'Plain log line $i').join('\n'),
+          ),
+        );
+        addTearDown(() => HttpClientFactory.override(previousClient));
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: const TextPreviewPage(
+                remotePath: '/Logs/app.txt',
+                displayName: 'app.txt',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey<String>('markdown-mode-toggle')),
+          findsNothing,
+        );
+        expect(find.byType(SelectionArea), findsNothing);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-body',
+        );
+
+        // Select shortcut focuses Back (only top-bar button); ArrowRight clamps.
+        await pressKey(tester, LogicalKeyboardKey.select);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-back',
+        );
+        await pressKey(tester, LogicalKeyboardKey.arrowRight);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-back',
+        );
+
+        // ArrowDown returns to body and scrolls source text.
+        await pressKey(tester, LogicalKeyboardKey.arrowDown);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'text-preview-body',
+        );
+        await pressKey(tester, LogicalKeyboardKey.arrowDown);
+        expect(
+          findVerticalScrollable(tester, 'text-source-list').position.pixels,
+          closeTo(160.0, 0.1),
+        );
+      },
+    );
+
+    testWidgets(
+      'Desktop scrollbar track click after active SelectionArea selection, Shift+wheel on code block, plain wheel vertical scroll, and mobile Theme.platform override',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        tester.view.physicalSize = const Size(1024, 960);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final mdDoc =
+            '''
+# Desktop Track & Platform Regression
+
+| Col 1 | Col 2 | Col 3 | Col 4 | Col 5 | Col 6 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Alpha wide content value one | Beta wide content value two | Gamma wide content value three | Delta wide content value four | Epsilon wide content value five | RightmostTrackCell |
+
+```dart
+final desktopLongCodeLine = "${'segment_' * 28}_CODE_WHEEL_END";
+```
+
+${List<String>.generate(30, (i) => 'Trailing paragraph $i for vertical wheel scroll.\n').join('\n')}
+''';
+
+        final doc = await parseMarkdownDocument(mdDoc, truncated: false);
+        final scrollController = ScrollController();
+        addTearDown(scrollController.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light().copyWith(platform: TargetPlatform.linux),
+            home: Scaffold(
+              body: OrbisMarkdownView(
+                document: doc,
+                scrollController: scrollController,
+                docPath: '/Docs/track.md',
+                serverId: 'srv-openlist',
+                localRoots: const <LocalRootEntry>[],
+                isAndroid: false,
+                isTv: false,
+                strings: const AppStrings(AppLanguage.en),
+                resolvePassthroughUrl: (p) async => 'http://127.0.0.1/$p',
+                onLinkTap: (_) async {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final tableFinder = find.byType(Table).first;
+        final tableSbFinder = horizontalScrollbarAncestor(tableFinder);
+        final tableScrollable = tester.state<ScrollableState>(
+          horizontalScrollableAncestor(tableFinder),
+        );
+        final codeScrollable = tester.state<ScrollableState>(
+          horizontalScrollableAncestor(find.textContaining('CODE_WHEEL_END')),
+        );
+        final sbRect = tester.getRect(tableSbFinder);
+
+        // 1. Establish an active text selection inside SelectionArea first.
+        final selDrag = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+        );
+        final cellStart = Offset(sbRect.left + 20, sbRect.top + 16);
+        await selDrag.addPointer(location: cellStart);
+        await tester.pump();
+        await selDrag.down(cellStart);
+        await tester.pump();
+        await selDrag.moveBy(const Offset(100, 0));
+        await tester.pump();
+        await selDrag.up();
+        await tester.pumpAndSettle();
+        await selDrag.removePointer();
+
+        // 2. Click on the horizontal scrollbar track (right of thumb) -> pages right.
+        final trackTap = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+        );
+        final trackPoint = Offset(sbRect.right - 24, sbRect.bottom - 5);
+        await trackTap.addPointer(location: trackPoint);
+        await tester.pump();
+        await trackTap.down(trackPoint);
+        await tester.pump(const Duration(milliseconds: 20));
+        await trackTap.up();
+        await tester.pumpAndSettle();
+        await trackTap.removePointer();
+        expect(tableScrollable.position.pixels, greaterThan(0.0));
+
+        tableScrollable.position.jumpTo(0);
+        await tester.pumpAndSettle();
+
+        // 3. Plain vertical wheel (no Shift) over wide table scrolls page vertically.
+        tester.binding.handlePointerEvent(
+          PointerScrollEvent(
+            position: sbRect.center,
+            kind: PointerDeviceKind.mouse,
+            scrollDelta: const Offset(0, 120),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(scrollController.offset, greaterThan(0.0));
+        expect(tableScrollable.position.pixels, 0.0);
+
+        // 4. Shift + vertical wheel over wide code block scrolls code horizontally.
+        final verticalBeforeCodeWheel = scrollController.offset;
+        final codeSbRect = tester.getRect(
+          horizontalScrollbarAncestor(find.textContaining('CODE_WHEEL_END')),
+        );
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        tester.binding.handlePointerEvent(
+          PointerScrollEvent(
+            position: codeSbRect.center,
+            kind: PointerDeviceKind.mouse,
+            scrollDelta: const Offset(0, 120),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pump();
+        expect(codeScrollable.position.pixels, greaterThan(0.0));
+        expect(scrollController.offset, closeTo(verticalBeforeCodeWheel, 0.1));
+
+        // 5. Explicit mobile Theme.platform hides desktop track even on Linux host.
+        tester.view.physicalSize = const Size(420, 800);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light().copyWith(platform: TargetPlatform.android),
+            home: Scaffold(
+              body: OrbisMarkdownView(
+                document: doc,
+                scrollController: scrollController,
+                docPath: '/Docs/track.md',
+                serverId: 'srv-openlist',
+                localRoots: const <LocalRootEntry>[],
+                isAndroid: true,
+                isTv: false,
+                strings: const AppStrings(AppLanguage.en),
+                resolvePassthroughUrl: (p) async => 'http://127.0.0.1/$p',
+                onLinkTap: (_) async {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        scrollController.jumpTo(0);
+        await tester.pumpAndSettle();
+
+        final mobileSb = tester.widget<Scrollbar>(
+          horizontalScrollbarAncestor(find.byType(Table).first),
+        );
+        expect(mobileSb.thumbVisibility, isTrue);
+        expect(mobileSb.trackVisibility, isFalse);
+      },
+    );
+
+    testWidgets(
+      'TV OrbisMarkdownHorizontalRegistry safely defers activeToken updates on scroller dispose, viewport detach, registry swap, and viewport height shrink',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 720);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final buf = StringBuffer();
+        for (var i = 0; i < 6; i++) {
+          buf.writeln('Intro paragraph $i before Table 1.\n');
+        }
+        buf.writeln(
+          '| C1 | C2 | C3 | C4 | C5 | C6 |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n'
+          '| Table1 Alpha wide content value | Table1 Beta wide content value | Table1 Gamma wide content value | Table1 Delta wide content value | Table1 Epsilon wide content value | Table1_DISPOSE_END |\n',
+        );
+        for (var i = 0; i < 6; i++) {
+          buf.writeln('Middle paragraph $i between Table 1 and Table 2.\n');
+        }
+        buf.writeln(
+          '| C1 | C2 | C3 | C4 | C5 | C6 |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n'
+          '| Table2 Alpha wide content value | Table2 Beta wide content value | Table2 Gamma wide content value | Table2 Delta wide content value | Table2 Epsilon wide content value | Table2_DISPOSE_END |\n',
+        );
+        for (var i = 0; i < 80; i++) {
+          buf.writeln('Trailing paragraph $i.\n');
+        }
+
+        final doc = await parseMarkdownDocument(
+          buf.toString(),
+          truncated: false,
+        );
+        final scrollController = ScrollController();
+        final reg1 = OrbisMarkdownHorizontalRegistry();
+        final reg2 = OrbisMarkdownHorizontalRegistry();
+        addTearDown(() {
+          scrollController.dispose();
+          reg1.dispose();
+          reg2.dispose();
+        });
+
+        var showView = true;
+        var activeReg = reg1;
+        late StateSetter setOuterState;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.dark(),
+            home: StatefulBuilder(
+              builder: (_, setState) {
+                setOuterState = setState;
+                return Scaffold(
+                  body: Column(
+                    children: [
+                      ValueListenableBuilder<Object?>(
+                        valueListenable: reg1.activeToken,
+                        builder: (_, token, _) => Text('r1:${token != null}'),
+                      ),
+                      ValueListenableBuilder<Object?>(
+                        valueListenable: reg2.activeToken,
+                        builder: (_, token, _) => Text('r2:${token != null}'),
+                      ),
+                      Expanded(
+                        child: showView
+                            ? OrbisMarkdownView(
+                                document: doc,
+                                scrollController: scrollController,
+                                docPath: '/TV/dispose_safety.md',
+                                serverId: 'srv-openlist',
+                                localRoots: const <LocalRootEntry>[],
+                                isAndroid: true,
+                                isTv: true,
+                                strings: const AppStrings(AppLanguage.en),
+                                horizontalRegistry: activeReg,
+                                resolvePassthroughUrl: (p) async =>
+                                    'http://127.0.0.1/$p',
+                                onLinkTap: (_) async {},
+                              )
+                            : const Text('Unmounted'),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        Color? thumbColorFor(Finder target) {
+          final theme = tester.widget<ScrollbarTheme>(
+            find
+                .ancestor(of: target, matching: find.byType(ScrollbarTheme))
+                .first,
+          );
+          return theme.data.thumbColor?.resolve(const <WidgetState>{});
+        }
+
+        // 1. Table1 is active while Table2 is also mounted. Jumping vertically
+        //    past Table1 unmounts Table1 during finalizeTree() while Table2's
+        //    ValueListenableBuilder stays mounted -> zero locked-tree error.
+        expect(
+          thumbColorFor(
+            find.textContaining('Table1_DISPOSE_END', findRichText: true),
+          ),
+          AppTheme.focusRing,
+        );
+        scrollController.jumpTo(650);
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Table1_DISPOSE_END', findRichText: true),
+          findsNothing,
+        );
+        expect(
+          thumbColorFor(
+            find.textContaining('Table2_DISPOSE_END', findRichText: true),
+          ),
+          AppTheme.focusRing,
+        );
+
+        // 2. Swapping horizontalRegistry in didUpdateWidget never notifies
+        //    listeners during build().
+        setOuterState(() => activeReg = reg2);
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        await tester.pumpAndSettle();
+        expect(find.text('r1:false'), findsOneWidget);
+        expect(find.text('r2:true'), findsOneWidget);
+
+        // 3. Shrinking viewport height so the active table moves off-screen
+        //    while staying mounted in cacheExtent clears activeToken without
+        //    requiring a vertical scroll.
+        scrollController.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(reg2.activeToken.value, isNotNull);
+        final table1Top = tester.getRect(find.byType(Table).first).top;
+        tester.view.physicalSize = Size(1280, table1Top - 20);
+        await tester.pumpAndSettle();
+        expect(find.byType(Table, skipOffstage: false), findsWidgets);
+        expect(reg2.activeToken.value, isNull);
+
+        // 4. Restoring viewport and unmounting OrbisMarkdownView while an
+        //    external listener observes reg2.activeToken never throws.
+        tester.view.physicalSize = const Size(1280, 720);
+        await tester.pumpAndSettle();
+        expect(find.text('r2:true'), findsOneWidget);
+        setOuterState(() => showView = false);
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        await tester.pumpAndSettle();
+        expect(find.text('r2:false'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'TV outer-scope Escape recovery stops ancestor double-handling and Dialog route isolates keys',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 720);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final repo = _TrackingImageRepository();
+        final container = ProviderContainer(
+          overrides: [
+            coreRepositoryProvider.overrideWithValue(repo),
+            settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+            nativeAndroidTvProvider.overrideWithValue(true),
+            appStringsProvider.overrideWithValue(
+              const AppStrings(AppLanguage.en),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        container.read(activeServerIdProvider.notifier).select('srv-openlist');
+
+        final doc =
+            '# TV Isolation & Recovery\n\n${List<String>.generate(40, (i) => 'Line $i\n').join('\n')}';
+        final previousClient = HttpClientFactory.instance();
+        HttpClientFactory.override(_StringFakeHttpClient.utf8(doc));
+        addTearDown(() => HttpClientFactory.override(previousClient));
+
+        var ancestorEscapeCount = 0;
+        late BuildContext previewContext;
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: Focus(
+              onKeyEvent: (_, event) {
+                if (event is KeyDownEvent &&
+                    event.logicalKey == LogicalKeyboardKey.escape) {
+                  ancestorEscapeCount++;
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
+              child: MaterialApp(
+                theme: AppTheme.dark(),
+                home: Builder(
+                  builder: (context) => Scaffold(
+                    body: Center(
+                      child: ElevatedButton(
+                        key: const ValueKey<String>('open-iso-preview'),
+                        onPressed: () {
+                          Navigator.of(context).push<void>(
+                            MaterialPageRoute<void>(
+                              builder: (ctx) {
+                                previewContext = ctx;
+                                return const TextPreviewPage(
+                                  remotePath: '/TV/very_long_filename_for_tv_appbar_isolation_test.md',
+                                  displayName: 'very_long_filename_for_tv_appbar_isolation_test.md',
+                                );
+                              },
+                            ),
+                          );
+                        },
+                        child: const Text('Open'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey<String>('open-iso-preview')),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Push a Dialog on top of TextPreviewPage and unfocus dialog ->
+        //    TextPreviewPage must NOT intercept ArrowDown while dialog is open.
+        final verticalBefore = findVerticalScrollable(
+          tester,
+          'markdown-rendered-list',
+        ).position.pixels;
+        unawaited(
+          showDialog<void>(
+            context: previewContext,
+            builder: (_) => const AlertDialog(content: Text('Overlay Dialog')),
+          ),
+        );
+        await tester.pumpAndSettle();
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pump();
+        await pressKey(tester, LogicalKeyboardKey.arrowDown);
+        expect(
+          findVerticalScrollable(
+            tester,
+            'markdown-rendered-list',
+          ).position.pixels,
+          closeTo(verticalBefore, 0.1),
+        );
+        Navigator.of(previewContext).pop();
+        await tester.pumpAndSettle();
+
+        // 2. Escape focus to ModalRoute's FocusScopeNode and press Escape ->
+        //    TextPreviewPage pops AND stops propagation so ancestor never sees it.
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pump();
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pump();
+        await pressKey(tester, LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(TextPreviewPage), findsNothing);
+        expect(ancestorEscapeCount, 0);
       },
     );
   });

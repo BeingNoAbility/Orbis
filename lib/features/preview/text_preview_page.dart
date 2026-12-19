@@ -4,9 +4,11 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/preview/http_reader.dart';
 import 'package:orbis/features/preview/markdown_document.dart';
 import 'package:orbis/features/preview/markdown_preview_view.dart';
@@ -40,8 +42,23 @@ class TextPreviewPage extends ConsumerStatefulWidget {
 }
 
 class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
+  static const double _kVerticalKeyStep = 160.0;
+  static const double _kPageKeyStep = 440.0;
+  static const double _kHorizontalKeyStep = 180.0;
+
   final ScrollController _scrollController = ScrollController();
-  final FocusNode _focusNode = FocusNode(debugLabel: 'text-preview-keys');
+  final FocusScopeNode _tvScopeNode = FocusScopeNode(
+    debugLabel: 'text-preview-scope',
+  );
+  final FocusNode _tvBackFocus = FocusNode(debugLabel: 'text-preview-back');
+  final FocusNode _tvToggleFocus = FocusNode(debugLabel: 'text-preview-toggle');
+  final FocusNode _tvBannerFocus = FocusNode(debugLabel: 'text-preview-banner');
+  final FocusNode _bodyFocusNode = FocusNode(debugLabel: 'text-preview-body');
+  final OrbisMarkdownHorizontalRegistry _horizontalRegistry =
+      OrbisMarkdownHorizontalRegistry();
+  FocusNode? _lastTopBarFocus;
+  bool _bodyFocused = false;
+  bool? _lastIsTv;
   List<String>? _lines;
   String? _rawText;
   ParsedMarkdownDocument? _parsedMarkdown;
@@ -56,10 +73,15 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onVerticalScroll);
+    _bodyFocusNode.addListener(_onBodyFocusChanged);
+    FocusManager.instance.addEarlyKeyEventHandler(_handleOuterScopeRecoveryKey);
+    HardwareKeyboard.instance.addHandler(_handleNullFocusRecoveryKey);
     _isMarkdown =
         isMarkdownPath(widget.remotePath) || isMarkdownPath(widget.displayName);
     _renderMarkdown = _isMarkdown;
     _load();
+    _scheduleTvSync();
   }
 
   @override
@@ -75,26 +97,322 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
       _error = null;
       _truncated = false;
       _looksBinary = false;
+      _lastTopBarFocus = null;
       _isMarkdown =
           isMarkdownPath(widget.remotePath) ||
           isMarkdownPath(widget.displayName);
       _renderMarkdown = _isMarkdown;
+      _scheduleTvSync();
       _load();
     }
   }
 
   @override
   void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(
+      _handleOuterScopeRecoveryKey,
+    );
+    HardwareKeyboard.instance.removeHandler(_handleNullFocusRecoveryKey);
+    _scrollController.removeListener(_onVerticalScroll);
+    _bodyFocusNode.removeListener(_onBodyFocusChanged);
     _scrollController.dispose();
-    _focusNode.dispose();
+    _horizontalRegistry.dispose();
+    _tvBackFocus.dispose();
+    _tvToggleFocus.dispose();
+    _tvBannerFocus.dispose();
+    _bodyFocusNode.dispose();
+    _tvScopeNode.dispose();
     super.dispose();
   }
 
-  void _scrollBy(double delta) {
-    if (!_scrollController.hasClients) return;
+  void _scheduleTvSync() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _horizontalRegistry.refreshActive();
+      _ensureTvFocus();
+    });
+  }
+
+  ScrollPosition? get _activeScrollPosition {
+    if (!_scrollController.hasClients ||
+        _scrollController.positions.length != 1) {
+      return null;
+    }
     final pos = _scrollController.position;
-    final target = (pos.pixels + delta).clamp(0.0, pos.maxScrollExtent);
+    if (!pos.hasContentDimensions || !pos.hasPixels) return null;
+    return pos;
+  }
+
+  bool _resolveIsTv() {
+    return const bool.fromEnvironment('ORBIS_FORCE_TV') ||
+        ref.read(nativeAndroidTvProvider) ||
+        ref.read(formFactorOverrideProvider) == AppFormFactor.tv;
+  }
+
+  void _onVerticalScroll() {
+    _horizontalRegistry.scheduleRefresh();
+  }
+
+  void _onBodyFocusChanged() {
+    final focused = _bodyFocusNode.hasPrimaryFocus;
+    if (focused != _bodyFocused && mounted) {
+      setState(() => _bodyFocused = focused);
+    }
+  }
+
+  bool _canFocusNode(FocusNode node) {
+    final ctx = node.context;
+    return ctx != null &&
+        ctx.mounted &&
+        node.parent != null &&
+        node.canRequestFocus;
+  }
+
+  bool _isAnyPageNodeFocused() {
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null) return false;
+    return primary == _bodyFocusNode ||
+        primary == _tvBackFocus ||
+        primary == _tvToggleFocus ||
+        primary == _tvBannerFocus;
+  }
+
+  void _ensureTvFocus() {
+    if (!mounted || !_resolveIsTv()) return;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    if (_isAnyPageNodeFocused()) return;
+    if (_canFocusNode(_bodyFocusNode)) {
+      _bodyFocusNode.requestFocus();
+    }
+  }
+
+  void _focusBody() {
+    if (_canFocusNode(_bodyFocusNode)) {
+      _bodyFocusNode.requestFocus();
+    }
+  }
+
+  bool _canFocusRemoteBanner() {
+    if (!_canFocusNode(_tvBannerFocus)) return false;
+    final pos = _activeScrollPosition;
+    if (pos == null) return true;
+    return pos.pixels <= 24.0;
+  }
+
+  void _focusTopBar({required bool preferToggle}) {
+    final last = _lastTopBarFocus;
+    if (last != null && _canFocusNode(last)) {
+      last.requestFocus();
+      return;
+    }
+    if (preferToggle && _canFocusNode(_tvToggleFocus)) {
+      _tvToggleFocus.requestFocus();
+      return;
+    }
+    if (_canFocusNode(_tvBackFocus)) {
+      _tvBackFocus.requestFocus();
+      return;
+    }
+    if (_canFocusNode(_tvToggleFocus)) {
+      _tvToggleFocus.requestFocus();
+    }
+  }
+
+  void _focusFromTopBarDown() {
+    if (_canFocusRemoteBanner()) {
+      _tvBannerFocus.requestFocus();
+      return;
+    }
+    _focusBody();
+  }
+
+  void _onRemoteImagesLoaded() {
+    _focusBody();
+    _horizontalRegistry.scheduleRefresh();
+  }
+
+  static bool _isTvMenuShortcutKey(LogicalKeyboardKey key) =>
+      key == LogicalKeyboardKey.contextMenu ||
+      key == LogicalKeyboardKey.info ||
+      key == LogicalKeyboardKey.gameButtonY;
+
+  static bool _isRecognizedTvRecoveryKey(LogicalKeyboardKey key) =>
+      key == LogicalKeyboardKey.escape ||
+      key == LogicalKeyboardKey.arrowDown ||
+      key == LogicalKeyboardKey.arrowUp ||
+      key == LogicalKeyboardKey.arrowLeft ||
+      key == LogicalKeyboardKey.arrowRight ||
+      key == LogicalKeyboardKey.pageDown ||
+      key == LogicalKeyboardKey.pageUp ||
+      isTvSelectKey(key) ||
+      _isTvMenuShortcutKey(key);
+
+  void _scrollBy(double delta) {
+    final pos = _activeScrollPosition;
+    if (pos == null) return;
+    final target = (pos.pixels + delta).clamp(
+      pos.minScrollExtent,
+      pos.maxScrollExtent,
+    );
     _scrollController.jumpTo(target);
+  }
+
+  KeyEventResult _dispatchBodyKey(KeyEvent event, {required bool isTv}) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape) {
+      if (event is KeyDownEvent) {
+        Navigator.of(context).maybePop();
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      _scrollBy(_kVerticalKeyStep);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      final pos = _activeScrollPosition;
+      final atTop = pos == null || pos.pixels <= 1.0;
+      if (isTv && atTop) {
+        if (event is KeyDownEvent) {
+          if (_canFocusRemoteBanner()) {
+            _tvBannerFocus.requestFocus();
+          } else {
+            _focusTopBar(preferToggle: false);
+          }
+        }
+        return KeyEventResult.handled;
+      }
+      _scrollBy(-_kVerticalKeyStep);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.pageDown) {
+      _scrollBy(_kPageKeyStep);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.pageUp) {
+      _scrollBy(-_kPageKeyStep);
+      return KeyEventResult.handled;
+    }
+    if (isTv && key == LogicalKeyboardKey.arrowRight) {
+      _horizontalRegistry.scrollActiveHorizontally(_kHorizontalKeyStep);
+      return KeyEventResult.handled;
+    }
+    if (isTv && key == LogicalKeyboardKey.arrowLeft) {
+      _horizontalRegistry.scrollActiveHorizontally(-_kHorizontalKeyStep);
+      return KeyEventResult.handled;
+    }
+    if (isTv &&
+        event is KeyDownEvent &&
+        (isTvSelectKey(key) || _isTvMenuShortcutKey(key))) {
+      _focusTopBar(preferToggle: true);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  KeyEventResult _handleBodyKeyEvent(
+    FocusNode node,
+    KeyEvent event, {
+    required bool isTv,
+  }) {
+    if (isTv && !node.hasPrimaryFocus) {
+      return KeyEventResult.ignored;
+    }
+    return _dispatchBodyKey(event, isTv: isTv);
+  }
+
+  KeyEventResult _handleScopeFallbackKeyEvent(
+    KeyEvent event, {
+    required bool isTv,
+  }) {
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      if (event is KeyDownEvent) {
+        Navigator.of(context).maybePop();
+        return KeyEventResult.handled;
+      }
+      if (event is KeyRepeatEvent) {
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (!isTv) {
+      if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+        return KeyEventResult.ignored;
+      }
+      final key = event.logicalKey;
+      if (key == LogicalKeyboardKey.arrowDown) {
+        _scrollBy(_kVerticalKeyStep);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowUp) {
+        _scrollBy(-_kVerticalKeyStep);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.pageDown) {
+        _scrollBy(_kPageKeyStep);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.pageUp) {
+        _scrollBy(-_kPageKeyStep);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (_isAnyPageNodeFocused()) {
+      return KeyEventResult.ignored;
+    }
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (!_isRecognizedTvRecoveryKey(event.logicalKey)) {
+      return KeyEventResult.ignored;
+    }
+    _focusBody();
+    return _dispatchBodyKey(event, isTv: true);
+  }
+
+  /// Recovers TV focus when [FocusManager.primaryFocus] escapes to an outer
+  /// [FocusScopeNode] (such as `ModalRoute`'s scope or `rootScope`).
+  ///
+  /// Running as an early [FocusManager] handler guarantees returning
+  /// [KeyEventResult.handled] stops the event before ancestor [Shortcuts] or
+  /// [Focus] handlers can double-process it.
+  KeyEventResult _handleOuterScopeRecoveryKey(KeyEvent event) {
+    if (!mounted || !_resolveIsTv()) return KeyEventResult.ignored;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return KeyEventResult.ignored;
+    final primary = FocusManager.instance.primaryFocus;
+    final escapedToOuterScope =
+        primary is FocusScopeNode &&
+        primary != _tvScopeNode &&
+        !primary.ancestors.contains(_tvScopeNode);
+    if (!escapedToOuterScope) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (!_isRecognizedTvRecoveryKey(event.logicalKey)) {
+      return KeyEventResult.ignored;
+    }
+    _focusBody();
+    return _dispatchBodyKey(event, isTv: true);
+  }
+
+  /// Recovers TV focus in the transient window where
+  /// [FocusManager.primaryFocus] is `null` (when [FocusManager] drops key
+  /// messages before invoking early/tree/late handlers).
+  bool _handleNullFocusRecoveryKey(KeyEvent event) {
+    if (!mounted || !_resolveIsTv()) return false;
+    if (FocusManager.instance.primaryFocus != null) return false;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return false;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
+    if (!_isRecognizedTvRecoveryKey(event.logicalKey)) return false;
+    _focusBody();
+    return _dispatchBodyKey(event, isTv: true) == KeyEventResult.handled;
   }
 
   static String? _decodeUtf16IfDetected(List<int> bytes) {
@@ -203,6 +521,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
       setState(
         () => _error = ref.read(appStringsProvider).l10n.noServerSelectedError,
       );
+      _scheduleTvSync();
       return;
     }
     try {
@@ -236,6 +555,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
           _rawText = null;
           _parsedMarkdown = null;
         });
+        _scheduleTvSync();
         return;
       }
       final lines = const LineSplitter().convert(decoded);
@@ -263,22 +583,28 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
           _renderMarkdown = false;
         }
       });
+      _scheduleTvSync();
     } catch (error) {
       if (!mounted || gen != _loadGeneration) return;
       setState(() => _error = error.toString());
+      _scheduleTvSync();
     }
   }
 
   void _toggleMarkdownMode() {
-    if (_scrollController.hasClients && _scrollController.offset != 0) {
+    final beforePos = _activeScrollPosition;
+    if (beforePos != null && beforePos.pixels != 0) {
       _scrollController.jumpTo(0);
     }
     setState(() => _renderMarkdown = !_renderMarkdown);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) return;
-      if (_scrollController.offset != 0) {
+      if (!mounted) return;
+      final afterPos = _activeScrollPosition;
+      if (afterPos != null && afterPos.pixels != 0) {
         _scrollController.jumpTo(0);
       }
+      _horizontalRegistry.refreshActive();
+      _ensureTvFocus();
     });
   }
 
@@ -343,46 +669,69 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
     final strings = ref.watch(appStringsProvider);
     final isTv =
         const bool.fromEnvironment('ORBIS_FORCE_TV') ||
-        ref.watch(nativeAndroidTvProvider);
-    return Focus(
-      focusNode: _focusNode,
+        ref.watch(nativeAndroidTvProvider) ||
+        ref.watch(formFactorOverrideProvider) == AppFormFactor.tv;
+    if (_lastIsTv != isTv) {
+      final transitionedToTv = _lastIsTv == false && isTv;
+      _lastIsTv = isTv;
+      if (transitionedToTv) {
+        _scheduleTvSync();
+      }
+    }
+    final showMarkdownToggle =
+        _isMarkdown &&
+        _rawText != null &&
+        !_looksBinary &&
+        _parsedMarkdown != null;
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+
+    return FocusScope(
+      node: _tvScopeNode,
       autofocus: true,
-      onKeyEvent: (_, event) {
-        if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-          return KeyEventResult.ignored;
-        }
-        final key = event.logicalKey;
-        if (key == LogicalKeyboardKey.escape) {
-          Navigator.of(context).maybePop();
-          return KeyEventResult.handled;
-        }
-        if (key == LogicalKeyboardKey.arrowDown) {
-          _scrollBy(120);
-          return KeyEventResult.handled;
-        }
-        if (key == LogicalKeyboardKey.arrowUp) {
-          _scrollBy(-120);
-          return KeyEventResult.handled;
-        }
-        if (key == LogicalKeyboardKey.pageDown) {
-          _scrollBy(420);
-          return KeyEventResult.handled;
-        }
-        if (key == LogicalKeyboardKey.pageUp) {
-          _scrollBy(-420);
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
+      onKeyEvent: (_, event) => _handleScopeFallbackKeyEvent(event, isTv: isTv),
       child: Scaffold(
         extendBodyBehindAppBar: true,
         appBar: AppBar(
           leading: isTv
-              ? ExcludeFocus(
-                  child: IconButton(
+              ? Center(
+                  child: TvFocusableSurface(
+                    key: const ValueKey<String>('text-preview-back'),
+                    focusNode: _tvBackFocus,
+                    width: 40,
+                    height: 40,
+                    borderRadius: 10,
+                    borderWidth: 2.0,
+                    focusedGlow: false,
+                    backgroundColor: Colors.transparent,
+                    focusedBackgroundColor: AppTheme.focusRing.withValues(
+                      alpha: 0.24,
+                    ),
+                    borderColor: Colors.transparent,
+                    focusedBorderColor: AppTheme.focusRing,
                     tooltip: strings.back,
+                    clampUp: true,
+                    clampLeft: true,
+                    clampRight: !showMarkdownToggle,
+                    clampDown: true,
+                    onMoveRight: showMarkdownToggle
+                        ? () {
+                            if (_canFocusNode(_tvToggleFocus)) {
+                              _tvToggleFocus.requestFocus();
+                            }
+                          }
+                        : null,
+                    onMoveDown: _focusFromTopBarDown,
+                    onFocusChange: (focused) {
+                      if (focused) _lastTopBarFocus = _tvBackFocus;
+                    },
                     onPressed: () => Navigator.of(context).maybePop(),
-                    icon: const Icon(Icons.arrow_back_rounded),
+                    builder: (_, focused) => Center(
+                      child: Icon(
+                        Icons.arrow_back_rounded,
+                        size: 22,
+                        color: focused ? AppTheme.focusRing : onSurface,
+                      ),
+                    ),
                   ),
                 )
               : null,
@@ -397,13 +746,56 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Center(child: Text(strings.l10n.truncatedTo256Kb)),
               ),
-            if (_isMarkdown &&
-                _rawText != null &&
-                !_looksBinary &&
-                _parsedMarkdown != null)
-              ExcludeFocus(
-                excluding: isTv,
-                child: IconButton(
+            if (showMarkdownToggle)
+              if (isTv)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Center(
+                    child: TvFocusableSurface(
+                      key: const ValueKey<String>('markdown-mode-toggle'),
+                      focusNode: _tvToggleFocus,
+                      width: 40,
+                      height: 40,
+                      borderRadius: 10,
+                      borderWidth: 2.0,
+                      focusedGlow: false,
+                      backgroundColor: Colors.transparent,
+                      focusedBackgroundColor: AppTheme.focusRing.withValues(
+                        alpha: 0.24,
+                      ),
+                      borderColor: Colors.transparent,
+                      focusedBorderColor: AppTheme.focusRing,
+                      tooltip: _renderMarkdown
+                          ? strings.l10n.markdownSourceView
+                          : strings.l10n.markdownRenderedView,
+                      clampUp: true,
+                      clampLeft: true,
+                      clampRight: true,
+                      clampDown: true,
+                      onMoveLeft: () {
+                        if (_canFocusNode(_tvBackFocus)) {
+                          _tvBackFocus.requestFocus();
+                        }
+                      },
+                      onMoveDown: _focusFromTopBarDown,
+                      onFocusChange: (focused) {
+                        if (focused) _lastTopBarFocus = _tvToggleFocus;
+                      },
+                      onPressed: _toggleMarkdownMode,
+                      builder: (_, focused) => Center(
+                        child: Icon(
+                          _renderMarkdown
+                              ? Icons.code_rounded
+                              : Icons.article_outlined,
+                          size: 21,
+                          color: focused ? AppTheme.focusRing : onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                IconButton(
                   key: const ValueKey<String>('markdown-mode-toggle'),
                   tooltip: _renderMarkdown
                       ? strings.l10n.markdownSourceView
@@ -415,7 +807,6 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
                         : Icons.article_outlined,
                   ),
                 ),
-              ),
           ],
         ),
         body: AppTheme.micaBackdrop(
@@ -423,15 +814,50 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
           child: SafeArea(
             child: Padding(
               padding: const EdgeInsets.all(AppTheme.gutter),
-              child: AppTheme.frostedPanel(
-                context,
-                borderRadius: AppTheme.radiusLg,
-                child: _buildBody(context, isTv: isTv),
+              child: Focus(
+                focusNode: _bodyFocusNode,
+                autofocus: true,
+                onKeyEvent: (node, event) =>
+                    _handleBodyKeyEvent(node, event, isTv: isTv),
+                child: _buildBodyFrame(
+                  context,
+                  isTv: isTv,
+                  child: _buildBody(context, isTv: isTv),
+                ),
               ),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildBodyFrame(
+    BuildContext context, {
+    required bool isTv,
+    required Widget child,
+  }) {
+    final panel = AppTheme.frostedPanel(
+      context,
+      borderRadius: AppTheme.radiusLg,
+      enableBlur: !isTv,
+      child: child,
+    );
+    if (!isTv) return panel;
+    return AnimatedContainer(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 110),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg + 2),
+        border: Border.all(
+          color: _bodyFocused
+              ? AppTheme.focusRing.withValues(alpha: 0.65)
+              : Colors.transparent,
+          width: 2.0,
+        ),
+      ),
+      child: panel,
     );
   }
 
@@ -479,6 +905,11 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
         isAndroid: ref.watch(isAndroidHostProvider),
         isTv: isTv,
         strings: strings,
+        horizontalRegistry: _horizontalRegistry,
+        remoteBannerFocusNode: isTv ? _tvBannerFocus : null,
+        onBannerMoveUp: isTv ? () => _focusTopBar(preferToggle: false) : null,
+        onBannerMoveDown: isTv ? _focusBody : null,
+        onRemoteImagesLoaded: isTv ? _onRemoteImagesLoaded : null,
         resolvePassthroughUrl: (virtualPath) {
           if (effectiveServerId == null) {
             return Future<String>.error(
@@ -495,24 +926,23 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
         onLinkTap: _handleMarkdownLinkTap,
       );
     }
-    return Scrollbar(
+    final sourceList = ListView.builder(
+      key: const ValueKey<String>('text-source-list'),
       controller: _scrollController,
-      child: SelectionArea(
-        child: ListView.builder(
-          key: const ValueKey<String>('text-source-list'),
-          controller: _scrollController,
-          padding: const EdgeInsets.all(16),
-          itemCount: lines.length,
-          itemBuilder: (_, index) => Text(
-            lines[index].isEmpty ? ' ' : lines[index],
-            style: const TextStyle(
-              fontFamily: 'monospace',
-              fontSize: 13,
-              height: 1.45,
-            ),
-          ),
+      padding: const EdgeInsets.all(16),
+      itemCount: lines.length,
+      itemBuilder: (_, index) => Text(
+        lines[index].isEmpty ? ' ' : lines[index],
+        style: const TextStyle(
+          fontFamily: 'monospace',
+          fontSize: 13,
+          height: 1.45,
         ),
       ),
+    );
+    return Scrollbar(
+      controller: _scrollController,
+      child: isTv ? sourceList : SelectionArea(child: sourceList),
     );
   }
 }
