@@ -2078,5 +2078,20 @@
   },
   "externalPlayerChooseVideo": "Choose Default Video Player",
   "externalPlayerChooseAudio": "Choose Default Audio Player",
-  "externalPlayerDetectedApps": "Installed Compatible Players"
+  "externalPlayerDetectedApps": "Installed Compatible Players",
+  "markdownSourceView": "Source view",
+  "markdownRenderedView": "Rendered view",
+  "markdownCopyCode": "Copy code",
+  "markdownCodeCopied": "Code copied",
+  "markdownRemoteImagesBanner": "{count, plural, =1{Contains 1 remote image} other{Contains {count} remote images}}",
+  "@markdownRemoteImagesBanner": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "markdownLoadRemoteImages": "Load images",
+  "markdownLinkCopied": "Link copied to clipboard",
+  "markdownUnsafeLinkBlocked": "Blocked unsafe link"
 }

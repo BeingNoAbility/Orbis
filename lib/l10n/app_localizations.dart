@@ -5948,6 +5948,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Installed Compatible Players'**
   String get externalPlayerDetectedApps;
+
+  /// No description provided for @markdownSourceView.
+  ///
+  /// In en, this message translates to:
+  /// **'Source view'**
+  String get markdownSourceView;
+
+  /// No description provided for @markdownRenderedView.
+  ///
+  /// In en, this message translates to:
+  /// **'Rendered view'**
+  String get markdownRenderedView;
+
+  /// No description provided for @markdownCopyCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy code'**
+  String get markdownCopyCode;
+
+  /// No description provided for @markdownCodeCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Code copied'**
+  String get markdownCodeCopied;
+
+  /// No description provided for @markdownRemoteImagesBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Contains 1 remote image} other{Contains {count} remote images}}'**
+  String markdownRemoteImagesBanner(int count);
+
+  /// No description provided for @markdownLoadRemoteImages.
+  ///
+  /// In en, this message translates to:
+  /// **'Load images'**
+  String get markdownLoadRemoteImages;
+
+  /// No description provided for @markdownLinkCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Link copied to clipboard'**
+  String get markdownLinkCopied;
+
+  /// No description provided for @markdownUnsafeLinkBlocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Blocked unsafe link'**
+  String get markdownUnsafeLinkBlocked;
 }
 
 class _AppLocalizationsDelegate

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -7,6 +8,9 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/preview/http_reader.dart';
+import 'package:orbis/features/preview/markdown_document.dart';
+import 'package:orbis/features/preview/markdown_preview_view.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 /// Maximum number of bytes read for a text preview (keeps huge logs off the heap).
 const int maxTextPreviewBytes = 256 * 1024;
@@ -39,14 +43,44 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
   final ScrollController _scrollController = ScrollController();
   final FocusNode _focusNode = FocusNode(debugLabel: 'text-preview-keys');
   List<String>? _lines;
+  String? _rawText;
+  ParsedMarkdownDocument? _parsedMarkdown;
+  String? _effectiveServerId;
   String? _error;
   bool _truncated = false;
   bool _looksBinary = false;
+  bool _isMarkdown = false;
+  bool _renderMarkdown = false;
+  int _loadGeneration = 0;
 
   @override
   void initState() {
     super.initState();
+    _isMarkdown =
+        isMarkdownPath(widget.remotePath) || isMarkdownPath(widget.displayName);
+    _renderMarkdown = _isMarkdown;
     _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant TextPreviewPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.remotePath != oldWidget.remotePath ||
+        widget.displayName != oldWidget.displayName ||
+        widget.serverId != oldWidget.serverId) {
+      _lines = null;
+      _rawText = null;
+      _parsedMarkdown = null;
+      _effectiveServerId = null;
+      _error = null;
+      _truncated = false;
+      _looksBinary = false;
+      _isMarkdown =
+          isMarkdownPath(widget.remotePath) ||
+          isMarkdownPath(widget.displayName);
+      _renderMarkdown = _isMarkdown;
+      _load();
+    }
   }
 
   @override
@@ -163,6 +197,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
   }
 
   Future<void> _load() async {
+    final gen = ++_loadGeneration;
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
       setState(
@@ -192,23 +227,114 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
       final bytes = response.length > maxTextPreviewBytes
           ? response.sublist(0, maxTextPreviewBytes)
           : response;
-      if (!mounted) return;
+      if (!mounted || gen != _loadGeneration) return;
       final decoded = decodeTextPreviewBytes(bytes);
       if (decoded == null) {
         setState(() {
           _looksBinary = true;
           _lines = const <String>[];
+          _rawText = null;
+          _parsedMarkdown = null;
         });
         return;
       }
       final lines = const LineSplitter().convert(decoded);
+      final truncated = response.length > maxTextPreviewBytes;
+      ParsedMarkdownDocument? parsedMarkdown;
+      if (_isMarkdown) {
+        try {
+          parsedMarkdown = await parseMarkdownDocument(
+            decoded,
+            truncated: truncated,
+          );
+        } catch (_) {
+          // Fall back gracefully to raw source view if Markdown parsing fails.
+          parsedMarkdown = null;
+        }
+      }
+      if (!mounted || gen != _loadGeneration) return;
       setState(() {
+        _effectiveServerId = serverId;
+        _rawText = decoded;
         _lines = lines;
-        _truncated = response.length > maxTextPreviewBytes;
+        _truncated = truncated;
+        _parsedMarkdown = parsedMarkdown;
+        if (_isMarkdown && parsedMarkdown == null) {
+          _renderMarkdown = false;
+        }
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || gen != _loadGeneration) return;
       setState(() => _error = error.toString());
+    }
+  }
+
+  void _toggleMarkdownMode() {
+    if (_scrollController.hasClients && _scrollController.offset != 0) {
+      _scrollController.jumpTo(0);
+    }
+    setState(() => _renderMarkdown = !_renderMarkdown);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      if (_scrollController.offset != 0) {
+        _scrollController.jumpTo(0);
+      }
+    });
+  }
+
+  Future<void> _handleMarkdownLinkTap(String rawHref) async {
+    final trimmed = rawHref.trim();
+    if (trimmed.isEmpty || trimmed.startsWith('#')) {
+      return;
+    }
+    final strings = ref.read(appStringsProvider);
+    final serverId =
+        _effectiveServerId ??
+        widget.serverId ??
+        ref.read(activeServerIdProvider);
+    final resolved = resolveMarkdownTarget(
+      rawTarget: trimmed,
+      currentDocPath: widget.remotePath,
+      serverId: serverId,
+      localRoots: ref.read(localRootsProvider),
+      isAndroid: ref.read(isAndroidHostProvider),
+    );
+    switch (resolved.kind) {
+      case MarkdownTargetKind.externalUrl:
+        final uri = resolved.externalUri!;
+        var launched = false;
+        try {
+          launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+        } catch (_) {
+          launched = false;
+        }
+        if (!launched && mounted) {
+          await Clipboard.setData(ClipboardData(text: uri.toString()));
+          if (!mounted) return;
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(content: Text(strings.l10n.markdownLinkCopied)),
+            );
+        }
+      case MarkdownTargetKind.localOrRemoteRelative:
+        final targetPath = resolved.virtualPath!;
+        await Clipboard.setData(ClipboardData(text: targetPath));
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text('${strings.l10n.markdownLinkCopied}: $targetPath'),
+            ),
+          );
+      case MarkdownTargetKind.blocked:
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text(strings.l10n.markdownUnsafeLinkBlocked)),
+          );
     }
   }
 
@@ -271,6 +397,25 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Center(child: Text(strings.l10n.truncatedTo256Kb)),
               ),
+            if (_isMarkdown &&
+                _rawText != null &&
+                !_looksBinary &&
+                _parsedMarkdown != null)
+              ExcludeFocus(
+                excluding: isTv,
+                child: IconButton(
+                  key: const ValueKey<String>('markdown-mode-toggle'),
+                  tooltip: _renderMarkdown
+                      ? strings.l10n.markdownSourceView
+                      : strings.l10n.markdownRenderedView,
+                  onPressed: _toggleMarkdownMode,
+                  icon: Icon(
+                    _renderMarkdown
+                        ? Icons.code_rounded
+                        : Icons.article_outlined,
+                  ),
+                ),
+              ),
           ],
         ),
         body: AppTheme.micaBackdrop(
@@ -281,7 +426,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
               child: AppTheme.frostedPanel(
                 context,
                 borderRadius: AppTheme.radiusLg,
-                child: _buildBody(context),
+                child: _buildBody(context, isTv: isTv),
               ),
             ),
           ),
@@ -290,7 +435,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
     );
   }
 
-  Widget _buildBody(BuildContext context) {
+  Widget _buildBody(BuildContext context, {required bool isTv}) {
     final strings = ref.watch(appStringsProvider);
     if (_error != null) {
       return Center(
@@ -319,10 +464,42 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
     if (lines == null) {
       return const Center(child: CircularProgressIndicator());
     }
+    final parsedMarkdown = _parsedMarkdown;
+    if (_isMarkdown && _renderMarkdown && parsedMarkdown != null) {
+      final effectiveServerId =
+          _effectiveServerId ??
+          widget.serverId ??
+          ref.watch(activeServerIdProvider);
+      return OrbisMarkdownView(
+        document: parsedMarkdown,
+        scrollController: _scrollController,
+        docPath: widget.remotePath,
+        serverId: effectiveServerId,
+        localRoots: ref.watch(localRootsProvider),
+        isAndroid: ref.watch(isAndroidHostProvider),
+        isTv: isTv,
+        strings: strings,
+        resolvePassthroughUrl: (virtualPath) {
+          if (effectiveServerId == null) {
+            return Future<String>.error(
+              StateError(strings.l10n.noServerSelectedError),
+            );
+          }
+          return ref
+              .read(coreRepositoryProvider)
+              .resolvePassthroughUrl(
+                serverId: effectiveServerId,
+                path: virtualPath,
+              );
+        },
+        onLinkTap: _handleMarkdownLinkTap,
+      );
+    }
     return Scrollbar(
       controller: _scrollController,
       child: SelectionArea(
         child: ListView.builder(
+          key: const ValueKey<String>('text-source-list'),
           controller: _scrollController,
           padding: const EdgeInsets.all(16),
           itemCount: lines.length,

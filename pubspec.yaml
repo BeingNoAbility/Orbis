@@ -2,7 +2,7 @@ name: orbis
 description: "Orbis — High-Performance OpenList & WebDAV Client"
 publish_to: 'none'
 
-version: 3.1.0+11
+version: 3.1.1+12
 
 environment:
   sdk: ^3.14.0
@@ -34,6 +34,7 @@ dependencies:
   pdfrx: ^3.2.0
   flutter_secure_storage: ^11.2.0
   qr: ^4.0.1
+  markdown: ^7.4.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -598,7 +598,8 @@ pub fn infer_mime_type(name: &str) -> String {
         "pdf" => "application/pdf",
         "epub" => "application/epub+zip",
         "zip" | "cbz" => "application/zip",
-        "txt" | "md" | "log" | "json" | "yaml" | "yml" | "toml" | "xml" | "csv" => "text/plain",
+        "txt" | "md" | "markdown" | "mkd" | "log" | "json" | "yaml" | "yml" | "toml" | "xml"
+        | "csv" => "text/plain",
         "doc" => "application/msword",
         "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "xls" => "application/vnd.ms-excel",
@@ -697,8 +698,8 @@ pub fn infer_file_type(name: &str, is_dir: bool) -> FileType {
         "pdf" => FileType::Pdf,
         "epub" => FileType::Epub,
         "zip" | "cbz" | "rar" | "cbr" | "7z" | "tar" | "gz" => FileType::Archive,
-        "txt" | "md" | "json" | "yaml" | "yml" | "xml" | "log" | "nfo" | "srt" | "ass" | "vtt"
-        | "lrc" | "toml" | "ini" | "rs" | "dart" => FileType::Text,
+        "txt" | "md" | "markdown" | "mkd" | "json" | "yaml" | "yml" | "xml" | "log" | "nfo"
+        | "srt" | "ass" | "vtt" | "lrc" | "toml" | "ini" | "rs" | "dart" => FileType::Text,
         _ => FileType::Other,
     }
 }
@@ -838,9 +839,18 @@ mod tests {
         assert_eq!(infer_file_type("book.epub", false), FileType::Epub);
         assert_eq!(infer_file_type("pack.cbz", false), FileType::Archive);
         assert_eq!(infer_file_type("notes.md", false), FileType::Text);
+        assert_eq!(infer_file_type("README.markdown", false), FileType::Text);
+        assert_eq!(infer_file_type("guide.MKD", false), FileType::Text);
         assert_eq!(infer_file_type("binary.bin", false), FileType::Other);
         assert_eq!(infer_file_type("noext", false), FileType::Other);
         assert_eq!(infer_file_type(".gitignore", false), FileType::Other);
+    }
+
+    #[test]
+    fn infers_markdown_mime_types() {
+        assert_eq!(infer_mime_type("notes.md"), "text/plain");
+        assert_eq!(infer_mime_type("README.markdown"), "text/plain");
+        assert_eq!(infer_mime_type("guide.MKD"), "text/plain");
     }
 
     #[test]

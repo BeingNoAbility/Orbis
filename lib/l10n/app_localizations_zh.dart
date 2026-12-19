@@ -3265,4 +3265,30 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get externalPlayerDetectedApps => '已安装的兼容播放器';
+
+  @override
+  String get markdownSourceView => '源码视图';
+
+  @override
+  String get markdownRenderedView => '渲染视图';
+
+  @override
+  String get markdownCopyCode => '复制代码';
+
+  @override
+  String get markdownCodeCopied => '代码已复制';
+
+  @override
+  String markdownRemoteImagesBanner(int count) {
+    return '包含 $count 张远程图片';
+  }
+
+  @override
+  String get markdownLoadRemoteImages => '点击加载';
+
+  @override
+  String get markdownLinkCopied => '链接已复制到剪贴板';
+
+  @override
+  String get markdownUnsafeLinkBlocked => '已拦截不安全链接';
 }

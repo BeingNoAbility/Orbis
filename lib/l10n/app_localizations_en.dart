@@ -3385,4 +3385,36 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get externalPlayerDetectedApps => 'Installed Compatible Players';
+
+  @override
+  String get markdownSourceView => 'Source view';
+
+  @override
+  String get markdownRenderedView => 'Rendered view';
+
+  @override
+  String get markdownCopyCode => 'Copy code';
+
+  @override
+  String get markdownCodeCopied => 'Code copied';
+
+  @override
+  String markdownRemoteImagesBanner(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Contains $count remote images',
+      one: 'Contains 1 remote image',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get markdownLoadRemoteImages => 'Load images';
+
+  @override
+  String get markdownLinkCopied => 'Link copied to clipboard';
+
+  @override
+  String get markdownUnsafeLinkBlocked => 'Blocked unsafe link';
 }

@@ -975,5 +975,13 @@
   "externalPlayerUnavailableFallback": "原默认外部播放器「{name}」不可用，已切换回系统选择。",
   "externalPlayerChooseVideo": "选择默认外部视频播放器",
   "externalPlayerChooseAudio": "选择默认外部音频播放器",
-  "externalPlayerDetectedApps": "已安装的兼容播放器"
+  "externalPlayerDetectedApps": "已安装的兼容播放器",
+  "markdownSourceView": "源码视图",
+  "markdownRenderedView": "渲染视图",
+  "markdownCopyCode": "复制代码",
+  "markdownCodeCopied": "代码已复制",
+  "markdownRemoteImagesBanner": "包含 {count} 张远程图片",
+  "markdownLoadRemoteImages": "点击加载",
+  "markdownLinkCopied": "链接已复制到剪贴板",
+  "markdownUnsafeLinkBlocked": "已拦截不安全链接"
 }
