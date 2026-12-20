@@ -542,9 +542,15 @@ abstract final class BrowserEntryActions {
         hasError: false,
       );
     }
+    final normDstDir = normalizeBoundaryPath(dstDir);
+    final isAndroidHost = ref.read(isAndroidHostProvider);
     final caseInsensitiveDst =
         dstServerId == kLocalServerId &&
-        (Platform.isWindows || Platform.isMacOS);
+        !kIsWeb &&
+        (Platform.isWindows ||
+            Platform.isMacOS ||
+            Platform.isIOS ||
+            (isAndroidHost && normDstDir.startsWith('/storage/')));
 
     final browserNotifier = ref.read(browserProvider.notifier);
     final transferDrawerNotifier = ref.read(transferDrawerProvider.notifier);
@@ -1701,6 +1707,7 @@ abstract final class BrowserEntryActions {
       unawaited(ref.read(browserProvider.notifier).enterDirectory(entry));
       return;
     }
+    ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
     if (onOpenEntry != null && serverIdOverride == null) {
       onOpenEntry(entry);
       return;

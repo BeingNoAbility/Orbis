@@ -35,6 +35,9 @@ extension _DesktopShellContent on _DesktopShellState {
         ),
         onOpenFolder: (serverId, path) => _openLocation(serverId, path),
         onOpenFile: (serverId, entry) {
+          if (!entry.isDir) {
+            ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+          }
           ref.read(activeServerIdProvider.notifier).select(serverId);
           widget.onOpenEntry(entry);
         },

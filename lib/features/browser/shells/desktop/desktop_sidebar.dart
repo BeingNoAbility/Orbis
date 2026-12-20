@@ -632,6 +632,8 @@ class DesktopSiteSidebar extends ConsumerWidget {
     if (action == 'edit') {
       await ServerFormDialog.show(context, existing: server);
     } else if (action == 'delete') {
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      final serverListNotifier = ref.read(serverListProvider.notifier);
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -654,7 +656,10 @@ class DesktopSiteSidebar extends ConsumerWidget {
         ),
       );
       if (confirmed == true) {
-        await ref.read(serverListProvider.notifier).remove(server.id);
+        await serverListNotifier.remove(server.id);
+        if (messenger != null && messenger.mounted) {
+          messenger.hideCurrentSnackBar();
+        }
       }
     }
   }

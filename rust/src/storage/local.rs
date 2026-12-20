@@ -106,6 +106,78 @@ fn is_cross_device_error(err: &std::io::Error) -> bool {
     }
 }
 
+/// Returns `true` when `src` and `dst` resolve to the exact same underlying
+/// filesystem entry without following symlinks on Unix.
+///
+/// On Unix (including Android `/storage/emulated/0` FUSE/sdcardfs/casefold and
+/// macOS/iOS APFS), `std::fs::canonicalize` (`realpath`) does NOT normalize
+/// case on Linux/Android, whereas comparing kernel `(dev, ino)` via
+/// `symlink_metadata` accurately distinguishes a case-only alias of the same
+/// file (`true`) from two independent files differing only in case on a
+/// case-sensitive filesystem (`false`).
+///
+/// On Windows, `canonicalize` (`GetFinalPathNameByHandleW`) normalizes the
+/// canonical on-disk casing for NTFS/exFAT/FAT32.
+fn same_filesystem_entry(src: &Path, dst: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (
+            std::fs::symlink_metadata(src),
+            std::fs::symlink_metadata(dst),
+        ) {
+            (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        match (std::fs::canonicalize(src), std::fs::canonicalize(dst)) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// Returns `true` when `a` and `b` resolve to the same directory (following
+/// directory symlinks such as Android `/sdcard` -> `/storage/emulated/0`).
+fn same_directory_path(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (std::fs::metadata(a), std::fs::metadata(b)) {
+            (Ok(ma), Ok(mb)) => ma.dev() == mb.dev() && ma.ino() == mb.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+            (Ok(ca), Ok(cb)) => ca == cb,
+            _ => false,
+        }
+    }
+}
+
+/// Returns `true` when `src` and `dst` refer to the exact same directory entry
+/// (identical path or case-only alias inside the same parent directory), while
+/// returning `false` for distinct-name hard links sharing an inode.
+fn same_directory_entry_alias(src: &Path, dst: &Path) -> bool {
+    if !same_filesystem_entry(src, dst) {
+        return false;
+    }
+    if src == dst {
+        return true;
+    }
+    let (Some(src_parent), Some(dst_parent), Some(src_name), Some(dst_name)) =
+        (src.parent(), dst.parent(), src.file_name(), dst.file_name())
+    else {
+        return false;
+    };
+    same_directory_path(src_parent, dst_parent)
+        && src_name.to_string_lossy().to_lowercase() == dst_name.to_string_lossy().to_lowercase()
+}
+
 /// Converts an Orbis virtual path (e.g. `/home/user/a.mkv`, `/C:/Users/a.mkv`,
 /// or Windows UNC `/__unc__/server/share/a.mkv`) into a native OS [`PathBuf`].
 pub fn local_virtual_to_fs_path(virtual_path: &str) -> PathBuf {
@@ -989,17 +1061,13 @@ impl StorageProvider for LocalStorageProvider {
                 )),
             };
             if std::fs::symlink_metadata(&dst).is_ok() {
-                let same_file = is_case_only_candidate
-                    && match (std::fs::canonicalize(&src), std::fs::canonicalize(&dst)) {
-                        (Ok(a), Ok(b)) => a == b,
-                        _ => false,
-                    };
+                let same_file = is_case_only_candidate && same_filesystem_entry(&src, &dst);
                 if !same_file {
                     return Err(CoreError::Conflict(format!(
                         "file [{new_name_owned}] exists"
                     )));
                 }
-                // Case-only rename on a case-insensitive filesystem (NTFS/APFS/exFAT):
+                // Case-only rename on a case-insensitive filesystem (NTFS/APFS/exFAT/Android FUSE):
                 // hop through a unique sibling temp name so the new casing sticks.
                 let tmp = unique_sibling_path(&dst, "case");
                 std::fs::rename(&src, &tmp).map_err(&map_rename_err)?;
@@ -1060,15 +1128,15 @@ impl StorageProvider for LocalStorageProvider {
     ) -> CoreResult<()> {
         validate_entry_name(src_name)?;
         validate_entry_name(dst_name)?;
-        let src_norm = normalize_virtual_path(src_dir);
-        let dst_norm = normalize_virtual_path(dst_dir);
+        let src_norm = normalize_local_virtual_path(src_dir);
+        let dst_norm = normalize_local_virtual_path(dst_dir);
         let src = local_virtual_to_fs_path(&join_virtual_path(&src_norm, src_name));
         let dst = local_virtual_to_fs_path(&join_virtual_path(&dst_norm, dst_name));
         let dst_label = dst_name.to_string();
         tokio::task::spawn_blocking(move || -> CoreResult<()> {
             let (src_canon, dst_resolved) = check_self_nesting(&src, &dst)?;
-            if dst_resolved.as_ref() == Some(&src_canon) {
-                // Never overwrite/copy onto the exact same path.
+            if dst_resolved.as_ref() == Some(&src_canon) || same_directory_entry_alias(&src, &dst) {
+                // Never overwrite/copy onto the exact same path or case-only alias.
                 return Ok(());
             }
             let dst_exists = std::fs::symlink_metadata(&dst).is_ok();
@@ -1113,18 +1181,43 @@ impl StorageProvider for LocalStorageProvider {
     ) -> CoreResult<()> {
         validate_entry_name(src_name)?;
         validate_entry_name(dst_name)?;
-        let src_norm = normalize_virtual_path(src_dir);
-        let dst_norm = normalize_virtual_path(dst_dir);
-        if src_norm == dst_norm && src_name != dst_name && src_name.eq_ignore_ascii_case(dst_name) {
+        let src_norm = normalize_local_virtual_path(src_dir);
+        let dst_norm = normalize_local_virtual_path(dst_dir);
+        if src_norm == dst_norm
+            && src_name != dst_name
+            && src_name.to_lowercase() == dst_name.to_lowercase()
+        {
             return self
                 .rename(&join_virtual_path(&src_norm, src_name), dst_name)
                 .await;
         }
         let src = local_virtual_to_fs_path(&join_virtual_path(&src_norm, src_name));
         let dst = local_virtual_to_fs_path(&join_virtual_path(&dst_norm, dst_name));
+        let src_label = src_name.to_string();
         let dst_label = dst_name.to_string();
         tokio::task::spawn_blocking(move || -> CoreResult<()> {
             let (src_canon, dst_resolved) = check_self_nesting(&src, &dst)?;
+            if same_directory_entry_alias(&src, &dst) {
+                if src_label != dst_label {
+                    let map_rename_err = |e: std::io::Error| match e.kind() {
+                        std::io::ErrorKind::PermissionDenied => {
+                            CoreError::PermissionDenied(format!("rename {}: {e}", src.display()))
+                        }
+                        _ => CoreError::Io(format!(
+                            "rename {} -> {}: {e}",
+                            src.display(),
+                            dst.display()
+                        )),
+                    };
+                    let tmp = unique_sibling_path(&dst, "case");
+                    std::fs::rename(&src, &tmp).map_err(&map_rename_err)?;
+                    if let Err(e) = std::fs::rename(&tmp, &dst) {
+                        let _ = std::fs::rename(&tmp, &src);
+                        return Err(map_rename_err(e));
+                    }
+                }
+                return Ok(());
+            }
             if dst_resolved.as_ref() == Some(&src_canon) {
                 return Ok(());
             }
@@ -1287,7 +1380,12 @@ impl StorageProvider for LocalStorageProvider {
 
 #[cfg(test)]
 mod tests {
-    use super::{classify_win32_dir_access_error, normalize_local_virtual_path};
+    use super::{
+        classify_win32_dir_access_error, fs_path_to_local_virtual, normalize_local_virtual_path,
+        same_directory_entry_alias, same_filesystem_entry, LocalStorageProvider,
+    };
+    use crate::error::CoreError;
+    use crate::storage::provider::StorageProvider;
 
     #[test]
     fn normalize_local_virtual_path_preserves_windows_unc_and_extended_paths() {
@@ -1329,5 +1427,171 @@ mod tests {
         assert_eq!(classify_win32_dir_access_error(1), None); // ERROR_INVALID_FUNCTION
         assert_eq!(classify_win32_dir_access_error(50), None); // ERROR_NOT_SUPPORTED
         assert_eq!(classify_win32_dir_access_error(87), None); // ERROR_INVALID_PARAMETER
+    }
+
+    #[test]
+    fn same_filesystem_entry_distinguishes_same_inode_from_distinct_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "orbis_same_entry_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp test dir");
+
+        let file_a = dir.join("photo.jpg");
+        let file_b = dir.join("other.jpg");
+        let missing = dir.join("missing.jpg");
+        std::fs::write(&file_a, b"alpha").expect("write file_a");
+        std::fs::write(&file_b, b"beta").expect("write file_b");
+
+        assert!(same_filesystem_entry(&file_a, &file_a));
+        assert!(!same_filesystem_entry(&file_a, &file_b));
+        assert!(!same_filesystem_entry(&file_a, &missing));
+
+        #[cfg(unix)]
+        {
+            // Hard link shares the same (dev, ino), simulating how a case-insensitive
+            // Unix/Android FUSE filesystem resolves `Photo.jpg` and `photo.jpg` to one inode.
+            let hard_alias = dir.join("Photo.jpg");
+            std::fs::hard_link(&file_a, &hard_alias).expect("create hard link");
+            assert!(same_filesystem_entry(&file_a, &hard_alias));
+
+            // Symlink has its own inode (symlink_metadata does not follow it).
+            let sym = dir.join("link.jpg");
+            std::os::unix::fs::symlink(&file_a, &sym).expect("create symlink");
+            assert!(!same_filesystem_entry(&file_a, &sym));
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn local_rename_preserves_distinct_case_siblings_and_supports_same_inode_case_hop() {
+        let dir = std::env::temp_dir().join(format!(
+            "orbis_case_rename_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp test dir");
+        let provider = LocalStorageProvider::new();
+
+        let lower = dir.join("alpha.txt");
+        let upper = dir.join("Alpha.txt");
+        std::fs::write(&lower, b"lower-data").expect("write alpha.txt");
+
+        // Probe whether host temp FS is case-sensitive by checking if Alpha.txt already resolves.
+        let fs_is_case_insensitive = std::fs::symlink_metadata(&upper).is_ok();
+        if fs_is_case_insensitive {
+            // Case-insensitive host FS: case-only rename must succeed via temp-hop.
+            let lower_vpath = fs_path_to_local_virtual(&lower);
+            provider
+                .rename(&lower_vpath, "Alpha.txt")
+                .await
+                .expect("case-only rename should succeed on case-insensitive FS");
+            assert_eq!(
+                std::fs::read(&upper).expect("read Alpha.txt"),
+                b"lower-data"
+            );
+        } else {
+            // Case-sensitive host FS (e.g. Linux ext4):
+            // 1) Two distinct files differing only in case MUST return Conflict without overwriting.
+            std::fs::write(&upper, b"upper-data").expect("write Alpha.txt");
+            let lower_vpath = fs_path_to_local_virtual(&lower);
+            let err = provider
+                .rename(&lower_vpath, "Alpha.txt")
+                .await
+                .expect_err("distinct case-only sibling must return Conflict");
+            assert!(matches!(err, CoreError::Conflict(_)));
+            assert_eq!(std::fs::read(&lower).expect("lower intact"), b"lower-data");
+            assert_eq!(std::fs::read(&upper).expect("upper intact"), b"upper-data");
+
+            // 2) Same-inode case-only alias (hard link modeling Android FUSE / casefold)
+            //    MUST succeed via temp-hop and preserve file contents.
+            let same_lower = dir.join("beta.txt");
+            let same_upper = dir.join("Beta.txt");
+            std::fs::write(&same_lower, b"beta-data").expect("write beta.txt");
+            #[cfg(unix)]
+            {
+                std::fs::hard_link(&same_lower, &same_upper).expect("hard link case alias");
+                let same_lower_vpath = fs_path_to_local_virtual(&same_lower);
+                provider
+                    .rename(&same_lower_vpath, "Beta.txt")
+                    .await
+                    .expect("same-inode case-only rename should succeed");
+                assert!(same_upper.exists());
+                assert_eq!(
+                    std::fs::read(&same_upper).expect("beta intact"),
+                    b"beta-data"
+                );
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn move_and_copy_resolved_reject_distinct_hard_links_and_hop_symlinked_case_alias() {
+        let dir = std::env::temp_dir().join(format!(
+            "orbis_hardlink_move_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp test dir");
+        let provider = LocalStorageProvider::new();
+
+        #[cfg(unix)]
+        {
+            let dir_vpath = fs_path_to_local_virtual(&dir);
+            let a = dir.join("orig.txt");
+            let b = dir.join("other.txt");
+            std::fs::write(&a, b"shared-inode").expect("write orig.txt");
+            std::fs::hard_link(&a, &b).expect("create distinct-name hard link");
+
+            // Distinct-name hard link is NOT the same directory entry alias;
+            // overwrite=false MUST return Conflict instead of silently succeeding.
+            assert!(!same_directory_entry_alias(&a, &b));
+            let move_err = provider
+                .move_item_resolved(&dir_vpath, &dir_vpath, "orig.txt", "other.txt", false)
+                .await
+                .expect_err("distinct-name hard link move with overwrite=false must Conflict");
+            assert!(matches!(move_err, CoreError::Conflict(_)));
+
+            let copy_err = provider
+                .copy_item_resolved(&dir_vpath, &dir_vpath, "orig.txt", "other.txt", false)
+                .await
+                .expect_err("distinct-name hard link copy with overwrite=false must Conflict");
+            assert!(matches!(copy_err, CoreError::Conflict(_)));
+
+            // Case-only move across symlinked parent directory alias (modeling
+            // `/sdcard` vs `/storage/emulated/0` or case-different parent spelling)
+            // MUST still perform the case temp-hop instead of returning a silent no-op.
+            let dir_link = std::env::temp_dir().join(format!(
+                "orbis_hardlink_move_link_{}",
+                uuid::Uuid::new_v4().simple()
+            ));
+            std::os::unix::fs::symlink(&dir, &dir_link).expect("create dir symlink");
+            let link_vpath = fs_path_to_local_virtual(&dir_link);
+
+            let lower = dir.join("gamma.txt");
+            let upper = dir.join("Gamma.txt");
+            std::fs::write(&lower, b"gamma-data").expect("write gamma.txt");
+            if std::fs::symlink_metadata(&upper).is_err() {
+                std::fs::hard_link(&lower, &upper).expect("hard link case alias");
+            }
+            assert!(same_directory_entry_alias(
+                &lower,
+                &dir_link.join("Gamma.txt")
+            ));
+            provider
+                .move_item_resolved(&dir_vpath, &link_vpath, "gamma.txt", "Gamma.txt", false)
+                .await
+                .expect("case-only move via symlinked parent alias should temp-hop");
+            assert!(upper.exists());
+            assert_eq!(
+                std::fs::read(&upper).expect("read Gamma.txt"),
+                b"gamma-data"
+            );
+
+            let _ = std::fs::remove_file(&dir_link);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

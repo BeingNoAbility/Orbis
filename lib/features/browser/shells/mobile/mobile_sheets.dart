@@ -9,6 +9,7 @@ import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
+import 'package:orbis/features/browser/controllers/file_undo_controller.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
@@ -285,6 +286,9 @@ Future<void> showMobileEntryActionSheet({
     case 'rename':
       onRename();
     case 'delete':
+      final undoNotifier = ref.read(fileUndoProvider.notifier);
+      final browserNotifier = ref.read(browserProvider.notifier);
+      final messenger = ScaffoldMessenger.maybeOf(context);
       final confirmed = await confirmDeleteEntries(
         context: context,
         strings: strings,
@@ -292,7 +296,15 @@ Future<void> showMobileEntryActionSheet({
         isLocal: isLocal,
       );
       if (confirmed) {
-        await ref.read(browserProvider.notifier).delete(<FileEntry>[entry]);
+        final ok = await browserNotifier.delete(<FileEntry>[entry]);
+        if (ok) {
+          if (serverId != null) {
+            undoNotifier.invalidateDeletedPaths(serverId, <String>[entry.path]);
+          }
+          if (messenger != null && messenger.mounted) {
+            messenger.hideCurrentSnackBar();
+          }
+        }
       }
   }
 }
@@ -321,36 +333,17 @@ class MobileSelectionBar extends ConsumerWidget {
     final isLocal = ref.watch(isLocalStorageActiveProvider);
     final canDownload = !isLocal && selected.isNotEmpty;
 
-    return SafeArea(
-      top: false,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        color: AppTheme.chromeSurface(context),
-        child: Row(
-          children: [
-            IconButton(
-              tooltip: strings.l10n.copy2,
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-              onPressed: () {
-                final sid = ref.read(activeServerIdProvider);
-                if (sid != null && selected.isNotEmpty) {
-                  ref
-                      .read(remoteClipboardProvider.notifier)
-                      .setEntries(
-                        serverId: sid,
-                        fallbackDir: state.path,
-                        entries: selected,
-                        isCut: false,
-                      );
-                  onClearSelection();
-                }
-              },
-              icon: const Icon(Icons.copy_rounded, size: 20),
-            ),
-            if (perms.canMove)
+    return Container(
+      color: AppTheme.chromeSurface(context),
+      child: SafeArea(
+        top: false,
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Row(
+            children: [
               IconButton(
-                tooltip: strings.l10n.cut,
+                tooltip: strings.l10n.copy2,
                 visualDensity: VisualDensity.compact,
                 constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
                 onPressed: () {
@@ -362,72 +355,117 @@ class MobileSelectionBar extends ConsumerWidget {
                           serverId: sid,
                           fallbackDir: state.path,
                           entries: selected,
-                          isCut: true,
+                          isCut: false,
                         );
                     onClearSelection();
                   }
                 },
-                icon: const Icon(Icons.content_cut_rounded, size: 20),
+                icon: const Icon(Icons.copy_rounded, size: 20),
               ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 10,
+              if (perms.canMove)
+                IconButton(
+                  tooltip: strings.l10n.cut,
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(
+                    minWidth: 40,
+                    minHeight: 40,
                   ),
-                  minimumSize: const Size(0, 40),
+                  onPressed: () {
+                    final sid = ref.read(activeServerIdProvider);
+                    if (sid != null && selected.isNotEmpty) {
+                      ref
+                          .read(remoteClipboardProvider.notifier)
+                          .setEntries(
+                            serverId: sid,
+                            fallbackDir: state.path,
+                            entries: selected,
+                            isCut: true,
+                          );
+                      onClearSelection();
+                    }
+                  },
+                  icon: const Icon(Icons.content_cut_rounded, size: 20),
                 ),
-                onPressed: !canDownload
-                    ? null
-                    : () async {
-                        await onDownloadSelected(selected);
-                        onClearSelection();
-                      },
-                icon: const Icon(Icons.download_outlined, size: 17),
-                label: Text(
-                  strings.download,
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-            if (perms.canDelete) ...[
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
               Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: Theme.of(context).colorScheme.error,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
                       vertical: 10,
                     ),
                     minimumSize: const Size(0, 40),
                   ),
-                  onPressed: () async {
-                    final confirmed = await confirmDeleteEntries(
-                      context: context,
-                      strings: strings,
-                      entries: selected,
-                      isLocal: isLocal,
-                    );
-                    if (!confirmed) return;
-                    await ref.read(browserProvider.notifier).delete(selected);
-                    onClearSelection();
-                  },
-                  icon: const Icon(Icons.delete_outline, size: 17),
+                  onPressed: !canDownload
+                      ? null
+                      : () async {
+                          await onDownloadSelected(selected);
+                          onClearSelection();
+                        },
+                  icon: const Icon(Icons.download_outlined, size: 17),
                   label: Text(
-                    strings.delete,
+                    strings.download,
                     maxLines: 1,
                     softWrap: false,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ),
+              if (perms.canDelete) ...[
+                const SizedBox(width: 6),
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Theme.of(context).colorScheme.error,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 10,
+                      ),
+                      minimumSize: const Size(0, 40),
+                    ),
+                    onPressed: () async {
+                      final serverId = ref.read(activeServerIdProvider);
+                      final undoNotifier = ref.read(fileUndoProvider.notifier);
+                      final browserNotifier = ref.read(
+                        browserProvider.notifier,
+                      );
+                      final messenger = ScaffoldMessenger.maybeOf(context);
+                      final deletedPaths = selected
+                          .map((e) => e.path)
+                          .toList(growable: false);
+                      final confirmed = await confirmDeleteEntries(
+                        context: context,
+                        strings: strings,
+                        entries: selected,
+                        isLocal: isLocal,
+                      );
+                      if (!confirmed) return;
+                      final ok = await browserNotifier.delete(selected);
+                      if (ok) {
+                        if (serverId != null) {
+                          undoNotifier.invalidateDeletedPaths(
+                            serverId,
+                            deletedPaths,
+                          );
+                        }
+                        if (messenger != null && messenger.mounted) {
+                          messenger.hideCurrentSnackBar();
+                        }
+                      }
+                      onClearSelection();
+                    },
+                    icon: const Icon(Icons.delete_outline, size: 17),
+                    label: Text(
+                      strings.delete,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -435,65 +473,152 @@ class MobileSelectionBar extends ConsumerWidget {
 }
 
 /// Sticky remote copy/cut paste banner docked above the Mobile navigation bar.
-class MobileRemotePasteBar extends ConsumerWidget {
+class MobileRemotePasteBar extends ConsumerStatefulWidget {
   /// Creates the remote paste banner.
   const MobileRemotePasteBar({
     required this.strings,
     required this.clip,
     this.onPaste,
+    this.isPasting = false,
     super.key,
   });
 
   final AppStrings strings;
   final RemoteClipboardState clip;
   final Future<void> Function()? onPaste;
+  final bool isPasting;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      color: scheme.primaryContainer.withValues(alpha: 0.92),
-      child: Row(
-        children: [
-          Icon(
-            clip.isCut ? Icons.content_cut_rounded : Icons.copy_rounded,
-            size: 18,
-            color: scheme.onPrimaryContainer,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              clip.isCut
-                  ? (strings.l10n.cutItemS(clip.names.length))
-                  : (strings.l10n.copiedItemS(clip.names.length)),
-              style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                color: scheme.onPrimaryContainer,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          TextButton(
-            onPressed: () => ref.read(remoteClipboardProvider.notifier).clear(),
-            child: Text(strings.cancel),
-          ),
-          const SizedBox(width: 4),
-          FilledButton.icon(
-            onPressed: () async {
-              if (onPaste != null) {
-                await onPaste!();
+  ConsumerState<MobileRemotePasteBar> createState() =>
+      _MobileRemotePasteBarState();
+}
+
+class _MobileRemotePasteBarState extends ConsumerState<MobileRemotePasteBar> {
+  bool _fallbackPasting = false;
+
+  Future<void> _handlePastePressed() async {
+    if (widget.isPasting || _fallbackPasting) return;
+    if (widget.onPaste != null) {
+      await widget.onPaste!();
+      return;
+    }
+    setState(() => _fallbackPasting = true);
+    final undoNotifier = ref.read(fileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final container = messenger != null
+        ? ProviderScope.containerOf(messenger.context, listen: false)
+        : null;
+    try {
+      await BrowserEntryActions.pasteClipboardWithConflictResolution(
+        context,
+        ref,
+        openTransferDrawer: false,
+        suppressSuccessToast: true,
+        onTransferSucceeded:
+            ({
+              required srcServerId,
+              required dstServerId,
+              required dstDir,
+              required isMove,
+              required outcome,
+            }) async {
+              final undoAction = await recordUndoableFileTransferWith(
+                undoNotifier: undoNotifier,
+                repo: repo,
+                srcServerId: srcServerId,
+                dstServerId: dstServerId,
+                dstDir: dstDir,
+                isMove: isMove,
+                outcome: outcome,
+              );
+              if (outcome.hasError ||
+                  messenger == null ||
+                  !messenger.mounted ||
+                  container == null) {
                 return;
               }
-              await BrowserEntryActions.pasteClipboardWithConflictResolution(
-                context,
-                ref,
-                openTransferDrawer: false,
-              );
+              final liveStrings = container.read(appStringsProvider);
+              final crossSite = srcServerId != dstServerId;
+              final message = crossSite || outcome.queuedTasks > 0
+                  ? liveStrings.l10n.queuedItemSForTransfer(
+                      outcome.executedCount,
+                    )
+                  : isMove
+                  ? liveStrings.l10n.movedItemSHere(outcome.executedCount)
+                  : liveStrings.l10n.copiedItemSHere(outcome.executedCount);
+              if (undoAction != null) {
+                showUndoableActionSnackBarWithMessenger(
+                  messenger: messenger,
+                  container: container,
+                  message: message,
+                  action: undoAction,
+                  duration: kMobileUndoSnackBarDuration,
+                  allowRedoOnUndo: true,
+                );
+              } else {
+                messenger
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(SnackBar(content: Text(message)));
+              }
             },
-            icon: const Icon(Icons.content_paste_rounded, size: 16),
-            label: Text(strings.l10n.paste),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _fallbackPasting = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final busy = widget.isPasting || _fallbackPasting;
+    return Container(
+      color: scheme.primaryContainer.withValues(alpha: 0.92),
+      child: SafeArea(
+        top: false,
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Row(
+            children: [
+              Icon(
+                widget.clip.isCut
+                    ? Icons.content_cut_rounded
+                    : Icons.copy_rounded,
+                size: 18,
+                color: scheme.onPrimaryContainer,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  widget.clip.isCut
+                      ? (widget.strings.l10n.cutItemS(widget.clip.names.length))
+                      : (widget.strings.l10n.copiedItemS(
+                          widget.clip.names.length,
+                        )),
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    color: scheme.onPrimaryContainer,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => ref.read(remoteClipboardProvider.notifier).clear(),
+                child: Text(widget.strings.cancel),
+              ),
+              const SizedBox(width: 4),
+              FilledButton.icon(
+                onPressed: busy ? null : () => unawaited(_handlePastePressed()),
+                icon: const Icon(Icons.content_paste_rounded, size: 16),
+                label: Text(widget.strings.l10n.paste),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

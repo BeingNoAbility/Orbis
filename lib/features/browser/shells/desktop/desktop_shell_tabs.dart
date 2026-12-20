@@ -73,28 +73,238 @@ extension _DesktopShellTabs on _DesktopShellState {
     ref.read(appSettingsProvider.notifier).setDesktopSplitRatio(0.5);
   }
 
-  void _invalidateNonActiveTabSnapshots(
-    String serverId,
-    Set<String> affectedDirs,
-  ) {
-    if (affectedDirs.isEmpty) return;
+  void _syncTabsForDirectoryMutations(
+    String serverId, {
+    required Set<String> affectedDirs,
+    Set<String> removedDirs = const <String>{},
+    List<UndoRelocatedDir> relocatedDirs = const <UndoRelocatedDir>[],
+  }) {
+    final caseInsensitive = FileUndoNotifier.isCaseInsensitiveLocalForServer(
+      serverId,
+    );
+    final localRoots = ref.read(localRootsProvider);
+    final isAndroid = ref.read(isAndroidHostProvider);
+
+    String? matchingRemovedFor(String path) {
+      String? shallowest;
+      for (final removed in removedDirs) {
+        if (isSameOrInsideStrictDir(
+          path,
+          removed,
+          caseInsensitive: caseInsensitive,
+        )) {
+          if (shallowest == null || removed.length < shallowest.length) {
+            shallowest = removed;
+          }
+        }
+      }
+      return shallowest;
+    }
+
+    String? relocatedPathFor(String path) => resolveRelocatedPath(
+      path,
+      relocatedDirs,
+      caseInsensitive: caseInsensitive,
+    );
+
+    bool sameNavEntry(DesktopNavEntry a, DesktopNavEntry b) {
+      if (a.section != b.section || a.serverId != b.serverId) return false;
+      if (a.section != DesktopContentSection.files) return true;
+      final normA = normalizeBoundaryPath(a.path);
+      final normB = normalizeBoundaryPath(b.path);
+      if (caseInsensitive && a.serverId == serverId) {
+        return normA.toLowerCase() == normB.toLowerCase();
+      }
+      return normA == normB;
+    }
+
+    bool rewriteNavStack(List<DesktopNavEntry> stack) {
+      if (stack.isEmpty || (removedDirs.isEmpty && relocatedDirs.isEmpty)) {
+        return false;
+      }
+      final next = <DesktopNavEntry>[];
+      var mutated = false;
+      for (final entry in stack) {
+        if (entry.section != DesktopContentSection.files ||
+            entry.serverId != serverId) {
+          if (next.isEmpty || !sameNavEntry(next.last, entry)) {
+            next.add(entry);
+          } else {
+            mutated = true;
+          }
+          continue;
+        }
+        if (matchingRemovedFor(entry.path) != null) {
+          mutated = true;
+          continue;
+        }
+        final relocated = relocatedPathFor(entry.path);
+        final updated = relocated != null
+            ? DesktopNavEntry(
+                section: DesktopContentSection.files,
+                serverId: entry.serverId,
+                path: relocated,
+              )
+            : entry;
+        if (relocated != null) {
+          mutated = true;
+        }
+        if (next.isEmpty || !sameNavEntry(next.last, updated)) {
+          next.add(updated);
+        } else {
+          mutated = true;
+        }
+      }
+      if (!mutated) return false;
+      stack
+        ..clear()
+        ..addAll(next);
+      return true;
+    }
+
+    var changedUiState = false;
     for (var i = 0; i < _tabs.length; i += 1) {
-      if (i == _activeTabIndex) continue;
       final tab = _tabs[i];
+      if (rewriteNavStack(tab.navBackStack)) changedUiState = true;
+      if (rewriteNavStack(tab.navForwardStack)) changedUiState = true;
+
+      String? activeTabSyncTarget;
+      final tracked = tab.trackedNavEntry;
+      if (tracked != null &&
+          tracked.section == DesktopContentSection.files &&
+          tracked.serverId == serverId) {
+        final removed = matchingRemovedFor(tracked.path);
+        if (removed != null) {
+          final fallbackParent = FileUndoNotifier.clampParentForRemovedDir(
+            serverId: serverId,
+            removedDir: removed,
+            localRoots: localRoots,
+            isAndroid: isAndroid,
+          );
+          tab.trackedNavEntry = DesktopNavEntry(
+            section: DesktopContentSection.files,
+            serverId: serverId,
+            path: fallbackParent,
+          );
+          if (i == _activeTabIndex) {
+            activeTabSyncTarget = fallbackParent;
+          }
+          changedUiState = true;
+        } else {
+          final relocated = relocatedPathFor(tracked.path);
+          if (relocated != null) {
+            tab.trackedNavEntry = DesktopNavEntry(
+              section: DesktopContentSection.files,
+              serverId: serverId,
+              path: relocated,
+            );
+            if (i == _activeTabIndex) {
+              activeTabSyncTarget = relocated;
+            }
+            changedUiState = true;
+          }
+        }
+        final updatedTracked = tab.trackedNavEntry!;
+        while (tab.navBackStack.isNotEmpty &&
+            sameNavEntry(tab.navBackStack.last, updatedTracked)) {
+          tab.navBackStack.removeLast();
+          changedUiState = true;
+        }
+        while (tab.navForwardStack.isNotEmpty &&
+            sameNavEntry(tab.navForwardStack.last, updatedTracked)) {
+          tab.navForwardStack.removeLast();
+          changedUiState = true;
+        }
+      }
+
+      if (i == _activeTabIndex) {
+        if (activeTabSyncTarget != null &&
+            tab.section == DesktopContentSection.files &&
+            tab.serverId == serverId) {
+          tab.path = activeTabSyncTarget;
+          tab.snapshot = null;
+          tab.selectedPaths.clear();
+          _lastPath = activeTabSyncTarget;
+          final expectedTabId = tab.id;
+          final targetToSync = activeTabSyncTarget;
+          // During Undo/Redo, `_refreshAfterMutation` synchronously starts
+          // `paneNotifier.load(path: targetToSync, refresh: true)` right after
+          // state updates. For direct non-Undo mutations (e.g. Split View
+          // secondary pane renaming/deleting the active primary tab's folder),
+          // reload the active pane once the microtask drains so `browserProvider`
+          // and `trackedNavEntry` never diverge or corrupt `navBackStack`.
+          Future<void>.microtask(() {
+            if (!mounted) return;
+            if (_activeTab.id != expectedTabId ||
+                _activeTab.section != DesktopContentSection.files) {
+              return;
+            }
+            if (ref.read(activeServerIdProvider) != serverId) return;
+            final livePath = normalizeBoundaryPath(
+              ref.read(browserProvider).path,
+            );
+            final stillAffected =
+                matchingRemovedFor(livePath) != null ||
+                relocatedPathFor(livePath) != null;
+            if (stillAffected && livePath != targetToSync) {
+              unawaited(
+                ref
+                    .read(browserProvider.notifier)
+                    .load(path: targetToSync, refresh: true),
+              );
+            }
+          });
+        }
+        continue;
+      }
       if (tab.section != DesktopContentSection.files ||
-          tab.serverId != serverId ||
-          tab.snapshot == null) {
+          tab.serverId != serverId) {
         continue;
       }
       final tabNorm = normalizeBoundaryPath(tab.path);
+      final removed = matchingRemovedFor(tabNorm);
+      if (removed != null) {
+        tab.path = FileUndoNotifier.clampParentForRemovedDir(
+          serverId: serverId,
+          removedDir: removed,
+          localRoots: localRoots,
+          isAndroid: isAndroid,
+        );
+        tab.snapshot = null;
+        tab.selectedPaths.clear();
+        changedUiState = true;
+        continue;
+      }
+      final relocated = relocatedPathFor(tabNorm);
+      if (relocated != null) {
+        tab.path = relocated;
+        tab.snapshot = null;
+        tab.selectedPaths.clear();
+        changedUiState = true;
+        continue;
+      }
+      if (tab.snapshot == null) continue;
       final stale =
           tab.snapshot!.isSearching ||
-          affectedDirs.any(
-            (dir) => dir == tabNorm || isPathWithinBoundary(tabNorm, dir),
-          );
+          affectedDirs.any((dir) {
+            final normDir = normalizeBoundaryPath(dir);
+            if (caseInsensitive) {
+              if (normDir.toLowerCase() == tabNorm.toLowerCase()) return true;
+            } else if (normDir == tabNorm) {
+              return true;
+            }
+            return isSameOrInsideStrictDir(
+              tabNorm,
+              normDir,
+              caseInsensitive: caseInsensitive,
+            );
+          });
       if (stale) {
         tab.snapshot = null;
       }
+    }
+    if (changedUiState && mounted) {
+      _updateState(() {});
     }
   }
 

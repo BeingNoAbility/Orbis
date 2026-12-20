@@ -249,13 +249,22 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         unawaited(ref.read(browserProvider.notifier).clearSearch());
       }
     });
-    // Invalidate cached snapshots in non-active tabs whenever any file action,
-    // Undo, Redo, or Delete mutates a directory on their site.
+    // Invalidate cached snapshots in non-active tabs and prune/rewrite tab
+    // navigation history whenever any file action, Undo, Redo, or Delete
+    // mutates, removes, or relocates directories on their site.
     ref.listen<DesktopFileUndoState>(desktopFileUndoProvider, (prev, next) {
       if (prev?.lastMutationEpoch == next.lastMutationEpoch) return;
       final sid = next.lastMutationServerId;
-      if (sid != null && next.lastMutationDirs.isNotEmpty) {
-        _invalidateNonActiveTabSnapshots(sid, next.lastMutationDirs);
+      if (sid != null &&
+          (next.lastMutationDirs.isNotEmpty ||
+              next.lastRemovedDirs.isNotEmpty ||
+              next.lastRelocatedDirs.isNotEmpty)) {
+        _syncTabsForDirectoryMutations(
+          sid,
+          affectedDirs: next.lastMutationDirs,
+          removedDirs: next.lastRemovedDirs,
+          relocatedDirs: next.lastRelocatedDirs,
+        );
       }
     });
     final drawerOpen = ref.watch(transferDrawerProvider);
@@ -675,6 +684,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                                   path: path,
                                                 ),
                                             onOpenEntry: (sid, entry) {
+                                              if (!entry.isDir) {
+                                                ScaffoldMessenger.maybeOf(
+                                                  context,
+                                                )?.hideCurrentSnackBar();
+                                              }
                                               if (sid ==
                                                   ref.read(
                                                     activeServerIdProvider,

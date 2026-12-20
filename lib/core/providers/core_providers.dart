@@ -83,9 +83,9 @@ final isAndroidHostProvider = Provider<bool>(
 
 /// Fallback semantic version (without leading `v`) used when host package
 /// metadata is unavailable (e.g. headless widget tests without platform channels).
-const String kAppFallbackVersion = '3.1.3';
+const String kAppFallbackVersion = '3.1.4';
 
-/// Formats a raw semantic version string as a display label (e.g. `v3.1.3`).
+/// Formats a raw semantic version string as a display label (e.g. `v3.1.4`).
 String formatAppVersionLabel(String? rawVersion) {
   var trimmed = (rawVersion ?? '').trim();
   if (trimmed.startsWith('v') || trimmed.startsWith('V')) {

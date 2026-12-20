@@ -176,10 +176,11 @@ pub async fn probe_transfer_conflicts(
         let local_hits: Vec<(String, bool, i64, i64, String)> =
             tokio::task::spawn_blocking(move || {
                 let dst_dir_fs = crate::storage::local::local_virtual_to_fs_path(&dst_norm_c);
-                let case_insensitive = cfg!(any(windows, target_os = "macos"));
+                let case_insensitive = cfg!(any(windows, target_os = "macos", target_os = "ios"))
+                    || (cfg!(target_os = "android") && dst_norm_c.starts_with("/storage/"));
                 let key_of = |n: &str| {
                     if case_insensitive {
-                        n.to_ascii_lowercase()
+                        n.to_lowercase()
                     } else {
                         n.to_string()
                     }

@@ -23,6 +23,7 @@ extension _DesktopShellActions on _DesktopShellState {
   ) async {
     switch (action) {
       case 'preview':
+        ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
         widget.onOpenEntry(entry);
       case 'remote_copy':
         _stageRemoteClipboard(entry, isCut: false);
@@ -71,6 +72,7 @@ extension _DesktopShellActions on _DesktopShellState {
     final serverId = ref.read(activeServerIdProvider);
     final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
     final browserNotifier = ref.read(browserProvider.notifier);
+    final messenger = ScaffoldMessenger.maybeOf(context);
     final strings = ref.read(appStringsProvider);
     final confirmed = await confirmDeleteEntries(
       context: context,
@@ -80,11 +82,16 @@ extension _DesktopShellActions on _DesktopShellState {
     );
     if (!confirmed) return;
     final ok = await browserNotifier.delete(entries);
-    if (ok && serverId != null) {
-      undoNotifier.invalidateDeletedPaths(
-        serverId,
-        entries.map((e) => e.path).toList(growable: false),
-      );
+    if (ok) {
+      if (serverId != null) {
+        undoNotifier.invalidateDeletedPaths(
+          serverId,
+          entries.map((e) => e.path).toList(growable: false),
+        );
+      }
+      if (messenger != null && messenger.mounted) {
+        messenger.hideCurrentSnackBar();
+      }
     }
     if (mounted) {
       _clearSelection();

@@ -677,6 +677,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     final sid = _serverId;
     final strings = ref.read(appStringsProvider);
     final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final messenger = ScaffoldMessenger.maybeOf(context);
     final confirmed = await confirmDeleteEntries(
       context: context,
       strings: strings,
@@ -690,6 +691,9 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         sid,
         entries.map((e) => e.path).toList(growable: false),
       );
+      if (messenger != null && messenger.mounted) {
+        messenger.hideCurrentSnackBar();
+      }
       if (mounted) {
         _clearSelection();
       }

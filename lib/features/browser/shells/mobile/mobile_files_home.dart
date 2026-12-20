@@ -386,6 +386,8 @@ class MobileFilesHomeView extends ConsumerWidget {
     AppStrings strings,
   ) async {
     final scheme = Theme.of(context).colorScheme;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final serverListNotifier = ref.read(serverListProvider.notifier);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -408,7 +410,10 @@ class MobileFilesHomeView extends ConsumerWidget {
       ),
     );
     if (confirmed == true) {
-      await ref.read(serverListProvider.notifier).remove(srv.id);
+      await serverListNotifier.remove(srv.id);
+      if (messenger != null && messenger.mounted) {
+        messenger.hideCurrentSnackBar();
+      }
     }
   }
 }

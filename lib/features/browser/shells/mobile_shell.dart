@@ -15,6 +15,7 @@ import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
+import 'package:orbis/features/browser/controllers/file_undo_controller.dart';
 import 'package:orbis/features/browser/shells/mobile/mobile_files_home.dart';
 import 'package:orbis/features/browser/shells/mobile/mobile_sheets.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
@@ -28,7 +29,7 @@ import 'package:orbis/features/transfers/offline_download_dialog.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
 
-/// Native Mobile shell (`< 900dp` on Android / iOS):
+/// Native Mobile shell (`< 1080dp` on Android / iOS / compact tablets):
 /// - True **Files Home** root inside the Files tab (Local Storage + Cloud Sites
 ///   with inline Edit, Delete, Drag-Reorder, Set as Startup, and capacity bars).
 /// - `PopScope` edge-swipe back navigation (selection -> search -> parent dir
@@ -66,6 +67,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   bool _inFilesHome = true;
   bool _reorderingSites = false;
   bool _startupResolved = false;
+  bool _isPasting = false;
 
   int get _tabIndex => switch (_shellPage) {
     _pageFiles => 0,
@@ -77,14 +79,21 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   final ScrollController _breadcrumbScrollController = ScrollController();
   String _lastBreadcrumbPath = '/';
   final Set<String> _selectedPaths = <String>{};
-  final GlobalKey _fabKey = GlobalKey();
   final GlobalKey _sortBtnKey = GlobalKey();
   late final AppLifecycleListener _lifecycleListener;
+  ModalRoute<dynamic>? _modalRoute;
   DateTime? _lastBackAttempt;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _modalRoute = ModalRoute.of(context);
+  }
 
   @override
   void initState() {
     super.initState();
+    HardwareKeyboard.instance.addHandler(_onHardwareKey);
     _lifecycleListener = AppLifecycleListener(
       onResume: () {
         if (!mounted) return;
@@ -390,12 +399,12 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     }
   }
 
-  Offset? _anchorOf(
-    GlobalKey key, {
+  Offset? _anchorOfContext(
+    BuildContext? anchorContext, {
     bool bottomRight = false,
     bool topRight = false,
   }) {
-    final renderObject = key.currentContext?.findRenderObject();
+    final renderObject = anchorContext?.findRenderObject();
     if (renderObject is! RenderBox) return null;
     final topLeft = renderObject.localToGlobal(Offset.zero);
     if (topRight) return topLeft + Offset(renderObject.size.width, 0);
@@ -407,13 +416,71 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         Offset(renderObject.size.width / 2, renderObject.size.height);
   }
 
+  Offset? _anchorOf(
+    GlobalKey key, {
+    bool bottomRight = false,
+    bool topRight = false,
+  }) => _anchorOfContext(
+    key.currentContext,
+    bottomRight: bottomRight,
+    topRight: topRight,
+  );
+
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     _lifecycleListener.dispose();
     _shellPageController.dispose();
     _breadcrumbScrollController.dispose();
     _searchController.dispose();
     super.dispose();
+  }
+
+  bool _isAnyTextFieldFocused() {
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    if (ctx == null) return false;
+    return ctx.widget is EditableText ||
+        ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  bool _onHardwareKey(KeyEvent event) {
+    if (!mounted || event is! KeyDownEvent) return false;
+    if (_modalRoute?.isCurrent == false) return false;
+    if (_isAnyTextFieldFocused()) return false;
+    final activeServerId = ref.read(activeServerIdProvider);
+    final isLocal = activeServerId == kLocalServerId;
+    final hasActiveTarget = isLocal || ref.read(activeServerProvider) != null;
+    final effectiveInHome = _inFilesHome || !hasActiveTarget;
+    if (_tabIndex != 0 ||
+        effectiveInHome ||
+        _searching ||
+        _reorderingSites ||
+        _isPasting) {
+      return false;
+    }
+    if (isLocal && !(ref.read(allFilesPermissionProvider).value ?? true)) {
+      return false;
+    }
+    final kb = HardwareKeyboard.instance;
+    final primaryMod = kb.isControlPressed || kb.isMetaPressed;
+    if (!primaryMod || kb.isAltPressed) return false;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.keyZ && !kb.isShiftPressed) {
+      unawaited(
+        executeFileUndoWithFeedback(
+          context: context,
+          ref: ref,
+          allowRedoOnUndo: true,
+        ),
+      );
+      return true;
+    }
+    if ((key == LogicalKeyboardKey.keyY && !kb.isShiftPressed) ||
+        (key == LogicalKeyboardKey.keyZ && kb.isShiftPressed)) {
+      unawaited(executeFileRedoWithFeedback(context: context, ref: ref));
+      return true;
+    }
+    return false;
   }
 
   void _handleSystemBack(bool didPop) {
@@ -523,6 +590,12 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       }
     });
     ref.listen<BrowserState>(browserProvider, (prev, next) {
+      if (_searching &&
+          ((prev?.isSearching == true && !next.isSearching) ||
+              (prev != null && prev.path != next.path))) {
+        _searchController.clear();
+        setState(() => _searching = false);
+      }
       if (_selectedPaths.isEmpty) return;
       if (prev != null &&
           (prev.path != next.path || prev.isSearching != next.isSearching)) {
@@ -601,12 +674,8 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 !showPasteBar &&
                 (perms.canWrite ||
                     (perms.canOfflineDl && offlineTools.isNotEmpty))
-            ? Padding(
-                padding: EdgeInsets.only(
-                  bottom: runningTransferCount > 0 ? 56 : 0,
-                ),
-                child: DecoratedBox(
-                  key: _fabKey,
+            ? Builder(
+                builder: (fabCtx) => DecoratedBox(
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(18),
                     boxShadow: [
@@ -633,7 +702,10 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                         canWrite: perms.canWrite,
                         canOfflineDownload:
                             perms.canOfflineDl && offlineTools.isNotEmpty,
-                        anchorPosition: _anchorOf(_fabKey, topRight: true),
+                        anchorPosition: _anchorOfContext(
+                          fabCtx,
+                          topRight: true,
+                        ),
                         onUpload: isLocal
                             ? null
                             : () => unawaited(_promptUploadMobile(context)),
@@ -656,96 +728,101 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             : null,
         body: AppTheme.micaBackdrop(
           context,
-          child: Column(
-            children: [
-              Expanded(
-                child: _buildUnifiedShellPager(
-                  context,
-                  strings,
-                  state,
-                  activeServer,
-                  servers,
-                  effectiveInHome: effectiveInHome,
-                ),
-              ),
-              if (_selectedPaths.isNotEmpty && _tabIndex == 0)
-                MobileSelectionBar(
-                  strings: strings,
-                  state: state,
-                  selected: selected,
-                  onDownloadSelected: _downloadEntries,
-                  onClearSelection: () {
-                    if (mounted) setState(_selectedPaths.clear);
-                  },
-                ),
-              if (showPasteBar && clip != null)
-                MobileRemotePasteBar(strings: strings, clip: clip),
-              if (_tabIndex == 0 &&
-                  runningTransferCount > 0 &&
-                  _selectedPaths.isEmpty)
-                Consumer(
-                  builder: (context, pillRef, _) {
-                    final running =
-                        (pillRef.watch(transferListProvider).value ??
-                                const <TransferTask>[])
-                            .where((t) => t.status == TransferStatus.running)
-                            .toList(growable: false);
-                    if (running.isEmpty) return const SizedBox.shrink();
-                    return MobileMiniTransferPill(
-                      tasks: running,
-                      onTap: () => _goToShellPage(
-                        _pageLocalTransfers,
-                        animateIfAdjacent: false,
-                      ),
-                    );
-                  },
-                ),
-            ],
+          child: _buildUnifiedShellPager(
+            context,
+            strings,
+            state,
+            activeServer,
+            servers,
+            effectiveInHome: effectiveInHome,
           ),
         ),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: _tabIndex,
-          height: 64,
-          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          onDestinationSelected: (index) {
-            if (index == 0) {
-              if (_tabIndex == 0 && !effectiveInHome) {
-                _returnToFilesHome();
-              } else {
-                _goToShellPage(_pageFiles, animateIfAdjacent: false);
-              }
-            } else if (index == 1) {
-              _goToShellPage(_lastLibraryPage, animateIfAdjacent: false);
-            } else if (index == 2) {
-              _goToShellPage(_lastTransfersPage, animateIfAdjacent: false);
-            } else {
-              _goToShellPage(_pageSettings, animateIfAdjacent: false);
-            }
-          },
-          destinations: <NavigationDestination>[
-            NavigationDestination(
-              icon: const Icon(Icons.folder_outlined),
-              selectedIcon: const Icon(Icons.folder_rounded),
-              label: strings.files,
-            ),
-            NavigationDestination(
-              icon: const Icon(Icons.star_outline_rounded),
-              selectedIcon: const Icon(Icons.star_rounded),
-              label: strings.l10n.l10nLibrary,
-            ),
-            NavigationDestination(
-              icon: Badge(
-                isLabelVisible: runningTransferCount > 0,
-                label: Text('$runningTransferCount'),
-                child: const Icon(Icons.swap_vert_rounded),
+        bottomNavigationBar: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_selectedPaths.isNotEmpty && _tabIndex == 0)
+              MobileSelectionBar(
+                strings: strings,
+                state: state,
+                selected: selected,
+                onDownloadSelected: _downloadEntries,
+                onClearSelection: () {
+                  if (mounted) setState(_selectedPaths.clear);
+                },
               ),
-              selectedIcon: const Icon(Icons.swap_vert_circle_rounded),
-              label: strings.transfers,
-            ),
-            NavigationDestination(
-              icon: const Icon(Icons.settings_outlined),
-              selectedIcon: const Icon(Icons.settings_rounded),
-              label: strings.settings,
+            if (showPasteBar && clip != null)
+              MobileRemotePasteBar(
+                strings: strings,
+                clip: clip,
+                isPasting: _isPasting,
+                onPaste: _pasteRemoteClipboardMobile,
+              ),
+            if (_tabIndex == 0 &&
+                runningTransferCount > 0 &&
+                _selectedPaths.isEmpty)
+              Consumer(
+                builder: (context, pillRef, _) {
+                  final running =
+                      (pillRef.watch(transferListProvider).value ??
+                              const <TransferTask>[])
+                          .where((t) => t.status == TransferStatus.running)
+                          .toList(growable: false);
+                  if (running.isEmpty) return const SizedBox.shrink();
+                  return MobileMiniTransferPill(
+                    tasks: running,
+                    onTap: () => _goToShellPage(
+                      _pageLocalTransfers,
+                      animateIfAdjacent: false,
+                    ),
+                  );
+                },
+              ),
+            NavigationBar(
+              selectedIndex: _tabIndex,
+              height: 64,
+              labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+              onDestinationSelected: (index) {
+                if (index == 0) {
+                  if (_tabIndex == 0 && !effectiveInHome) {
+                    _returnToFilesHome();
+                  } else {
+                    _goToShellPage(_pageFiles, animateIfAdjacent: false);
+                  }
+                } else if (index == 1) {
+                  _goToShellPage(_lastLibraryPage, animateIfAdjacent: false);
+                } else if (index == 2) {
+                  _goToShellPage(_lastTransfersPage, animateIfAdjacent: false);
+                } else {
+                  _goToShellPage(_pageSettings, animateIfAdjacent: false);
+                }
+              },
+              destinations: <NavigationDestination>[
+                NavigationDestination(
+                  icon: const Icon(Icons.folder_outlined),
+                  selectedIcon: const Icon(Icons.folder_rounded),
+                  label: strings.files,
+                ),
+                NavigationDestination(
+                  icon: const Icon(Icons.star_outline_rounded),
+                  selectedIcon: const Icon(Icons.star_rounded),
+                  label: strings.l10n.l10nLibrary,
+                ),
+                NavigationDestination(
+                  icon: Badge(
+                    isLabelVisible: runningTransferCount > 0,
+                    label: Text('$runningTransferCount'),
+                    child: const Icon(Icons.swap_vert_rounded),
+                  ),
+                  selectedIcon: const Icon(Icons.swap_vert_circle_rounded),
+                  label: strings.transfers,
+                ),
+                NavigationDestination(
+                  icon: const Icon(Icons.settings_outlined),
+                  selectedIcon: const Icon(Icons.settings_rounded),
+                  label: strings.settings,
+                ),
+              ],
             ),
           ],
         ),
@@ -1261,7 +1338,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     return Padding(
       padding: EdgeInsets.only(top: topInset),
       child: Consumer(
-        builder: (context, subRef, _) {
+        builder: (subContext, subRef, _) {
           final library = subRef.watch(libraryProvider);
           return SharedFavoritesList(
             key: const PageStorageKey<String>('mobile-library-favorites'),
@@ -1301,7 +1378,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     return Padding(
       padding: EdgeInsets.only(top: topInset),
       child: Consumer(
-        builder: (context, subRef, _) {
+        builder: (subContext, subRef, _) {
           final library = subRef.watch(libraryProvider);
           return SharedHistoryList(
             key: const PageStorageKey<String>('mobile-library-history'),
@@ -1573,7 +1650,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
           ),
         ),
         itemCount: state.entries.length + (state.hasMore ? 1 : 0),
-        itemBuilder: (context, index) {
+        itemBuilder: (itemContext, index) {
           if (index >= state.entries.length) {
             return Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
@@ -1614,7 +1691,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                       }
                     });
                   } else {
-                    _openEntry(context, entry);
+                    _openEntry(this.context, entry);
                   }
                 },
                 trailing: _selectedPaths.isNotEmpty
@@ -1628,8 +1705,8 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                                 : Icons.radio_button_unchecked_rounded,
                             size: 20,
                             color: isSelected
-                                ? Theme.of(context).colorScheme.primary
-                                : Theme.of(context)
+                                ? Theme.of(itemContext).colorScheme.primary
+                                : Theme.of(itemContext)
                                       .colorScheme
                                       .onSurfaceVariant,
                           ),
@@ -1652,7 +1729,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                               );
                             }
                             _openEntrySheet(
-                              context,
+                              this.context,
                               strings,
                               entry,
                               anchorPosition: anchor,
@@ -1683,7 +1760,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         return false;
       },
       child: LayoutBuilder(
-        builder: (context, constraints) {
+        builder: (layoutContext, constraints) {
           // Adaptive column count across portrait phones (2), landscape phones (4),
           // and tablets (3-5), with 2:3-friendly poster card aspect ratio (0.72).
           final cols = ((constraints.maxWidth - 24 + 10) / (172 + 10))
@@ -1698,7 +1775,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               childAspectRatio: 0.72,
             ),
             itemCount: state.entries.length + (state.hasMore ? 1 : 0),
-            itemBuilder: (context, index) {
+            itemBuilder: (itemContext, index) {
               if (index >= state.entries.length) {
                 return Center(
                   child: state.isLoadingMore
@@ -1712,13 +1789,13 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               }
               final entry = state.entries[index];
               final isSelected = _selectedPaths.contains(entry.path);
-              final scheme = Theme.of(context).colorScheme;
+              final scheme = Theme.of(itemContext).colorScheme;
               return Semantics(
                 selected: isSelected,
                 child: Material(
                   color: isSelected
                       ? scheme.primary.withValues(alpha: 0.14)
-                      : AppTheme.panelSurface(context),
+                      : AppTheme.panelSurface(itemContext),
                   borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(AppTheme.radiusMd),
@@ -1732,7 +1809,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                           }
                         });
                       } else {
-                        _openEntry(context, entry);
+                        _openEntry(this.context, entry);
                       }
                     },
                     onLongPress: () =>
@@ -1744,7 +1821,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                         border: Border.all(
                           color: isSelected
                               ? scheme.primary
-                              : Theme.of(context).colorScheme.outlineVariant
+                              : Theme.of(itemContext).colorScheme.outlineVariant
                                     .withValues(alpha: 0.4),
                           width: isSelected ? 1.5 : 1,
                         ),
@@ -1800,7 +1877,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                                       entry.name,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(context)
+                                      style: Theme.of(itemContext)
                                           .textTheme
                                           .bodySmall
                                           ?.copyWith(
@@ -1813,7 +1890,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                                           : formatFileSize(entry.size),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(context)
+                                      style: Theme.of(itemContext)
                                           .textTheme
                                           .labelSmall
                                           ?.copyWith(
@@ -1846,7 +1923,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                                         Offset(box.size.width, box.size.height),
                                       );
                                       _openEntrySheet(
-                                        context,
+                                        this.context,
                                         strings,
                                         entry,
                                         anchorPosition: anchor,
@@ -1915,6 +1992,8 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   void _openEntry(BuildContext context, FileEntry entry) {
     if (entry.isDir) {
       _exitSearchIfActive(reload: false);
+    } else {
+      ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
     }
     BrowserEntryActions.openEntry(
       context,
@@ -1922,6 +2001,91 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       entry,
       onOpenEntry: widget.onOpenEntry,
     );
+  }
+
+  void _showMobileActionSnackBar({
+    required ScaffoldMessengerState messenger,
+    required ProviderContainer container,
+    required String message,
+    UndoableFileAction? undoAction,
+  }) {
+    if (!messenger.mounted) return;
+    if (undoAction != null) {
+      showUndoableActionSnackBarWithMessenger(
+        messenger: messenger,
+        container: container,
+        message: message,
+        action: undoAction,
+        duration: kMobileUndoSnackBarDuration,
+        allowRedoOnUndo: true,
+      );
+      return;
+    }
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _pasteRemoteClipboardMobile() async {
+    if (_isPasting) return;
+    setState(() => _isPasting = true);
+    final undoNotifier = ref.read(fileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final container = messenger != null
+        ? ProviderScope.containerOf(messenger.context, listen: false)
+        : null;
+    try {
+      await BrowserEntryActions.pasteClipboardWithConflictResolution(
+        context,
+        ref,
+        openTransferDrawer: false,
+        suppressSuccessToast: true,
+        onTransferSucceeded:
+            ({
+              required srcServerId,
+              required dstServerId,
+              required dstDir,
+              required isMove,
+              required outcome,
+            }) async {
+              final undoAction = await recordUndoableFileTransferWith(
+                undoNotifier: undoNotifier,
+                repo: repo,
+                srcServerId: srcServerId,
+                dstServerId: dstServerId,
+                dstDir: dstDir,
+                isMove: isMove,
+                outcome: outcome,
+              );
+              if (outcome.hasError ||
+                  messenger == null ||
+                  !messenger.mounted ||
+                  container == null) {
+                return;
+              }
+              final liveStrings = container.read(appStringsProvider);
+              final crossSite = srcServerId != dstServerId;
+              final message = crossSite || outcome.queuedTasks > 0
+                  ? liveStrings.l10n.queuedItemSForTransfer(
+                      outcome.executedCount,
+                    )
+                  : isMove
+                  ? liveStrings.l10n.movedItemSHere(outcome.executedCount)
+                  : liveStrings.l10n.copiedItemSHere(outcome.executedCount);
+              _showMobileActionSnackBar(
+                messenger: messenger,
+                container: container,
+                message: message,
+                undoAction: undoAction,
+              );
+            },
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isPasting = false);
+      }
+    }
   }
 
   Future<void> _enqueueDownload(FileEntry entry) =>
@@ -1943,14 +2107,71 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         currentDir: ref.read(browserProvider).path,
       );
 
-  Future<void> _promptNewFolder(BuildContext context, AppStrings strings) =>
-      BrowserEntryActions.promptNewFolder(context, ref);
+  Future<void> _promptNewFolder(
+    BuildContext context,
+    AppStrings strings,
+  ) async {
+    final undoNotifier = ref.read(fileUndoProvider.notifier);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final container = messenger != null
+        ? ProviderScope.containerOf(messenger.context, listen: false)
+        : null;
+    final created = await BrowserEntryActions.promptNewFolder(
+      context,
+      ref,
+      checkExistenceBeforeCreate: true,
+    );
+    if (created == null) return;
+    if (!created.existedBefore &&
+        BrowserEntryActions.isSingleSegmentFolderName(created.folderName)) {
+      final action = undoNotifier.recordCreateFolder(
+        serverId: created.serverId,
+        parentDir: created.parentDir,
+        folderName: created.folderName,
+      );
+      if (messenger == null || !messenger.mounted || container == null) return;
+      final liveStrings = container.read(appStringsProvider);
+      _showMobileActionSnackBar(
+        messenger: messenger,
+        container: container,
+        message: liveStrings.l10n.createdFolderToast(created.folderName),
+        undoAction: action,
+      );
+    } else {
+      undoNotifier.notifyDirectoryMutation(
+        serverId: created.serverId,
+        affectedDirs: <String>[created.parentDir],
+      );
+    }
+  }
 
   Future<void> _promptRenameMobile(
     BuildContext context,
     AppStrings strings,
     FileEntry entry,
-  ) => BrowserEntryActions.promptRename(context, ref, entry);
+  ) async {
+    final undoNotifier = ref.read(fileUndoProvider.notifier);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final container = messenger != null
+        ? ProviderScope.containerOf(messenger.context, listen: false)
+        : null;
+    final renamed = await BrowserEntryActions.promptRename(context, ref, entry);
+    if (renamed == null) return;
+    final action = undoNotifier.recordRename(
+      serverId: renamed.serverId,
+      parentDir: renamed.parentDir,
+      oldName: renamed.oldName,
+      newName: renamed.newName,
+    );
+    if (messenger == null || !messenger.mounted || container == null) return;
+    final liveStrings = container.read(appStringsProvider);
+    _showMobileActionSnackBar(
+      messenger: messenger,
+      container: container,
+      message: liveStrings.l10n.renamedItemToast(renamed.newName),
+      undoAction: action,
+    );
+  }
 
   Widget _buildAllFilesPermissionCard(
     BuildContext context,
@@ -2041,12 +2262,69 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     AppStrings strings,
     FileEntry entry, {
     bool isCopy = false,
-  }) => BrowserEntryActions.promptMoveOrCopy(
-    context,
-    ref,
-    targets: <FileEntry>[entry],
-    isCopy: isCopy,
-  );
+  }) {
+    final undoNotifier = ref.read(fileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final container = messenger != null
+        ? ProviderScope.containerOf(messenger.context, listen: false)
+        : null;
+    return BrowserEntryActions.promptMoveOrCopy(
+      context,
+      ref,
+      targets: <FileEntry>[entry],
+      isCopy: isCopy,
+      suppressSuccessToast: true,
+      onTransferSucceeded:
+          ({
+            required srcServerId,
+            required dstServerId,
+            required dstServerName,
+            required dstDir,
+            required isMove,
+            required outcome,
+          }) async {
+            final undoAction = await recordUndoableFileTransferWith(
+              undoNotifier: undoNotifier,
+              repo: repo,
+              srcServerId: srcServerId,
+              dstServerId: dstServerId,
+              dstDir: dstDir,
+              isMove: isMove,
+              outcome: outcome,
+            );
+            if (outcome.hasError ||
+                messenger == null ||
+                !messenger.mounted ||
+                container == null) {
+              return;
+            }
+            final liveStrings = container.read(appStringsProvider);
+            final message = outcome.queuedTasks > 0
+                ? liveStrings.l10n.queuedTransferS(
+                    outcome.queuedTasks,
+                    dstServerName,
+                  )
+                : isMove
+                ? liveStrings.l10n.movedItemSTo(
+                    outcome.executedCount,
+                    dstServerName,
+                    dstDir,
+                  )
+                : liveStrings.l10n.copiedItemSTo(
+                    outcome.executedCount,
+                    dstServerName,
+                    dstDir,
+                  );
+            _showMobileActionSnackBar(
+              messenger: messenger,
+              container: container,
+              message: message,
+              undoAction: undoAction,
+            );
+          },
+    );
+  }
 
   Future<void> _openExternallyMobile(
     BuildContext context,
