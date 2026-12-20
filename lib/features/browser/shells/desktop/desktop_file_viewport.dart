@@ -144,6 +144,7 @@ class DesktopFileViewport extends ConsumerStatefulWidget {
     this.onVerify2fa,
     this.enableDragDrop = true,
     this.autofocusViewport = false,
+    this.scrollRestoreGeneration = 0,
     super.key,
   });
 
@@ -170,6 +171,11 @@ class DesktopFileViewport extends ConsumerStatefulWidget {
 
   /// Scroll controller shared with the owning tab/pane.
   final ScrollController scrollController;
+
+  /// Monotonically incremented by the owning shell whenever a cached tab
+  /// snapshot is restored so [DesktopFileViewport] skips its post-frame
+  /// scroll-to-top reset and preserves the tab's restored scroll offset.
+  final int scrollRestoreGeneration;
 
   /// Composite Listbox focus node (single Tab stop for the whole file surface).
   final FocusNode viewportFocusNode;
@@ -303,6 +309,26 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
         oldWidget.serverId != widget.serverId) {
       _resetTypeAhead(notify: false);
       _autoScrollLoadMoreRequestedCount = -1;
+      final restoredFromTab =
+          oldWidget.scrollRestoreGeneration != widget.scrollRestoreGeneration;
+      if (!restoredFromTab) {
+        final expectedPath = widget.state.path;
+        final expectedServerId = widget.serverId;
+        final expectedRestoreGen = widget.scrollRestoreGeneration;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (widget.state.path != expectedPath ||
+              widget.serverId != expectedServerId ||
+              widget.scrollRestoreGeneration != expectedRestoreGen) {
+            return;
+          }
+          if (widget.scrollController.hasClients &&
+              widget.scrollController.positions.length == 1 &&
+              widget.scrollController.offset > 0) {
+            widget.scrollController.jumpTo(0.0);
+          }
+        });
+      }
     } else if (oldWidget.visibleEntries.length !=
         widget.visibleEntries.length) {
       _autoScrollLoadMoreRequestedCount = -1;
@@ -826,11 +852,13 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
     final strings = ref.watch(appStringsProvider);
     final state = widget.state;
 
-    if (state.isLoading) {
+    if (state.isLoading && (!state.hasLoaded || state.entries.isEmpty)) {
       return const Center(child: CircularProgressIndicator());
     }
 
-    if (widget.showInlineErrorState && state.errorMessage != null) {
+    if (widget.showInlineErrorState &&
+        state.errorMessage != null &&
+        !state.hasLoaded) {
       final formatted = formatCoreError(state.errorMessage!, strings);
       return Center(
         child: SingleChildScrollView(
@@ -956,11 +984,25 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
             );
           }
 
-          if (_typeAheadBuffer.isNotEmpty) {
-            surfaceBody = Stack(
-              fit: StackFit.expand,
-              children: [
-                surfaceBody,
+          final showTopLoadingBar =
+              state.isLoading && state.hasLoaded && state.entries.isNotEmpty;
+          // Keep a stable Stack around `surfaceBody` so toggling the 2px top
+          // loading bar or type-ahead badge never unmounts ListView/GridView
+          // or resets scroll offset / keyboard focus.
+          surfaceBody = Stack(
+            fit: StackFit.expand,
+            children: [
+              surfaceBody,
+              if (showTopLoadingBar)
+                const Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: LinearProgressIndicator(minHeight: 2),
+                  ),
+                ),
+              if (_typeAheadBuffer.isNotEmpty)
                 Positioned(
                   right: 16,
                   bottom: 16,
@@ -997,9 +1039,8 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
                     ),
                   ),
                 ),
-              ],
-            );
-          }
+            ],
+          );
 
           return Column(
             children: [

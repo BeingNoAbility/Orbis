@@ -1547,7 +1547,7 @@
   "dPadToBrowseOk": "D-pad to browse · OK to play with hardware decode · BACK to go up (double-back to exit)",
   "launchMediaLibrary": "Launch Media Library",
   "localOpenlist": "Local OpenList",
-  "permissionDeniedThisAccountDoes": "Permission denied — this account does not have write access here.",
+  "permissionDeniedThisAccountDoes": "Permission denied — you do not have access to this folder or operation.",
   "anItemWithTheSame": "An item with the same name already exists at the destination.",
   "authenticationFailedOrSessionExpired": "Authentication failed or session expired. Check your site credentials.",
   "thisFolderIsPasswordProtected": "This folder is password-protected.",

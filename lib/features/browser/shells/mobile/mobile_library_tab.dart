@@ -116,15 +116,21 @@ class _MobileLibraryTabState extends ConsumerState<MobileLibraryTab> {
                 compactLocalLabel: true,
                 emptyHint: strings.l10n.tapOnAnyFolderOr,
                 onTapFavorite: (fav) {
-                  ref
-                      .read(activeServerIdProvider.notifier)
-                      .select(fav.serverId);
                   widget.onJumpToFilesTab();
                   if (fav.isDir) {
                     unawaited(
-                      ref.read(browserProvider.notifier).navigateTo(fav.path),
+                      ref
+                          .read(browserProvider.notifier)
+                          .openLocation(
+                            fav.serverId,
+                            fav.path,
+                            replaceCurrentListing: true,
+                          ),
                     );
                   } else {
+                    ref
+                        .read(activeServerIdProvider.notifier)
+                        .select(fav.serverId);
                     widget.onOpenEntry(context, fav.toFileEntry());
                   }
                 },

@@ -166,11 +166,9 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       }
     }
 
-    final isValidTarget =
-        desiredServerId != null &&
-        (desiredServerId == kLocalServerId ||
-            servers.any((s) => s.id == desiredServerId));
-    if (!isValidTarget) {
+    if (desiredServerId == null ||
+        (desiredServerId != kLocalServerId &&
+            !servers.any((s) => s.id == desiredServerId))) {
       _inFilesHome = true;
       return;
     }
@@ -187,11 +185,19 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         isAndroid: true,
       );
     }
+    final targetServerId = desiredServerId;
     _inFilesHome = false;
     void navigate() {
       if (!mounted) return;
-      ref.read(activeServerIdProvider.notifier).select(desiredServerId);
-      unawaited(ref.read(browserProvider.notifier).navigateTo(targetPath));
+      unawaited(
+        ref
+            .read(browserProvider.notifier)
+            .openLocation(
+              targetServerId,
+              targetPath,
+              replaceCurrentListing: true,
+            ),
+      );
     }
 
     if (deferNavigation) {
@@ -326,8 +332,11 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       _inFilesHome = false;
     });
     _goToShellPage(_pageFiles, animateIfAdjacent: false);
-    ref.read(activeServerIdProvider.notifier).select(kLocalServerId);
-    unawaited(ref.read(browserProvider.notifier).navigateTo(target));
+    unawaited(
+      ref
+          .read(browserProvider.notifier)
+          .openLocation(kLocalServerId, target, replaceCurrentListing: true),
+    );
   }
 
   void _openServer(ServerConfig server) {
@@ -339,8 +348,11 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       _inFilesHome = false;
     });
     _goToShellPage(_pageFiles, animateIfAdjacent: false);
-    ref.read(activeServerIdProvider.notifier).select(server.id);
-    unawaited(ref.read(browserProvider.notifier).navigateTo('/'));
+    unawaited(
+      ref
+          .read(browserProvider.notifier)
+          .openLocation(server.id, '/', replaceCurrentListing: true),
+    );
   }
 
   Future<void> _openAddSiteDialog() async {
@@ -553,7 +565,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       next,
     ) {
       if (next && prev != true && !_inFilesHome && _tabIndex == 0) {
-        final targetPath = ref.read(browserProvider).path;
+        final targetPath = ref.read(browserProvider).effectiveErrorPath;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && !_inFilesHome && _tabIndex == 0) {
             unawaited(
@@ -561,6 +573,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 context,
                 ref,
                 path: targetPath,
+                paneId: BrowserPaneId.primary,
               ),
             );
           }
@@ -1046,13 +1059,20 @@ class _MobileShellState extends ConsumerState<MobileShell> {
           if (_selectedPaths.isNotEmpty) {
             setState(_selectedPaths.clear);
           }
-          ref.read(activeServerIdProvider.notifier).select(selectedId);
           final nextPath = defaultRootPathForServer(
             serverId: selectedId,
             localRoots: roots,
             isAndroid: isAndroid,
           );
-          unawaited(ref.read(browserProvider.notifier).navigateTo(nextPath));
+          unawaited(
+            ref
+                .read(browserProvider.notifier)
+                .openLocation(
+                  selectedId,
+                  nextPath,
+                  replaceCurrentListing: true,
+                ),
+          );
           if (_inFilesHome) {
             setState(() => _inFilesHome = false);
           }
@@ -1350,7 +1370,6 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             emptyHint: strings.l10n.tapOnAnyFolderOr,
             onTapFavorite: (fav) {
               _exitSearchIfActive(reload: false);
-              subRef.read(activeServerIdProvider.notifier).select(fav.serverId);
               setState(() {
                 _inFilesHome = false;
                 _reorderingSites = false;
@@ -1358,9 +1377,18 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               _goToShellPage(_pageFiles, animateIfAdjacent: false);
               if (fav.isDir) {
                 unawaited(
-                  subRef.read(browserProvider.notifier).navigateTo(fav.path),
+                  subRef
+                      .read(browserProvider.notifier)
+                      .openLocation(
+                        fav.serverId,
+                        fav.path,
+                        replaceCurrentListing: true,
+                      ),
                 );
               } else {
+                subRef
+                    .read(activeServerIdProvider.notifier)
+                    .select(fav.serverId);
                 _openEntry(context, fav.toFileEntry());
               }
             },
@@ -1442,46 +1470,62 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         if (!atEffectiveRoot) _buildBreadcrumbStrip(context, strings, state),
         if (state.errorMessage != null)
           BrowserErrorBanner(
+            paneId: BrowserPaneId.primary,
             rawError: state.errorMessage!,
             requiresPassword: state.requiresPassword,
             requires2fa: state.requires2fa,
             currentPath: state.path,
+            failedTargetPath: state.pendingTargetPath,
             rounded: true,
           ),
         Expanded(
           child: state.isLoading && state.entries.isEmpty
               ? const Center(child: CircularProgressIndicator())
-              : RefreshIndicator(
-                  onRefresh: notifier.refresh,
-                  child: state.entries.isEmpty
-                      ? ListView(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 24,
-                            vertical: 48,
-                          ),
-                          children: [
-                            Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.folder_open_rounded,
-                                    size: 48,
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant,
-                                  ),
-                                  const SizedBox(height: 10),
-                                  Text(strings.emptyFolder),
-                                ],
+              : Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    RefreshIndicator(
+                      onRefresh: notifier.refresh,
+                      child: state.entries.isEmpty
+                          ? ListView(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 24,
+                                vertical: 48,
                               ),
-                            ),
-                          ],
-                        )
-                      : ref.watch(browserGridViewProvider)
-                      ? _buildPosterGrid(context, strings, state)
-                      : _buildFileList(context, strings, state),
+                              children: [
+                                Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.folder_open_rounded,
+                                        size: 48,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Text(strings.emptyFolder),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            )
+                          : ref.watch(browserGridViewProvider)
+                          ? _buildPosterGrid(context, strings, state)
+                          : _buildFileList(context, strings, state),
+                    ),
+                    if (state.isLoading && state.entries.isNotEmpty)
+                      const Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        child: IgnorePointer(
+                          child: LinearProgressIndicator(minHeight: 2),
+                        ),
+                      ),
+                  ],
                 ),
         ),
       ],
@@ -1550,8 +1594,13 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                   ),
                   label: Text(crumbParts.rootLabel ?? strings.home),
                   onPressed: () {
-                    _exitSearchIfActive(reload: false);
-                    notifier.navigateTo(crumbParts.rootPath);
+                    unawaited(
+                      notifier.navigateTo(crumbParts.rootPath).then((ok) {
+                        if (ok && mounted) {
+                          _exitSearchIfActive(reload: false);
+                        }
+                      }),
+                    );
                   },
                 ),
                 for (var i = 0; i < segments.length; i++) ...[
@@ -1567,12 +1616,17 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                       overflow: TextOverflow.ellipsis,
                     ),
                     onPressed: () {
-                      _exitSearchIfActive(reload: false);
                       final target = joinBreadcrumbTarget(
                         crumbParts.rootPath,
                         segments.sublist(0, i + 1),
                       );
-                      notifier.navigateTo(target);
+                      unawaited(
+                        notifier.navigateTo(target).then((ok) {
+                          if (ok && mounted) {
+                            _exitSearchIfActive(reload: false);
+                          }
+                        }),
+                      );
                     },
                   ),
                 ],
@@ -1623,6 +1677,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     AppStrings strings,
     BrowserState state,
   ) {
+    final activeServerId = ref.watch(activeServerIdProvider);
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         if (state.hasMore &&
@@ -1633,6 +1688,9 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         return false;
       },
       child: ListView.builder(
+        key: ValueKey<String>(
+          'mobile-list-${activeServerId ?? ''}-${state.path}-${state.isSearching}',
+        ),
         padding: const EdgeInsets.fromLTRB(8, 6, 8, 84),
         prototypeItem: Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),
@@ -1750,6 +1808,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     AppStrings strings,
     BrowserState state,
   ) {
+    final activeServerId = ref.watch(activeServerIdProvider);
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         if (state.hasMore &&
@@ -1767,6 +1826,9 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               .floor()
               .clamp(2, 5);
           return GridView.builder(
+            key: ValueKey<String>(
+              'mobile-grid-${activeServerId ?? ''}-${state.path}-${state.isSearching}',
+            ),
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 88),
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: cols,
@@ -1990,9 +2052,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   }
 
   void _openEntry(BuildContext context, FileEntry entry) {
-    if (entry.isDir) {
-      _exitSearchIfActive(reload: false);
-    } else {
+    if (!entry.isDir) {
       ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
     }
     BrowserEntryActions.openEntry(
@@ -2000,6 +2060,11 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       ref,
       entry,
       onOpenEntry: widget.onOpenEntry,
+      onEnteredDir: () {
+        if (mounted) {
+          _exitSearchIfActive(reload: false);
+        }
+      },
     );
   }
 
@@ -2236,7 +2301,10 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                             unawaited(
                               ref
                                   .read(browserProvider.notifier)
-                                  .navigateTo(target),
+                                  .navigateTo(
+                                    target,
+                                    replaceCurrentListing: true,
+                                  ),
                             );
                           }
                         },

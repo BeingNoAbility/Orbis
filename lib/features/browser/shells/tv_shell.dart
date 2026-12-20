@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -80,6 +81,8 @@ class _TvShellState extends ConsumerState<TvShell> {
   final Map<int, FocusNode> _cardFocusNodes = <int, FocusNode>{};
   final ValueNotifier<int> _focusedIndexNotifier = ValueNotifier<int>(0);
   int? _pendingFocusIndex;
+  int? _lastAttemptedFocusIndex;
+  String? _pendingForwardTargetPath;
   int _lastCrossAxisCount = 6;
   double _lastRowExtent = 280.0;
   String? _lastServerId;
@@ -188,7 +191,7 @@ class _TvShellState extends ConsumerState<TvShell> {
       next,
     ) {
       if (next && prev != true) {
-        final targetPath = ref.read(browserProvider).path;
+        final targetPath = ref.read(browserProvider).effectiveErrorPath;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
             unawaited(
@@ -196,20 +199,8 @@ class _TvShellState extends ConsumerState<TvShell> {
                 context,
                 ref,
                 path: targetPath,
-              ).then((_) {
-                if (!mounted) return;
-                final s = ref.read(browserProvider);
-                if (!s.isLoading &&
-                    s.entries.isEmpty &&
-                    (FocusManager.instance.primaryFocus == null ||
-                        _loadingFocusNode.hasFocus)) {
-                  if (_emptyActionNode.context != null) {
-                    _emptyActionNode.requestFocus();
-                  } else if (_sitePillNode.context != null) {
-                    _sitePillNode.requestFocus();
-                  }
-                }
-              }),
+                paneId: BrowserPaneId.primary,
+              ).then((_) => _scheduleTvFocusRestoreAfterModal()),
             );
           }
         });
@@ -230,24 +221,53 @@ class _TvShellState extends ConsumerState<TvShell> {
                   ref,
                   serverId: active.id,
                   siteName: active.name,
-                ).then((_) {
-                  if (!mounted) return;
-                  final s = ref.read(browserProvider);
-                  if (!s.isLoading &&
-                      s.entries.isEmpty &&
-                      (FocusManager.instance.primaryFocus == null ||
-                          _loadingFocusNode.hasFocus)) {
-                    if (_emptyActionNode.context != null) {
-                      _emptyActionNode.requestFocus();
-                    } else if (_sitePillNode.context != null) {
-                      _sitePillNode.requestFocus();
-                    }
-                  }
-                }),
+                  paneId: BrowserPaneId.primary,
+                  dismissOnCancel: true,
+                ).then((_) => _scheduleTvFocusRestoreAfterModal()),
               );
             }
           });
         }
+      }
+    });
+    ref.listen<BrowserState>(browserProvider, (prev, next) {
+      if (next.errorMessage != null &&
+          next.hasLoaded &&
+          !next.requiresPassword &&
+          !next.requires2fa &&
+          (prev?.errorMessage != next.errorMessage ||
+              prev?.pendingTargetPath != next.pendingTargetPath)) {
+        final rawError = next.errorMessage!;
+        final failedPath = next.pendingTargetPath;
+        final currentPath = next.path;
+        final serverType = ref.read(activeServerProvider)?.serverType;
+        final strings = ref.read(appStringsProvider);
+        final baseMsg = formatCoreError(
+          rawError,
+          strings,
+          serverType: serverType,
+        );
+        final hasDistinctTarget =
+            failedPath != null &&
+            failedPath.isNotEmpty &&
+            normalizeBoundaryPath(failedPath) !=
+                normalizeBoundaryPath(currentPath);
+        final displayMsg = hasDistinctTarget
+            ? '${formatFailedTargetLabel(failedPath)}: $baseMsg'
+            : baseMsg;
+        ref.read(browserProvider.notifier).dismissError();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(
+                behavior: SnackBarBehavior.floating,
+                duration: const Duration(seconds: 4),
+                content: Text(displayMsg),
+              ),
+            );
+        });
       }
     });
     ref.listen<int>(playbackProgressRevisionProvider, (_, _) {
@@ -282,6 +302,8 @@ class _TvShellState extends ConsumerState<TvShell> {
       _focusMemory.clear();
       _selectedBucket = 'ALL';
       _pendingFocusIndex = null;
+      _lastAttemptedFocusIndex = null;
+      _pendingForwardTargetPath = null;
       _focusedIndexNotifier.value = 0;
       _lastPath = '';
       _lastEntryCount = 0;
@@ -301,6 +323,7 @@ class _TvShellState extends ConsumerState<TvShell> {
       _selectedBucket = 'ALL';
       _lastBackHandledAt = null;
       _pendingFocusIndex = null;
+      _lastAttemptedFocusIndex = null;
     }
     final mediaEntries = filterTvMediaEntries(
       state.entries,

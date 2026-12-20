@@ -225,6 +225,7 @@ extension _TvShellFocus on _TvShellState {
 
   void _parkFocusForDirectoryTransition() {
     _pendingFocusIndex = null;
+    _wasLoading = true;
     if (!mounted) return;
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) return;
@@ -233,11 +234,68 @@ extension _TvShellFocus on _TvShellState {
     }
   }
 
+  void _restoreTvFocusAfterModal() {
+    if (!mounted) return;
+    final s = ref.read(browserProvider);
+    if (s.isLoading) return;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    if (FocusManager.instance.primaryFocus != null &&
+        !_loadingFocusNode.hasFocus) {
+      return;
+    }
+    final mediaOnly = ref.read(appSettingsProvider).tvMediaOnlyFilter;
+    final mediaEntries = filterTvMediaEntries(s.entries, mediaOnly: mediaOnly);
+    final visible = _visibleEntriesFromMedia(mediaEntries, s);
+    if (visible.isNotEmpty) {
+      final serverId = ref.read(activeServerIdProvider);
+      final preferred =
+          _lastAttemptedFocusIndex ??
+          ((s.isSearching || _selectedBucket != 'ALL')
+              ? _focusedIndexNotifier.value
+              : (_focusMemory[_focusMemoryKey(serverId, s.path)] ??
+                    _focusedIndexNotifier.value));
+      final restoreIdx = preferred.clamp(0, visible.length - 1);
+      _lastAttemptedFocusIndex = null;
+      if (!s.requiresPassword && !s.requires2fa) {
+        _pendingForwardTargetPath = null;
+      }
+      _focusGridIndex(
+        restoreIdx,
+        visibleCount: visible.length,
+        crossAxisCount: _lastCrossAxisCount,
+        rowExtent: _lastRowExtent,
+        isRepeat: true,
+      );
+    } else if (_emptyActionNode.context != null) {
+      _emptyActionNode.requestFocus();
+    } else if (s.isSearching && _searchPillNode.context != null) {
+      _searchPillNode.requestFocus();
+    } else if (_sitePillNode.context != null) {
+      _sitePillNode.requestFocus();
+    }
+  }
+
+  void _scheduleTvFocusRestoreAfterModal() {
+    if (!mounted) return;
+    _restoreTvFocusAfterModal();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _restoreTvFocusAfterModal();
+    });
+  }
+
   void _goUpDirectory(BrowserState state) {
     final serverId = ref.read(activeServerIdProvider);
-    _clearFocusMemorySubtree(serverId, state.path);
+    final departedPath = state.path;
+    _lastAttemptedFocusIndex = _focusedIndexNotifier.value;
     _parkFocusForDirectoryTransition();
-    unawaited(ref.read(browserProvider.notifier).goUp());
+    unawaited(
+      ref.read(browserProvider.notifier).goUp().then((ok) {
+        if (ok && mounted) {
+          _clearFocusMemorySubtree(serverId, departedPath);
+        }
+      }),
+    );
   }
 
   void _syncFocusOnDirectoryChange(
@@ -246,7 +304,7 @@ extension _TvShellFocus on _TvShellState {
     required bool mediaOnly,
   }) {
     if (state.isLoading) {
-      if (!_wasLoading) {
+      if (!_wasLoading || !_loadingFocusNode.hasFocus) {
         _wasLoading = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || !ref.read(browserProvider).isLoading) return;
@@ -277,7 +335,8 @@ extension _TvShellFocus on _TvShellState {
         !becameNonEmpty &&
         !filterChanged &&
         !finishedLoading &&
-        !searchingChanged) {
+        !searchingChanged &&
+        !_loadingFocusNode.hasFocus) {
       _lastEntryCount = state.entries.length;
       _lastVisibleCount = visible.length;
       if (grewFromLoadMore && visible.isNotEmpty) {
@@ -331,13 +390,28 @@ extension _TvShellFocus on _TvShellState {
       });
       return;
     }
-    // Opening a directory forward always lands cleanly on index 0 (because
-    // `_enterDir` / `_openFavoriteItem` / `_goUpDirectory` clear child memory);
-    // returning via BACK restores the parent directory's remembered index.
+    // Opening a directory forward always lands cleanly on index 0 (clearing
+    // target subtree memory only once the target path actually commits);
+    // returning via BACK or recovering from a failed child entry restores the
+    // exact card index (including inside Search or A-Z filtered buckets).
     final serverId = ref.read(activeServerIdProvider);
-    final remembered = (state.isSearching || _selectedBucket != 'ALL')
-        ? 0
-        : (_focusMemory[_focusMemoryKey(serverId, state.path)] ?? 0);
+    if (pathChanged &&
+        _pendingForwardTargetPath != null &&
+        normalizeBoundaryPath(_pendingForwardTargetPath!) ==
+            normalizeBoundaryPath(state.path)) {
+      _clearFocusMemorySubtree(serverId, state.path);
+      _pendingForwardTargetPath = null;
+    }
+    final int remembered;
+    if ((finishedLoading || _loadingFocusNode.hasFocus) &&
+        !pathChanged &&
+        _lastAttemptedFocusIndex != null) {
+      remembered = _lastAttemptedFocusIndex!;
+    } else if (state.isSearching || _selectedBucket != 'ALL') {
+      remembered = 0;
+    } else {
+      remembered = _focusMemory[_focusMemoryKey(serverId, state.path)] ?? 0;
+    }
     final targetIndex = remembered.clamp(0, visible.length - 1);
     _focusedIndexNotifier.value = targetIndex;
     final inBucketStrip = _bucketNodes.any((n) => n.hasFocus);
@@ -352,6 +426,7 @@ extension _TvShellFocus on _TvShellState {
         if (!mounted) return;
         final route = ModalRoute.of(context);
         if (route != null && !route.isCurrent) return;
+        _lastAttemptedFocusIndex = null;
         if (targetIndex == 0) {
           if (_gridScrollController.hasClients &&
               _gridScrollController.offset > 0) {
@@ -507,11 +582,22 @@ extension _TvShellFocus on _TvShellState {
 
   void _enterDir(BrowserState state, int index, FileEntry entry) {
     final serverId = ref.read(activeServerIdProvider);
-    _focusMemory[_focusMemoryKey(serverId, state.path)] = index;
-    _clearFocusMemorySubtree(serverId, entry.path);
-    _focusedIndexNotifier.value = 0;
+    _lastAttemptedFocusIndex = index;
+    _pendingForwardTargetPath = entry.path;
+    if (_selectedBucket == 'ALL' && !state.isSearching) {
+      _focusMemory[_focusMemoryKey(serverId, state.path)] = index;
+    }
     _parkFocusForDirectoryTransition();
-    unawaited(ref.read(browserProvider.notifier).enterDirectory(entry));
+    unawaited(
+      ref.read(browserProvider.notifier).enterDirectory(entry).then((ok) {
+        if (!ok && mounted && _pendingForwardTargetPath == entry.path) {
+          final current = ref.read(browserProvider);
+          if (!current.requiresPassword && !current.requires2fa) {
+            _pendingForwardTargetPath = null;
+          }
+        }
+      }),
+    );
   }
 
   void _toggleFavoriteEntry(
@@ -562,20 +648,50 @@ extension _TvShellFocus on _TvShellState {
       return;
     }
     final currentServerId = ref.read(activeServerIdProvider);
-    if (currentServerId != fav.serverId) {
-      ref.read(activeServerIdProvider.notifier).select(fav.serverId);
-    }
+    final crossSite = currentServerId != fav.serverId;
     if (fav.isDir) {
-      _selectedBucket = 'ALL';
-      if (currentServerId != fav.serverId) {
-        _focusMemory.clear();
-      } else {
-        _clearFocusMemorySubtree(fav.serverId, fav.path);
-      }
-      _focusedIndexNotifier.value = 0;
+      _pendingForwardTargetPath = fav.path;
       _parkFocusForDirectoryTransition();
-      unawaited(ref.read(browserProvider.notifier).navigateTo(fav.path));
+      if (crossSite) {
+        _selectedBucket = 'ALL';
+        _focusMemory.clear();
+        _focusedIndexNotifier.value = 0;
+        _lastAttemptedFocusIndex = null;
+        unawaited(
+          ref
+              .read(browserProvider.notifier)
+              .openLocation(fav.serverId, fav.path, replaceCurrentListing: true)
+              .then((ok) {
+                if (!ok && mounted && _pendingForwardTargetPath == fav.path) {
+                  final current = ref.read(browserProvider);
+                  if (!current.requiresPassword && !current.requires2fa) {
+                    _pendingForwardTargetPath = null;
+                  }
+                }
+              }),
+        );
+      } else {
+        _lastAttemptedFocusIndex = _focusedIndexNotifier.value;
+        unawaited(
+          ref.read(browserProvider.notifier).navigateTo(fav.path).then((ok) {
+            if (!mounted) return;
+            if (ok) {
+              if (_selectedBucket != 'ALL') {
+                _updateState(() => _selectedBucket = 'ALL');
+              }
+            } else if (_pendingForwardTargetPath == fav.path) {
+              final current = ref.read(browserProvider);
+              if (!current.requiresPassword && !current.requires2fa) {
+                _pendingForwardTargetPath = null;
+              }
+            }
+          }),
+        );
+      }
     } else {
+      if (crossSite) {
+        ref.read(activeServerIdProvider.notifier).select(fav.serverId);
+      }
       widget.onOpenEntry(fav.toFileEntry());
     }
   }

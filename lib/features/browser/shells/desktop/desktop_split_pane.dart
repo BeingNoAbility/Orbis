@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
-import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
@@ -27,8 +26,6 @@ import 'package:orbis/features/browser/shells/desktop/desktop_file_viewport.dart
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
-import 'package:orbis/features/browser/widgets/folder_password_dialog.dart';
-import 'package:orbis/features/browser/widgets/openlist_2fa_dialog.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
@@ -128,15 +125,21 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
   String? _lastTappedPath;
   DateTime? _lastTapAt;
   DateTime? _lastEntryMenuAt;
-  String? _lastTrackedPath;
+  ({String serverId, String path})? _lastTrackedLocation;
+  int _navGeneration = 0;
+  ({
+    int gen,
+    ({String serverId, String path}) target,
+    ({String serverId, String path}) origin,
+    bool isBack,
+  })?
+  _pendingHistoryNav;
 
   DesktopViewMode _viewMode = DesktopViewMode.details;
   double _gridTileExtent = 168;
   bool _showHiddenFiles = false;
   bool _hasPaneFocus = false;
   bool _initialized = false;
-  bool _twoFactorDialogOpen = false;
-  bool _passwordDialogOpen = false;
   bool _narrowSearchExpanded = false;
   String _localFilter = '';
 
@@ -170,11 +173,12 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
 
     Future<void>.microtask(() async {
       if (!mounted) return;
-      _lastTrackedPath = initPath;
-      widget.onLocationChanged(initServerId, initPath);
+      final normInit = normalizeBoundaryPath(initPath);
+      _lastTrackedLocation = (serverId: initServerId, path: normInit);
+      widget.onLocationChanged(initServerId, normInit);
       await ref
           .read(_secondaryPaneProvider.notifier)
-          .openLocation(initServerId, initPath);
+          .openLocation(initServerId, normInit, replaceCurrentListing: true);
       if (mounted && !_initialized) {
         setState(() => _initialized = true);
       }
@@ -279,11 +283,81 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     String serverId,
     String path, {
     bool recordHistory = true,
+    bool? pendingHistoryIsBack,
   }) {
+    final normTargetPath = normalizeBoundaryPath(path);
     final currentSid = _serverId;
-    final currentPath = ref.read(_secondaryPaneProvider).path;
-    if (recordHistory && (serverId != currentSid || path != currentPath)) {
-      _backStack.add((serverId: currentSid, path: currentPath));
+    final currentState = ref.read(_secondaryPaneProvider);
+    final normCurrentPath = normalizeBoundaryPath(currentState.path);
+    final sameServer = serverId == currentSid;
+
+    if (sameServer && currentState.hasLoaded) {
+      if (normTargetPath == normCurrentPath && !currentState.isSearching) {
+        return;
+      }
+      if (pendingHistoryIsBack != null) {
+        final targetLoc = (serverId: serverId, path: normTargetPath);
+        final originLoc =
+            _lastTrackedLocation ??
+            (serverId: currentSid, path: normCurrentPath);
+        final activePending = _pendingHistoryNav;
+        if (activePending != null &&
+            activePending.gen == _navGeneration &&
+            activePending.isBack == pendingHistoryIsBack &&
+            activePending.target == targetLoc) {
+          return;
+        }
+        final gen = ++_navGeneration;
+        _pendingHistoryNav = (
+          gen: gen,
+          target: targetLoc,
+          origin: originLoc,
+          isBack: pendingHistoryIsBack,
+        );
+        unawaited(
+          ref
+              .read(_secondaryPaneProvider.notifier)
+              .openLocation(serverId, normTargetPath)
+              .then((ok) {
+                if (!ok && mounted && _pendingHistoryNav?.gen == gen) {
+                  _pendingHistoryNav = null;
+                }
+              }),
+        );
+        return;
+      }
+      _navGeneration += 1;
+      _pendingHistoryNav = null;
+      unawaited(
+        ref
+            .read(_secondaryPaneProvider.notifier)
+            .openLocation(serverId, normTargetPath),
+      );
+      return;
+    }
+
+    _navGeneration += 1;
+    _pendingHistoryNav = null;
+    final originLoc =
+        _lastTrackedLocation ?? (serverId: currentSid, path: normCurrentPath);
+    final targetLoc = (serverId: serverId, path: normTargetPath);
+    if (pendingHistoryIsBack != null) {
+      if (pendingHistoryIsBack) {
+        if (_backStack.isNotEmpty && _backStack.last == targetLoc) {
+          _backStack.removeLast();
+        }
+        _forwardStack.add(originLoc);
+      } else {
+        if (_forwardStack.isNotEmpty && _forwardStack.last == targetLoc) {
+          _forwardStack.removeLast();
+        }
+        _backStack.add(originLoc);
+        if (_backStack.length > 64) {
+          _backStack.removeAt(0);
+        }
+      }
+    } else if (recordHistory && targetLoc != originLoc) {
+      _backStack.add(originLoc);
       if (_backStack.length > 64) {
         _backStack.removeAt(0);
       }
@@ -296,10 +370,12 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       _selectionAnchorPath = null;
       _focusedIndex = null;
     });
-    _lastTrackedPath = path;
-    widget.onLocationChanged(serverId, path);
+    _lastTrackedLocation = targetLoc;
+    widget.onLocationChanged(serverId, normTargetPath);
     unawaited(
-      ref.read(_secondaryPaneProvider.notifier).openLocation(serverId, path),
+      ref
+          .read(_secondaryPaneProvider.notifier)
+          .openLocation(serverId, normTargetPath, replaceCurrentListing: true),
     );
   }
 
@@ -316,18 +392,24 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       if (!atRoot) _goUp();
       return;
     }
-    final prev = _backStack.removeLast();
-    _forwardStack.add((serverId: currentSid, path: currentPath));
-    _navigateToLocation(prev.serverId, prev.path, recordHistory: false);
+    final prev = _backStack.last;
+    _navigateToLocation(
+      prev.serverId,
+      prev.path,
+      recordHistory: false,
+      pendingHistoryIsBack: true,
+    );
   }
 
   void _goForward() {
     if (_forwardStack.isEmpty) return;
-    final currentSid = _serverId;
-    final currentPath = ref.read(_secondaryPaneProvider).path;
-    final next = _forwardStack.removeLast();
-    _backStack.add((serverId: currentSid, path: currentPath));
-    _navigateToLocation(next.serverId, next.path, recordHistory: false);
+    final next = _forwardStack.last;
+    _navigateToLocation(
+      next.serverId,
+      next.path,
+      recordHistory: false,
+      pendingHistoryIsBack: false,
+    );
   }
 
   void _goUp() {
@@ -345,40 +427,28 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
 
   Future<void> _promptTwoFactor() async {
     final sid = _serverId;
-    if (_twoFactorDialogOpen || sid == kLocalServerId || !mounted) return;
-    _twoFactorDialogOpen = true;
-    try {
-      final servers =
-          ref.read(serverListProvider).value ?? const <ServerConfig>[];
-      final cfg = _serverConfig(servers, sid);
-      final ok = await OpenList2faDialog.show(
-        context,
-        serverId: sid,
-        siteName: cfg?.name ?? sid,
-      );
-      if (ok && mounted) {
-        await ref.read(_secondaryPaneProvider.notifier).refresh();
-      }
-    } finally {
-      _twoFactorDialogOpen = false;
-    }
+    if (sid == kLocalServerId || !mounted) return;
+    final servers =
+        ref.read(serverListProvider).value ?? const <ServerConfig>[];
+    final cfg = _serverConfig(servers, sid);
+    await BrowserEntryActions.promptOpenList2fa(
+      context,
+      ref,
+      serverId: sid,
+      siteName: cfg?.name ?? sid,
+      paneId: BrowserPaneId.secondary,
+    );
   }
 
   Future<void> _promptFolderPassword() async {
-    if (_passwordDialogOpen || !mounted) return;
-    _passwordDialogOpen = true;
-    try {
-      final strings = ref.read(appStringsProvider);
-      final pwd = await FolderPasswordDialog.show(
-        context,
-        path: ref.read(_secondaryPaneProvider).path,
-        strings: strings,
-      );
-      if (pwd == null || pwd.isEmpty || !mounted) return;
-      await ref.read(_secondaryPaneProvider.notifier).submitFolderPassword(pwd);
-    } finally {
-      _passwordDialogOpen = false;
-    }
+    if (!mounted) return;
+    final targetPath = ref.read(_secondaryPaneProvider).effectiveErrorPath;
+    await BrowserEntryActions.promptFolderPassword(
+      context,
+      ref,
+      path: targetPath,
+      paneId: BrowserPaneId.secondary,
+    );
   }
 
   Future<void> _clearSearchAndFilter() async {
@@ -614,13 +684,6 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
           affectedDirs: <String>[parentDir],
         );
       }
-    } else if (mounted) {
-      final err = ref.read(_secondaryPaneProvider).errorMessage;
-      if (err != null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(formatCoreError(err, strings))));
-      }
     }
   }
 
@@ -662,13 +725,6 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
           undoAction: action,
         );
       }
-    } else if (mounted) {
-      final err = ref.read(_secondaryPaneProvider).errorMessage;
-      if (err != null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(formatCoreError(err, strings))));
-      }
     }
   }
 
@@ -696,13 +752,6 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       }
       if (mounted) {
         _clearSelection();
-      }
-    } else if (mounted) {
-      final err = ref.read(_secondaryPaneProvider).errorMessage;
-      if (err != null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(formatCoreError(err, strings))));
       }
     }
   }
@@ -1389,13 +1438,57 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
   Widget build(BuildContext context) {
     ref.listen<BrowserState>(_secondaryPaneProvider, (prev, next) {
       final sid = _serverId;
-      if (_lastTrackedPath != next.path) {
-        _lastTrackedPath = next.path;
-        _selectedPaths.clear();
-        _selectionAnchorPath = null;
-        _focusedIndex = null;
-        widget.onLocationChanged(sid, next.path);
+      final normNext = normalizeBoundaryPath(next.path);
+      final nextLoc = (serverId: sid, path: normNext);
+      final tracked = _lastTrackedLocation;
+      if (tracked == null) {
+        if (next.hasLoaded && !next.isLoading) {
+          _lastTrackedLocation = nextLoc;
+          widget.onLocationChanged(sid, normNext);
+        }
+      } else if (nextLoc != tracked) {
+        if (next.hasLoaded && !next.isLoading) {
+          final pending = _pendingHistoryNav;
+          if (pending != null &&
+              pending.gen == _navGeneration &&
+              pending.target == nextLoc) {
+            _pendingHistoryNav = null;
+            if (pending.isBack) {
+              if (_backStack.isNotEmpty && _backStack.last == pending.target) {
+                _backStack.removeLast();
+              }
+              _forwardStack.add(pending.origin);
+            } else {
+              if (_forwardStack.isNotEmpty &&
+                  _forwardStack.last == pending.target) {
+                _forwardStack.removeLast();
+              }
+              _backStack.add(pending.origin);
+              if (_backStack.length > 64) {
+                _backStack.removeAt(0);
+              }
+            }
+          } else {
+            _pendingHistoryNav = null;
+            _backStack.add(tracked);
+            if (_backStack.length > 64) {
+              _backStack.removeAt(0);
+            }
+            _forwardStack.clear();
+          }
+          _lastTrackedLocation = nextLoc;
+          _localFilter = '';
+          _searchCtrl.clear();
+          _selectedPaths.clear();
+          _selectionAnchorPath = null;
+          _focusedIndex = null;
+          widget.onLocationChanged(sid, normNext);
+        }
       } else {
+        if (prev?.isSearching == true && !next.isSearching && !next.isLoading) {
+          _localFilter = '';
+          _searchCtrl.clear();
+        }
         _pruneSelectionToVisible(next, sid);
       }
       if (next.requires2fa && prev?.requires2fa != true) {
@@ -1936,6 +2029,17 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                   ),
                 ),
                 const Divider(height: 1),
+                if (_initialized &&
+                    state.hasLoaded &&
+                    state.errorMessage != null)
+                  BrowserErrorBanner(
+                    paneId: BrowserPaneId.secondary,
+                    rawError: state.errorMessage!,
+                    requiresPassword: state.requiresPassword,
+                    requires2fa: state.requires2fa,
+                    currentPath: state.path,
+                    failedTargetPath: state.pendingTargetPath,
+                  ),
 
                 // Main Content Area (shared DesktopFileViewport)
                 Expanded(
@@ -1954,7 +2058,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                         setState(() => _gridTileExtent = next),
                     showLoadMore: showLoadMore,
                     showInlineErrorState: true,
-                    onRetry: () => unawaited(notifier.refresh()),
+                    onRetry: () => unawaited(notifier.retryLastFailedTarget()),
                     onUnlockPassword: () => unawaited(_promptFolderPassword()),
                     onVerify2fa: () => unawaited(_promptTwoFactor()),
                     directoryPermissions: secondaryPerms,

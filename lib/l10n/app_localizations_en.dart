@@ -2629,7 +2629,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get permissionDeniedThisAccountDoes =>
-      'Permission denied — this account does not have write access here.';
+      'Permission denied — you do not have access to this folder or operation.';
 
   @override
   String get anItemWithTheSame =>

@@ -164,7 +164,9 @@ class BrowserState {
     this.page = 1,
     this.total = 0,
     this.hasMore = false,
+    this.hasLoaded = false,
     this.errorMessage,
+    this.pendingTargetPath,
     this.isSearching = false,
     this.searchKeyword = '',
     this.requiresPassword = false,
@@ -199,8 +201,16 @@ class BrowserState {
   /// Whether more pages can be fetched via [BrowserNotifier.loadMore].
   final bool hasMore;
 
+  /// Whether at least one directory listing has successfully loaded for the
+  /// active server in this pane.
+  final bool hasLoaded;
+
   /// Last error, carrying the `[PREFIX]` marker emitted by the core.
   final String? errorMessage;
+
+  /// Target directory path of an in-flight or failed commit-on-success
+  /// navigation while [path] remains on the last successfully loaded folder.
+  final String? pendingTargetPath;
 
   /// The list shows search results instead of a directory.
   final bool isSearching;
@@ -208,7 +218,7 @@ class BrowserState {
   /// Keyword of the active search.
   final String searchKeyword;
 
-  /// The core answered `[PASSWORD_REQUIRED]` for [path].
+  /// The core answered `[PASSWORD_REQUIRED]` for [effectiveErrorPath].
   final bool requiresPassword;
 
   /// The core answered `[TWO_FACTOR_REQUIRED]` for the active OpenList site.
@@ -219,6 +229,9 @@ class BrowserState {
 
   /// Whether the current directory is the virtual root.
   bool get isAtRoot => path == '/';
+
+  /// Effective path associated with the active error / unlock / retry prompt.
+  String get effectiveErrorPath => pendingTargetPath ?? path;
 
   /// Copy with selected overrides.
   BrowserState copyWith({
@@ -231,8 +244,11 @@ class BrowserState {
     int? page,
     int? total,
     bool? hasMore,
+    bool? hasLoaded,
     String? errorMessage,
     bool clearError = false,
+    String? pendingTargetPath,
+    bool clearPendingTarget = false,
     bool? isSearching,
     String? searchKeyword,
     bool? requiresPassword,
@@ -249,7 +265,11 @@ class BrowserState {
       page: page ?? this.page,
       total: total ?? this.total,
       hasMore: hasMore ?? this.hasMore,
+      hasLoaded: hasLoaded ?? this.hasLoaded,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      pendingTargetPath: clearPendingTarget
+          ? null
+          : (pendingTargetPath ?? this.pendingTargetPath),
       isSearching: isSearching ?? this.isSearching,
       searchKeyword: searchKeyword ?? this.searchKeyword,
       requiresPassword: requiresPassword ?? this.requiresPassword,
@@ -271,6 +291,7 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
   static const int _pageSize = 200;
   int _loadGeneration = 0;
   bool _suppressNextServerReload = false;
+  String? _loadedServerId;
 
   bool get _isPrimary => paneId == BrowserPaneId.primary;
 
@@ -294,12 +315,14 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       }
       if (next == null) {
         _loadGeneration++;
+        _loadedServerId = null;
         state = BrowserState(
           sortField: state.sortField,
           ascending: state.ascending,
         );
         return;
       }
+      _loadedServerId = null;
       // Clear stale previous-site entries immediately if switching from another site.
       final defaultPath = defaultRootPathForServer(
         serverId: next,
@@ -310,15 +333,34 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
         state = state.copyWith(
           path: defaultPath,
           entries: const <FileEntry>[],
+          hasLoaded: false,
           isLoading: true,
+          isLoadingMore: false,
           isSearching: false,
           searchKeyword: '',
+          clearPendingTarget: true,
+          clearError: true,
+          requiresPassword: false,
+          requires2fa: false,
+        );
+      } else if (state.hasLoaded ||
+          state.isSearching ||
+          state.searchKeyword.isNotEmpty ||
+          state.pendingTargetPath != null ||
+          state.errorMessage != null ||
+          state.requiresPassword ||
+          state.requires2fa) {
+        state = state.copyWith(
+          hasLoaded: false,
+          isSearching: false,
+          searchKeyword: '',
+          clearPendingTarget: true,
           clearError: true,
           requiresPassword: false,
           requires2fa: false,
         );
       }
-      final genAtSwitch = _loadGeneration;
+      final genAtSwitch = ++_loadGeneration;
       Future<void>.microtask(() {
         // Only auto-load root if the caller did not already initiate an explicit
         // target-path navigation (e.g. local root `/home/demo` or typed history Back)
@@ -326,7 +368,7 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
         if (ref.mounted &&
             _loadGeneration == genAtSwitch &&
             ref.read(paneServerIdProvider(paneId)) == next) {
-          load(path: defaultPath);
+          load(path: defaultPath, replaceCurrentListing: true);
         }
       });
     });
@@ -345,9 +387,12 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
             .invalidate(serverId: event.serverId, dirPrefix: event.path);
         ref.read(storageSpaceEpochProvider.notifier).bump(event.serverId);
       }
-      if (!state.isSearching &&
+      if (!state.isLoading &&
+          !state.isSearching &&
+          state.hasLoaded &&
           event.serverId == _serverId &&
-          event.path == state.path) {
+          normalizeBoundaryPath(event.path) ==
+              normalizeBoundaryPath(state.path)) {
         _silentReloadFromCache();
       }
     });
@@ -376,12 +421,14 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
 
   /// Atomically switches this pane's active server (when needed) and loads [path]
   /// without triggering an intermediate root-directory fetch.
-  Future<void> openLocation(
+  Future<bool> openLocation(
     String serverId,
     String path, {
     bool refresh = false,
+    bool replaceCurrentListing = false,
   }) async {
-    if (_serverId != serverId) {
+    final serverChanged = _serverId != serverId;
+    if (serverChanged) {
       suppressNextServerAutoLoad();
       if (_isPrimary) {
         ref.read(activeServerIdProvider.notifier).select(serverId);
@@ -389,7 +436,11 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
         ref.read(secondaryPaneServerIdProvider.notifier).select(serverId);
       }
     }
-    await load(path: path, refresh: refresh);
+    return load(
+      path: path,
+      refresh: refresh,
+      replaceCurrentListing: replaceCurrentListing || serverChanged,
+    );
   }
 
   Future<void> _silentReloadFromCache() async {
@@ -434,42 +485,92 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
   }
 
   /// Loads [path] (defaults to the current one).
-  Future<void> load({
+  ///
+  /// Uses commit-on-success semantics when navigating from an already-loaded
+  /// directory on the same server: [BrowserState.path], [BrowserState.entries],
+  /// and search state remain intact until `listDirectory` succeeds, while
+  /// [BrowserState.pendingTargetPath] tracks the in-flight or failed target.
+  Future<bool> load({
     String? path,
     bool refresh = false,
     String? password,
+    bool replaceCurrentListing = false,
   }) async {
     final gen = ++_loadGeneration;
     final target = path ?? state.path;
     final serverId = _serverId;
     if (serverId == null) {
+      _loadedServerId = null;
       state = state.copyWith(
         entries: const <FileEntry>[],
+        hasLoaded: false,
         isLoading: false,
         isLoadingMore: false,
         page: 1,
         total: 0,
         hasMore: false,
+        isSearching: false,
+        searchKeyword: '',
+        clearPendingTarget: true,
+        requiresPassword: false,
+        requires2fa: false,
         clearError: true,
       );
-      return;
+      return false;
     }
-    state = state.copyWith(
-      path: target,
-      isLoading: true,
-      isLoadingMore: false,
-      clearError: true,
-      isSearching: false,
-      searchKeyword: '',
-      requiresPassword: false,
-      requires2fa: false,
-    );
-    final priorDirectThumbs = refresh
+    final sameDir =
+        normalizeBoundaryPath(target) == normalizeBoundaryPath(state.path);
+    final effectiveReplace =
+        replaceCurrentListing ||
+        !state.hasLoaded ||
+        (_loadedServerId != null && _loadedServerId != serverId);
+    final isBranchA = !effectiveReplace && !sameDir;
+
+    final priorDirectThumbs = (refresh && !effectiveReplace)
         ? <String>[
             for (final e in state.entries)
               if (e.thumbUrl != null && e.thumbUrl!.isNotEmpty) e.thumbUrl!,
           ]
         : const <String>[];
+
+    if (effectiveReplace) {
+      _loadedServerId = null;
+      state = state.copyWith(
+        path: target,
+        entries: const <FileEntry>[],
+        hasLoaded: false,
+        isLoading: true,
+        isLoadingMore: false,
+        page: 1,
+        total: 0,
+        hasMore: false,
+        isSearching: false,
+        searchKeyword: '',
+        clearPendingTarget: true,
+        requiresPassword: false,
+        requires2fa: false,
+        clearError: true,
+      );
+    } else if (isBranchA) {
+      state = state.copyWith(
+        isLoading: true,
+        isLoadingMore: false,
+        clearError: true,
+        requiresPassword: false,
+        requires2fa: false,
+        pendingTargetPath: target,
+      );
+    } else {
+      state = state.copyWith(
+        isLoading: true,
+        isLoadingMore: false,
+        clearError: true,
+        requiresPassword: false,
+        requires2fa: false,
+        clearPendingTarget: true,
+      );
+    }
+
     final repository = ref.read(coreRepositoryProvider);
     try {
       final page = await repository.listDirectory(
@@ -481,19 +582,26 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
         password: password,
       );
       if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
-        return;
+        return false;
       }
       final sorted = await _sortedAsync(page.entries);
-      if (!ref.mounted || gen != _loadGeneration) return;
+      if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
+        return false;
+      }
+      _loadedServerId = serverId;
       state = state.copyWith(
         path: page.path,
         entries: sorted,
         page: page.page,
         total: page.total,
         hasMore: page.hasMore,
+        hasLoaded: true,
         isLoading: false,
         isLoadingMore: false,
+        isSearching: false,
+        searchKeyword: '',
         fromCache: page.fromCache,
+        clearPendingTarget: true,
         requiresPassword: false,
         requires2fa: false,
         clearError: true,
@@ -518,18 +626,34 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       if (_isPrimary) {
         ref.read(appSettingsProvider.notifier).setLastVisitedPath(page.path);
       }
+      return true;
     } catch (error) {
       if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
-        return;
+        return false;
       }
       final message = error.toString();
-      state = state.copyWith(
-        isLoading: false,
-        isLoadingMore: false,
-        errorMessage: message,
-        requiresPassword: message.contains('[PASSWORD_REQUIRED]'),
-        requires2fa: message.contains('[TWO_FACTOR_REQUIRED]'),
-      );
+      final isPwd = message.contains('[PASSWORD_REQUIRED]');
+      final is2fa = message.contains('[TWO_FACTOR_REQUIRED]');
+      if (isBranchA) {
+        state = state.copyWith(
+          isLoading: false,
+          isLoadingMore: false,
+          errorMessage: message,
+          requiresPassword: isPwd,
+          requires2fa: is2fa,
+          pendingTargetPath: target,
+        );
+      } else {
+        state = state.copyWith(
+          isLoading: false,
+          isLoadingMore: false,
+          errorMessage: message,
+          requiresPassword: isPwd,
+          requires2fa: is2fa,
+          clearPendingTarget: true,
+        );
+      }
+      return false;
     }
   }
 
@@ -572,7 +696,9 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
           if (existingPaths.add(e.path)) e,
       ];
       final sorted = await _sortedAsync(merged);
-      if (!ref.mounted || gen != _loadGeneration) return;
+      if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
+        return;
+      }
       state = state.copyWith(
         entries: sorted,
         page: page.page,
@@ -581,10 +707,15 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
         isLoadingMore: false,
       );
     } catch (error) {
-      if (!ref.mounted || gen != _loadGeneration) return;
+      if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
+        return;
+      }
       state = state.copyWith(
         isLoadingMore: false,
         errorMessage: error.toString(),
+        clearPendingTarget: true,
+        requiresPassword: false,
+        requires2fa: false,
       );
     }
   }
@@ -629,7 +760,9 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
           ? full.total
           : merged.length;
       final sorted = await _sortedAsync(merged);
-      if (!ref.mounted || gen != _loadGeneration) return;
+      if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
+        return;
+      }
       state = state.copyWith(
         entries: sorted,
         page: full.page,
@@ -641,6 +774,7 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       var safety = 0;
       while (ref.mounted &&
           gen == _loadGeneration &&
+          _serverId == serverId &&
           state.path == targetPath &&
           state.hasMore &&
           safety < 50) {
@@ -654,42 +788,54 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
         }
       }
     } catch (_) {
-      if (!ref.mounted || gen != _loadGeneration) return;
+      if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
+        return;
+      }
       state = state.copyWith(isLoadingMore: false);
     }
   }
 
   /// Enters a sub-directory.
-  Future<void> enterDirectory(FileEntry entry) {
-    if (!entry.isDir) return Future<void>.value();
+  Future<bool> enterDirectory(FileEntry entry) {
+    if (!entry.isDir) return Future<bool>.value(false);
     return load(path: entry.path);
   }
 
   /// Navigates to an absolute path.
-  Future<void> navigateTo(String path) => load(path: path);
+  Future<bool> navigateTo(String path, {bool replaceCurrentListing = false}) =>
+      load(path: path, replaceCurrentListing: replaceCurrentListing);
 
   /// Restores a previously captured tab [snapshot] immediately without
   /// triggering a redundant network fetch, invalidating any in-flight load
   /// from the previous tab.
   void restoreSnapshot(BrowserState snapshot) {
     _loadGeneration += 1;
-    state = snapshot.copyWith(isLoading: false, isLoadingMore: false);
+    _loadedServerId = _serverId;
+    state = snapshot.copyWith(
+      hasLoaded: snapshot.hasLoaded || snapshot.entries.isNotEmpty,
+      isLoading: false,
+      isLoadingMore: false,
+      clearError: true,
+      clearPendingTarget: true,
+      requiresPassword: false,
+      requires2fa: false,
+    );
   }
 
   /// Goes one level up (respecting Android local storage volume boundaries).
-  Future<void> goUp() {
+  Future<bool> goUp() {
     final parent = resolveSafeParentPath(
       serverId: _serverId,
       currentPath: state.path,
       localRoots: ref.read(localRootsProvider),
       isAndroid: ref.read(isAndroidHostProvider),
     );
-    if (parent == null) return Future<void>.value();
+    if (parent == null) return Future<bool>.value(false);
     return load(path: parent);
   }
 
   /// Re-reads the current directory, bypassing the cache.
-  Future<void> refresh() => load(path: state.path, refresh: true);
+  Future<bool> refresh() => load(path: state.path, refresh: true);
 
   /// Sorts by [field], flipping the direction when it is already active.
   void sortBy(SortField field) {
@@ -727,7 +873,13 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       return;
     }
     final gen = ++_loadGeneration;
-    state = state.copyWith(isLoading: true, clearError: true);
+    state = state.copyWith(
+      isLoading: true,
+      clearError: true,
+      clearPendingTarget: true,
+      requiresPassword: false,
+      requires2fa: false,
+    );
     final repository = ref.read(coreRepositoryProvider);
     try {
       final page = await repository.searchFiles(
@@ -737,9 +889,13 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
         page: 1,
         perPage: _pageSize,
       );
-      if (!ref.mounted || gen != _loadGeneration) return;
+      if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
+        return;
+      }
       final sorted = await _sortedAsync(page.entries);
-      if (!ref.mounted || gen != _loadGeneration) return;
+      if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
+        return;
+      }
       state = state.copyWith(
         entries: sorted,
         page: page.page,
@@ -748,16 +904,27 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
         isLoading: false,
         isSearching: true,
         searchKeyword: trimmed,
+        clearPendingTarget: true,
+        requiresPassword: false,
+        requires2fa: false,
         clearError: true,
       );
     } catch (error) {
-      if (!ref.mounted || gen != _loadGeneration) return;
-      state = state.copyWith(isLoading: false, errorMessage: error.toString());
+      if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
+        return;
+      }
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: error.toString(),
+        clearPendingTarget: true,
+        requiresPassword: false,
+        requires2fa: false,
+      );
     }
   }
 
   /// Leaves search mode and restores the directory listing.
-  Future<void> clearSearch() => load(path: state.path);
+  Future<bool> clearSearch() => load(path: state.path);
 
   /// Creates a folder inside the current directory.
   Future<bool> createFolder(String name) async {
@@ -779,7 +946,12 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
-      state = state.copyWith(errorMessage: error.toString());
+      state = state.copyWith(
+        errorMessage: error.toString(),
+        clearPendingTarget: true,
+        requiresPassword: false,
+        requires2fa: false,
+      );
       return false;
     }
   }
@@ -811,7 +983,12 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
-      state = state.copyWith(errorMessage: error.toString());
+      state = state.copyWith(
+        errorMessage: error.toString(),
+        clearPendingTarget: true,
+        requiresPassword: false,
+        requires2fa: false,
+      );
       return false;
     }
   }
@@ -842,7 +1019,12 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
-      state = state.copyWith(errorMessage: error.toString());
+      state = state.copyWith(
+        errorMessage: error.toString(),
+        clearPendingTarget: true,
+        requiresPassword: false,
+        requires2fa: false,
+      );
       return false;
     }
   }
@@ -873,7 +1055,12 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
-      state = state.copyWith(errorMessage: error.toString());
+      state = state.copyWith(
+        errorMessage: error.toString(),
+        clearPendingTarget: true,
+        requiresPassword: false,
+        requires2fa: false,
+      );
       return false;
     }
   }
@@ -938,7 +1125,12 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       return tasks.length;
     } catch (error) {
       if (!ref.mounted) return -1;
-      state = state.copyWith(errorMessage: error.toString());
+      state = state.copyWith(
+        errorMessage: error.toString(),
+        clearPendingTarget: true,
+        requiresPassword: false,
+        requires2fa: false,
+      );
       return -1;
     }
   }
@@ -986,7 +1178,12 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       return tasks.length;
     } catch (error) {
       if (!ref.mounted) return -1;
-      state = state.copyWith(errorMessage: error.toString());
+      state = state.copyWith(
+        errorMessage: error.toString(),
+        clearPendingTarget: true,
+        requiresPassword: false,
+        requires2fa: false,
+      );
       return -1;
     }
   }
@@ -1059,7 +1256,12 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
-      state = state.copyWith(errorMessage: error.toString());
+      state = state.copyWith(
+        errorMessage: error.toString(),
+        clearPendingTarget: true,
+        requiresPassword: false,
+        requires2fa: false,
+      );
       return false;
     }
   }
@@ -1088,14 +1290,38 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
   }
 
   /// Submits the password of a protected directory.
-  Future<void> submitFolderPassword(String password) {
-    return load(path: state.path, refresh: true, password: password);
+  Future<bool> submitFolderPassword(String password) {
+    return load(
+      path: state.effectiveErrorPath,
+      refresh: true,
+      password: password,
+    );
   }
 
-  /// Clears the last error.
+  /// Retries the last failed commit-on-success navigation target when present;
+  /// otherwise refreshes the current directory.
+  Future<bool> retryLastFailedTarget() {
+    final pending = state.pendingTargetPath;
+    if (pending != null && pending.isNotEmpty) {
+      return load(path: pending, refresh: true);
+    }
+    return refresh();
+  }
+
+  /// Clears the last error and any pending navigation / auth flags.
   void dismissError() {
-    if (state.errorMessage == null) return;
-    state = state.copyWith(clearError: true);
+    if (state.errorMessage == null &&
+        !state.requiresPassword &&
+        !state.requires2fa &&
+        state.pendingTargetPath == null) {
+      return;
+    }
+    state = state.copyWith(
+      clearError: true,
+      clearPendingTarget: true,
+      requiresPassword: false,
+      requires2fa: false,
+    );
   }
 
   Future<List<FileEntry>> _sortedAsync(

@@ -8,8 +8,9 @@ extension _DesktopShellActions on _DesktopShellState {
       ref,
       entry,
       onOpenEntry: widget.onOpenEntry,
-      beforeEnterDir: () {
-        _clearFilterState();
+      onEnteredDir: () {
+        if (!mounted) return;
+        _clearFilterState(reloadIfSearching: false);
         _clearSelection();
       },
     );

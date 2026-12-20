@@ -328,8 +328,13 @@ extension _DesktopShellTabs on _DesktopShellState {
     final currentState = ref.read(browserProvider);
     tab.path = currentState.path;
     tab.serverId = ref.read(activeServerIdProvider);
-    if (!currentState.isLoading) {
+    if (!currentState.isLoading &&
+        currentState.hasLoaded &&
+        currentState.errorMessage == null) {
       tab.snapshot = currentState;
+    } else if (tab.snapshot != null &&
+        (tab.snapshot!.path != currentState.path || !currentState.hasLoaded)) {
+      tab.snapshot = null;
     }
     tab.searchText = _search.text;
     if (_scrollController.hasClients) {
@@ -393,6 +398,7 @@ extension _DesktopShellTabs on _DesktopShellState {
 
     final savedSnapshot = target.snapshot;
     if (savedSnapshot != null && savedSnapshot.path == target.path) {
+      _tabScrollRestoreGen += 1;
       ref.read(browserProvider.notifier).restoreSnapshot(savedSnapshot);
       final savedOffset = target.scrollOffset;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -401,22 +407,33 @@ extension _DesktopShellTabs on _DesktopShellState {
         _scrollController.jumpTo(savedOffset.clamp(0.0, max));
       });
     } else {
-      ref.read(browserProvider.notifier).navigateTo(target.path);
+      unawaited(
+        ref
+            .read(browserProvider.notifier)
+            .navigateTo(target.path, replaceCurrentListing: true),
+      );
     }
   }
 
   void _syncActiveTab(BrowserState state) {
     final active = _activeTab;
     if (active.section != DesktopContentSection.files) return;
-    active.path = state.path;
-    active.serverId = ref.read(activeServerIdProvider);
-    if (!state.isLoading) {
+    if (!state.isLoading || !state.hasLoaded) {
+      active.path = state.path;
+      active.serverId = ref.read(activeServerIdProvider);
+    }
+    if (!state.isLoading && state.hasLoaded && state.errorMessage == null) {
       active.snapshot = state;
+    } else if (active.snapshot != null &&
+        (active.snapshot!.path != state.path || !state.hasLoaded)) {
+      active.snapshot = null;
     }
   }
 
   void _openNewTab() {
     DesktopDragSession.cancelActiveDrag();
+    _navGeneration += 1;
+    _pendingHistoryNav = null;
     _captureActiveTabState();
     final preferredSid = _activeTab.section == DesktopContentSection.files
         ? (_activeTab.serverId ?? ref.read(activeServerIdProvider))
@@ -456,11 +473,17 @@ extension _DesktopShellTabs on _DesktopShellState {
         _restoringTabServer = false;
       }
     }
-    ref.read(browserProvider.notifier).navigateTo(targetPath);
+    unawaited(
+      ref
+          .read(browserProvider.notifier)
+          .navigateTo(targetPath, replaceCurrentListing: true),
+    );
   }
 
   void _openFolderInNewTab({required String serverId, required String path}) {
     DesktopDragSession.cancelActiveDrag();
+    _navGeneration += 1;
+    _pendingHistoryNav = null;
     _captureActiveTabState();
     final targetServerId = _resolveValidServerId(serverId);
     final targetPath = targetServerId == serverId
@@ -499,12 +522,18 @@ extension _DesktopShellTabs on _DesktopShellState {
         _restoringTabServer = false;
       }
     }
-    unawaited(ref.read(browserProvider.notifier).navigateTo(targetPath));
+    unawaited(
+      ref
+          .read(browserProvider.notifier)
+          .navigateTo(targetPath, replaceCurrentListing: true),
+    );
   }
 
   void _switchTab(int index) {
     if (index < 0 || index >= _tabs.length || index == _activeTabIndex) return;
     DesktopDragSession.cancelActiveDrag();
+    _navGeneration += 1;
+    _pendingHistoryNav = null;
     _captureActiveTabState();
     _updateState(() => _activeTabIndex = index);
     _restoreActiveTabState();
@@ -513,6 +542,8 @@ extension _DesktopShellTabs on _DesktopShellState {
   void _closeTab(int index) {
     if (_tabs.length <= 1 || index < 0 || index >= _tabs.length) return;
     DesktopDragSession.cancelActiveDrag();
+    _navGeneration += 1;
+    _pendingHistoryNav = null;
     final wasActive = index == _activeTabIndex;
     if (!wasActive) {
       _captureActiveTabState();
@@ -655,14 +686,26 @@ extension _DesktopShellTabs on _DesktopShellState {
     });
   }
 
+  bool _sameDesktopNavEntry(DesktopNavEntry a, DesktopNavEntry b) {
+    if (a.section != b.section) return false;
+    if (a.section != DesktopContentSection.files) return true;
+    return a.serverId == b.serverId &&
+        normalizeBoundaryPath(a.path) == normalizeBoundaryPath(b.path);
+  }
+
   void _syncNavHistory(BrowserState state) {
     if (_applyingNavEntry) return;
     final tab = _activeTab;
+    if (tab.section == DesktopContentSection.files &&
+        state.isLoading &&
+        tab.trackedNavEntry != null) {
+      return;
+    }
     final current = tab.section == DesktopContentSection.files
         ? DesktopNavEntry(
             section: DesktopContentSection.files,
             serverId: ref.read(activeServerIdProvider),
-            path: state.path,
+            path: normalizeBoundaryPath(state.path),
           )
         : DesktopNavEntry(section: tab.section);
     final tracked = tab.trackedNavEntry;
@@ -670,15 +713,61 @@ extension _DesktopShellTabs on _DesktopShellState {
       tab.trackedNavEntry = current;
       return;
     }
-    if (current != tracked) {
+
+    final pending = _pendingHistoryNav;
+    if (pending != null) {
+      if (pending.tabId == tab.id &&
+          pending.gen == _navGeneration &&
+          tab.section == DesktopContentSection.files &&
+          state.hasLoaded &&
+          !state.isLoading &&
+          _sameDesktopNavEntry(pending.target, current)) {
+        _pendingHistoryNav = null;
+        if (pending.isBack) {
+          if (tab.navBackStack.isNotEmpty &&
+              _sameDesktopNavEntry(tab.navBackStack.last, pending.stackEntry)) {
+            tab.navBackStack.removeLast();
+          }
+          tab.navForwardStack.add(pending.origin);
+        } else {
+          if (tab.navForwardStack.isNotEmpty &&
+              _sameDesktopNavEntry(
+                tab.navForwardStack.last,
+                pending.stackEntry,
+              )) {
+            tab.navForwardStack.removeLast();
+          }
+          tab.navBackStack.add(pending.origin);
+          if (tab.navBackStack.length > 40) tab.navBackStack.removeAt(0);
+        }
+        tab.trackedNavEntry = current;
+        _clearFilterState(reloadIfSearching: false);
+        return;
+      }
+      if (!_sameDesktopNavEntry(current, tracked)) {
+        _pendingHistoryNav = null;
+      }
+    }
+
+    if (!_sameDesktopNavEntry(current, tracked)) {
       tab.navBackStack.add(tracked);
       if (tab.navBackStack.length > 40) tab.navBackStack.removeAt(0);
       tab.navForwardStack.clear();
       tab.trackedNavEntry = current;
+      if (tab.section == DesktopContentSection.files &&
+          state.hasLoaded &&
+          !state.isLoading) {
+        _clearFilterState(reloadIfSearching: false);
+      }
     }
   }
 
-  void _applyNavEntry(DesktopNavEntry target, {required bool recordHistory}) {
+  void _applyNavEntry(
+    DesktopNavEntry target, {
+    required bool recordHistory,
+    DesktopNavEntry? pendingHistoryStackEntry,
+    bool? pendingHistoryIsBack,
+  }) {
     final tab = _activeTab;
     var resolvedTarget = target;
     if (target.section == DesktopContentSection.files) {
@@ -695,22 +784,104 @@ extension _DesktopShellTabs on _DesktopShellState {
         resolvedTarget = DesktopNavEntry(
           section: DesktopContentSection.files,
           serverId: validSid,
-          path: fallbackPath,
+          path: normalizeBoundaryPath(fallbackPath),
+        );
+      } else {
+        resolvedTarget = DesktopNavEntry(
+          section: DesktopContentSection.files,
+          serverId: validSid,
+          path: normalizeBoundaryPath(target.path),
         );
       }
     }
+    final browserState = ref.read(browserProvider);
     final current =
         tab.trackedNavEntry ??
         (tab.section == DesktopContentSection.files
             ? DesktopNavEntry(
                 section: DesktopContentSection.files,
                 serverId: ref.read(activeServerIdProvider),
-                path: ref.read(browserProvider).path,
+                path: normalizeBoundaryPath(browserState.path),
               )
             : DesktopNavEntry(section: tab.section));
-    if (resolvedTarget == current) return;
+    if (_sameDesktopNavEntry(resolvedTarget, current) &&
+        !(resolvedTarget.section == DesktopContentSection.files &&
+            browserState.isSearching)) {
+      return;
+    }
 
-    if (recordHistory) {
+    final currentSid = ref.read(activeServerIdProvider);
+    final targetSid = resolvedTarget.serverId ?? currentSid;
+    final isSameServerFilesToFiles =
+        tab.section == DesktopContentSection.files &&
+        resolvedTarget.section == DesktopContentSection.files &&
+        targetSid != null &&
+        targetSid == currentSid &&
+        browserState.hasLoaded;
+
+    if (isSameServerFilesToFiles) {
+      if (pendingHistoryIsBack != null && pendingHistoryStackEntry != null) {
+        final activePending = _pendingHistoryNav;
+        if (activePending != null &&
+            activePending.tabId == tab.id &&
+            activePending.gen == _navGeneration &&
+            activePending.isBack == pendingHistoryIsBack &&
+            _sameDesktopNavEntry(activePending.target, resolvedTarget)) {
+          return;
+        }
+        final gen = ++_navGeneration;
+        _pendingHistoryNav = (
+          tabId: tab.id,
+          gen: gen,
+          target: resolvedTarget,
+          stackEntry: pendingHistoryStackEntry,
+          origin: current,
+          isBack: pendingHistoryIsBack,
+        );
+        unawaited(
+          ref
+              .read(browserProvider.notifier)
+              .navigateTo(resolvedTarget.path)
+              .then((ok) {
+                if (!ok && mounted && _pendingHistoryNav?.gen == gen) {
+                  _pendingHistoryNav = null;
+                }
+              }),
+        );
+        return;
+      }
+      _navGeneration += 1;
+      _pendingHistoryNav = null;
+      unawaited(
+        ref.read(browserProvider.notifier).navigateTo(resolvedTarget.path),
+      );
+      return;
+    }
+
+    _navGeneration += 1;
+    _pendingHistoryNav = null;
+    if (pendingHistoryIsBack != null && pendingHistoryStackEntry != null) {
+      if (pendingHistoryIsBack) {
+        if (tab.navBackStack.isNotEmpty &&
+            _sameDesktopNavEntry(
+              tab.navBackStack.last,
+              pendingHistoryStackEntry,
+            )) {
+          tab.navBackStack.removeLast();
+        }
+        tab.navForwardStack.add(current);
+      } else {
+        if (tab.navForwardStack.isNotEmpty &&
+            _sameDesktopNavEntry(
+              tab.navForwardStack.last,
+              pendingHistoryStackEntry,
+            )) {
+          tab.navForwardStack.removeLast();
+        }
+        tab.navBackStack.add(current);
+        if (tab.navBackStack.length > 40) tab.navBackStack.removeAt(0);
+      }
+    } else if (recordHistory) {
       tab.navBackStack.add(current);
       if (tab.navBackStack.length > 40) tab.navBackStack.removeAt(0);
       tab.navForwardStack.clear();
@@ -718,7 +889,10 @@ extension _DesktopShellTabs on _DesktopShellState {
     _applyingNavEntry = true;
     try {
       tab.trackedNavEntry = resolvedTarget;
-      _clearFilterState();
+      _clearFilterState(
+        reloadIfSearching:
+            resolvedTarget.section != DesktopContentSection.files,
+      );
 
       _updateState(() {
         tab.section = resolvedTarget.section;
@@ -734,8 +908,6 @@ extension _DesktopShellTabs on _DesktopShellState {
       });
 
       if (resolvedTarget.section == DesktopContentSection.files) {
-        final currentSid = ref.read(activeServerIdProvider);
-        final targetSid = resolvedTarget.serverId ?? currentSid;
         final serverChanged = targetSid != null && targetSid != currentSid;
         if (serverChanged) {
           _restoringTabServer = true;
@@ -746,10 +918,21 @@ extension _DesktopShellTabs on _DesktopShellState {
             _restoringTabServer = false;
           }
         }
-        final currentPath = ref.read(browserProvider).path;
-        if (serverChanged || currentPath != resolvedTarget.path) {
+        final currentPath = normalizeBoundaryPath(
+          ref.read(browserProvider).path,
+        );
+        final needsReplace =
+            serverChanged ||
+            !browserState.hasLoaded ||
+            current.section != DesktopContentSection.files;
+        if (needsReplace || currentPath != resolvedTarget.path) {
           unawaited(
-            ref.read(browserProvider.notifier).navigateTo(resolvedTarget.path),
+            ref
+                .read(browserProvider.notifier)
+                .navigateTo(
+                  resolvedTarget.path,
+                  replaceCurrentListing: needsReplace,
+                ),
           );
         }
       }
@@ -787,16 +970,21 @@ extension _DesktopShellTabs on _DesktopShellState {
     );
   }
 
-  void _clearFilterState() {
+  void _clearFilterState({bool reloadIfSearching = true}) {
     if (_search.text.isNotEmpty || _activeTab.localFilter.isNotEmpty) {
       _search.clear();
-      _updateState(() {
+      if (mounted) {
+        _updateState(() {
+          _activeTab.localFilter = '';
+          _activeTab.searchText = '';
+        });
+      } else {
         _activeTab.localFilter = '';
         _activeTab.searchText = '';
-      });
+      }
     }
-    if (ref.read(browserProvider).isSearching) {
-      ref.read(browserProvider.notifier).clearSearch();
+    if (reloadIfSearching && ref.read(browserProvider).isSearching) {
+      unawaited(ref.read(browserProvider.notifier).clearSearch());
     }
   }
 
@@ -806,7 +994,6 @@ extension _DesktopShellTabs on _DesktopShellState {
       if (tab.section != DesktopContentSection.files) {
         _openSection(DesktopContentSection.files);
       } else {
-        _clearFilterState();
         final state = ref.read(browserProvider);
         final activeSid = ref.read(activeServerIdProvider);
         final atRoot = isAtEffectiveRootPath(
@@ -816,42 +1003,38 @@ extension _DesktopShellTabs on _DesktopShellState {
           isAndroid: ref.read(isAndroidHostProvider),
         );
         if (!atRoot) {
-          ref.read(browserProvider.notifier).goUp();
+          unawaited(
+            ref.read(browserProvider.notifier).goUp().then((ok) {
+              if (ok && mounted) {
+                _clearFilterState(reloadIfSearching: false);
+              }
+            }),
+          );
         } else {
           _openSection(DesktopContentSection.hub);
         }
       }
       return;
     }
-    final current =
-        tab.trackedNavEntry ??
-        (tab.section == DesktopContentSection.files
-            ? DesktopNavEntry(
-                section: DesktopContentSection.files,
-                serverId: ref.read(activeServerIdProvider),
-                path: ref.read(browserProvider).path,
-              )
-            : DesktopNavEntry(section: tab.section));
-    final prev = tab.navBackStack.removeLast();
-    tab.navForwardStack.add(current);
-    _applyNavEntry(prev, recordHistory: false);
+    final prev = tab.navBackStack.last;
+    _applyNavEntry(
+      prev,
+      recordHistory: false,
+      pendingHistoryStackEntry: prev,
+      pendingHistoryIsBack: true,
+    );
   }
 
   void _navigateForward() {
     final tab = _activeTab;
     if (tab.navForwardStack.isEmpty) return;
-    final current =
-        tab.trackedNavEntry ??
-        (tab.section == DesktopContentSection.files
-            ? DesktopNavEntry(
-                section: DesktopContentSection.files,
-                serverId: ref.read(activeServerIdProvider),
-                path: ref.read(browserProvider).path,
-              )
-            : DesktopNavEntry(section: tab.section));
-    final next = tab.navForwardStack.removeLast();
-    tab.navBackStack.add(current);
-    _applyNavEntry(next, recordHistory: false);
+    final next = tab.navForwardStack.last;
+    _applyNavEntry(
+      next,
+      recordHistory: false,
+      pendingHistoryStackEntry: next,
+      pendingHistoryIsBack: false,
+    );
   }
 
   Future<void> _showContextMenu(

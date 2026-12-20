@@ -421,7 +421,9 @@ class DesktopSiteSidebar extends ConsumerWidget {
                   },
                 ),
                 onTap: () {
-                  onSelectSection?.call(DesktopContentSection.files);
+                  if (onOpenLocation == null) {
+                    onSelectSection?.call(DesktopContentSection.files);
+                  }
                   onOpenPinned(pinned.path);
                 },
               ),

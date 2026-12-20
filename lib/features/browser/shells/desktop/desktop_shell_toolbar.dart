@@ -174,7 +174,6 @@ extension _DesktopShellToolbar on _DesktopShellState {
       return KeyEventResult.handled;
     }
     if (hit('goUp', 'Backspace')) {
-      _clearFilterState();
       final atRoot = isAtEffectiveRootPath(
         serverId: ref.read(activeServerIdProvider),
         currentPath: state.path,
@@ -182,7 +181,13 @@ extension _DesktopShellToolbar on _DesktopShellState {
         isAndroid: ref.read(isAndroidHostProvider),
       );
       if (!atRoot) {
-        notifier.goUp();
+        unawaited(
+          notifier.goUp().then((ok) {
+            if (ok && mounted) {
+              _clearFilterState(reloadIfSearching: false);
+            }
+          }),
+        );
       } else {
         _openSection(DesktopContentSection.hub);
       }

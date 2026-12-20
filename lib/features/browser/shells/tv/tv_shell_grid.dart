@@ -104,19 +104,26 @@ extension _TvShellGrid on _TvShellState {
                             ref,
                             serverId: activeServer.id,
                             siteName: activeServer.name,
-                          ),
+                            paneId: BrowserPaneId.primary,
+                            dismissOnCancel: true,
+                          ).then((_) => _scheduleTvFocusRestoreAfterModal()),
                         );
                       } else if (state.requiresPassword) {
                         unawaited(
                           BrowserEntryActions.promptFolderPassword(
                             context,
                             ref,
-                            path: state.path,
-                          ),
+                            path: state.effectiveErrorPath,
+                            paneId: BrowserPaneId.primary,
+                          ).then((_) => _scheduleTvFocusRestoreAfterModal()),
                         );
                       } else {
                         _parkFocusForDirectoryTransition();
-                        unawaited(ref.read(browserProvider.notifier).refresh());
+                        unawaited(
+                          ref
+                              .read(browserProvider.notifier)
+                              .retryLastFailedTarget(),
+                        );
                       }
                     },
                   ),
@@ -144,7 +151,9 @@ extension _TvShellGrid on _TvShellState {
                         if (state.requires2fa || state.requiresPassword) {
                           _parkFocusForDirectoryTransition();
                           unawaited(
-                            ref.read(browserProvider.notifier).refresh(),
+                            ref
+                                .read(browserProvider.notifier)
+                                .retryLastFailedTarget(),
                           );
                         } else {
                           _goUpDirectory(state);

@@ -1694,6 +1694,11 @@ abstract final class BrowserEntryActions {
   /// Opens a folder (via [BrowserNotifier]) or dispatches a file to its
   /// preview route without duplicating `recordVisit` when [onOpenEntry] is
   /// supplied by [AdaptiveBrowserPage].
+  ///
+  /// [onEnteredDir] (and legacy alias [beforeEnterDir]) runs only after
+  /// [DirectoryPaneNotifier.enterDirectory] succeeds while [context] is still
+  /// mounted, so failing to open a protected folder never clears active
+  /// selection, local filter, or search state.
   static void openEntry(
     BuildContext context,
     WidgetRef ref,
@@ -1701,10 +1706,17 @@ abstract final class BrowserEntryActions {
     String? serverIdOverride,
     void Function(FileEntry entry)? onOpenEntry,
     VoidCallback? beforeEnterDir,
+    VoidCallback? onEnteredDir,
   }) {
     if (entry.isDir) {
-      beforeEnterDir?.call();
-      unawaited(ref.read(browserProvider.notifier).enterDirectory(entry));
+      final onEntered = onEnteredDir ?? beforeEnterDir;
+      unawaited(
+        ref.read(browserProvider.notifier).enterDirectory(entry).then((ok) {
+          if (ok && context.mounted) {
+            onEntered?.call();
+          }
+        }),
+      );
       return;
     }
     ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
@@ -1746,56 +1758,77 @@ abstract final class BrowserEntryActions {
   }
 
   /// Prompts for an OpenList protected-directory password and submits it to
-  /// [BrowserNotifier.submitFolderPassword]. Deduplicated so rapid state
-  /// emissions never stack multiple dialogs.
+  /// `directoryPaneProvider(paneId).notifier.submitFolderPassword`.
+  /// Deduplicated so rapid state emissions never stack multiple dialogs, while
+  /// releasing the modal lock immediately upon dismissal so wrong-password
+  /// retries can re-prompt without blocking.
   static Future<void> promptFolderPassword(
     BuildContext context,
     WidgetRef ref, {
     required String path,
+    BrowserPaneId paneId = BrowserPaneId.primary,
   }) async {
     if (_passwordDialogOpen || !context.mounted) return;
     _passwordDialogOpen = true;
+    String? password;
     try {
       final strings = ref.read(appStringsProvider);
-      final password = await FolderPasswordDialog.show(
+      password = await FolderPasswordDialog.show(
         context,
         path: path,
         strings: strings,
       );
-      if (password == null || password.isEmpty || !context.mounted) return;
-      await ref.read(browserProvider.notifier).submitFolderPassword(password);
     } finally {
       _passwordDialogOpen = false;
     }
+    if (!context.mounted) return;
+    final paneProvider = directoryPaneProvider(paneId);
+    if (password == null || password.isEmpty) {
+      if (ref.read(paneProvider).pendingTargetPath != null) {
+        ref.read(paneProvider.notifier).dismissError();
+      }
+      return;
+    }
+    await ref.read(paneProvider.notifier).submitFolderPassword(password);
   }
 
   /// Prompts for an OpenList 6-digit 2FA verification code when a site answers
   /// `[TWO_FACTOR_REQUIRED]`, persists the resulting JWT into OS Keychain, and
-  /// reloads the interrupted directory listing. Deduplicated against rapid events.
+  /// retries the interrupted target directory in [paneId]. Deduplicated against
+  /// rapid events, releasing the modal lock immediately upon dismissal.
   static Future<void> promptOpenList2fa(
     BuildContext context,
     WidgetRef ref, {
     required String serverId,
     required String siteName,
+    BrowserPaneId paneId = BrowserPaneId.primary,
+    bool dismissOnCancel = false,
   }) async {
     if (_twoFactorDialogOpen || !context.mounted) return;
     _twoFactorDialogOpen = true;
+    var verified = false;
     try {
-      final verified = await OpenList2faDialog.show(
+      verified = await OpenList2faDialog.show(
         context,
         serverId: serverId,
         siteName: siteName,
       );
-      if (verified && context.mounted) {
-        await ref.read(browserProvider.notifier).refresh();
-      }
     } finally {
       _twoFactorDialogOpen = false;
+    }
+    if (!context.mounted) return;
+    final paneProvider = directoryPaneProvider(paneId);
+    if (verified) {
+      await ref.read(paneProvider.notifier).retryLastFailedTarget();
+    } else if (dismissOnCancel &&
+        ref.read(paneProvider).pendingTargetPath != null) {
+      ref.read(paneProvider.notifier).dismissError();
     }
   }
 }
 
-/// Unified browser error, password-unlock & 2FA banner shared across Desktop & Mobile.
+/// Unified browser error, password-unlock & 2FA banner shared across Desktop
+/// Primary, Desktop Split Secondary, and Mobile shells.
 class BrowserErrorBanner extends ConsumerWidget {
   /// Creates the banner.
   const BrowserErrorBanner({
@@ -1804,6 +1837,8 @@ class BrowserErrorBanner extends ConsumerWidget {
     required this.currentPath,
     this.requires2fa = false,
     this.rounded = false,
+    this.paneId = BrowserPaneId.primary,
+    this.failedTargetPath,
     super.key,
   });
 
@@ -1816,23 +1851,52 @@ class BrowserErrorBanner extends ConsumerWidget {
   /// True when the OpenList site answered `[TWO_FACTOR_REQUIRED]`.
   final bool requires2fa;
 
-  /// Current directory virtual path (for password unlock prompt).
+  /// Current directory virtual path (displayed in the address bar).
   final String currentPath;
 
   /// Adds rounded margins (Mobile style) when true; full-bleed bar on Desktop.
   final bool rounded;
 
+  /// Owning browser pane (`primary` or `secondary`).
+  final BrowserPaneId paneId;
+
+  /// Optional failed navigation target path distinct from [currentPath].
+  final String? failedTargetPath;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = ref.watch(appStringsProvider);
-    final activeServer = ref.watch(activeServerProvider);
+    final paneServerId = ref.watch(paneServerIdProvider(paneId));
+    final servers =
+        ref.watch(serverListProvider).value ?? const <ServerConfig>[];
+    ServerConfig? paneServer;
+    if (paneServerId != null && paneServerId != kLocalServerId) {
+      for (final s in servers) {
+        if (s.id == paneServerId) {
+          paneServer = s;
+          break;
+        }
+      }
+    }
     final scheme = Theme.of(context).colorScheme;
     final needs2fa = requires2fa || rawError.contains('[TWO_FACTOR_REQUIRED]');
-    final message = formatCoreError(
+    final hasDistinctFailedTarget =
+        failedTargetPath != null &&
+        failedTargetPath!.isNotEmpty &&
+        normalizeBoundaryPath(failedTargetPath!) !=
+            normalizeBoundaryPath(currentPath);
+    final baseMessage = formatCoreError(
       rawError,
       strings,
-      serverType: activeServer?.serverType,
+      serverType: paneServer?.serverType,
     );
+    final message = hasDistinctFailedTarget
+        ? '${formatFailedTargetLabel(failedTargetPath!)}: $baseMessage'
+        : baseMessage;
+    final unlockPath = hasDistinctFailedTarget
+        ? failedTargetPath!
+        : currentPath;
+    final paneNotifier = ref.read(directoryPaneProvider(paneId).notifier);
     return Container(
       margin: rounded ? const EdgeInsets.fromLTRB(12, 6, 12, 4) : null,
       padding: EdgeInsets.symmetric(horizontal: rounded ? 12 : 14, vertical: 8),
@@ -1863,14 +1927,15 @@ class BrowserErrorBanner extends ConsumerWidget {
               ),
             ),
           ),
-          if (needs2fa && activeServer != null)
+          if (needs2fa && paneServer != null)
             TextButton(
               onPressed: () => unawaited(
                 BrowserEntryActions.promptOpenList2fa(
                   context,
                   ref,
-                  serverId: activeServer.id,
-                  siteName: activeServer.name,
+                  serverId: paneServer!.id,
+                  siteName: paneServer.name,
+                  paneId: paneId,
                 ),
               ),
               child: Text(
@@ -1884,7 +1949,8 @@ class BrowserErrorBanner extends ConsumerWidget {
                 BrowserEntryActions.promptFolderPassword(
                   context,
                   ref,
-                  path: currentPath,
+                  path: unlockPath,
+                  paneId: paneId,
                 ),
               ),
               child: Text(
@@ -1894,17 +1960,16 @@ class BrowserErrorBanner extends ConsumerWidget {
             )
           else
             TextButton(
-              onPressed: () =>
-                  unawaited(ref.read(browserProvider.notifier).refresh()),
+              onPressed: () => unawaited(paneNotifier.retryLastFailedTarget()),
               child: Text(
-                strings.refresh,
+                hasDistinctFailedTarget ? strings.l10n.retry : strings.refresh,
                 style: TextStyle(color: scheme.onErrorContainer),
               ),
             ),
           IconButton(
             tooltip: strings.cancel,
             visualDensity: VisualDensity.compact,
-            onPressed: () => ref.read(browserProvider.notifier).dismissError(),
+            onPressed: paneNotifier.dismissError,
             icon: Icon(
               Icons.close_rounded,
               size: 16,

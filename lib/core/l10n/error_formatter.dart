@@ -1,5 +1,19 @@
 import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/src/rust/models.dart';
+
+/// Extracts a concise display label for a failed target directory path
+/// (e.g. `/C:/System Volume Information` -> `System Volume Information`,
+/// `/root` -> `root`, `/` -> `/`).
+String formatFailedTargetLabel(String path) {
+  final norm = normalizeBoundaryPath(path);
+  if (norm == '/') return '/';
+  final segs = norm
+      .split('/')
+      .where((s) => s.isNotEmpty)
+      .toList(growable: false);
+  return segs.isEmpty ? norm : segs.last;
+}
 
 /// Translates raw Rust FFI / network exception strings into concise, actionable
 /// end-user messages in Simplified Chinese or English.

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/app_strings.dart';
@@ -97,6 +99,7 @@ class _OrbisDestinationPickerDialogState
   late String _targetServerId;
   late String _targetPath;
   List<FileEntry> _folders = const <FileEntry>[];
+  bool _hasLoadedLocation = false;
   bool _loading = true;
   String? _error;
 
@@ -110,16 +113,24 @@ class _OrbisDestinationPickerDialogState
           : ref.read(localRootsProvider);
       _scopeTab = 0;
       _targetServerId = kLocalServerId;
-      _targetPath =
-          widget.currentServerId == kLocalServerId &&
-              widget.currentPath.trim().isNotEmpty
-          ? widget.currentPath.trim()
-          : defaultRootPathForServer(
-              serverId: kLocalServerId,
-              localRoots: roots,
-              isAndroid: ref.read(isAndroidHostProvider),
-            );
-      _loadFolders();
+      _targetPath = normalizeBoundaryPath(
+        widget.currentServerId == kLocalServerId &&
+                widget.currentPath.trim().isNotEmpty
+            ? widget.currentPath.trim()
+            : defaultRootPathForServer(
+                serverId: kLocalServerId,
+                localRoots: roots,
+                isAndroid: ref.read(isAndroidHostProvider),
+              ),
+      );
+      unawaited(
+        _navigateTo(
+          _targetServerId,
+          _targetPath,
+          isServerSwitch: true,
+          notifyBeforeFetch: false,
+        ),
+      );
       return;
     }
     final isCurrentLocal = widget.currentServerId == kLocalServerId;
@@ -146,11 +157,11 @@ class _OrbisDestinationPickerDialogState
     if (isCurrentLocal) {
       _scopeTab = 0;
       _targetServerId = kLocalServerId;
-      _targetPath = widget.currentPath;
+      _targetPath = normalizeBoundaryPath(widget.currentPath);
     } else if (canUseCurrent) {
       _scopeTab = 1;
       _targetServerId = widget.currentServerId;
-      _targetPath = widget.currentPath;
+      _targetPath = normalizeBoundaryPath(widget.currentPath);
     } else {
       // Read-only source site (or no same-site copy/move permission): land
       // directly on Local Storage so the user can copy out without friction.
@@ -160,9 +171,18 @@ class _OrbisDestinationPickerDialogState
           : ref.read(localRootsProvider);
       _scopeTab = 0;
       _targetServerId = kLocalServerId;
-      _targetPath = roots.isNotEmpty ? roots.first.path : '/';
+      _targetPath = normalizeBoundaryPath(
+        roots.isNotEmpty ? roots.first.path : '/',
+      );
     }
-    _loadFolders();
+    unawaited(
+      _navigateTo(
+        _targetServerId,
+        _targetPath,
+        isServerSwitch: true,
+        notifyBeforeFetch: false,
+      ),
+    );
   }
 
   @override
@@ -190,56 +210,116 @@ class _OrbisDestinationPickerDialogState
 
   int _loadGeneration = 0;
 
-  Future<void> _loadFolders() async {
+  int _scopeTabForServer(String serverId) {
+    if (serverId == kLocalServerId) return 0;
+    if (serverId == widget.currentServerId) return 1;
+    return 2;
+  }
+
+  ServerType? _serverTypeFor(String serverId) {
+    if (serverId == kLocalServerId) return null;
+    final servers =
+        ref.read(serverListProvider).value ?? const <ServerConfig>[];
+    for (final s in servers) {
+      if (s.id == serverId) return s.serverType;
+    }
+    return null;
+  }
+
+  Future<void> _navigateTo(
+    String serverId,
+    String path, {
+    bool isServerSwitch = false,
+    bool refresh = false,
+    bool notifyBeforeFetch = true,
+  }) async {
     final gen = ++_loadGeneration;
-    setState(() {
+    final normTarget = normalizeBoundaryPath(path);
+    final sameServer = serverId == _targetServerId;
+    final keepCurrentListing =
+        !isServerSwitch && sameServer && _hasLoadedLocation;
+
+    if (notifyBeforeFetch) {
+      setState(() {
+        _loading = true;
+        _error = null;
+        if (!keepCurrentListing) {
+          _targetServerId = serverId;
+          _targetPath = normTarget;
+          _folders = const <FileEntry>[];
+          _hasLoadedLocation = false;
+          _scopeTab = _scopeTabForServer(serverId);
+        }
+      });
+    } else {
       _loading = true;
       _error = null;
-    });
+      if (!keepCurrentListing) {
+        _targetServerId = serverId;
+        _targetPath = normTarget;
+        _folders = const <FileEntry>[];
+        _hasLoadedLocation = false;
+        _scopeTab = _scopeTabForServer(serverId);
+      }
+    }
+
     try {
       final page = await ref
           .read(coreRepositoryProvider)
           .listDirectory(
-            serverId: _targetServerId,
-            path: _targetPath,
+            serverId: serverId,
+            path: normTarget,
             page: 1,
             perPage: 200,
-            refresh: false,
+            refresh: refresh,
           );
       if (!mounted || gen != _loadGeneration) return;
       final dirs = page.entries.where((e) => e.isDir).toList(growable: false);
+      final committedPath = normalizeBoundaryPath(page.path);
+      final locationChanged =
+          !keepCurrentListing ||
+          committedPath != normalizeBoundaryPath(_targetPath);
       setState(() {
+        _targetServerId = serverId;
+        _targetPath = committedPath;
         _folders = dirs;
-        _targetPath = page.path;
+        _hasLoadedLocation = true;
         _loading = false;
+        _error = null;
+        _scopeTab = _scopeTabForServer(serverId);
       });
-      if (_folderScrollController.hasClients) {
+      if (locationChanged &&
+          _folderScrollController.hasClients &&
+          _folderScrollController.positions.length == 1) {
         _folderScrollController.jumpTo(0);
       }
     } catch (err) {
       if (!mounted || gen != _loadGeneration) return;
       final strings = ref.read(appStringsProvider);
+      final baseError = formatCoreError(
+        err,
+        strings,
+        serverType: _serverTypeFor(serverId),
+      );
+      final displayError =
+          keepCurrentListing && normTarget != normalizeBoundaryPath(_targetPath)
+          ? '${formatFailedTargetLabel(normTarget)}: $baseError'
+          : baseError;
       setState(() {
-        _error = formatCoreError(err, strings);
-        _folders = const <FileEntry>[];
+        _error = displayError;
+        if (!keepCurrentListing) {
+          _folders = const <FileEntry>[];
+          _hasLoadedLocation = false;
+        }
         _loading = false;
       });
     }
   }
 
   void _selectLocation(String serverId, String path) {
-    setState(() {
-      _targetServerId = serverId;
-      _targetPath = path;
-      if (serverId == kLocalServerId) {
-        _scopeTab = 0;
-      } else if (serverId == widget.currentServerId) {
-        _scopeTab = 1;
-      } else {
-        _scopeTab = 2;
-      }
-    });
-    _loadFolders();
+    unawaited(
+      _navigateTo(serverId, path, isServerSwitch: serverId != _targetServerId),
+    );
   }
 
   void _switchTab(
@@ -277,8 +357,7 @@ class _OrbisDestinationPickerDialogState
       isAndroid: ref.read(isAndroidHostProvider),
     );
     if (parent == null) return;
-    _targetPath = parent;
-    _loadFolders();
+    unawaited(_navigateTo(_targetServerId, parent));
   }
 
   Future<void> _createSubfolder() async {
@@ -289,17 +368,24 @@ class _OrbisDestinationPickerDialogState
       title: strings.newFolder,
       label: strings.l10n.newFolderName,
     );
-    if (name == null || name.isEmpty || !mounted) return;
-    final fullPath = _targetPath == '/' ? '/$name' : '$_targetPath/$name';
+    final trimmed = name?.trim() ?? '';
+    if (trimmed.isEmpty || !mounted) return;
+    final fullPath = _targetPath == '/' ? '/$trimmed' : '$_targetPath/$trimmed';
     try {
       await ref
           .read(coreRepositoryProvider)
           .createFolder(serverId: _targetServerId, path: fullPath);
-      _targetPath = fullPath;
-      await _loadFolders();
+      if (!mounted) return;
+      await _navigateTo(_targetServerId, fullPath, refresh: true);
     } catch (err) {
       if (!mounted) return;
-      setState(() => _error = formatCoreError(err, strings));
+      setState(
+        () => _error = formatCoreError(
+          err,
+          strings,
+          serverType: _serverTypeFor(_targetServerId),
+        ),
+      );
     }
   }
 
@@ -327,7 +413,7 @@ class _OrbisDestinationPickerDialogState
             )
             .value ??
         loadingReadOnlyPermissions;
-    final canConfirm = widget.localOnly
+    final hasTargetPermission = widget.localOnly
         ? targetPerms.canWrite
         : (widget.pickAnyLocation ||
               canAcceptTransferInto(
@@ -336,6 +422,9 @@ class _OrbisDestinationPickerDialogState
                 isMove: widget.isMove,
                 dstPerms: targetPerms,
               ));
+    final canConfirm = hasTargetPermission && _hasLoadedLocation && !_loading;
+    final canCreateSubfolder =
+        targetPerms.canWrite && _hasLoadedLocation && !_loading;
     final sameSite = widget.currentServerId == _targetServerId;
     final screenWidth = MediaQuery.sizeOf(context).width;
     final isWide = screenWidth >= 680;
@@ -442,7 +531,8 @@ class _OrbisDestinationPickerDialogState
                           strings: strings,
                           serverName: serverName,
                           targetPerms: targetPerms,
-                          canConfirm: canConfirm,
+                          hasTargetPermission: hasTargetPermission,
+                          canCreateSubfolder: canCreateSubfolder,
                           sameSite: sameSite,
                         ),
                       ),
@@ -468,7 +558,8 @@ class _OrbisDestinationPickerDialogState
                             strings: strings,
                             serverName: serverName,
                             targetPerms: targetPerms,
-                            canConfirm: canConfirm,
+                            hasTargetPermission: hasTargetPermission,
+                            canCreateSubfolder: canCreateSubfolder,
                             sameSite: sameSite,
                             padHorizontal: 0,
                           ),
@@ -947,12 +1038,17 @@ class _OrbisDestinationPickerDialogState
     required AppStrings strings,
     required String serverName,
     required AccountPermissions targetPerms,
-    required bool canConfirm,
+    required bool hasTargetPermission,
+    required bool canCreateSubfolder,
     required bool sameSite,
     double padHorizontal = 14,
   }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final needsAndroidAllFiles =
+        widget.localOnly &&
+        ref.watch(isAndroidHostProvider) &&
+        ref.watch(allFilesPermissionProvider).value == false;
     return Padding(
       padding: EdgeInsets.fromLTRB(padHorizontal, 12, padHorizontal, 8),
       child: Column(
@@ -1004,11 +1100,11 @@ class _OrbisDestinationPickerDialogState
                             .split('/')
                             .where((s) => s.isNotEmpty)
                             .toList(growable: false);
-                        _targetPath = joinBreadcrumbTarget(
+                        final nextPath = joinBreadcrumbTarget(
                           crumbParts.rootPath,
                           relSegs,
                         );
-                        _loadFolders();
+                        unawaited(_navigateTo(_targetServerId, nextPath));
                       },
                     );
                   }(),
@@ -1017,23 +1113,31 @@ class _OrbisDestinationPickerDialogState
                   tooltip: strings.refresh,
                   visualDensity: VisualDensity.compact,
                   iconSize: 17,
-                  onPressed: _loadFolders,
+                  onPressed: () => unawaited(
+                    _navigateTo(
+                      _targetServerId,
+                      _targetPath,
+                      isServerSwitch: !_hasLoadedLocation,
+                      refresh: true,
+                    ),
+                  ),
                   icon: const Icon(Icons.refresh_rounded),
                 ),
                 if (!widget.pickAnyLocation)
                   IconButton(
-                    tooltip: targetPerms.canWrite
+                    tooltip: (!_hasLoadedLocation || targetPerms.canWrite)
                         ? strings.newFolder
                         : (strings.l10n.readOnlyDestination),
                     visualDensity: VisualDensity.compact,
                     iconSize: 18,
-                    onPressed: targetPerms.canWrite ? _createSubfolder : null,
+                    onPressed: canCreateSubfolder ? _createSubfolder : null,
                     icon: const Icon(Icons.create_new_folder_outlined),
                   ),
               ],
             ),
           ),
-          if (!canConfirm) ...[
+          if (needsAndroidAllFiles ||
+              (_hasLoadedLocation && !hasTargetPermission)) ...[
             const SizedBox(height: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -1051,10 +1155,7 @@ class _OrbisDestinationPickerDialogState
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      widget.localOnly &&
-                              ref.watch(isAndroidHostProvider) &&
-                              ref.watch(allFilesPermissionProvider).value ==
-                                  false
+                      needsAndroidAllFiles
                           ? strings.l10n.downloadDirNeedAllFilesNotice
                           : sameSite && !widget.isMove && !targetPerms.canCopy
                           ? (strings.l10n.noSameSiteCopyPermission)
@@ -1064,9 +1165,7 @@ class _OrbisDestinationPickerDialogState
                       ),
                     ),
                   ),
-                  if (widget.localOnly &&
-                      ref.watch(isAndroidHostProvider) &&
-                      ref.watch(allFilesPermissionProvider).value == false) ...[
+                  if (needsAndroidAllFiles) ...[
                     const SizedBox(width: 8),
                     TextButton(
                       onPressed: () async {
@@ -1074,7 +1173,12 @@ class _OrbisDestinationPickerDialogState
                             .read(allFilesPermissionProvider.notifier)
                             .request();
                         if (granted && mounted) {
-                          await _loadFolders();
+                          await _navigateTo(
+                            _targetServerId,
+                            _targetPath,
+                            isServerSwitch: true,
+                            refresh: true,
+                          );
                         }
                       },
                       child: Text(
@@ -1087,116 +1191,211 @@ class _OrbisDestinationPickerDialogState
               ),
             ),
           ],
-          const SizedBox(height: 8),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Text(
-                        _error!,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.error,
-                        ),
+          if (_hasLoadedLocation && _error != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+              decoration: BoxDecoration(
+                color: scheme.errorContainer.withValues(alpha: 0.85),
+                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.error_outline_rounded,
+                    size: 16,
+                    color: scheme.onErrorContainer,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _error!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onErrorContainer,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
-                  )
-                : _folders.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.folder_open_rounded,
-                          size: 36,
-                          color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          strings.l10n.noSubfoldersHereYouCan,
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
+                  ),
+                  IconButton(
+                    tooltip: strings.cancel,
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 16,
+                    onPressed: () => setState(() => _error = null),
+                    icon: Icon(
+                      Icons.close_rounded,
+                      color: scheme.onErrorContainer,
                     ),
-                  )
-                : Scrollbar(
-                    controller: _folderScrollController,
-                    thumbVisibility: true,
-                    child: ListView.builder(
-                      controller: _folderScrollController,
-                      itemCount: _folders.length,
-                      itemExtent: 46,
-                      itemBuilder: (ctx, index) {
-                        final dir = _folders[index];
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 2),
-                          child: Material(
-                            color: Colors.transparent,
-                            borderRadius: BorderRadius.circular(
-                              AppTheme.radiusMd,
-                            ),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(
-                                AppTheme.radiusMd,
-                              ),
-                              hoverColor: scheme.primary.withValues(
-                                alpha: 0.07,
-                              ),
-                              onTap: () {
-                                _targetPath = dir.path;
-                                _loadFolders();
-                              },
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Expanded(
+            child: !_hasLoadedLocation
+                ? (_loading
+                      ? const Center(child: CircularProgressIndicator())
+                      : _error != null
+                      ? Center(
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.error_outline_rounded,
+                                  size: 34,
+                                  color: scheme.error,
                                 ),
-                                child: Row(
-                                  children: [
-                                    Container(
-                                      width: 28,
-                                      height: 28,
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFE5A42B)
-                                            .withValues(alpha: 0.14),
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: const Icon(
-                                        Icons.folder_rounded,
-                                        size: 17,
-                                        color: Color(0xFFE5A42B),
-                                      ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  _error!,
+                                  textAlign: TextAlign.center,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: scheme.error,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                OutlinedButton.icon(
+                                  onPressed: () => unawaited(
+                                    _navigateTo(
+                                      _targetServerId,
+                                      _targetPath,
+                                      isServerSwitch: true,
+                                      refresh: true,
                                     ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Text(
-                                        dir.name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.bodyMedium
-                                            ?.copyWith(
-                                              fontWeight: FontWeight.w500,
-                                            ),
-                                      ),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.refresh_rounded,
+                                    size: 16,
+                                  ),
+                                  label: Text(strings.l10n.retry),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : const SizedBox.shrink())
+                : Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      _folders.isEmpty
+                          ? Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.folder_open_rounded,
+                                    size: 36,
+                                    color: scheme.onSurfaceVariant.withValues(
+                                      alpha: 0.5,
                                     ),
-                                    Icon(
-                                      Icons.chevron_right_rounded,
-                                      size: 18,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    strings.l10n.noSubfoldersHereYouCan,
+                                    textAlign: TextAlign.center,
+                                    style: theme.textTheme.bodySmall?.copyWith(
                                       color: scheme.onSurfaceVariant,
                                     ),
-                                  ],
-                                ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : Scrollbar(
+                              controller: _folderScrollController,
+                              thumbVisibility: true,
+                              child: ListView.builder(
+                                controller: _folderScrollController,
+                                itemCount: _folders.length,
+                                itemExtent: 46,
+                                itemBuilder: (ctx, index) {
+                                  final dir = _folders[index];
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 2,
+                                    ),
+                                    child: Material(
+                                      color: Colors.transparent,
+                                      borderRadius: BorderRadius.circular(
+                                        AppTheme.radiusMd,
+                                      ),
+                                      child: InkWell(
+                                        borderRadius: BorderRadius.circular(
+                                          AppTheme.radiusMd,
+                                        ),
+                                        hoverColor: scheme.primary.withValues(
+                                          alpha: 0.07,
+                                        ),
+                                        onTap: () => unawaited(
+                                          _navigateTo(
+                                            _targetServerId,
+                                            dir.path,
+                                          ),
+                                        ),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Container(
+                                                width: 28,
+                                                height: 28,
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFFE5A42B)
+                                                      .withValues(alpha: 0.14),
+                                                  borderRadius:
+                                                      BorderRadius.circular(8),
+                                                ),
+                                                child: const Icon(
+                                                  Icons.folder_rounded,
+                                                  size: 17,
+                                                  color: Color(0xFFE5A42B),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Expanded(
+                                                child: Text(
+                                                  dir.name,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: theme
+                                                      .textTheme
+                                                      .bodyMedium
+                                                      ?.copyWith(
+                                                        fontWeight:
+                                                            FontWeight.w500,
+                                                      ),
+                                                ),
+                                              ),
+                                              Icon(
+                                                Icons.chevron_right_rounded,
+                                                size: 18,
+                                                color: scheme.onSurfaceVariant,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
                               ),
                             ),
+                      if (_loading)
+                        const Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          child: IgnorePointer(
+                            child: LinearProgressIndicator(minHeight: 2),
                           ),
-                        );
-                      },
-                    ),
+                        ),
+                    ],
                   ),
           ),
         ],

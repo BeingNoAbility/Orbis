@@ -76,6 +76,7 @@ extension _DesktopShellContent on _DesktopShellState {
           focusedIndex: _activeTab.focusedIndex,
           viewMode: currentViewMode,
           scrollController: _scrollController,
+          scrollRestoreGeneration: _tabScrollRestoreGen,
           viewportFocusNode: _primaryViewportFocus,
           autofocusViewport: true,
           gridTileExtent: _gridTileExtent,

@@ -4710,7 +4710,7 @@ abstract class AppLocalizations {
   /// No description provided for @permissionDeniedThisAccountDoes.
   ///
   /// In en, this message translates to:
-  /// **'Permission denied — this account does not have write access here.'**
+  /// **'Permission denied — you do not have access to this folder or operation.'**
   String get permissionDeniedThisAccountDoes;
 
   /// No description provided for @anItemWithTheSame.

@@ -101,6 +101,17 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   bool _narrowPrimarySearchOpen = false;
   bool _restoringTabServer = false;
   bool _applyingNavEntry = false;
+  int _navGeneration = 0;
+  int _tabScrollRestoreGen = 0;
+  ({
+    int tabId,
+    int gen,
+    DesktopNavEntry target,
+    DesktopNavEntry stackEntry,
+    DesktopNavEntry origin,
+    bool isBack,
+  })?
+  _pendingHistoryNav;
   DateTime? _lastEntryMenuAt;
   String? _lastTappedPath;
   DateTime? _lastTapAt;
@@ -197,14 +208,19 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       _syncSelectionForState(next);
       _syncActiveTab(next);
       _syncNavHistory(next);
+      if (prev?.isSearching == true && !next.isSearching && !next.isLoading) {
+        _clearFilterState(reloadIfSearching: false);
+      }
       if (next.requiresPassword && prev?.requiresPassword != true) {
+        final targetPath = next.effectiveErrorPath;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
             unawaited(
               BrowserEntryActions.promptFolderPassword(
                 context,
                 ref,
-                path: next.path,
+                path: targetPath,
+                paneId: BrowserPaneId.primary,
               ),
             );
           }
@@ -221,6 +237,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                   ref,
                   serverId: active.id,
                   siteName: active.name,
+                  paneId: BrowserPaneId.primary,
                 ),
               );
             }
@@ -233,21 +250,27 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     // restoring a saved tab's own server context.
     ref.listen<String?>(activeServerIdProvider, (prev, next) {
       if (prev == next || _restoringTabServer) return;
+      _navGeneration += 1;
+      _pendingHistoryNav = null;
+      final defaultPath = next == null
+          ? '/'
+          : defaultRootPathForServer(
+              serverId: next,
+              localRoots: ref.read(localRootsProvider),
+              isAndroid: ref.read(isAndroidHostProvider),
+            );
       setState(() {
         _activeTab.serverId = next;
-        _activeTab.path = '/';
+        _activeTab.path = defaultPath;
         _activeTab.snapshot = null;
         _activeTab.selectedPaths.clear();
         _activeTab.selectionAnchorPath = null;
         _activeTab.focusedIndex = null;
         _activeTab.localFilter = '';
         _activeTab.searchText = '';
-        _lastPath = '/';
+        _lastPath = defaultPath;
         _search.clear();
       });
-      if (ref.read(browserProvider).isSearching) {
-        unawaited(ref.read(browserProvider.notifier).clearSearch());
-      }
     });
     // Invalidate cached snapshots in non-active tabs and prune/rewrite tab
     // navigation history whenever any file action, Undo, Redo, or Delete
@@ -499,10 +522,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                       const Divider(height: 1),
                                       if (inFiles && state.errorMessage != null)
                                         BrowserErrorBanner(
+                                          paneId: BrowserPaneId.primary,
                                           rawError: state.errorMessage!,
                                           requiresPassword:
                                               state.requiresPassword,
+                                          requires2fa: state.requires2fa,
                                           currentPath: state.path,
+                                          failedTargetPath:
+                                              state.pendingTargetPath,
                                         ),
                                       Expanded(child: _content(context)),
                                       if (_section ==
