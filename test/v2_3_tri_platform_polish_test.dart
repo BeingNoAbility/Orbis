@@ -669,7 +669,7 @@ void main() {
           expect(find.text('左侧上下滑动'), findsOneWidget);
           expect(find.text('右侧上下滑动'), findsOneWidget);
 
-          // 2. Desktop Settings -> uses OrbisSegmentedPill & shows 16+14 grouped shortcuts
+          // 2. Desktop Settings -> uses OrbisSegmentedPill & shows 18+14 grouped shortcuts
           tester.view.physicalSize = const Size(1280, 860);
           await tester.pumpWidget(
             UncontrolledProviderScope(
@@ -689,7 +689,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.byType(OrbisSegmentedPill<ThemeMode>), findsOneWidget);
-          expect(find.textContaining('文件管理 16 项'), findsOneWidget);
+          expect(find.textContaining('文件管理 18 项 · 播放器 14 项'), findsOneWidget);
 
           // 3. TV Settings -> seek step & media-only toggle
           await tester.pumpWidget(

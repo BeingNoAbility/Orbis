@@ -11,6 +11,8 @@ import 'package:orbis/core/providers/local_openlist_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_drag_drop.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/widgets/local_root_meta.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
@@ -30,6 +32,8 @@ class DesktopSiteSidebar extends ConsumerWidget {
     this.section = DesktopContentSection.files,
     this.onSelectSection,
     this.onOpenLocation,
+    this.onMiddleClickLocation,
+    this.onDropToLocation,
     this.onToggleTransfers,
     this.transfersOpen = false,
     super.key,
@@ -50,6 +54,20 @@ class DesktopSiteSidebar extends ConsumerWidget {
   /// Optional unified handler for navigating to `(serverId, path)` so the
   /// host shell records typed cross-site history cleanly.
   final void Function(String serverId, String path)? onOpenLocation;
+
+  /// Optional handler invoked when middle-clicking a cloud site, local drive,
+  /// or pinned folder (opens `(serverId, path)` in a new tab).
+  final void Function(String serverId, String path)? onMiddleClickLocation;
+
+  /// Optional handler invoked when files/folders are dropped onto a cloud site,
+  /// local drive, or pinned folder in the sidebar.
+  final Future<void> Function(
+    DesktopDragPayload payload,
+    String dstServerId,
+    String dstDir,
+    bool isMove,
+  )?
+  onDropToLocation;
 
   /// Invoked when clicking the sidebar Transfer Queue entry.
   final VoidCallback? onToggleTransfers;
@@ -329,31 +347,35 @@ class DesktopSiteSidebar extends ConsumerWidget {
                     ),
                   ),
                   for (final item in visibleLocalRoots)
-                    _SidebarLocalRootRow(
-                      label: localLabel(item.root),
-                      icon: localRootIcon(item.root.kind),
-                      path: item.root.path,
-                      selected:
-                          section == DesktopContentSection.files &&
-                          activeId == kLocalServerId &&
-                          currentPath == item.root.path,
-                      removeTooltip: strings.l10n.removeFromSidebar,
-                      onTap: () {
-                        if (onOpenLocation != null) {
-                          onOpenLocation!(kLocalServerId, item.root.path);
-                          return;
-                        }
-                        onSelectSection?.call(DesktopContentSection.files);
-                        ref
-                            .read(activeServerIdProvider.notifier)
-                            .select(kLocalServerId);
-                        ref
-                            .read(browserProvider.notifier)
-                            .navigateTo(item.root.path);
-                      },
-                      onRemove: () => removeManagedLocalRoot(ref, item),
-                      onContextMenu: (pos) => unawaited(
-                        _showLocalRootContextMenu(context, ref, pos, item),
+                    _wrapSidebarLocationTarget(
+                      dstServerId: kLocalServerId,
+                      targetPath: item.root.path,
+                      child: _SidebarLocalRootRow(
+                        label: localLabel(item.root),
+                        icon: localRootIcon(item.root.kind),
+                        path: item.root.path,
+                        selected:
+                            section == DesktopContentSection.files &&
+                            activeId == kLocalServerId &&
+                            currentPath == item.root.path,
+                        removeTooltip: strings.l10n.removeFromSidebar,
+                        onTap: () {
+                          if (onOpenLocation != null) {
+                            onOpenLocation!(kLocalServerId, item.root.path);
+                            return;
+                          }
+                          onSelectSection?.call(DesktopContentSection.files);
+                          ref
+                              .read(activeServerIdProvider.notifier)
+                              .select(kLocalServerId);
+                          ref
+                              .read(browserProvider.notifier)
+                              .navigateTo(item.root.path);
+                        },
+                        onRemove: () => removeManagedLocalRoot(ref, item),
+                        onContextMenu: (pos) => unawaited(
+                          _showLocalRootContextMenu(context, ref, pos, item),
+                        ),
                       ),
                     ),
                 ],
@@ -374,31 +396,35 @@ class DesktopSiteSidebar extends ConsumerWidget {
             ),
           ),
           for (final pinned in pinnedFolders)
-            ListTile(
-              visualDensity: VisualDensity.compact,
-              leading: const Icon(Icons.push_pin_outlined, size: 17),
-              title: Text(
-                pinned.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              trailing: IconButton(
-                tooltip: strings.l10n.unpin,
+            _wrapSidebarLocationTarget(
+              dstServerId: activeId,
+              targetPath: pinned.path,
+              child: ListTile(
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.close_rounded, size: 15),
-                onPressed: () {
-                  final sid = ref.read(activeServerIdProvider);
-                  if (sid != null) {
-                    ref
-                        .read(libraryProvider.notifier)
-                        .toggleFavorite(serverId: sid, entry: pinned);
-                  }
+                leading: const Icon(Icons.push_pin_outlined, size: 17),
+                title: Text(
+                  pinned.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: IconButton(
+                  tooltip: strings.l10n.unpin,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.close_rounded, size: 15),
+                  onPressed: () {
+                    final sid = ref.read(activeServerIdProvider);
+                    if (sid != null) {
+                      ref
+                          .read(libraryProvider.notifier)
+                          .toggleFavorite(serverId: sid, entry: pinned);
+                    }
+                  },
+                ),
+                onTap: () {
+                  onSelectSection?.call(DesktopContentSection.files);
+                  onOpenPinned(pinned.path);
                 },
               ),
-              onTap: () {
-                onSelectSection?.call(DesktopContentSection.files);
-                onOpenPinned(pinned.path);
-              },
             ),
         ],
         const Divider(height: 1),
@@ -425,6 +451,30 @@ class DesktopSiteSidebar extends ConsumerWidget {
         ),
       ],
     );
+  }
+
+  Widget _wrapSidebarLocationTarget({
+    required String? dstServerId,
+    required String targetPath,
+    required Widget child,
+  }) {
+    var result = child;
+    if (dstServerId != null && onMiddleClickLocation != null) {
+      result = DesktopMiddleClickDetector(
+        onMiddleClick: () => onMiddleClickLocation!(dstServerId, targetPath),
+        child: result,
+      );
+    }
+    if (dstServerId != null && onDropToLocation != null) {
+      result = DesktopSidebarDropTarget(
+        dstServerId: dstServerId,
+        targetPath: targetPath,
+        onAcceptDrop: (payload, dstSid, dstDir, isMove) =>
+            unawaited(onDropToLocation!(payload, dstSid, dstDir, isMove)),
+        child: result,
+      );
+    }
+    return result;
   }
 
   Widget _buildSiteItem(
@@ -464,24 +514,28 @@ class DesktopSiteSidebar extends ConsumerWidget {
               : (strings.l10n.localEngineStopped))
         : (isReadOnly ? '$proto · ${strings.l10n.ro}' : proto);
 
-    return _SidebarSiteRow(
-      server: server,
-      selected: selected,
-      isLocalSidecar: isLocalSidecar,
-      sidecarState: sidecarState,
-      sidecarDotColor: sidecarDotColor,
-      subtitleText: subtitleText,
-      actionsTooltip: strings.l10n.siteActionsTooltip,
-      onTap: () {
-        if (onOpenLocation != null) {
-          onOpenLocation!(server.id, '/');
-          return;
-        }
-        onSelectSection?.call(DesktopContentSection.files);
-        ref.read(activeServerIdProvider.notifier).select(server.id);
-        ref.read(browserProvider.notifier).navigateTo('/');
-      },
-      onContextMenu: (pos) => _showSiteContextMenu(context, ref, pos, server),
+    return _wrapSidebarLocationTarget(
+      dstServerId: server.id,
+      targetPath: '/',
+      child: _SidebarSiteRow(
+        server: server,
+        selected: selected,
+        isLocalSidecar: isLocalSidecar,
+        sidecarState: sidecarState,
+        sidecarDotColor: sidecarDotColor,
+        subtitleText: subtitleText,
+        actionsTooltip: strings.l10n.siteActionsTooltip,
+        onTap: () {
+          if (onOpenLocation != null) {
+            onOpenLocation!(server.id, '/');
+            return;
+          }
+          onSelectSection?.call(DesktopContentSection.files);
+          ref.read(activeServerIdProvider.notifier).select(server.id);
+          ref.read(browserProvider.notifier).navigateTo('/');
+        },
+        onContextMenu: (pos) => _showSiteContextMenu(context, ref, pos, server),
+      ),
     );
   }
 
@@ -706,8 +760,10 @@ class _SidebarSiteRowState extends State<_SidebarSiteRow> {
               onEnter: (_) => setState(() => _hovered = true),
               onExit: (_) => setState(() => _hovered = false),
               child: GestureDetector(
-                onSecondaryTapDown: (details) =>
-                    widget.onContextMenu(details.globalPosition),
+                onSecondaryTapDown: (details) {
+                  if (DesktopDragCancelGuard.isSecondaryTapSuppressed) return;
+                  widget.onContextMenu(details.globalPosition);
+                },
                 child: Material(
                   color: widget.selected
                       ? scheme.primary.withValues(alpha: 0.14)
@@ -919,8 +975,10 @@ class _SidebarLocalRootRowState extends State<_SidebarLocalRootRow> {
               onEnter: (_) => setState(() => _hovered = true),
               onExit: (_) => setState(() => _hovered = false),
               child: GestureDetector(
-                onSecondaryTapDown: (d) =>
-                    widget.onContextMenu(d.globalPosition),
+                onSecondaryTapDown: (d) {
+                  if (DesktopDragCancelGuard.isSecondaryTapSuppressed) return;
+                  widget.onContextMenu(d.globalPosition);
+                },
                 child: Material(
                   color: widget.selected
                       ? scheme.primary.withValues(alpha: 0.14)

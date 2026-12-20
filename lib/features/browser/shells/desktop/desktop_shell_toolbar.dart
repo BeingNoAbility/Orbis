@@ -8,6 +8,9 @@ extension _DesktopShellToolbar on _DesktopShellState {
     BrowserState state,
   ) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (ModalRoute.of(context)?.isCurrent == false) {
+      return KeyEventResult.ignored;
+    }
     final focusedWidget = FocusManager.instance.primaryFocus?.context?.widget;
     final editingText =
         _searchFocus.hasFocus ||
@@ -79,6 +82,14 @@ extension _DesktopShellToolbar on _DesktopShellState {
     }
     if (_section != DesktopContentSection.files) {
       return KeyEventResult.ignored;
+    }
+    if (hit('undo', 'Ctrl+Z')) {
+      unawaited(executeDesktopUndoWithFeedback(context: context, ref: ref));
+      return KeyEventResult.handled;
+    }
+    if (hit('redo', 'Ctrl+Y') || matchesDesktopRedoAlias(event, shortcuts)) {
+      unawaited(executeDesktopRedoWithFeedback(context: context, ref: ref));
+      return KeyEventResult.handled;
     }
     if (hit('refresh', 'F5')) {
       notifier.refresh();

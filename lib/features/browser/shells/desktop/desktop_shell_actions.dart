@@ -68,6 +68,9 @@ extension _DesktopShellActions on _DesktopShellState {
     List<FileEntry> entries,
   ) async {
     if (entries.isEmpty) return;
+    final serverId = ref.read(activeServerIdProvider);
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final browserNotifier = ref.read(browserProvider.notifier);
     final strings = ref.read(appStringsProvider);
     final confirmed = await confirmDeleteEntries(
       context: context,
@@ -76,8 +79,16 @@ extension _DesktopShellActions on _DesktopShellState {
       isLocal: ref.read(isLocalStorageActiveProvider),
     );
     if (!confirmed) return;
-    await ref.read(browserProvider.notifier).delete(entries);
-    _clearSelection();
+    final ok = await browserNotifier.delete(entries);
+    if (ok && serverId != null) {
+      undoNotifier.invalidateDeletedPaths(
+        serverId,
+        entries.map((e) => e.path).toList(growable: false),
+      );
+    }
+    if (mounted) {
+      _clearSelection();
+    }
   }
 
   Future<void> _batchDownload(
@@ -116,6 +127,21 @@ extension _DesktopShellActions on _DesktopShellState {
         reason: 'readonly',
       );
     }
+    if (dstSid == kLocalOpenListServerId &&
+        !ref.read(localOpenListProvider).isRunning) {
+      return const DesktopDropDecision(
+        accepted: false,
+        isMove: false,
+        reason: 'offline',
+      );
+    }
+    if (isWindowsVirtualLocalRoot(serverId: dstSid, path: dstDir)) {
+      return const DesktopDropDecision(
+        accepted: false,
+        isMove: false,
+        reason: 'readonly',
+      );
+    }
     final srcPerms = ref.read(
       paneDirectoryPermissionsProvider(payload.sourcePane),
     );
@@ -144,6 +170,26 @@ extension _DesktopShellActions on _DesktopShellState {
     );
   }
 
+  void _showTransferOutcomeSnackBar(
+    BuildContext context, {
+    required String message,
+    UndoableFileAction? undoAction,
+  }) {
+    if (!context.mounted) return;
+    if (undoAction != null) {
+      showUndoableActionSnackBar(
+        context: context,
+        ref: ref,
+        message: message,
+        action: undoAction,
+      );
+      return;
+    }
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> _handleDropIntoPrimary(
     BuildContext context,
     DesktopDragPayload payload,
@@ -164,6 +210,8 @@ extension _DesktopShellActions on _DesktopShellState {
           g.key: g.value,
     };
     if (actionableEntries.isEmpty || !context.mounted) return;
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
     final outcome =
         await BrowserEntryActions.transferGroupsWithConflictResolution(
           context,
@@ -175,31 +223,134 @@ extension _DesktopShellActions on _DesktopShellState {
           isMove: isMove,
           openTransferDrawer: true,
         );
-    if (outcome.cancelled || outcome.hasError) return;
-    if (payload.sourcePane == BrowserPaneId.primary) {
+    if (outcome.cancelled) return;
+    final undoAction = await recordUndoableDesktopTransferWith(
+      undoNotifier: undoNotifier,
+      repo: repo,
+      srcServerId: payload.srcServerId,
+      dstServerId: dstSid,
+      dstDir: dstDir,
+      isMove: isMove,
+      outcome: outcome,
+    );
+    if (outcome.hasError) {
+      if (outcome.executedCount > 0 &&
+          payload.sourcePane == BrowserPaneId.primary &&
+          mounted) {
+        _clearSelection();
+      }
+      return;
+    }
+    if (payload.sourcePane == BrowserPaneId.primary && mounted) {
       _clearSelection();
     }
     if (!context.mounted) return;
     final strings = ref.read(appStringsProvider);
     if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(strings.l10n.conflictAllSkipped(outcome.skippedCount)),
-        ),
+      _showTransferOutcomeSnackBar(
+        context,
+        message: strings.l10n.conflictAllSkipped(outcome.skippedCount),
       );
       return;
     }
     if (outcome.executedCount > 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            outcome.queuedTasks > 0
-                ? strings.l10n.queuedFileSForTransfer(outcome.queuedTasks)
-                : isMove
-                ? strings.l10n.movedItemSHere(outcome.executedCount)
-                : strings.l10n.copiedItemSHere(outcome.executedCount),
-          ),
-        ),
+      _showTransferOutcomeSnackBar(
+        context,
+        message: outcome.queuedTasks > 0
+            ? strings.l10n.queuedFileSForTransfer(outcome.queuedTasks)
+            : isMove
+            ? strings.l10n.movedItemSHere(outcome.executedCount)
+            : strings.l10n.copiedItemSHere(outcome.executedCount),
+        undoAction: undoAction,
+      );
+    }
+  }
+
+  Future<void> _handleDropIntoSidebar(
+    BuildContext context,
+    DesktopDragPayload payload, {
+    required String dstServerId,
+    required String dstDir,
+    required bool isMove,
+  }) async {
+    if (payload.entries.isEmpty) return;
+    final grouped = BrowserEntryActions.groupEntriesByParentDir(
+      payload.entries,
+      fallbackDir: payload.fallbackSrcDir,
+    );
+    final actionableEntries = <String, List<String>>{
+      for (final g in grouped.entries)
+        if (!(payload.srcServerId == dstServerId &&
+            isMove &&
+            normalizeBoundaryPath(g.key) == normalizeBoundaryPath(dstDir)))
+          g.key: g.value,
+    };
+    if (actionableEntries.isEmpty || !context.mounted) return;
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
+    final outcome =
+        await BrowserEntryActions.transferGroupsWithConflictResolution(
+          context,
+          ref,
+          srcServerId: payload.srcServerId,
+          entriesByDir: actionableEntries,
+          dstServerId: dstServerId,
+          dstDir: dstDir,
+          isMove: isMove,
+          openTransferDrawer: true,
+        );
+    if (outcome.cancelled) return;
+    final undoAction = await recordUndoableDesktopTransferWith(
+      undoNotifier: undoNotifier,
+      repo: repo,
+      srcServerId: payload.srcServerId,
+      dstServerId: dstServerId,
+      dstDir: dstDir,
+      isMove: isMove,
+      outcome: outcome,
+    );
+    if (outcome.hasError) {
+      if (outcome.executedCount > 0 &&
+          payload.sourcePane == BrowserPaneId.primary &&
+          mounted) {
+        _clearSelection();
+      }
+      return;
+    }
+    if (payload.sourcePane == BrowserPaneId.primary && mounted) {
+      _clearSelection();
+    }
+    if (!context.mounted) return;
+    final strings = ref.read(appStringsProvider);
+    if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
+      _showTransferOutcomeSnackBar(
+        context,
+        message: strings.l10n.conflictAllSkipped(outcome.skippedCount),
+      );
+      return;
+    }
+    if (outcome.executedCount > 0) {
+      final servers =
+          ref.read(serverListProvider).value ?? const <ServerConfig>[];
+      final dstName = dstServerId == kLocalServerId
+          ? strings.l10n.localStorage
+          : servers
+                    .where((s) => s.id == dstServerId)
+                    .map((s) => s.name)
+                    .firstOrNull ??
+                dstServerId;
+      _showTransferOutcomeSnackBar(
+        context,
+        message: outcome.queuedTasks > 0
+            ? strings.l10n.queuedTransferS(outcome.queuedTasks, dstName)
+            : isMove
+            ? strings.l10n.movedItemSTo(outcome.executedCount, dstName, dstDir)
+            : strings.l10n.copiedItemSTo(
+                outcome.executedCount,
+                dstName,
+                dstDir,
+              ),
+        undoAction: undoAction,
       );
     }
   }
@@ -243,10 +394,43 @@ extension _DesktopShellActions on _DesktopShellState {
   }
 
   Future<void> _pasteRemoteClipboard(BuildContext context) async {
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
     await BrowserEntryActions.pasteClipboardWithConflictResolution(
       context,
       ref,
       openTransferDrawer: true,
+      suppressSuccessToast: true,
+      onTransferSucceeded:
+          ({
+            required srcServerId,
+            required dstServerId,
+            required dstDir,
+            required isMove,
+            required outcome,
+          }) async {
+            final undoAction = await recordUndoableDesktopTransferWith(
+              undoNotifier: undoNotifier,
+              repo: repo,
+              srcServerId: srcServerId,
+              dstServerId: dstServerId,
+              dstDir: dstDir,
+              isMove: isMove,
+              outcome: outcome,
+            );
+            if (outcome.hasError || !context.mounted) return;
+            final strings = ref.read(appStringsProvider);
+            final crossSite = srcServerId != dstServerId;
+            _showTransferOutcomeSnackBar(
+              context,
+              message: crossSite || outcome.queuedTasks > 0
+                  ? strings.l10n.queuedItemSForTransfer(outcome.executedCount)
+                  : isMove
+                  ? strings.l10n.movedItemSHere(outcome.executedCount)
+                  : strings.l10n.copiedItemSHere(outcome.executedCount),
+              undoAction: undoAction,
+            );
+          },
     );
   }
 
@@ -274,6 +458,8 @@ extension _DesktopShellActions on _DesktopShellState {
     };
     if (actionableEntries.isEmpty) return;
     if (!context.mounted) return;
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
     final outcome =
         await BrowserEntryActions.transferGroupsWithConflictResolution(
           context,
@@ -286,8 +472,17 @@ extension _DesktopShellActions on _DesktopShellState {
           openTransferDrawer: true,
         );
     if (outcome.cancelled) return;
+    final undoAction = await recordUndoableDesktopTransferWith(
+      undoNotifier: undoNotifier,
+      repo: repo,
+      srcServerId: srcSid,
+      dstServerId: splitServerId,
+      dstDir: splitPath,
+      isMove: isMove,
+      outcome: outcome,
+    );
     if (outcome.hasError) {
-      if (outcome.executedCount > 0) {
+      if (outcome.executedCount > 0 && mounted) {
         _clearSelection();
       }
       return;
@@ -295,24 +490,25 @@ extension _DesktopShellActions on _DesktopShellState {
     final executedCount = outcome.executedCount;
     final skippedCount = outcome.skippedCount;
     final queuedTasks = outcome.queuedTasks;
-    _clearSelection();
+    if (mounted) {
+      _clearSelection();
+    }
     if (!context.mounted) return;
     if (executedCount == 0 && skippedCount > 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(strings.l10n.conflictAllSkipped(skippedCount))),
+      _showTransferOutcomeSnackBar(
+        context,
+        message: strings.l10n.conflictAllSkipped(skippedCount),
       );
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          queuedTasks > 0
-              ? (strings.l10n.queuedFileSForTransfer(queuedTasks))
-              : isMove
-              ? (strings.l10n.movedItemSToRight(executedCount))
-              : (strings.l10n.copiedItemSToRight(executedCount)),
-        ),
-      ),
+    _showTransferOutcomeSnackBar(
+      context,
+      message: queuedTasks > 0
+          ? strings.l10n.queuedFileSForTransfer(queuedTasks)
+          : isMove
+          ? strings.l10n.movedItemSToRight(executedCount)
+          : strings.l10n.copiedItemSToRight(executedCount),
+      undoAction: undoAction,
     );
   }
 
@@ -331,6 +527,8 @@ extension _DesktopShellActions on _DesktopShellState {
           g.key: g.value,
     };
     if (actionableEntries.isEmpty) return false;
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
     final outcome =
         await BrowserEntryActions.transferGroupsWithConflictResolution(
           context,
@@ -342,28 +540,37 @@ extension _DesktopShellActions on _DesktopShellState {
           isMove: isMove,
           openTransferDrawer: true,
         );
-    if (outcome.cancelled || outcome.hasError) {
+    if (outcome.cancelled) {
+      return false;
+    }
+    final undoAction = await recordUndoableDesktopTransferWith(
+      undoNotifier: undoNotifier,
+      repo: repo,
+      srcServerId: srcServerId,
+      dstServerId: dstSid,
+      dstDir: dstDir,
+      isMove: isMove,
+      outcome: outcome,
+    );
+    if (outcome.hasError) {
       return false;
     }
     if (context.mounted) {
       final s = ref.read(appStringsProvider);
       if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(s.l10n.conflictAllSkipped(outcome.skippedCount)),
-          ),
+        _showTransferOutcomeSnackBar(
+          context,
+          message: s.l10n.conflictAllSkipped(outcome.skippedCount),
         );
       } else if (outcome.executedCount > 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              outcome.queuedTasks > 0
-                  ? s.l10n.queuedFileSForTransfer(outcome.queuedTasks)
-                  : isMove
-                  ? s.l10n.movedItemSHere(outcome.executedCount)
-                  : s.l10n.copiedItemSHere(outcome.executedCount),
-            ),
-          ),
+        _showTransferOutcomeSnackBar(
+          context,
+          message: outcome.queuedTasks > 0
+              ? s.l10n.queuedFileSForTransfer(outcome.queuedTasks)
+              : isMove
+              ? s.l10n.movedItemSHere(outcome.executedCount)
+              : s.l10n.copiedItemSHere(outcome.executedCount),
+          undoAction: undoAction,
         );
       }
     }
@@ -380,6 +587,8 @@ extension _DesktopShellActions on _DesktopShellState {
     final targets = selected.any((e) => e.path == entry.path)
         ? selected
         : <FileEntry>[entry];
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
     return BrowserEntryActions.promptMoveOrCopy(
       context,
       ref,
@@ -387,6 +596,48 @@ extension _DesktopShellActions on _DesktopShellState {
       isCopy: isCopy,
       openTransferDrawer: true,
       onCompleted: _clearSelection,
+      suppressSuccessToast: true,
+      onTransferSucceeded:
+          ({
+            required srcServerId,
+            required dstServerId,
+            required dstServerName,
+            required dstDir,
+            required isMove,
+            required outcome,
+          }) async {
+            final undoAction = await recordUndoableDesktopTransferWith(
+              undoNotifier: undoNotifier,
+              repo: repo,
+              srcServerId: srcServerId,
+              dstServerId: dstServerId,
+              dstDir: dstDir,
+              isMove: isMove,
+              outcome: outcome,
+            );
+            if (outcome.hasError || !context.mounted) return;
+            final strings = ref.read(appStringsProvider);
+            _showTransferOutcomeSnackBar(
+              context,
+              message: outcome.queuedTasks > 0
+                  ? strings.l10n.queuedTransferS(
+                      outcome.queuedTasks,
+                      dstServerName,
+                    )
+                  : isMove
+                  ? strings.l10n.movedItemSTo(
+                      outcome.executedCount,
+                      dstServerName,
+                      dstDir,
+                    )
+                  : strings.l10n.copiedItemSTo(
+                      outcome.executedCount,
+                      dstServerName,
+                      dstDir,
+                    ),
+              undoAction: undoAction,
+            );
+          },
     );
   }
 
@@ -464,12 +715,58 @@ extension _DesktopShellActions on _DesktopShellState {
     openTransferDrawer: true,
   );
 
-  Future<void> _promptNewFolder(BuildContext context, WidgetRef ref) =>
-      BrowserEntryActions.promptNewFolder(context, ref);
+  Future<void> _promptNewFolder(BuildContext context, WidgetRef ref) async {
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final created = await BrowserEntryActions.promptNewFolder(
+      context,
+      ref,
+      checkExistenceBeforeCreate: true,
+    );
+    if (created == null) return;
+    if (!created.existedBefore &&
+        BrowserEntryActions.isSingleSegmentFolderName(created.folderName)) {
+      final action = undoNotifier.recordCreateFolder(
+        serverId: created.serverId,
+        parentDir: created.parentDir,
+        folderName: created.folderName,
+      );
+      if (context.mounted) {
+        final strings = ref.read(appStringsProvider);
+        _showTransferOutcomeSnackBar(
+          context,
+          message: strings.l10n.createdFolderToast(created.folderName),
+          undoAction: action,
+        );
+      }
+    } else {
+      undoNotifier.notifyDirectoryMutation(
+        serverId: created.serverId,
+        affectedDirs: <String>[created.parentDir],
+      );
+    }
+  }
 
   Future<void> _promptRename(
     BuildContext context,
     WidgetRef ref,
     FileEntry entry,
-  ) => BrowserEntryActions.promptRename(context, ref, entry);
+  ) async {
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final renamed = await BrowserEntryActions.promptRename(context, ref, entry);
+    if (renamed == null) return;
+    final action = undoNotifier.recordRename(
+      serverId: renamed.serverId,
+      parentDir: renamed.parentDir,
+      oldName: renamed.oldName,
+      newName: renamed.newName,
+    );
+    if (context.mounted) {
+      final strings = ref.read(appStringsProvider);
+      _showTransferOutcomeSnackBar(
+        context,
+        message: strings.l10n.renamedItemToast(renamed.newName),
+        undoAction: action,
+      );
+    }
+  }
 }

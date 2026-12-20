@@ -43,6 +43,12 @@ class DesktopSettingsView extends ConsumerWidget {
     final sidecarState = capabilities.supportsLocalOpenListSidecar
         ? ref.watch(localOpenListProvider)
         : null;
+    final fileManagerShortcuts = capabilities.supportsDesktopShortcuts
+        ? fileManagerShortcutLabels(strings)
+        : const <String, String>{};
+    final playerShortcuts = capabilities.supportsDesktopShortcuts
+        ? playerShortcutLabels(strings)
+        : const <String, String>{};
     final sidecarStatus = sidecarState?.status;
     final sidecarSummary = sidecarStatus == null
         ? ''
@@ -545,7 +551,10 @@ class DesktopSettingsView extends ConsumerWidget {
               CollapsibleSettingsCard(
                 icon: Icons.keyboard_outlined,
                 title: strings.shortcutsSection,
-                subtitle: strings.l10n.msg16FileManager14Player,
+                subtitle: strings.l10n.shortcutsCountSummary(
+                  fileManagerShortcuts.length,
+                  playerShortcuts.length,
+                ),
                 children: [
                   const Divider(height: 1),
                   ListTile(
@@ -568,9 +577,7 @@ class DesktopSettingsView extends ConsumerWidget {
                       ),
                     ),
                   ),
-                  for (final entry in fileManagerShortcutLabels(
-                    strings,
-                  ).entries) ...[
+                  for (final entry in fileManagerShortcuts.entries) ...[
                     ListTile(
                       visualDensity: VisualDensity.compact,
                       leading: const Icon(Icons.folder_outlined, size: 18),
@@ -614,9 +621,7 @@ class DesktopSettingsView extends ConsumerWidget {
                       ),
                     ),
                   ),
-                  for (final entry in playerShortcutLabels(
-                    strings,
-                  ).entries) ...[
+                  for (final entry in playerShortcuts.entries) ...[
                     ListTile(
                       visualDensity: VisualDensity.compact,
                       leading: const Icon(Icons.play_circle_outline, size: 18),

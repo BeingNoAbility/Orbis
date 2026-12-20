@@ -334,7 +334,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get mouseShortcutsSummary =>
-      '鼠标侧键：目录前进/后退 · 播放器双击：暂停/播放 · 目录/站点右键：快捷菜单';
+      '鼠标侧键：目录前进/后退 · 中键点击：新标签页打开目录/关闭标签页 · 拖拽中按 Esc/右键：取消拖拽 · 播放器双击：暂停/播放 · 目录/站点右键：快捷菜单';
 
   @override
   String get resetShortcuts => '恢复默认按键';
@@ -1926,7 +1926,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get systemDefault => '跟随系统字体';
 
   @override
-  String get msg16FileManager14Player => '文件管理 16 项 · 播放器 14 项（点击按键可自定义录制）';
+  String shortcutsCountSummary(int fileManagerCount, int playerCount) {
+    return '文件管理 $fileManagerCount 项 · 播放器 $playerCount 项（点击按键可自定义录制）';
+  }
 
   @override
   String get mouseGestures => '鼠标手势与侧键';
@@ -3291,4 +3293,120 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get markdownUnsafeLinkBlocked => '已拦截不安全链接';
+
+  @override
+  String get dragCancelHint => 'Esc 或右键取消';
+
+  @override
+  String get dragHoldCtrlWithCancelHint => '按住 Ctrl 复制 · Esc / 右键取消';
+
+  @override
+  String get dragHoldOptionWithCancelHint => '按住 Option 复制 · Esc / 右键取消';
+
+  @override
+  String get dragRejectedReadOnly => '只读';
+
+  @override
+  String get dragRejectedSelfOrDescendant => '不可移入自身';
+
+  @override
+  String get dragRejectedLocalEngineOffline => '本地引擎未启动';
+
+  @override
+  String get shortcutUndo => '撤销文件操作';
+
+  @override
+  String get shortcutRedo => '重做文件操作';
+
+  @override
+  String get dragToResizeSplitPanes => '拖动调整双栏宽度（双击复位）';
+
+  @override
+  String get undoAction => '撤回';
+
+  @override
+  String get redoAction => '重做';
+
+  @override
+  String undoSucceededMove(int count) {
+    return '已撤回移动 $count 项';
+  }
+
+  @override
+  String redoSucceededMove(int count) {
+    return '已重做移动 $count 项';
+  }
+
+  @override
+  String undoSucceededCopy(int count) {
+    return '已撤回复制 $count 个文件';
+  }
+
+  @override
+  String redoSucceededCopy(int count) {
+    return '已重做复制 $count 个文件';
+  }
+
+  @override
+  String undoSucceededRename(Object name) {
+    return '已恢复名称「$name」';
+  }
+
+  @override
+  String redoSucceededRename(Object name) {
+    return '已重新命名为「$name」';
+  }
+
+  @override
+  String undoSucceededCreateFolder(Object name) {
+    return '已撤回新建文件夹「$name」';
+  }
+
+  @override
+  String redoSucceededCreateFolder(Object name) {
+    return '已重新创建文件夹「$name」';
+  }
+
+  @override
+  String createdFolderToast(Object name) {
+    return '已新建文件夹「$name」';
+  }
+
+  @override
+  String renamedItemToast(Object name) {
+    return '已重命名为「$name」';
+  }
+
+  @override
+  String get undoFailedSourceMissing => '无法撤回：原文件或文件夹已不存在';
+
+  @override
+  String get redoFailedSourceMissing => '无法重做：源文件或文件夹已不存在';
+
+  @override
+  String get undoFailedConflict => '无法撤回：目标位置已存在同名文件';
+
+  @override
+  String get redoFailedConflict => '无法重做：目标位置已存在同名文件';
+
+  @override
+  String undoFailedFolderNotEmpty(Object name) {
+    return '无法撤回：文件夹「$name」已包含内容';
+  }
+
+  @override
+  String get undoFailedModifiedExternally => '无法撤回复制：副本文件已被外部修改';
+
+  @override
+  String get undoFailedPermissionDenied => '无法撤回：目标位置只读或无权限';
+
+  @override
+  String undoFailedGeneric(Object error) {
+    return '撤回失败：$error';
+  }
+
+  @override
+  String redoFailedGeneric(Object error) {
+    return '重做失败：$error';
+  }
 }

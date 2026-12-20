@@ -145,10 +145,35 @@ const Map<String, String> defaultAppShortcuts = <String, String>{
   'rename': 'F2',
   'delete': 'Delete',
   'selectAll': 'Ctrl+A',
+  'undo': 'Ctrl+Z',
+  'redo': 'Ctrl+Y',
   'toggleViewMode': 'Ctrl+Shift+V',
   'toggleSplitView': 'Ctrl+\\',
   'toggleTransfers': 'Ctrl+J',
   'toggleInspector': 'Ctrl+I',
+};
+
+/// Action IDs belonging to the Desktop File Manager shortcut group (excludes
+/// Player shortcuts so file-list type-ahead never collides with player keys).
+const Set<String> kFileManagerShortcutIds = <String>{
+  'newTab',
+  'closeTab',
+  'refresh',
+  'focusSearch',
+  'goUp',
+  'newFolder',
+  'copy',
+  'cut',
+  'paste',
+  'rename',
+  'delete',
+  'selectAll',
+  'undo',
+  'redo',
+  'toggleViewMode',
+  'toggleSplitView',
+  'toggleTransfers',
+  'toggleInspector',
 };
 
 /// Immutable persisted user preferences.
@@ -187,6 +212,7 @@ class AppSettingsState {
     this.playerLongPressRate = 2.0,
     this.desktopSizeColWidth = 108,
     this.desktopModifiedColWidth = 172,
+    this.desktopSplitRatio = 0.5,
     this.externalPlayerPath = '',
     this.externalPlayerSyncProgress = true,
     this.browserSortField = 'name',
@@ -298,6 +324,9 @@ class AppSettingsState {
 
   /// Persisted width (px) of the Desktop Details `Modified` column.
   final double desktopModifiedColWidth;
+
+  /// Persisted left-pane width ratio (`0.25`..`0.75`) for Desktop Split View.
+  final double desktopSplitRatio;
 
   /// Optional custom external video/audio player binary path on Desktop
   /// (`''` = auto-detect IINA / PotPlayer / mpv / VLC / OS default).
@@ -420,6 +449,7 @@ class AppSettingsState {
     double? playerLongPressRate,
     double? desktopSizeColWidth,
     double? desktopModifiedColWidth,
+    double? desktopSplitRatio,
     String? externalPlayerPath,
     bool? externalPlayerSyncProgress,
     String? browserSortField,
@@ -475,6 +505,7 @@ class AppSettingsState {
     desktopSizeColWidth: desktopSizeColWidth ?? this.desktopSizeColWidth,
     desktopModifiedColWidth:
         desktopModifiedColWidth ?? this.desktopModifiedColWidth,
+    desktopSplitRatio: desktopSplitRatio ?? this.desktopSplitRatio,
     externalPlayerPath: externalPlayerPath ?? this.externalPlayerPath,
     externalPlayerSyncProgress:
         externalPlayerSyncProgress ?? this.externalPlayerSyncProgress,
@@ -532,6 +563,7 @@ class AppSettingsState {
     'playerLongPressRate': playerLongPressRate,
     'desktopSizeColWidth': desktopSizeColWidth,
     'desktopModifiedColWidth': desktopModifiedColWidth,
+    'desktopSplitRatio': desktopSplitRatio,
     'externalPlayerPath': externalPlayerPath,
     'externalPlayerSyncProgress': externalPlayerSyncProgress,
     'browserSortField': browserSortField,
@@ -656,6 +688,8 @@ class AppSettingsState {
             116.0,
             280.0,
           ),
+      desktopSplitRatio: ((map['desktopSplitRatio'] as num?)?.toDouble() ?? 0.5)
+          .clamp(0.25, 0.75),
       externalPlayerPath: map['externalPlayerPath'] as String? ?? '',
       externalPlayerSyncProgress:
           map['externalPlayerSyncProgress'] as bool? ?? true,
@@ -1083,6 +1117,16 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
         desktopSizeColWidth: nextSize,
         desktopModifiedColWidth: nextModified,
       ),
+    );
+  }
+
+  /// Updates and persists the Desktop Split View primary-pane width ratio (`0.25`..`0.75`).
+  void setDesktopSplitRatio(double ratio) {
+    final clamped = ratio.clamp(0.25, 0.75);
+    _applyMutation(
+      (cur) => (cur.desktopSplitRatio - clamped).abs() < 0.0005
+          ? cur
+          : cur.copyWith(desktopSplitRatio: clamped),
     );
   }
 

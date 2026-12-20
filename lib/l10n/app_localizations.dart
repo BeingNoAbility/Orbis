@@ -738,7 +738,7 @@ abstract class AppLocalizations {
   /// No description provided for @mouseShortcutsSummary.
   ///
   /// In en, this message translates to:
-  /// **'Mouse side buttons: Back/Forward · Video double-click: Play/Pause · Right-click: Context menu'**
+  /// **'Mouse side buttons: Back/Forward · Middle-click: Open folder in new tab / Close tab · Esc/Right-click while dragging: Cancel drag · Video double-click: Play/Pause · Right-click: Context menu'**
   String get mouseShortcutsSummary;
 
   /// No description provided for @resetShortcuts.
@@ -3567,11 +3567,11 @@ abstract class AppLocalizations {
   /// **'System Default'**
   String get systemDefault;
 
-  /// No description provided for @msg16FileManager14Player.
+  /// No description provided for @shortcutsCountSummary.
   ///
   /// In en, this message translates to:
-  /// **'16 File Manager · 14 Player shortcuts (click any key to rebind)'**
-  String get msg16FileManager14Player;
+  /// **'{fileManagerCount} File Manager · {playerCount} Player shortcuts (click any key to rebind)'**
+  String shortcutsCountSummary(int fileManagerCount, int playerCount);
 
   /// No description provided for @mouseGestures.
   ///
@@ -5996,6 +5996,186 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Blocked unsafe link'**
   String get markdownUnsafeLinkBlocked;
+
+  /// No description provided for @dragCancelHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Esc or right-click to cancel'**
+  String get dragCancelHint;
+
+  /// No description provided for @dragHoldCtrlWithCancelHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Hold Ctrl to copy · Esc / right-click to cancel'**
+  String get dragHoldCtrlWithCancelHint;
+
+  /// No description provided for @dragHoldOptionWithCancelHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Hold Option to copy · Esc / right-click to cancel'**
+  String get dragHoldOptionWithCancelHint;
+
+  /// No description provided for @dragRejectedReadOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Read-only'**
+  String get dragRejectedReadOnly;
+
+  /// No description provided for @dragRejectedSelfOrDescendant.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot move into itself'**
+  String get dragRejectedSelfOrDescendant;
+
+  /// No description provided for @dragRejectedLocalEngineOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'Local engine stopped'**
+  String get dragRejectedLocalEngineOffline;
+
+  /// No description provided for @shortcutUndo.
+  ///
+  /// In en, this message translates to:
+  /// **'Undo file action'**
+  String get shortcutUndo;
+
+  /// No description provided for @shortcutRedo.
+  ///
+  /// In en, this message translates to:
+  /// **'Redo file action'**
+  String get shortcutRedo;
+
+  /// No description provided for @dragToResizeSplitPanes.
+  ///
+  /// In en, this message translates to:
+  /// **'Drag to resize panes (double-click to reset)'**
+  String get dragToResizeSplitPanes;
+
+  /// No description provided for @undoAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Undo'**
+  String get undoAction;
+
+  /// No description provided for @redoAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Redo'**
+  String get redoAction;
+
+  /// No description provided for @undoSucceededMove.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Undid move of 1 item} other{Undid move of {count} items}}'**
+  String undoSucceededMove(int count);
+
+  /// No description provided for @redoSucceededMove.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Redid move of 1 item} other{Redid move of {count} items}}'**
+  String redoSucceededMove(int count);
+
+  /// No description provided for @undoSucceededCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Undid copy of 1 file} other{Undid copy of {count} files}}'**
+  String undoSucceededCopy(int count);
+
+  /// No description provided for @redoSucceededCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Redid copy of 1 file} other{Redid copy of {count} files}}'**
+  String redoSucceededCopy(int count);
+
+  /// No description provided for @undoSucceededRename.
+  ///
+  /// In en, this message translates to:
+  /// **'Restored name to \"{name}\"'**
+  String undoSucceededRename(Object name);
+
+  /// No description provided for @redoSucceededRename.
+  ///
+  /// In en, this message translates to:
+  /// **'Renamed to \"{name}\" again'**
+  String redoSucceededRename(Object name);
+
+  /// No description provided for @undoSucceededCreateFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Removed new folder \"{name}\"'**
+  String undoSucceededCreateFolder(Object name);
+
+  /// No description provided for @redoSucceededCreateFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Recreated folder \"{name}\"'**
+  String redoSucceededCreateFolder(Object name);
+
+  /// No description provided for @createdFolderToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Created folder \"{name}\"'**
+  String createdFolderToast(Object name);
+
+  /// No description provided for @renamedItemToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Renamed to \"{name}\"'**
+  String renamedItemToast(Object name);
+
+  /// No description provided for @undoFailedSourceMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot undo: item no longer exists'**
+  String get undoFailedSourceMissing;
+
+  /// No description provided for @redoFailedSourceMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot redo: source item no longer exists'**
+  String get redoFailedSourceMissing;
+
+  /// No description provided for @undoFailedConflict.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot undo: target name already exists'**
+  String get undoFailedConflict;
+
+  /// No description provided for @redoFailedConflict.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot redo: target name already exists'**
+  String get redoFailedConflict;
+
+  /// No description provided for @undoFailedFolderNotEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot undo: folder \"{name}\" is no longer empty'**
+  String undoFailedFolderNotEmpty(Object name);
+
+  /// No description provided for @undoFailedModifiedExternally.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot undo copy: file was modified externally'**
+  String get undoFailedModifiedExternally;
+
+  /// No description provided for @undoFailedPermissionDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot undo: destination is read-only or permission denied'**
+  String get undoFailedPermissionDenied;
+
+  /// No description provided for @undoFailedGeneric.
+  ///
+  /// In en, this message translates to:
+  /// **'Undo failed: {error}'**
+  String undoFailedGeneric(Object error);
+
+  /// No description provided for @redoFailedGeneric.
+  ///
+  /// In en, this message translates to:
+  /// **'Redo failed: {error}'**
+  String redoFailedGeneric(Object error);
 }
 
 class _AppLocalizationsDelegate

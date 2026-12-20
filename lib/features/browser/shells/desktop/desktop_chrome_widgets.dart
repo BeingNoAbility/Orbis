@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
@@ -71,90 +72,97 @@ class DesktopTabStrip extends ConsumerWidget {
               itemBuilder: (context, index) {
                 final tab = tabs[index];
                 final active = index == activeTabIndex;
-                return Semantics(
-                  selected: active,
-                  child: Material(
-                    color: active
-                        ? AppTheme.panelSurface(context)
-                        : Colors.transparent,
-                    borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(8),
-                    ),
-                    child: InkWell(
+                return DesktopMiddleClickDetector(
+                  onMiddleClick: tabs.length > 1
+                      ? () => onCloseTab(index)
+                      : null,
+                  child: Semantics(
+                    selected: active,
+                    child: Material(
+                      color: active
+                          ? AppTheme.panelSurface(context)
+                          : Colors.transparent,
                       borderRadius: const BorderRadius.vertical(
                         top: Radius.circular(8),
                       ),
-                      onTap: () => onSwitchTab(index),
-                      child: Container(
-                        constraints: const BoxConstraints(
-                          minWidth: 112,
-                          maxWidth: 196,
+                      child: InkWell(
+                        borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(8),
                         ),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        decoration: active
-                            ? BoxDecoration(
-                                borderRadius: const BorderRadius.vertical(
-                                  top: Radius.circular(8),
-                                ),
-                                border: Border.all(
-                                  color: scheme.primary.withValues(alpha: 0.34),
-                                ),
-                              )
-                            : null,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              tab.icon,
-                              size: 14,
-                              color: active
-                                  ? scheme.primary
-                                  : scheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                tab.displayLabel(
-                                  isZh: strings.isZh,
-                                  serverName: tab.serverId == null
-                                      ? null
-                                      : serverNameById[tab.serverId!],
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  fontWeight: active
-                                      ? FontWeight.w600
-                                      : FontWeight.w500,
+                        onTap: () => onSwitchTab(index),
+                        child: Container(
+                          constraints: const BoxConstraints(
+                            minWidth: 112,
+                            maxWidth: 196,
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          decoration: active
+                              ? BoxDecoration(
+                                  borderRadius: const BorderRadius.vertical(
+                                    top: Radius.circular(8),
+                                  ),
+                                  border: Border.all(
+                                    color: scheme.primary.withValues(
+                                      alpha: 0.34,
+                                    ),
+                                  ),
+                                )
+                              : null,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                tab.icon,
+                                size: 14,
+                                color: active
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  tab.displayLabel(
+                                    isZh: strings.isZh,
+                                    serverName: tab.serverId == null
+                                        ? null
+                                        : serverNameById[tab.serverId!],
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    fontWeight: active
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                  ),
                                 ),
                               ),
-                            ),
-                            if (tabs.length > 1) ...[
-                              const SizedBox(width: 4),
-                              Semantics(
-                                button: true,
-                                label: strings.l10n.closeTab,
-                                excludeSemantics: true,
-                                child: Tooltip(
-                                  message: strings.l10n.closeTab,
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(
-                                      AppTheme.radiusSm,
-                                    ),
-                                    onTap: () => onCloseTab(index),
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(2),
-                                      child: Icon(
-                                        Icons.close,
-                                        size: 12,
-                                        color: scheme.onSurfaceVariant,
+                              if (tabs.length > 1) ...[
+                                const SizedBox(width: 4),
+                                Semantics(
+                                  button: true,
+                                  label: strings.l10n.closeTab,
+                                  excludeSemantics: true,
+                                  child: Tooltip(
+                                    message: strings.l10n.closeTab,
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(
+                                        AppTheme.radiusSm,
+                                      ),
+                                      onTap: () => onCloseTab(index),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(2),
+                                        child: Icon(
+                                          Icons.close,
+                                          size: 12,
+                                          color: scheme.onSurfaceVariant,
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       ),
                     ),
@@ -399,6 +407,142 @@ class _ColumnResizeHandleState extends State<_ColumnResizeHandle> {
       waitDuration: const Duration(milliseconds: 500),
       message: widget.tooltip,
       child: handle,
+    );
+  }
+}
+
+/// Detects clean desktop mouse middle-button clicks (`kMiddleMouseButton` down
+/// followed by same-pointer up within an 8px movement slop).
+class DesktopMiddleClickDetector extends StatefulWidget {
+  /// Creates a middle-click detector wrapping [child].
+  const DesktopMiddleClickDetector({
+    required this.child,
+    this.onMiddleClick,
+    super.key,
+  });
+
+  /// Invoked when a clean middle-button click completes (`null` disables detection).
+  final VoidCallback? onMiddleClick;
+
+  /// Child widget.
+  final Widget child;
+
+  @override
+  State<DesktopMiddleClickDetector> createState() =>
+      _DesktopMiddleClickDetectorState();
+}
+
+class _DesktopMiddleClickDetectorState
+    extends State<DesktopMiddleClickDetector> {
+  static const double _maxSlop = 8.0;
+  int? _activePointer;
+  Offset? _downPosition;
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.onMiddleClick == null) return widget.child;
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (event) {
+        if (event.buttons == kMiddleMouseButton) {
+          _activePointer = event.pointer;
+          _downPosition = event.position;
+        }
+      },
+      onPointerUp: (event) {
+        if (_activePointer != event.pointer) return;
+        final start = _downPosition;
+        _activePointer = null;
+        _downPosition = null;
+        if (start != null && (event.position - start).distance < _maxSlop) {
+          widget.onMiddleClick?.call();
+        }
+      },
+      onPointerCancel: (event) {
+        if (_activePointer == event.pointer) {
+          _activePointer = null;
+          _downPosition = null;
+        }
+      },
+      child: widget.child,
+    );
+  }
+}
+
+/// Draggable vertical splitter between Primary and Secondary Desktop Split View
+/// panes, matching [_ColumnResizeHandle]'s visual language with double-click reset.
+class DesktopSplitResizeHandle extends StatefulWidget {
+  /// Creates a split-pane resize handle.
+  const DesktopSplitResizeHandle({
+    required this.tooltip,
+    required this.onDragDelta,
+    required this.onReset,
+    this.width = AppTheme.gutter,
+    super.key,
+  });
+
+  /// Hover tooltip explaining drag resize & double-click reset.
+  final String tooltip;
+
+  /// Invoked on horizontal drag with incremental pixel delta `dx`.
+  final ValueChanged<double> onDragDelta;
+
+  /// Invoked on double-click to reset split ratio to 50/50.
+  final VoidCallback onReset;
+
+  /// Hit-target width in logical pixels (defaults to [AppTheme.gutter]).
+  final double width;
+
+  @override
+  State<DesktopSplitResizeHandle> createState() =>
+      _DesktopSplitResizeHandleState();
+}
+
+class _DesktopSplitResizeHandleState extends State<DesktopSplitResizeHandle> {
+  bool _hovering = false;
+  bool _dragging = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final active = _hovering || _dragging;
+    return Tooltip(
+      waitDuration: const Duration(milliseconds: 500),
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.resizeColumn,
+        onEnter: (_) => setState(() => _hovering = true),
+        onExit: (_) => setState(() => _hovering = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (_) => setState(() => _dragging = true),
+          onHorizontalDragEnd: (_) => setState(() => _dragging = false),
+          onHorizontalDragCancel: () => setState(() => _dragging = false),
+          onHorizontalDragUpdate: (details) =>
+              widget.onDragDelta(details.delta.dx),
+          onDoubleTap: widget.onReset,
+          child: SizedBox(
+            width: widget.width,
+            child: Center(
+              child: AnimatedContainer(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 120),
+                width: active ? 3.5 : 2.0,
+                height: active ? 56 : 36,
+                decoration: BoxDecoration(
+                  color: active
+                      ? scheme.primary
+                      : (Theme.of(context).brightness == Brightness.dark
+                            ? Colors.white.withValues(alpha: 0.22)
+                            : const Color(0xFF0F172A).withValues(alpha: 0.18)),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

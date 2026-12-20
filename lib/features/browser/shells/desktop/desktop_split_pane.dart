@@ -15,12 +15,14 @@ import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
+import 'package:orbis/core/providers/local_openlist_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_context_menus.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_drag_drop.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_file_undo.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_file_viewport.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
@@ -32,6 +34,7 @@ import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/features/browser/widgets/orbis_share_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:path/path.dart' as p;
 
 final _secondaryPaneProvider = directoryPaneProvider(BrowserPaneId.secondary);
 final _secondaryPermsProvider = paneDirectoryPermissionsProvider(
@@ -51,6 +54,7 @@ class DesktopSecondaryPane extends ConsumerStatefulWidget {
     required this.onClose,
     this.onTransferGroupsToPrimary,
     this.onOpenEntry,
+    this.onOpenFolderInNewTab,
     this.refreshTrigger,
     this.focusScopeNode,
     this.showHiddenFiles = false,
@@ -90,6 +94,9 @@ class DesktopSecondaryPane extends ConsumerStatefulWidget {
 
   /// Opens a file entry from this pane without switching the primary pane's active server.
   final void Function(String serverId, FileEntry entry)? onOpenEntry;
+
+  /// Opens a folder from this pane in a new primary tab while preserving this pane's [serverId].
+  final void Function(String serverId, String path)? onOpenFolderInNewTab;
 
   /// Optional external refresh pulse (kept for backward compatibility).
   final ValueListenable<int>? refreshTrigger;
@@ -489,13 +496,64 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     }
   }
 
+  void _showTransferOutcomeSnackBar({
+    required String message,
+    UndoableFileAction? undoAction,
+  }) {
+    if (!mounted) return;
+    if (undoAction != null) {
+      showUndoableActionSnackBar(
+        context: context,
+        ref: ref,
+        message: message,
+        action: undoAction,
+      );
+      return;
+    }
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> _pasteClipboard() async {
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
     final ok = await BrowserEntryActions.pasteClipboardWithConflictResolution(
       context,
       ref,
       dstServerIdOverride: _serverId,
       dstDirOverride: ref.read(_secondaryPaneProvider).path,
       openTransferDrawer: true,
+      suppressSuccessToast: true,
+      onTransferSucceeded:
+          ({
+            required srcServerId,
+            required dstServerId,
+            required dstDir,
+            required isMove,
+            required outcome,
+          }) async {
+            final undoAction = await recordUndoableDesktopTransferWith(
+              undoNotifier: undoNotifier,
+              repo: repo,
+              srcServerId: srcServerId,
+              dstServerId: dstServerId,
+              dstDir: dstDir,
+              isMove: isMove,
+              outcome: outcome,
+            );
+            if (outcome.hasError || !mounted) return;
+            final strings = ref.read(appStringsProvider);
+            final crossSite = srcServerId != dstServerId;
+            _showTransferOutcomeSnackBar(
+              message: crossSite || outcome.queuedTasks > 0
+                  ? strings.l10n.queuedItemSForTransfer(outcome.executedCount)
+                  : isMove
+                  ? strings.l10n.movedItemSHere(outcome.executedCount)
+                  : strings.l10n.copiedItemSHere(outcome.executedCount),
+              undoAction: undoAction,
+            );
+          },
     );
     if (ok && mounted) {
       await ref.read(_secondaryPaneProvider.notifier).refresh();
@@ -504,17 +562,59 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
 
   Future<void> _promptNewFolder() async {
     final strings = ref.read(appStringsProvider);
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
     final name = await showOrbisTextDialog(
       context: context,
       strings: strings,
       title: strings.newFolder,
       label: strings.l10n.folderName,
     );
-    if (name == null || name.isEmpty || !mounted) return;
-    final ok = await ref
-        .read(_secondaryPaneProvider.notifier)
-        .createFolder(name);
-    if (!ok && mounted) {
+    final trimmed = name?.trim() ?? '';
+    if (trimmed.isEmpty || !mounted) return;
+    final sid = _serverId;
+    final parentDir = normalizeBoundaryPath(
+      ref.read(_secondaryPaneProvider).path,
+    );
+    final paneNotifier = ref.read(_secondaryPaneProvider.notifier);
+    var existedBefore = false;
+    if (BrowserEntryActions.isSingleSegmentFolderName(trimmed)) {
+      try {
+        final hits = await repo.probeTransferConflicts(
+          srcServerId: sid,
+          srcDir: parentDir,
+          dstServerId: sid,
+          dstDir: parentDir,
+          names: <String>[trimmed],
+        );
+        existedBefore = hits.isNotEmpty;
+      } catch (_) {
+        existedBefore = true;
+      }
+    }
+    if (!mounted) return;
+    final ok = await paneNotifier.createFolder(trimmed);
+    if (ok) {
+      if (!existedBefore &&
+          BrowserEntryActions.isSingleSegmentFolderName(trimmed)) {
+        final action = undoNotifier.recordCreateFolder(
+          serverId: sid,
+          parentDir: parentDir,
+          folderName: trimmed,
+        );
+        if (mounted) {
+          _showTransferOutcomeSnackBar(
+            message: strings.l10n.createdFolderToast(trimmed),
+            undoAction: action,
+          );
+        }
+      } else {
+        undoNotifier.notifyDirectoryMutation(
+          serverId: sid,
+          affectedDirs: <String>[parentDir],
+        );
+      }
+    } else if (mounted) {
       final err = ref.read(_secondaryPaneProvider).errorMessage;
       if (err != null) {
         ScaffoldMessenger.of(
@@ -526,6 +626,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
 
   Future<void> _promptRename(FileEntry entry) async {
     final strings = ref.read(appStringsProvider);
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
     final nextName = await showOrbisTextDialog(
       context: context,
       strings: strings,
@@ -533,16 +634,35 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       label: strings.l10n.newName,
       initial: entry.name,
     );
-    if (nextName == null ||
-        nextName.isEmpty ||
-        nextName == entry.name ||
-        !mounted) {
+    final trimmed = nextName?.trim() ?? '';
+    if (trimmed.isEmpty || trimmed == entry.name || !mounted) {
       return;
     }
+    final sid = _serverId;
+    final fallbackDir = ref.read(_secondaryPaneProvider).path;
+    final rawParent = entry.path.isNotEmpty
+        ? p.posix.dirname(entry.path)
+        : fallbackDir;
+    final parentDir = (rawParent.isEmpty || rawParent == '.')
+        ? '/'
+        : normalizeBoundaryPath(rawParent);
     final ok = await ref
         .read(_secondaryPaneProvider.notifier)
-        .rename(entry, nextName);
-    if (!ok && mounted) {
+        .rename(entry, trimmed);
+    if (ok) {
+      final action = undoNotifier.recordRename(
+        serverId: sid,
+        parentDir: parentDir,
+        oldName: entry.name,
+        newName: trimmed,
+      );
+      if (mounted) {
+        _showTransferOutcomeSnackBar(
+          message: strings.l10n.renamedItemToast(trimmed),
+          undoAction: action,
+        );
+      }
+    } else if (mounted) {
       final err = ref.read(_secondaryPaneProvider).errorMessage;
       if (err != null) {
         ScaffoldMessenger.of(
@@ -554,7 +674,9 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
 
   Future<void> _confirmAndDelete(List<FileEntry> entries) async {
     if (entries.isEmpty) return;
+    final sid = _serverId;
     final strings = ref.read(appStringsProvider);
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
     final confirmed = await confirmDeleteEntries(
       context: context,
       strings: strings,
@@ -563,9 +685,15 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     );
     if (!confirmed || !mounted) return;
     final ok = await ref.read(_secondaryPaneProvider.notifier).delete(entries);
-    if (ok && mounted) {
-      _clearSelection();
-    } else if (!ok && mounted) {
+    if (ok) {
+      undoNotifier.invalidateDeletedPaths(
+        sid,
+        entries.map((e) => e.path).toList(growable: false),
+      );
+      if (mounted) {
+        _clearSelection();
+      }
+    } else if (mounted) {
       final err = ref.read(_secondaryPaneProvider).errorMessage;
       if (err != null) {
         ScaffoldMessenger.of(
@@ -580,6 +708,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     required bool isCopy,
   }) async {
     if (targets.isEmpty) return;
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
     await BrowserEntryActions.promptMoveOrCopy(
       context,
       ref,
@@ -588,12 +718,53 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       srcServerIdOverride: _serverId,
       srcDirOverride: ref.read(_secondaryPaneProvider).path,
       openTransferDrawer: true,
+      suppressSuccessToast: true,
       onCompleted: () {
         if (mounted) {
           _clearSelection();
           unawaited(ref.read(_secondaryPaneProvider.notifier).refresh());
         }
       },
+      onTransferSucceeded:
+          ({
+            required srcServerId,
+            required dstServerId,
+            required dstServerName,
+            required dstDir,
+            required isMove,
+            required outcome,
+          }) async {
+            final undoAction = await recordUndoableDesktopTransferWith(
+              undoNotifier: undoNotifier,
+              repo: repo,
+              srcServerId: srcServerId,
+              dstServerId: dstServerId,
+              dstDir: dstDir,
+              isMove: isMove,
+              outcome: outcome,
+            );
+            if (outcome.hasError || !mounted) return;
+            final strings = ref.read(appStringsProvider);
+            _showTransferOutcomeSnackBar(
+              message: outcome.queuedTasks > 0
+                  ? strings.l10n.queuedTransferS(
+                      outcome.queuedTasks,
+                      dstServerName,
+                    )
+                  : isMove
+                  ? strings.l10n.movedItemSTo(
+                      outcome.executedCount,
+                      dstServerName,
+                      dstDir,
+                    )
+                  : strings.l10n.copiedItemSTo(
+                      outcome.executedCount,
+                      dstServerName,
+                      dstDir,
+                    ),
+              undoAction: undoAction,
+            );
+          },
     );
   }
 
@@ -646,6 +817,21 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     String dstDir,
   ) {
     final dstSid = _serverId;
+    if (dstSid == kLocalOpenListServerId &&
+        !ref.read(localOpenListProvider).isRunning) {
+      return const DesktopDropDecision(
+        accepted: false,
+        isMove: false,
+        reason: 'offline',
+      );
+    }
+    if (isWindowsVirtualLocalRoot(serverId: dstSid, path: dstDir)) {
+      return const DesktopDropDecision(
+        accepted: false,
+        isMove: false,
+        reason: 'readonly',
+      );
+    }
     final srcPerms = ref.read(
       paneDirectoryPermissionsProvider(payload.sourcePane),
     );
@@ -693,6 +879,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
           g.key: g.value,
     };
     if (actionableEntries.isEmpty || !mounted) return;
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
     final outcome =
         await BrowserEntryActions.transferGroupsWithConflictResolution(
           context,
@@ -704,36 +892,48 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
           isMove: isMove,
           openTransferDrawer: true,
         );
-    if (outcome.cancelled || outcome.hasError) return;
+    if (outcome.cancelled) return;
+    final undoAction = await recordUndoableDesktopTransferWith(
+      undoNotifier: undoNotifier,
+      repo: repo,
+      srcServerId: payload.srcServerId,
+      dstServerId: dstSid,
+      dstDir: dstDir,
+      isMove: isMove,
+      outcome: outcome,
+    );
+    if (outcome.hasError) {
+      if (outcome.executedCount > 0 &&
+          payload.sourcePane == BrowserPaneId.secondary &&
+          mounted) {
+        _clearSelection();
+      }
+      return;
+    }
     if (payload.sourcePane == BrowserPaneId.secondary && mounted) {
       _clearSelection();
     }
     if (!mounted) return;
     final strings = ref.read(appStringsProvider);
     if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(strings.l10n.conflictAllSkipped(outcome.skippedCount)),
-        ),
+      _showTransferOutcomeSnackBar(
+        message: strings.l10n.conflictAllSkipped(outcome.skippedCount),
       );
       return;
     }
     if (outcome.executedCount > 0) {
       final fromSelf = payload.sourcePane == BrowserPaneId.secondary;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            outcome.queuedTasks > 0
-                ? strings.l10n.queuedFileSForTransfer(outcome.queuedTasks)
-                : isMove
-                ? (fromSelf
-                      ? strings.l10n.movedItemSHere(outcome.executedCount)
-                      : strings.l10n.movedItemSToRight(outcome.executedCount))
-                : (fromSelf
-                      ? strings.l10n.copiedItemSHere(outcome.executedCount)
-                      : strings.l10n.copiedItemSToRight(outcome.executedCount)),
-          ),
-        ),
+      _showTransferOutcomeSnackBar(
+        message: outcome.queuedTasks > 0
+            ? strings.l10n.queuedFileSForTransfer(outcome.queuedTasks)
+            : isMove
+            ? (fromSelf
+                  ? strings.l10n.movedItemSHere(outcome.executedCount)
+                  : strings.l10n.movedItemSToRight(outcome.executedCount))
+            : (fromSelf
+                  ? strings.l10n.copiedItemSHere(outcome.executedCount)
+                  : strings.l10n.copiedItemSToRight(outcome.executedCount)),
+        undoAction: undoAction,
       );
     }
   }
@@ -912,6 +1112,9 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     AccountPermissions perms,
   ) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (ModalRoute.of(context)?.isCurrent == false) {
+      return KeyEventResult.ignored;
+    }
     final focusedWidget = FocusManager.instance.primaryFocus?.context?.widget;
     final editingText =
         _searchFocus.hasFocus ||
@@ -959,6 +1162,14 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     }
     if (hit('refresh', 'F5')) {
       unawaited(ref.read(_secondaryPaneProvider.notifier).refresh());
+      return KeyEventResult.handled;
+    }
+    if (hit('undo', 'Ctrl+Z')) {
+      unawaited(executeDesktopUndoWithFeedback(context: context, ref: ref));
+      return KeyEventResult.handled;
+    }
+    if (hit('redo', 'Ctrl+Y') || matchesDesktopRedoAlias(event, shortcuts)) {
+      unawaited(executeDesktopRedoWithFeedback(context: context, ref: ref));
       return KeyEventResult.handled;
     }
     if (hit('focusSearch', 'Ctrl+F')) {
@@ -1748,6 +1959,10 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                     onItemTap: (index, entry) =>
                         _handleRowTap(state, serverId, index, entry),
                     onItemActivate: _openEntry,
+                    onItemMiddleClick: (entry) {
+                      if (!entry.isDir) return;
+                      widget.onOpenFolderInNewTab?.call(_serverId, entry.path);
+                    },
                     onItemContextMenu: (pos, entry) => unawaited(
                       _showEntryContextMenu(
                         context,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -23,6 +24,7 @@ import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_context_menus.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_drag_drop.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_file_undo.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_file_viewport.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_hub_views.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_inspector_pane.dart';
@@ -91,6 +93,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         modified: null,
       ));
   Timer? _colPersistTimer;
+  final ValueNotifier<double?> _dragSplitRatio = ValueNotifier<double?>(null);
+  Timer? _splitPersistTimer;
   bool _inspectorOpen = false;
   bool _splitViewOpen = false;
   bool _showHiddenFiles = false;
@@ -152,6 +156,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   void dispose() {
     _colPersistTimer?.cancel();
     _dragColWidths.dispose();
+    _splitPersistTimer?.cancel();
+    _dragSplitRatio.dispose();
     _search.dispose();
     _searchFocus.dispose();
     _shellFocus.dispose();
@@ -241,6 +247,15 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       });
       if (ref.read(browserProvider).isSearching) {
         unawaited(ref.read(browserProvider.notifier).clearSearch());
+      }
+    });
+    // Invalidate cached snapshots in non-active tabs whenever any file action,
+    // Undo, Redo, or Delete mutates a directory on their site.
+    ref.listen<DesktopFileUndoState>(desktopFileUndoProvider, (prev, next) {
+      if (prev?.lastMutationEpoch == next.lastMutationEpoch) return;
+      final sid = next.lastMutationServerId;
+      if (sid != null && next.lastMutationDirs.isNotEmpty) {
+        _invalidateNonActiveTabSnapshots(sid, next.lastMutationDirs);
       }
     });
     final drawerOpen = ref.watch(transferDrawerProvider);
@@ -388,6 +403,17 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                             transfersOpen: drawerOpen,
                             onSelectSection: _openSection,
                             onOpenLocation: _openLocation,
+                            onMiddleClickLocation: (sid, path) =>
+                                _openFolderInNewTab(serverId: sid, path: path),
+                            onDropToLocation:
+                                (payload, dstSid, dstDir, isMove) =>
+                                    _handleDropIntoSidebar(
+                                      context,
+                                      payload,
+                                      dstServerId: dstSid,
+                                      dstDir: dstDir,
+                                      isMove: isMove,
+                                    ),
                             onToggleTransfers: _toggleTransferDrawer,
                             pinnedFolders: libraryState
                                 .favoritesFor(activeServerId)
@@ -405,218 +431,313 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                       ),
                       const SizedBox(width: AppTheme.gutter),
                       Expanded(
-                        child: FocusScope(
-                          node: _primaryScopeNode,
-                          child: Listener(
-                            behavior: HitTestBehavior.translucent,
-                            onPointerDown: (event) {
-                              if (_splitScopeNode.hasFocus) {
-                                _primaryViewportFocus.requestFocus();
-                              }
-                              if (event.buttons == kBackMouseButton) {
-                                _navigateBack();
-                              } else if (event.buttons == kForwardMouseButton) {
-                                _navigateForward();
-                              }
-                            },
-                            child: AppTheme.frostedPanel(
-                              context,
-                              elevated: true,
-                              enableBlur: false,
-                              child: Column(
-                                children: [
-                                  DesktopTabStrip(
-                                    tabs: _tabs,
-                                    activeTabIndex: _activeTabIndex,
-                                    onSwitchTab: _switchTab,
-                                    onCloseTab: _closeTab,
-                                    onNewTab: _openNewTab,
-                                    splitViewOpen: inFiles && _splitViewOpen,
-                                    onToggleSplitView: inFiles
-                                        ? () {
-                                            final next = !_splitViewOpen;
-                                            _setSplitViewOpen(next);
-                                            if (next &&
-                                                MediaQuery.sizeOf(context)
-                                                        .width <
-                                                    1560) {
-                                              ref
-                                                  .read(
-                                                    transferDrawerProvider
-                                                        .notifier,
-                                                  )
-                                                  .setOpen(false);
-                                            }
-                                          }
-                                        : null,
-                                  ),
-                                  const Divider(height: 1),
-                                  _toolbar(context),
-                                  const Divider(height: 1),
-                                  if (inFiles && state.errorMessage != null)
-                                    BrowserErrorBanner(
-                                      rawError: state.errorMessage!,
-                                      requiresPassword: state.requiresPassword,
-                                      currentPath: state.path,
-                                    ),
-                                  Expanded(child: _content(context)),
-                                  if (_section == DesktopContentSection.files &&
-                                      _selectedPaths.isNotEmpty) ...[
-                                    const Divider(height: 1),
-                                    DesktopSelectionBar(
-                                      selected: selected,
-                                      canRename: perms.canRename,
-                                      canMove: perms.canMove,
-                                      canDelete: perms.canDelete,
-                                      onCopy: () => _stageEntriesToClipboard(
-                                        selected,
-                                        isCut: false,
-                                      ),
-                                      onCopyTo: selected.isNotEmpty
-                                          ? () => unawaited(
-                                              _promptMoveEntry(
-                                                context,
-                                                selected.first,
-                                                isCopy: true,
-                                              ),
-                                            )
-                                          : null,
-                                      onCut: () => _stageEntriesToClipboard(
-                                        selected,
-                                        isCut: true,
-                                      ),
-                                      onMoveTo: selected.isNotEmpty
-                                          ? () => unawaited(
-                                              _promptMoveEntry(
-                                                context,
-                                                selected.first,
-                                              ),
-                                            )
-                                          : null,
-                                      onCopyToSplit:
-                                          canCopyToSplit && selected.isNotEmpty
-                                          ? () => unawaited(
-                                              _transferToSplitPane(
-                                                context,
-                                                selected,
-                                                isMove: false,
-                                              ),
-                                            )
-                                          : null,
-                                      onMoveToSplit:
-                                          canMoveToSplit && selected.isNotEmpty
-                                          ? () => unawaited(
-                                              _transferToSplitPane(
-                                                context,
-                                                selected,
-                                                isMove: true,
-                                              ),
-                                            )
-                                          : null,
-                                      onDownload: () => unawaited(
-                                        _batchDownload(context, ref, selected),
-                                      ),
-                                      onRename: (entry) =>
-                                          _promptRename(context, ref, entry),
-                                      onDelete: () => unawaited(
-                                        _confirmAndDelete(context, selected),
-                                      ),
-                                      onClear: _clearSelection,
-                                    ),
-                                  ],
-                                  const Divider(height: 1),
-                                  DesktopStatusBar(
-                                    state: state,
-                                    selected: selected,
-                                    speedLimitBps: _speedLimitBps,
-                                    customSummary: statusCustomSummary,
-                                    onOpenTransfers: () {
-                                      ref
-                                          .read(transferDrawerProvider.notifier)
-                                          .setOpen(true);
-                                      if (MediaQuery.sizeOf(context).width <
-                                              1560 &&
-                                          _splitViewOpen) {
-                                        _setSplitViewOpen(false);
-                                      }
-                                    },
-                                    onSelectSpeedLimit: (bps) async {
-                                      if (bps < 0) {
-                                        await _promptCustomSpeedLimit(context);
-                                        return;
-                                      }
-                                      setState(() => _speedLimitBps = bps);
-                                      await ref
-                                          .read(transferListProvider.notifier)
-                                          .setSpeedLimit(bps);
-                                    },
-                                  ),
-                                ],
+                        child: LayoutBuilder(
+                          builder: (context, paneConstraints) {
+                            final persistedSplitRatio = ref.watch(
+                              appSettingsProvider.select(
+                                (s) => s.desktopSplitRatio,
                               ),
-                            ),
-                          ),
+                            );
+                            final primaryPane = FocusScope(
+                              node: _primaryScopeNode,
+                              child: Listener(
+                                behavior: HitTestBehavior.translucent,
+                                onPointerDown: (event) {
+                                  if (_splitScopeNode.hasFocus) {
+                                    _primaryViewportFocus.requestFocus();
+                                  }
+                                  if (event.buttons == kBackMouseButton) {
+                                    _navigateBack();
+                                  } else if (event.buttons ==
+                                      kForwardMouseButton) {
+                                    _navigateForward();
+                                  }
+                                },
+                                child: AppTheme.frostedPanel(
+                                  context,
+                                  elevated: true,
+                                  enableBlur: false,
+                                  child: Column(
+                                    children: [
+                                      DesktopTabStrip(
+                                        tabs: _tabs,
+                                        activeTabIndex: _activeTabIndex,
+                                        onSwitchTab: _switchTab,
+                                        onCloseTab: _closeTab,
+                                        onNewTab: _openNewTab,
+                                        splitViewOpen:
+                                            inFiles && _splitViewOpen,
+                                        onToggleSplitView: inFiles
+                                            ? () {
+                                                final next = !_splitViewOpen;
+                                                _setSplitViewOpen(next);
+                                                if (next &&
+                                                    MediaQuery.sizeOf(context)
+                                                            .width <
+                                                        1560) {
+                                                  ref
+                                                      .read(
+                                                        transferDrawerProvider
+                                                            .notifier,
+                                                      )
+                                                      .setOpen(false);
+                                                }
+                                              }
+                                            : null,
+                                      ),
+                                      const Divider(height: 1),
+                                      _toolbar(context),
+                                      const Divider(height: 1),
+                                      if (inFiles && state.errorMessage != null)
+                                        BrowserErrorBanner(
+                                          rawError: state.errorMessage!,
+                                          requiresPassword:
+                                              state.requiresPassword,
+                                          currentPath: state.path,
+                                        ),
+                                      Expanded(child: _content(context)),
+                                      if (_section ==
+                                              DesktopContentSection.files &&
+                                          _selectedPaths.isNotEmpty) ...[
+                                        const Divider(height: 1),
+                                        DesktopSelectionBar(
+                                          selected: selected,
+                                          canRename: perms.canRename,
+                                          canMove: perms.canMove,
+                                          canDelete: perms.canDelete,
+                                          onCopy: () =>
+                                              _stageEntriesToClipboard(
+                                                selected,
+                                                isCut: false,
+                                              ),
+                                          onCopyTo: selected.isNotEmpty
+                                              ? () => unawaited(
+                                                  _promptMoveEntry(
+                                                    context,
+                                                    selected.first,
+                                                    isCopy: true,
+                                                  ),
+                                                )
+                                              : null,
+                                          onCut: () => _stageEntriesToClipboard(
+                                            selected,
+                                            isCut: true,
+                                          ),
+                                          onMoveTo: selected.isNotEmpty
+                                              ? () => unawaited(
+                                                  _promptMoveEntry(
+                                                    context,
+                                                    selected.first,
+                                                  ),
+                                                )
+                                              : null,
+                                          onCopyToSplit:
+                                              canCopyToSplit &&
+                                                  selected.isNotEmpty
+                                              ? () => unawaited(
+                                                  _transferToSplitPane(
+                                                    context,
+                                                    selected,
+                                                    isMove: false,
+                                                  ),
+                                                )
+                                              : null,
+                                          onMoveToSplit:
+                                              canMoveToSplit &&
+                                                  selected.isNotEmpty
+                                              ? () => unawaited(
+                                                  _transferToSplitPane(
+                                                    context,
+                                                    selected,
+                                                    isMove: true,
+                                                  ),
+                                                )
+                                              : null,
+                                          onDownload: () => unawaited(
+                                            _batchDownload(
+                                              context,
+                                              ref,
+                                              selected,
+                                            ),
+                                          ),
+                                          onRename: (entry) => _promptRename(
+                                            context,
+                                            ref,
+                                            entry,
+                                          ),
+                                          onDelete: () => unawaited(
+                                            _confirmAndDelete(
+                                              context,
+                                              selected,
+                                            ),
+                                          ),
+                                          onClear: _clearSelection,
+                                        ),
+                                      ],
+                                      const Divider(height: 1),
+                                      DesktopStatusBar(
+                                        state: state,
+                                        selected: selected,
+                                        speedLimitBps: _speedLimitBps,
+                                        customSummary: statusCustomSummary,
+                                        onOpenTransfers: () {
+                                          ref
+                                              .read(
+                                                transferDrawerProvider.notifier,
+                                              )
+                                              .setOpen(true);
+                                          if (MediaQuery.sizeOf(context).width <
+                                                  1560 &&
+                                              _splitViewOpen) {
+                                            _setSplitViewOpen(false);
+                                          }
+                                        },
+                                        onSelectSpeedLimit: (bps) async {
+                                          if (bps < 0) {
+                                            await _promptCustomSpeedLimit(
+                                              context,
+                                            );
+                                            return;
+                                          }
+                                          setState(() => _speedLimitBps = bps);
+                                          await ref
+                                              .read(
+                                                transferListProvider.notifier,
+                                              )
+                                              .setSpeedLimit(bps);
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                            return ValueListenableBuilder<double?>(
+                              valueListenable: _dragSplitRatio,
+                              builder: (context, dragRatio, _) {
+                                const handleW = AppTheme.gutter;
+                                final splitTotalWidth = math.max(
+                                  0.0,
+                                  paneConstraints.maxWidth - handleW,
+                                );
+                                final effectiveMin = math.min(
+                                  280.0,
+                                  splitTotalWidth / 2,
+                                );
+                                final ratio = (dragRatio ?? persistedSplitRatio)
+                                    .clamp(0.25, 0.75);
+                                final renderedPrimaryW = showSplit
+                                    ? (splitTotalWidth * ratio).clamp(
+                                        effectiveMin,
+                                        splitTotalWidth - effectiveMin,
+                                      )
+                                    : paneConstraints.maxWidth;
+                                final renderedSecondaryW = showSplit
+                                    ? math.max(
+                                        0.0,
+                                        splitTotalWidth - renderedPrimaryW,
+                                      )
+                                    : 0.0;
+                                return Row(
+                                  children: [
+                                    SizedBox(
+                                      width: renderedPrimaryW,
+                                      child: primaryPane,
+                                    ),
+                                    if (showSplit) ...[
+                                      DesktopSplitResizeHandle(
+                                        width: handleW,
+                                        tooltip:
+                                            strings.l10n.dragToResizeSplitPanes,
+                                        onDragDelta: (dx) => _resizeSplitRatio(
+                                          dx: dx,
+                                          splitTotalWidth: splitTotalWidth,
+                                          effectiveMin: effectiveMin,
+                                        ),
+                                        onReset: _resetSplitRatio,
+                                      ),
+                                      SizedBox(
+                                        width: renderedSecondaryW,
+                                        child: AppTheme.frostedPanel(
+                                          context,
+                                          elevated: true,
+                                          enableBlur: false,
+                                          child: DesktopSecondaryPane(
+                                            primaryServerId: ref.watch(
+                                              activeServerIdProvider,
+                                            ),
+                                            primaryPath: state.path,
+                                            showHiddenFiles: _showHiddenFiles,
+                                            focusScopeNode: _splitScopeNode,
+                                            onOpenFolderInNewTab: (sid, path) =>
+                                                _openFolderInNewTab(
+                                                  serverId: sid,
+                                                  path: path,
+                                                ),
+                                            onOpenEntry: (sid, entry) {
+                                              if (sid ==
+                                                  ref.read(
+                                                    activeServerIdProvider,
+                                                  )) {
+                                                widget.onOpenEntry(entry);
+                                              } else if (GoRouter.maybeOf(
+                                                    context,
+                                                  ) !=
+                                                  null) {
+                                                BrowserEntryActions.openEntry(
+                                                  context,
+                                                  ref,
+                                                  entry,
+                                                  serverIdOverride: sid,
+                                                );
+                                              } else {
+                                                widget.onOpenEntry(entry);
+                                              }
+                                            },
+                                            onLocationChanged: (_, _) {},
+                                            onTransferToPrimary:
+                                                ({
+                                                  required String srcServerId,
+                                                  required String srcDir,
+                                                  required List<String> names,
+                                                  required bool isMove,
+                                                }) => _transferEntriesToPrimary(
+                                                  context,
+                                                  srcServerId: srcServerId,
+                                                  entriesByDir:
+                                                      <String, List<String>>{
+                                                        srcDir: names,
+                                                      },
+                                                  isMove: isMove,
+                                                ),
+                                            onTransferGroupsToPrimary:
+                                                ({
+                                                  required String srcServerId,
+                                                  required Map<
+                                                    String,
+                                                    List<String>
+                                                  >
+                                                  entriesByDir,
+                                                  required bool isMove,
+                                                }) => _transferEntriesToPrimary(
+                                                  context,
+                                                  srcServerId: srcServerId,
+                                                  entriesByDir: entriesByDir,
+                                                  isMove: isMove,
+                                                ),
+                                            onClose: () =>
+                                                _setSplitViewOpen(false),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                );
+                              },
+                            );
+                          },
                         ),
                       ),
-                      if (showSplit) ...[
-                        const SizedBox(width: AppTheme.gutter),
-                        Expanded(
-                          child: AppTheme.frostedPanel(
-                            context,
-                            elevated: true,
-                            enableBlur: false,
-                            child: DesktopSecondaryPane(
-                              primaryServerId: ref.watch(
-                                activeServerIdProvider,
-                              ),
-                              primaryPath: state.path,
-                              showHiddenFiles: _showHiddenFiles,
-                              focusScopeNode: _splitScopeNode,
-                              onOpenEntry: (sid, entry) {
-                                if (sid == ref.read(activeServerIdProvider)) {
-                                  widget.onOpenEntry(entry);
-                                } else if (GoRouter.maybeOf(context) != null) {
-                                  BrowserEntryActions.openEntry(
-                                    context,
-                                    ref,
-                                    entry,
-                                    serverIdOverride: sid,
-                                  );
-                                } else {
-                                  widget.onOpenEntry(entry);
-                                }
-                              },
-                              onLocationChanged: (_, _) {},
-                              onTransferToPrimary:
-                                  ({
-                                    required String srcServerId,
-                                    required String srcDir,
-                                    required List<String> names,
-                                    required bool isMove,
-                                  }) => _transferEntriesToPrimary(
-                                    context,
-                                    srcServerId: srcServerId,
-                                    entriesByDir: <String, List<String>>{
-                                      srcDir: names,
-                                    },
-                                    isMove: isMove,
-                                  ),
-                              onTransferGroupsToPrimary:
-                                  ({
-                                    required String srcServerId,
-                                    required Map<String, List<String>>
-                                    entriesByDir,
-                                    required bool isMove,
-                                  }) => _transferEntriesToPrimary(
-                                    context,
-                                    srcServerId: srcServerId,
-                                    entriesByDir: entriesByDir,
-                                    isMove: isMove,
-                                  ),
-                              onClose: () => _setSplitViewOpen(false),
-                            ),
-                          ),
-                        ),
-                      ],
                       if (showInspector) ...[
                         const SizedBox(width: AppTheme.gutter),
                         SizedBox(

@@ -91,6 +91,13 @@ extension _DesktopShellContent on _DesktopShellState {
           onLoadMore: () => unawaited(notifier.loadMore()),
           onItemTap: (index, entry) => _handleRowTap(state, index, entry),
           onItemActivate: _open,
+          onItemMiddleClick: (entry) {
+            if (!entry.isDir) return;
+            final sid = ref.read(activeServerIdProvider);
+            if (sid != null) {
+              _openFolderInNewTab(serverId: sid, path: entry.path);
+            }
+          },
           onItemContextMenu: (pos, entry) =>
               unawaited(_showContextMenu(context, pos, entry)),
           onBlankContextMenu: (pos) =>

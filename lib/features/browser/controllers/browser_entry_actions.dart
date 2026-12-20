@@ -35,6 +35,9 @@ class TransferConflictOutcome {
     required this.skippedCount,
     required this.queuedTasks,
     required this.hasError,
+    this.executedGroups =
+        const <({String srcDir, List<ResolvedTransferItem> items})>[],
+    this.preflightProbeFailed = false,
   });
 
   /// True when the user aborted from the conflict dialog.
@@ -51,6 +54,15 @@ class TransferConflictOutcome {
 
   /// True if the underlying Rust core call reported an error.
   final bool hasError;
+
+  /// Successfully executed `(srcDir, resolvedItems)` groups (never contains a
+  /// failed group where `queued < 0`).
+  final List<({String srcDir, List<ResolvedTransferItem> items})>
+  executedGroups;
+
+  /// True when any preflight `probeTransferConflicts` call threw an exception
+  /// (used to keep potentially overwriting transfers out of the Undo stack).
+  final bool preflightProbeFailed;
 }
 
 /// Resolved target directory for a direct-to-default download, indicating
@@ -78,11 +90,13 @@ class _BatchConflictResolutionPlan {
     required this.cancelled,
     required this.skippedCount,
     required this.groups,
+    this.preflightProbeFailed = false,
   });
 
   final bool cancelled;
   final int skippedCount;
   final List<({String srcDir, List<ResolvedTransferItem> items})> groups;
+  final bool preflightProbeFailed;
 }
 
 /// Shared browser file-action controller unifying Desktop, Mobile, and TV
@@ -99,11 +113,29 @@ abstract final class BrowserEntryActions {
   @visibleForTesting
   static Future<bool> Function(String dirPath)? directoryWriteProbeOverride;
 
+  /// True when [name] is a single non-empty path segment (no `/`, `\`, `.`, or `..`).
+  static bool isSingleSegmentFolderName(String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty || trimmed == '.' || trimmed == '..') return false;
+    return !trimmed.contains('/') && !trimmed.contains('\\');
+  }
+
   /// Prompts for a new folder name and creates it in the active directory.
-  static Future<void> promptNewFolder(
+  ///
+  /// Returns structured metadata when creation succeeds (`null` on cancel/error).
+  static Future<
+    ({
+      String serverId,
+      String parentDir,
+      String folderName,
+      bool existedBefore,
+    })?
+  >
+  promptNewFolder(
     BuildContext context,
-    WidgetRef ref,
-  ) async {
+    WidgetRef ref, {
+    bool checkExistenceBeforeCreate = false,
+  }) async {
     final strings = ref.read(appStringsProvider);
     final name = await showOrbisTextDialog(
       context: context,
@@ -111,16 +143,46 @@ abstract final class BrowserEntryActions {
       title: strings.newFolder,
       label: strings.l10n.folderName,
     );
-    if (name == null || name.isEmpty) return;
-    await ref.read(browserProvider.notifier).createFolder(name);
+    final trimmed = name?.trim() ?? '';
+    if (trimmed.isEmpty || !context.mounted) return null;
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null) return null;
+    final parentDir = normalizeBoundaryPath(ref.read(browserProvider).path);
+    final browserNotifier = ref.read(browserProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
+    var existedBefore = false;
+    if (checkExistenceBeforeCreate && isSingleSegmentFolderName(trimmed)) {
+      try {
+        final hits = await repo.probeTransferConflicts(
+          srcServerId: serverId,
+          srcDir: parentDir,
+          dstServerId: serverId,
+          dstDir: parentDir,
+          names: <String>[trimmed],
+        );
+        existedBefore = hits.isNotEmpty;
+      } catch (_) {
+        // Fail closed so a probing failure never lets Ctrl+Z delete a pre-existing dir.
+        existedBefore = true;
+      }
+    }
+    final ok = await browserNotifier.createFolder(trimmed);
+    if (!ok) return null;
+    return (
+      serverId: serverId,
+      parentDir: parentDir,
+      folderName: trimmed,
+      existedBefore: existedBefore,
+    );
   }
 
   /// Prompts to rename [entry] in the active directory.
-  static Future<void> promptRename(
-    BuildContext context,
-    WidgetRef ref,
-    FileEntry entry,
-  ) async {
+  ///
+  /// Returns `(serverId, parentDir, oldName, newName)` on success (`null` on cancel/error).
+  static Future<
+    ({String serverId, String parentDir, String oldName, String newName})?
+  >
+  promptRename(BuildContext context, WidgetRef ref, FileEntry entry) async {
     final strings = ref.read(appStringsProvider);
     final nextName = await showOrbisTextDialog(
       context: context,
@@ -129,8 +191,27 @@ abstract final class BrowserEntryActions {
       label: strings.l10n.newName,
       initial: entry.name,
     );
-    if (nextName == null || nextName.isEmpty || nextName == entry.name) return;
-    await ref.read(browserProvider.notifier).rename(entry, nextName);
+    final trimmed = nextName?.trim() ?? '';
+    if (trimmed.isEmpty || trimmed == entry.name || !context.mounted) {
+      return null;
+    }
+    final serverId = ref.read(activeServerIdProvider);
+    if (serverId == null) return null;
+    final fallbackDir = ref.read(browserProvider).path;
+    final rawParent = entry.path.isNotEmpty
+        ? p.posix.dirname(entry.path)
+        : fallbackDir;
+    final parentDir = (rawParent.isEmpty || rawParent == '.')
+        ? '/'
+        : normalizeBoundaryPath(rawParent);
+    final ok = await ref.read(browserProvider.notifier).rename(entry, trimmed);
+    if (!ok) return null;
+    return (
+      serverId: serverId,
+      parentDir: parentDir,
+      oldName: entry.name,
+      newName: trimmed,
+    );
   }
 
   /// Resolves any destination filename collisions interactively (Overwrite /
@@ -178,6 +259,7 @@ abstract final class BrowserEntryActions {
 
     // Phase 1: Probe conflicts across ALL parent directory groups upfront.
     final conflictByKey = <(String, String), TransferConflictInfo>{};
+    var preflightProbeFailed = false;
     for (final group in nonEmptyGroups) {
       try {
         final hits = await repo.probeTransferConflicts(
@@ -192,6 +274,7 @@ abstract final class BrowserEntryActions {
         }
       } catch (_) {
         // Fall back cleanly if a restricted remote denies preflight stat/listing.
+        preflightProbeFailed = true;
       }
     }
 
@@ -408,6 +491,7 @@ abstract final class BrowserEntryActions {
                 name,
               )),
               caseInsensitive: caseInsensitiveDst,
+              onProbeFailed: () => preflightProbeFailed = true,
             );
             occupiedDstNames.add(dstKey(dstName));
             resolvedItems.add(
@@ -428,6 +512,7 @@ abstract final class BrowserEntryActions {
       cancelled: false,
       skippedCount: skippedCount,
       groups: plannedByGroup,
+      preflightProbeFailed: preflightProbeFailed,
     );
   }
 
@@ -461,6 +546,9 @@ abstract final class BrowserEntryActions {
         dstServerId == kLocalServerId &&
         (Platform.isWindows || Platform.isMacOS);
 
+    final browserNotifier = ref.read(browserProvider.notifier);
+    final transferDrawerNotifier = ref.read(transferDrawerProvider.notifier);
+
     final plan = await _resolveBatchConflicts(
       context,
       ref,
@@ -486,26 +574,27 @@ abstract final class BrowserEntryActions {
         skippedCount: plan.skippedCount,
         queuedTasks: 0,
         hasError: false,
+        preflightProbeFailed: plan.preflightProbeFailed,
       );
     }
 
     // Phase 3: Execute every planned group now that all conflicts are resolved.
     var executedCount = 0;
     var queuedTasks = 0;
+    final executedGroups =
+        <({String srcDir, List<ResolvedTransferItem> items})>[];
     for (final groupPlan in plan.groups) {
-      final queued = await ref
-          .read(browserProvider.notifier)
-          .transferResolvedItemsTo(
-            srcServerId: srcServerId,
-            srcDir: groupPlan.srcDir,
-            dstServerId: dstServerId,
-            dstDir: dstDir,
-            items: groupPlan.items,
-            isMove: isMove,
-          );
+      final queued = await browserNotifier.transferResolvedItemsTo(
+        srcServerId: srcServerId,
+        srcDir: groupPlan.srcDir,
+        dstServerId: dstServerId,
+        dstDir: dstDir,
+        items: groupPlan.items,
+        isMove: isMove,
+      );
       if (queued < 0) {
         if (openTransferDrawer && queuedTasks > 0) {
-          ref.read(transferDrawerProvider.notifier).setOpen(true);
+          transferDrawerNotifier.setOpen(true);
         }
         return TransferConflictOutcome(
           cancelled: false,
@@ -513,13 +602,19 @@ abstract final class BrowserEntryActions {
           skippedCount: plan.skippedCount,
           queuedTasks: queuedTasks,
           hasError: true,
+          executedGroups: List.unmodifiable(executedGroups),
+          preflightProbeFailed: plan.preflightProbeFailed,
         );
       }
+      executedGroups.add((
+        srcDir: groupPlan.srcDir,
+        items: List<ResolvedTransferItem>.unmodifiable(groupPlan.items),
+      ));
       executedCount += groupPlan.items.length;
       queuedTasks += queued;
     }
     if (openTransferDrawer && queuedTasks > 0) {
-      ref.read(transferDrawerProvider.notifier).setOpen(true);
+      transferDrawerNotifier.setOpen(true);
     }
     return TransferConflictOutcome(
       cancelled: false,
@@ -527,6 +622,8 @@ abstract final class BrowserEntryActions {
       skippedCount: plan.skippedCount,
       queuedTasks: queuedTasks,
       hasError: false,
+      executedGroups: List.unmodifiable(executedGroups),
+      preflightProbeFailed: plan.preflightProbeFailed,
     );
   }
 
@@ -607,6 +704,7 @@ abstract final class BrowserEntryActions {
     required bool dstListingComplete,
     bool verifyInitialIfIncomplete = false,
     bool caseInsensitive = false,
+    VoidCallback? onProbeFailed,
   }) async {
     String keyOf(String s) => caseInsensitive ? s.toLowerCase() : s;
     var candidate = _deduplicateSuggestedRename(
@@ -641,6 +739,7 @@ abstract final class BrowserEntryActions {
           caseInsensitive: caseInsensitive,
         );
       } catch (_) {
+        onProbeFailed?.call();
         return candidate;
       }
     }
@@ -866,6 +965,15 @@ abstract final class BrowserEntryActions {
     String? dstServerIdOverride,
     String? dstDirOverride,
     bool openTransferDrawer = true,
+    bool suppressSuccessToast = false,
+    FutureOr<void> Function({
+      required String srcServerId,
+      required String dstServerId,
+      required String dstDir,
+      required bool isMove,
+      required TransferConflictOutcome outcome,
+    })?
+    onTransferSucceeded,
   }) async {
     final clip = ref.read(remoteClipboardProvider);
     final dstServerId = dstServerIdOverride ?? ref.read(activeServerIdProvider);
@@ -887,6 +995,8 @@ abstract final class BrowserEntryActions {
 
     final crossSite = clip.serverId != dstServerId;
     if (!context.mounted) return false;
+    final strings = ref.read(appStringsProvider);
+    final clipboardNotifier = ref.read(remoteClipboardProvider.notifier);
     final outcome = await transferGroupsWithConflictResolution(
       context,
       ref,
@@ -897,14 +1007,25 @@ abstract final class BrowserEntryActions {
       isMove: clip.isCut,
       openTransferDrawer: openTransferDrawer,
     );
-    if (outcome.cancelled || outcome.hasError) {
+    if (outcome.cancelled) {
+      return false;
+    }
+    if (outcome.hasError) {
+      if (outcome.executedCount > 0 && onTransferSucceeded != null) {
+        await onTransferSucceeded(
+          srcServerId: clip.serverId,
+          dstServerId: dstServerId,
+          dstDir: dstDir,
+          isMove: clip.isCut,
+          outcome: outcome,
+        );
+      }
       return false;
     }
     final executedCount = outcome.executedCount;
     final skippedCount = outcome.skippedCount;
     final queuedTasks = outcome.queuedTasks;
 
-    final strings = ref.read(appStringsProvider);
     if (executedCount == 0 && skippedCount > 0) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -917,9 +1038,18 @@ abstract final class BrowserEntryActions {
     }
 
     if (clip.isCut) {
-      ref.read(remoteClipboardProvider.notifier).clear();
+      clipboardNotifier.clear();
     }
-    if (context.mounted) {
+    if (onTransferSucceeded != null) {
+      await onTransferSucceeded(
+        srcServerId: clip.serverId,
+        dstServerId: dstServerId,
+        dstDir: dstDir,
+        isMove: clip.isCut,
+        outcome: outcome,
+      );
+    }
+    if (!suppressSuccessToast && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -946,6 +1076,16 @@ abstract final class BrowserEntryActions {
     String? srcDirOverride,
     bool openTransferDrawer = false,
     VoidCallback? onCompleted,
+    bool suppressSuccessToast = false,
+    FutureOr<void> Function({
+      required String srcServerId,
+      required String dstServerId,
+      required String dstServerName,
+      required String dstDir,
+      required bool isMove,
+      required TransferConflictOutcome outcome,
+    })?
+    onTransferSucceeded,
   }) async {
     final srcServerId = srcServerIdOverride ?? ref.read(activeServerIdProvider);
     if (srcServerId == null || targets.isEmpty) return;
@@ -984,39 +1124,66 @@ abstract final class BrowserEntryActions {
       return;
     }
     if (outcome.hasError) {
-      if (outcome.executedCount > 0) onCompleted?.call();
+      if (outcome.executedCount > 0) {
+        onCompleted?.call();
+        if (onTransferSucceeded != null) {
+          await onTransferSucceeded(
+            srcServerId: srcServerId,
+            dstServerId: choice.serverId,
+            dstServerName: choice.serverName,
+            dstDir: choice.dirPath,
+            isMove: !isCopy,
+            outcome: outcome,
+          );
+        }
+      }
       return;
     }
     final executedCount = outcome.executedCount;
     final skippedCount = outcome.skippedCount;
     final queuedTasks = outcome.queuedTasks;
     onCompleted?.call();
-    if (!context.mounted) return;
     if (executedCount == 0 && skippedCount > 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(strings.l10n.conflictAllSkipped(skippedCount))),
-      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(strings.l10n.conflictAllSkipped(skippedCount)),
+          ),
+        );
+      }
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          queuedTasks > 0
-              ? (strings.l10n.queuedTransferS(queuedTasks, choice.serverName))
-              : isCopy
-              ? (strings.l10n.copiedItemSTo(
-                  executedCount,
-                  choice.serverName,
-                  choice.dirPath,
-                ))
-              : (strings.l10n.movedItemSTo(
-                  executedCount,
-                  choice.serverName,
-                  choice.dirPath,
-                )),
+    if (onTransferSucceeded != null) {
+      await onTransferSucceeded(
+        srcServerId: srcServerId,
+        dstServerId: choice.serverId,
+        dstServerName: choice.serverName,
+        dstDir: choice.dirPath,
+        isMove: !isCopy,
+        outcome: outcome,
+      );
+    }
+    if (!suppressSuccessToast && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            queuedTasks > 0
+                ? (strings.l10n.queuedTransferS(queuedTasks, choice.serverName))
+                : isCopy
+                ? (strings.l10n.copiedItemSTo(
+                    executedCount,
+                    choice.serverName,
+                    choice.dirPath,
+                  ))
+                : (strings.l10n.movedItemSTo(
+                    executedCount,
+                    choice.serverName,
+                    choice.dirPath,
+                  )),
+          ),
         ),
-      ),
-    );
+      );
+    }
   }
 
   /// Opens the native multi-file picker and queues selected files for upload,

@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,8 +10,11 @@ import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
+import 'package:orbis/core/platform/shortcut_matcher.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
+import 'package:orbis/core/providers/local_openlist_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dart';
@@ -120,6 +125,7 @@ class DesktopFileViewport extends ConsumerStatefulWidget {
     required this.onItemActivate,
     required this.onItemContextMenu,
     required this.onBlankContextMenu,
+    this.onItemMiddleClick,
     this.focusedIndex,
     this.onKeyboardMoveFocus,
     this.onAcceptDrop,
@@ -237,6 +243,9 @@ class DesktopFileViewport extends ConsumerStatefulWidget {
   /// Shows blank-area context menu at [globalPosition].
   final ValueChanged<Offset> onBlankContextMenu;
 
+  /// Invoked when the user middle-clicks a directory entry (opens in new tab).
+  final ValueChanged<FileEntry>? onItemMiddleClick;
+
   /// Called when keyboard arrows / Home / End move focus inside the viewport.
   final void Function(int nextIndex, {required bool extendSelection})?
   onKeyboardMoveFocus;
@@ -256,7 +265,8 @@ class DesktopFileViewport extends ConsumerStatefulWidget {
 
 /// Public state for [DesktopFileViewport] so parent shells can query anchor
 /// positions or ensure a keyboard-focused item is scrolled into view.
-class DesktopFileViewportState extends ConsumerState<DesktopFileViewport> {
+class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
+    with SingleTickerProviderStateMixin {
   final Map<String, BuildContext> _itemContexts = <String, BuildContext>{};
   final GlobalKey _surfaceKey = GlobalKey();
   final ValueNotifier<({Object owner, DesktopDropDecision decision})?>
@@ -265,15 +275,182 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport> {
   bool _viewportFocused = false;
   bool _surfaceDropHovering = false;
   bool _surfaceDropIsMove = false;
+  bool _surfaceDropRejected = false;
   int _surfaceDropCount = 0;
   DesktopDragPayload? _surfaceTrackedPayload;
   double _lastViewportWidth = 0;
 
+  // Cross-pane-safe edge auto-scroll state (driven by DesktopDragSession).
+  Ticker? _autoScrollTicker;
+  Duration _lastAutoScrollElapsed = Duration.zero;
+  bool _rehitScheduled = false;
+  int _autoScrollLoadMoreRequestedCount = -1;
+
+  // Type-ahead quick-jump state (800ms sliding prefix window).
+  String _typeAheadBuffer = '';
+  Timer? _typeAheadTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    DesktopDragSession.globalPosition.addListener(_onGlobalDragPositionChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant DesktopFileViewport oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.state.path != widget.state.path ||
+        oldWidget.serverId != widget.serverId) {
+      _resetTypeAhead(notify: false);
+      _autoScrollLoadMoreRequestedCount = -1;
+    } else if (oldWidget.visibleEntries.length !=
+        widget.visibleEntries.length) {
+      _autoScrollLoadMoreRequestedCount = -1;
+    }
+  }
+
   @override
   void dispose() {
+    DesktopDragSession.globalPosition.removeListener(
+      _onGlobalDragPositionChanged,
+    );
+    _stopAutoScroll();
+    _autoScrollTicker?.dispose();
+    _autoScrollTicker = null;
+    _typeAheadTimer?.cancel();
+    _typeAheadTimer = null;
     _stopSurfaceTracking();
     _dragHoverFeedback.dispose();
     super.dispose();
+  }
+
+  void _resetTypeAhead({bool notify = true}) {
+    _typeAheadTimer?.cancel();
+    _typeAheadTimer = null;
+    if (_typeAheadBuffer.isEmpty) return;
+    if (notify && mounted) {
+      setState(() => _typeAheadBuffer = '');
+    } else {
+      _typeAheadBuffer = '';
+    }
+  }
+
+  double _computeEdgeAutoScrollVelocity(Offset? globalPos) {
+    if (globalPos == null || !widget.enableDragDrop) return 0;
+    final ctx = _surfaceKey.currentContext;
+    if (ctx == null || !ctx.mounted) return 0;
+    final box = ctx.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || !box.attached) return 0;
+    final local = box.globalToLocal(globalPos);
+    final size = box.size;
+    // Strictly require pointer inside THIS viewport's bounds so dragging near
+    // the edge of the opposite split pane never scrolls this viewport.
+    if (local.dx < 0 ||
+        local.dx > size.width ||
+        local.dy < 0 ||
+        local.dy > size.height) {
+      return 0;
+    }
+    final sc = widget.scrollController;
+    if (!sc.hasClients || sc.positions.length != 1) return 0;
+    final pos = sc.position;
+    final zone = math.min(48.0, size.height * 0.25);
+    if (zone <= 0) return 0;
+    if (local.dy < zone) {
+      if (pos.pixels <= pos.minScrollExtent + 0.1) return 0;
+      final ratio = (1.0 - local.dy / zone).clamp(0.0, 1.0);
+      return -(180.0 + 540.0 * ratio);
+    }
+    if (local.dy > size.height - zone) {
+      final atBottom = pos.pixels >= pos.maxScrollExtent - 0.1;
+      if (atBottom && !widget.showLoadMore) return 0;
+      final dist = (size.height - local.dy).clamp(0.0, zone);
+      final ratio = (1.0 - dist / zone).clamp(0.0, 1.0);
+      return 180.0 + 540.0 * ratio;
+    }
+    return 0;
+  }
+
+  void _onGlobalDragPositionChanged() {
+    if (!mounted) {
+      _stopAutoScroll();
+      return;
+    }
+    final vel = _computeEdgeAutoScrollVelocity(
+      DesktopDragSession.globalPosition.value,
+    );
+    if (vel != 0) {
+      _startAutoScroll();
+    } else {
+      _stopAutoScroll();
+    }
+  }
+
+  void _startAutoScroll() {
+    _autoScrollTicker ??= createTicker(_onAutoScrollTick);
+    if (!_autoScrollTicker!.isActive) {
+      _lastAutoScrollElapsed = Duration.zero;
+      _autoScrollTicker!.start();
+    }
+  }
+
+  void _stopAutoScroll() {
+    if (_autoScrollTicker?.isActive == true) {
+      _autoScrollTicker!.stop();
+    }
+    _lastAutoScrollElapsed = Duration.zero;
+  }
+
+  void _onAutoScrollTick(Duration elapsed) {
+    if (!mounted) {
+      _stopAutoScroll();
+      return;
+    }
+    final dt = _lastAutoScrollElapsed == Duration.zero
+        ? (1.0 / 60.0)
+        : ((elapsed - _lastAutoScrollElapsed).inMicroseconds / 1e6).clamp(
+            0.0,
+            0.05,
+          );
+    _lastAutoScrollElapsed = elapsed;
+
+    final vel = _computeEdgeAutoScrollVelocity(
+      DesktopDragSession.globalPosition.value,
+    );
+    if (vel == 0) {
+      _stopAutoScroll();
+      return;
+    }
+    final sc = widget.scrollController;
+    if (!sc.hasClients || sc.positions.length != 1) {
+      _stopAutoScroll();
+      return;
+    }
+    final pos = sc.position;
+    final target = (pos.pixels + vel * dt).clamp(
+      pos.minScrollExtent,
+      pos.maxScrollExtent,
+    );
+    if ((target - pos.pixels).abs() > 0.1) {
+      sc.jumpTo(target);
+      if (!_rehitScheduled) {
+        _rehitScheduled = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _rehitScheduled = false;
+          if (mounted) {
+            DesktopDragSession.requestRehitTest();
+          }
+        });
+      }
+    } else if (vel > 0 && widget.showLoadMore) {
+      if (!widget.state.isLoadingMore &&
+          _autoScrollLoadMoreRequestedCount != widget.visibleEntries.length) {
+        _autoScrollLoadMoreRequestedCount = widget.visibleEntries.length;
+        widget.onLoadMore();
+      }
+    } else {
+      _stopAutoScroll();
+    }
   }
 
   void _startSurfaceTracking(DesktopDragPayload payload) {
@@ -307,13 +484,17 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport> {
     DesktopDropDecision decision,
   ) {
     payload.reportHover(this, decision);
+    final nextRejected =
+        !decision.accepted && isHardDropRejection(decision.reason);
     if (mounted &&
         (_surfaceDropHovering != decision.accepted ||
             _surfaceDropIsMove != decision.isMove ||
+            _surfaceDropRejected != nextRejected ||
             _surfaceDropCount != payload.entries.length)) {
       setState(() {
         _surfaceDropHovering = decision.accepted;
         _surfaceDropIsMove = decision.isMove;
+        _surfaceDropRejected = nextRejected;
         _surfaceDropCount = payload.entries.length;
       });
     }
@@ -392,10 +573,9 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport> {
       const pad = 14.0;
       const spacing = 12.0;
       final usableW = _lastViewportWidth - pad * 2;
-      final crossAxisCount =
-          ((usableW + spacing) / (widget.gridTileExtent + spacing))
-              .ceil()
-              .clamp(1, 32);
+      final crossAxisCount = (usableW / (widget.gridTileExtent + spacing))
+          .ceil()
+          .clamp(1, 32);
       final tileWidth =
           (usableW - spacing * (crossAxisCount - 1)) / crossAxisCount;
       final tileHeight = tileWidth / 0.72;
@@ -417,9 +597,25 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport> {
     DesktopDragPayload payload,
     String dstDir, {
     AccountPermissions? dstPermsOverride,
+    bool? copyModifierPressed,
   }) {
     final dstSid = widget.serverId;
     if (dstSid == null) {
+      return const DesktopDropDecision(
+        accepted: false,
+        isMove: false,
+        reason: 'readonly',
+      );
+    }
+    if (dstSid == kLocalOpenListServerId &&
+        !ref.read(localOpenListProvider).isRunning) {
+      return const DesktopDropDecision(
+        accepted: false,
+        isMove: false,
+        reason: 'offline',
+      );
+    }
+    if (isWindowsVirtualLocalRoot(serverId: dstSid, path: dstDir)) {
       return const DesktopDropDecision(
         accepted: false,
         isMove: false,
@@ -441,9 +637,9 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport> {
       dstPerms: dstPerms,
       localRoots: ref.read(localRootsProvider),
       isAndroid: ref.read(isAndroidHostProvider),
-      copyModifierPressed: isDesktopCopyModifierPressed(
-        platform: Theme.of(context).platform,
-      ),
+      copyModifierPressed:
+          copyModifierPressed ??
+          isDesktopCopyModifierPressed(platform: Theme.of(context).platform),
     );
   }
 
@@ -485,6 +681,14 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport> {
         HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed;
     final isAlt = HardwareKeyboard.instance.isAltPressed;
+
+    // Escape clears active type-ahead prefix first without clearing selection.
+    if (event is KeyDownEvent &&
+        key == LogicalKeyboardKey.escape &&
+        _typeAheadBuffer.isNotEmpty) {
+      _resetTypeAhead();
+      return KeyEventResult.handled;
+    }
 
     // Context menu shortcut: Shift+F10 or dedicated ContextMenu key.
     if (event is KeyDownEvent &&
@@ -548,7 +752,71 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport> {
       }
     }
 
+    // Type-ahead quick jump (800ms sliding prefix window) when viewport holds
+    // primary focus and the pressed key does not collide with any File Manager shortcut.
+    if (event is KeyDownEvent &&
+        widget.viewportFocusNode.hasPrimaryFocus &&
+        !isCtrlOrMeta &&
+        !isAlt &&
+        widget.onKeyboardMoveFocus != null) {
+      final ch = event.character;
+      if (ch != null && ch.isNotEmpty) {
+        final code = ch.codeUnitAt(0);
+        final printable = _typeAheadBuffer.isEmpty
+            ? (code > 0x20 && code != 0x7F)
+            : (code >= 0x20 && code != 0x7F);
+        if (printable) {
+          final shortcuts = ref.read(appSettingsProvider).shortcuts;
+          for (final id in kFileManagerShortcutIds) {
+            final spec = shortcuts[id] ?? defaultAppShortcuts[id];
+            if (ShortcutMatcher.matchesEvent(event, spec)) {
+              return KeyEventResult.ignored;
+            }
+          }
+          final lowerCh = ch.toLowerCase();
+          final candidate = _typeAheadBuffer + lowerCh;
+          var matchedIdx = entries.indexWhere(
+            (e) => e.name.toLowerCase().startsWith(candidate),
+          );
+          var nextBuffer = candidate;
+          if (matchedIdx < 0 &&
+              _typeAheadBuffer.isNotEmpty &&
+              _isRepeatedUnit(candidate, lowerCh)) {
+            final start = ((widget.focusedIndex ?? -1) + 1) % entries.length;
+            for (var offset = 0; offset < entries.length; offset += 1) {
+              final idx = (start + offset) % entries.length;
+              if (entries[idx].name.toLowerCase().startsWith(lowerCh)) {
+                matchedIdx = idx;
+                break;
+              }
+            }
+            nextBuffer = lowerCh;
+          }
+          if (matchedIdx >= 0) {
+            widget.onKeyboardMoveFocus!(matchedIdx, extendSelection: false);
+            scrollIndexIntoView(matchedIdx, touchFriendly: touchFriendly);
+          }
+          _typeAheadTimer?.cancel();
+          _typeAheadTimer = Timer(const Duration(milliseconds: 800), () {
+            if (mounted) _resetTypeAhead();
+          });
+          setState(() => _typeAheadBuffer = nextBuffer);
+          return KeyEventResult.handled;
+        }
+      }
+    }
+
     return KeyEventResult.ignored;
+  }
+
+  static bool _isRepeatedUnit(String value, String unit) {
+    if (unit.isEmpty || value.isEmpty || value.length % unit.length != 0) {
+      return false;
+    }
+    for (var i = 0; i < value.length; i += unit.length) {
+      if (!value.startsWith(unit, i)) return false;
+    }
+    return true;
   }
 
   @override
@@ -619,6 +887,9 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport> {
       focusNode: widget.viewportFocusNode,
       autofocus: widget.autofocusViewport,
       onFocusChange: (focused) {
+        if (!focused) {
+          _resetTypeAhead();
+        }
         if (_viewportFocused != focused && mounted) {
           setState(() => _viewportFocused = focused);
         }
@@ -654,12 +925,13 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport> {
             key: _surfaceKey,
             behavior: HitTestBehavior.translucent,
             onTapDown: (_) {
-              if (!widget.viewportFocusNode.hasFocus) {
+              if (!widget.viewportFocusNode.hasPrimaryFocus) {
                 widget.viewportFocusNode.requestFocus();
               }
             },
             onSecondaryTapDown: (details) {
-              if (!widget.viewportFocusNode.hasFocus) {
+              if (DesktopDragCancelGuard.isSecondaryTapSuppressed) return;
+              if (!widget.viewportFocusNode.hasPrimaryFocus) {
                 widget.viewportFocusNode.requestFocus();
               }
               widget.onBlankContextMenu(details.globalPosition);
@@ -681,6 +953,51 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport> {
               context,
               strings: strings,
               child: surfaceBody,
+            );
+          }
+
+          if (_typeAheadBuffer.isNotEmpty) {
+            surfaceBody = Stack(
+              fit: StackFit.expand,
+              children: [
+                surfaceBody,
+                Positioned(
+                  right: 16,
+                  bottom: 16,
+                  child: IgnorePointer(
+                    child: AppTheme.frostedPanel(
+                      context,
+                      borderRadius: AppTheme.radiusMd,
+                      blurSigma: 14,
+                      elevated: true,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.keyboard_rounded,
+                              size: 14,
+                              color: scheme.primary,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              _typeAheadBuffer,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             );
           }
 
@@ -720,15 +1037,18 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport> {
     return DragTarget<DesktopDragPayload>(
       onWillAcceptWithDetails: (details) {
         final decision = _evaluateDropForDir(details.data, widget.state.path);
-        final track = decision.accepted || decision.canAcceptWithCopyModifier;
+        final track =
+            decision.accepted ||
+            decision.canAcceptWithCopyModifier ||
+            isHardDropRejection(decision.reason);
         if (track) {
           _startSurfaceTracking(details.data);
+          _applySurfaceDecision(details.data, decision);
         }
-        _applySurfaceDecision(details.data, decision);
         return track;
       },
       onMove: (details) {
-        _startSurfaceTracking(details.data);
+        if (_surfaceTrackedPayload == null) return;
         _applySurfaceDecision(
           details.data,
           _evaluateDropForDir(details.data, widget.state.path),
@@ -736,14 +1056,20 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport> {
       },
       onLeave: (_) {
         _stopSurfaceTracking();
-        if (_surfaceDropHovering && mounted) {
-          setState(() => _surfaceDropHovering = false);
+        if ((_surfaceDropHovering || _surfaceDropRejected) && mounted) {
+          setState(() {
+            _surfaceDropHovering = false;
+            _surfaceDropRejected = false;
+          });
         }
       },
       onAcceptWithDetails: (details) {
         _stopSurfaceTracking();
-        if (_surfaceDropHovering && mounted) {
-          setState(() => _surfaceDropHovering = false);
+        if ((_surfaceDropHovering || _surfaceDropRejected) && mounted) {
+          setState(() {
+            _surfaceDropHovering = false;
+            _surfaceDropRejected = false;
+          });
         }
         final decision = _evaluateDropForDir(details.data, widget.state.path);
         if (!decision.accepted) return;
@@ -756,7 +1082,29 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport> {
         );
       },
       builder: (context, _, _) {
-        if (!_surfaceDropHovering) return child;
+        if (!_surfaceDropHovering && !_surfaceDropRejected) return child;
+        if (_surfaceDropRejected) {
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              child,
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.error.withValues(alpha: 0.05),
+                      border: Border.all(
+                        color: scheme.error.withValues(alpha: 0.65),
+                        width: 2,
+                      ),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
         final accent = _surfaceDropIsMove ? scheme.primary : scheme.secondary;
         final onAccent = _surfaceDropIsMove
             ? scheme.onPrimary
@@ -947,11 +1295,13 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport> {
         serverId: widget.serverId!,
         strings: strings,
         compactCard: widget.viewMode == DesktopViewMode.grid,
-        evaluateDrop: (dragPayload, dstPerms) => _evaluateDropForDir(
-          dragPayload,
-          entry.path,
-          dstPermsOverride: dstPerms,
-        ),
+        evaluateDrop: (dragPayload, dstPerms, {copyModifierPressed}) =>
+            _evaluateDropForDir(
+              dragPayload,
+              entry.path,
+              dstPermsOverride: dstPerms,
+              copyModifierPressed: copyModifierPressed,
+            ),
         onAcceptDrop: (dragPayload, isMove) =>
             unawaited(widget.onAcceptDrop!(dragPayload, entry.path, isMove)),
         child: result,
@@ -998,31 +1348,37 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport> {
             final entry = entries[index];
             final isSelected = widget.selectedPaths.contains(entry.path);
             final isFocused = _viewportFocused && widget.focusedIndex == index;
-            final tile = GestureDetector(
-              onSecondaryTapDown: (details) {
-                if (!widget.viewportFocusNode.hasFocus) {
-                  widget.viewportFocusNode.requestFocus();
-                }
-                widget.onItemContextMenu(details.globalPosition, entry);
-              },
-              child: FileListTile(
-                entry: entry,
-                strings: strings,
-                tabular: true,
-                touchFriendly: touchFriendly,
-                sizeColumnWidth: sizeColWidth,
-                modifiedColumnWidth: modifiedColWidth,
-                selected: isSelected,
-                focused: isFocused,
-                canRequestFocus: false,
-                onTap: () {
-                  if (!widget.viewportFocusNode.hasFocus) {
+            final tile = DesktopMiddleClickDetector(
+              onMiddleClick: entry.isDir && widget.onItemMiddleClick != null
+                  ? () => widget.onItemMiddleClick!(entry)
+                  : null,
+              child: GestureDetector(
+                onSecondaryTapDown: (details) {
+                  if (DesktopDragCancelGuard.isSecondaryTapSuppressed) return;
+                  if (!widget.viewportFocusNode.hasPrimaryFocus) {
                     widget.viewportFocusNode.requestFocus();
                   }
-                  widget.onItemTap(index, entry);
+                  widget.onItemContextMenu(details.globalPosition, entry);
                 },
-                onActivate: () => widget.onItemActivate(entry),
-                onMorePressed: (pos) => widget.onItemContextMenu(pos, entry),
+                child: FileListTile(
+                  entry: entry,
+                  strings: strings,
+                  tabular: true,
+                  touchFriendly: touchFriendly,
+                  sizeColumnWidth: sizeColWidth,
+                  modifiedColumnWidth: modifiedColWidth,
+                  selected: isSelected,
+                  focused: isFocused,
+                  canRequestFocus: false,
+                  onTap: () {
+                    if (!widget.viewportFocusNode.hasPrimaryFocus) {
+                      widget.viewportFocusNode.requestFocus();
+                    }
+                    widget.onItemTap(index, entry);
+                  },
+                  onActivate: () => widget.onItemActivate(entry),
+                  onMorePressed: (pos) => widget.onItemContextMenu(pos, entry),
+                ),
               ),
             );
             return _wrapItemWithDragAndDrop(
@@ -1105,24 +1461,32 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport> {
               final isFocused =
                   _viewportFocused && widget.focusedIndex == index;
               final card = RepaintBoundary(
-                child: DesktopGridFileCard(
-                  entry: entry,
-                  serverId: widget.serverId,
-                  selected: isSelected,
-                  focused: isFocused,
-                  canRequestFocus: false,
-                  onTap: () {
-                    if (!widget.viewportFocusNode.hasFocus) {
-                      widget.viewportFocusNode.requestFocus();
-                    }
-                    widget.onItemTap(index, entry);
-                  },
-                  onSecondaryTapDown: (details) {
-                    if (!widget.viewportFocusNode.hasFocus) {
-                      widget.viewportFocusNode.requestFocus();
-                    }
-                    widget.onItemContextMenu(details.globalPosition, entry);
-                  },
+                child: DesktopMiddleClickDetector(
+                  onMiddleClick: entry.isDir && widget.onItemMiddleClick != null
+                      ? () => widget.onItemMiddleClick!(entry)
+                      : null,
+                  child: DesktopGridFileCard(
+                    entry: entry,
+                    serverId: widget.serverId,
+                    selected: isSelected,
+                    focused: isFocused,
+                    canRequestFocus: false,
+                    onTap: () {
+                      if (!widget.viewportFocusNode.hasPrimaryFocus) {
+                        widget.viewportFocusNode.requestFocus();
+                      }
+                      widget.onItemTap(index, entry);
+                    },
+                    onSecondaryTapDown: (details) {
+                      if (DesktopDragCancelGuard.isSecondaryTapSuppressed) {
+                        return;
+                      }
+                      if (!widget.viewportFocusNode.hasPrimaryFocus) {
+                        widget.viewportFocusNode.requestFocus();
+                      }
+                      widget.onItemContextMenu(details.globalPosition, entry);
+                    },
+                  ),
                 ),
               );
               return _wrapItemWithDragAndDrop(
@@ -1203,8 +1567,9 @@ class _DesktopFolderDropTarget extends ConsumerStatefulWidget {
   final bool compactCard;
   final DesktopDropDecision Function(
     DesktopDragPayload payload,
-    AccountPermissions? dstPerms,
-  )
+    AccountPermissions? dstPerms, {
+    bool? copyModifierPressed,
+  })
   evaluateDrop;
   final void Function(DesktopDragPayload payload, bool isMove) onAcceptDrop;
   final Widget child;
@@ -1218,19 +1583,52 @@ class _DesktopFolderDropTargetState
     extends ConsumerState<_DesktopFolderDropTarget> {
   bool _hovering = false;
   bool _hoverMove = true;
+  bool _hoverRejected = false;
+  bool _watchLocalPermsDuringDrag = false;
   DesktopDragPayload? _trackedPayload;
 
   @override
+  void initState() {
+    super.initState();
+    DesktopDragSession.isActive.addListener(_onDragSessionChanged);
+  }
+
+  @override
   void dispose() {
+    DesktopDragSession.isActive.removeListener(_onDragSessionChanged);
     _stopTracking();
     super.dispose();
   }
 
+  void _onDragSessionChanged() {
+    if (!mounted) return;
+    if (!DesktopDragSession.isActive.value &&
+        (_watchLocalPermsDuringDrag ||
+            _hovering ||
+            _hoverRejected ||
+            _trackedPayload != null)) {
+      _stopTracking();
+      setState(() {
+        _watchLocalPermsDuringDrag = false;
+        _hovering = false;
+        _hoverRejected = false;
+      });
+    }
+  }
+
   void _startTracking(DesktopDragPayload payload) {
-    if (_trackedPayload == null) {
+    final wasNull = _trackedPayload == null;
+    if (wasNull) {
       HardwareKeyboard.instance.addHandler(_onHardwareKey);
     }
     _trackedPayload = payload;
+    if (widget.serverId == kLocalServerId &&
+        !_watchLocalPermsDuringDrag &&
+        mounted) {
+      // Trigger lazy watch of local subfolder permissions and retain it for
+      // the remainder of the active drag session so re-entering never evicts it.
+      setState(() => _watchLocalPermsDuringDrag = true);
+    }
   }
 
   void _stopTracking() {
@@ -1257,11 +1655,16 @@ class _DesktopFolderDropTargetState
     DesktopDropDecision decision,
   ) {
     payload.reportHover(this, decision);
+    final nextRejected =
+        !decision.accepted && isHardDropRejection(decision.reason);
     if (mounted &&
-        (_hovering != decision.accepted || _hoverMove != decision.isMove)) {
+        (_hovering != decision.accepted ||
+            _hoverMove != decision.isMove ||
+            _hoverRejected != nextRejected)) {
       setState(() {
         _hovering = decision.accepted;
         _hoverMove = decision.isMove;
+        _hoverRejected = nextRejected;
       });
     }
   }
@@ -1280,8 +1683,43 @@ class _DesktopFolderDropTargetState
         .value;
   }
 
+  Future<void> _acceptAfterResolvingLocalPerms(
+    DesktopDragPayload payload, {
+    required bool copyModifierPressed,
+  }) async {
+    final key = (serverId: kLocalServerId, path: widget.folderEntry.path);
+    AccountPermissions resolved;
+    try {
+      resolved = await ref.read(pathPermissionsProvider(key).future);
+    } catch (_) {
+      resolved = loadingReadOnlyPermissions;
+    }
+    if (!mounted) return;
+    final decision = widget.evaluateDrop(
+      payload,
+      resolved,
+      copyModifierPressed: copyModifierPressed,
+    );
+    if (!decision.accepted) return;
+    widget.onAcceptDrop(payload, decision.isMove);
+  }
+
   @override
   Widget build(BuildContext context) {
+    if ((_trackedPayload != null || _watchLocalPermsDuringDrag) &&
+        widget.serverId == kLocalServerId) {
+      final key = (serverId: kLocalServerId, path: widget.folderEntry.path);
+      ref.watch(pathPermissionsProvider(key));
+      ref.listen<AsyncValue<AccountPermissions>>(pathPermissionsProvider(key), (
+        _,
+        next,
+      ) {
+        final payload = _trackedPayload;
+        if (payload != null && mounted && next.hasValue) {
+          _applyDecision(payload, widget.evaluateDrop(payload, next.value));
+        }
+      });
+    }
     final scheme = Theme.of(context).colorScheme;
     return DragTarget<DesktopDragPayload>(
       onWillAcceptWithDetails: (details) {
@@ -1289,15 +1727,20 @@ class _DesktopFolderDropTargetState
           details.data,
           _resolveFolderPerms(),
         );
-        final track = decision.accepted || decision.canAcceptWithCopyModifier;
+        // Occlude outer viewport DragTarget on hard rejections (readonly /
+        // self / descendant / offline) so dropping never falls through to parent.
+        final track =
+            decision.accepted ||
+            decision.canAcceptWithCopyModifier ||
+            isHardDropRejection(decision.reason);
         if (track) {
           _startTracking(details.data);
+          _applyDecision(details.data, decision);
         }
-        _applyDecision(details.data, decision);
         return track;
       },
       onMove: (details) {
-        _startTracking(details.data);
+        if (_trackedPayload == null) return;
         _applyDecision(
           details.data,
           widget.evaluateDrop(details.data, _resolveFolderPerms()),
@@ -1305,24 +1748,62 @@ class _DesktopFolderDropTargetState
       },
       onLeave: (_) {
         _stopTracking();
-        if (_hovering && mounted) {
-          setState(() => _hovering = false);
+        if ((_hovering || _hoverRejected) && mounted) {
+          setState(() {
+            _hovering = false;
+            _hoverRejected = false;
+          });
         }
       },
       onAcceptWithDetails: (details) {
         _stopTracking();
-        if (_hovering && mounted) {
-          setState(() => _hovering = false);
+        if ((_hovering || _hoverRejected) && mounted) {
+          setState(() {
+            _hovering = false;
+            _hoverRejected = false;
+          });
         }
-        final decision = widget.evaluateDrop(
-          details.data,
-          _resolveFolderPerms(),
-        );
+        final cachedPerms = _resolveFolderPerms();
+        if (widget.serverId == kLocalServerId && cachedPerms == null) {
+          final copyPressed = isDesktopCopyModifierPressed(
+            platform: Theme.of(context).platform,
+          );
+          unawaited(
+            _acceptAfterResolvingLocalPerms(
+              details.data,
+              copyModifierPressed: copyPressed,
+            ),
+          );
+          return;
+        }
+        final decision = widget.evaluateDrop(details.data, cachedPerms);
         if (!decision.accepted) return;
         widget.onAcceptDrop(details.data, decision.isMove);
       },
       builder: (context, _, _) {
-        if (!_hovering) return widget.child;
+        if (!_hovering && !_hoverRejected) return widget.child;
+        if (_hoverRejected) {
+          return Stack(
+            fit: StackFit.passthrough,
+            children: [
+              widget.child,
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.error.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                      border: Border.all(
+                        color: scheme.error.withValues(alpha: 0.78),
+                        width: 1.8,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
         final accent = _hoverMove ? scheme.primary : scheme.secondary;
         final onAccent = _hoverMove ? scheme.onPrimary : scheme.onSecondary;
         final hint = _hoverMove

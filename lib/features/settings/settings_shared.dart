@@ -140,7 +140,7 @@ class CollapsibleSettingsCard extends StatelessWidget {
               ),
               subtitle: Text(
                 subtitle,
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
@@ -155,7 +155,7 @@ class CollapsibleSettingsCard extends StatelessWidget {
   }
 }
 
-/// Localized labels for customizable Desktop File Manager shortcuts (16 actions).
+/// Localized labels for customizable Desktop File Manager shortcuts.
 Map<String, String> fileManagerShortcutLabels(AppStrings strings) =>
     <String, String>{
       'newTab': strings.l10n.newTab,
@@ -170,13 +170,15 @@ Map<String, String> fileManagerShortcutLabels(AppStrings strings) =>
       'rename': strings.l10n.rename,
       'delete': strings.l10n.deleteSelection,
       'selectAll': strings.l10n.selectAll2,
+      'undo': strings.l10n.shortcutUndo,
+      'redo': strings.l10n.shortcutRedo,
       'toggleViewMode': strings.l10n.toggleListGridView,
       'toggleSplitView': strings.l10n.toggleSplitView2,
       'toggleTransfers': strings.l10n.toggleTransferQueue,
       'toggleInspector': strings.l10n.toggleInspectorPane,
     };
 
-/// Localized labels for customizable Player shortcuts (14 actions).
+/// Localized labels for customizable Player shortcuts.
 Map<String, String> playerShortcutLabels(AppStrings strings) =>
     <String, String>{
       'playPause': strings.l10n.playPause,

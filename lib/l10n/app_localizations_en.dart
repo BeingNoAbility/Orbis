@@ -346,7 +346,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mouseShortcutsSummary =>
-      'Mouse side buttons: Back/Forward · Video double-click: Play/Pause · Right-click: Context menu';
+      'Mouse side buttons: Back/Forward · Middle-click: Open folder in new tab / Close tab · Esc/Right-click while dragging: Cancel drag · Video double-click: Play/Pause · Right-click: Context menu';
 
   @override
   String get resetShortcuts => 'Reset Defaults';
@@ -1982,8 +1982,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get systemDefault => 'System Default';
 
   @override
-  String get msg16FileManager14Player =>
-      '16 File Manager · 14 Player shortcuts (click any key to rebind)';
+  String shortcutsCountSummary(int fileManagerCount, int playerCount) {
+    return '$fileManagerCount File Manager · $playerCount Player shortcuts (click any key to rebind)';
+  }
 
   @override
   String get mouseGestures => 'Mouse Gestures';
@@ -3417,4 +3418,150 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get markdownUnsafeLinkBlocked => 'Blocked unsafe link';
+
+  @override
+  String get dragCancelHint => 'Esc or right-click to cancel';
+
+  @override
+  String get dragHoldCtrlWithCancelHint =>
+      'Hold Ctrl to copy · Esc / right-click to cancel';
+
+  @override
+  String get dragHoldOptionWithCancelHint =>
+      'Hold Option to copy · Esc / right-click to cancel';
+
+  @override
+  String get dragRejectedReadOnly => 'Read-only';
+
+  @override
+  String get dragRejectedSelfOrDescendant => 'Cannot move into itself';
+
+  @override
+  String get dragRejectedLocalEngineOffline => 'Local engine stopped';
+
+  @override
+  String get shortcutUndo => 'Undo file action';
+
+  @override
+  String get shortcutRedo => 'Redo file action';
+
+  @override
+  String get dragToResizeSplitPanes =>
+      'Drag to resize panes (double-click to reset)';
+
+  @override
+  String get undoAction => 'Undo';
+
+  @override
+  String get redoAction => 'Redo';
+
+  @override
+  String undoSucceededMove(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Undid move of $count items',
+      one: 'Undid move of 1 item',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String redoSucceededMove(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Redid move of $count items',
+      one: 'Redid move of 1 item',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String undoSucceededCopy(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Undid copy of $count files',
+      one: 'Undid copy of 1 file',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String redoSucceededCopy(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Redid copy of $count files',
+      one: 'Redid copy of 1 file',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String undoSucceededRename(Object name) {
+    return 'Restored name to \"$name\"';
+  }
+
+  @override
+  String redoSucceededRename(Object name) {
+    return 'Renamed to \"$name\" again';
+  }
+
+  @override
+  String undoSucceededCreateFolder(Object name) {
+    return 'Removed new folder \"$name\"';
+  }
+
+  @override
+  String redoSucceededCreateFolder(Object name) {
+    return 'Recreated folder \"$name\"';
+  }
+
+  @override
+  String createdFolderToast(Object name) {
+    return 'Created folder \"$name\"';
+  }
+
+  @override
+  String renamedItemToast(Object name) {
+    return 'Renamed to \"$name\"';
+  }
+
+  @override
+  String get undoFailedSourceMissing => 'Cannot undo: item no longer exists';
+
+  @override
+  String get redoFailedSourceMissing =>
+      'Cannot redo: source item no longer exists';
+
+  @override
+  String get undoFailedConflict => 'Cannot undo: target name already exists';
+
+  @override
+  String get redoFailedConflict => 'Cannot redo: target name already exists';
+
+  @override
+  String undoFailedFolderNotEmpty(Object name) {
+    return 'Cannot undo: folder \"$name\" is no longer empty';
+  }
+
+  @override
+  String get undoFailedModifiedExternally =>
+      'Cannot undo copy: file was modified externally';
+
+  @override
+  String get undoFailedPermissionDenied =>
+      'Cannot undo: destination is read-only or permission denied';
+
+  @override
+  String undoFailedGeneric(Object error) {
+    return 'Undo failed: $error';
+  }
+
+  @override
+  String redoFailedGeneric(Object error) {
+    return 'Redo failed: $error';
+  }
 }

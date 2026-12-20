@@ -33,6 +33,71 @@ extension _DesktopShellTabs on _DesktopShellState {
         .setDesktopColumnWidths(sizeWidth: 108, modifiedWidth: 172);
   }
 
+  void _resizeSplitRatio({
+    required double dx,
+    required double splitTotalWidth,
+    required double effectiveMin,
+  }) {
+    if (splitTotalWidth <= 0) return;
+    final maxPrimaryW = splitTotalWidth - effectiveMin;
+    if (maxPrimaryW <= effectiveMin) return;
+    // Derive current rendered width from the live drag ValueNotifier (not a
+    // frame-captured closure width) so multiple PointerMoveEvents within one
+    // frame accumulate without losing deltas, while clamping to effectiveMin
+    // eliminates narrow-window drag deadzones.
+    final currentRatio =
+        (_dragSplitRatio.value ??
+                ref.read(appSettingsProvider).desktopSplitRatio)
+            .clamp(0.25, 0.75);
+    final currentPrimaryW = (splitTotalWidth * currentRatio).clamp(
+      effectiveMin,
+      maxPrimaryW,
+    );
+    final nextPrimaryW = (currentPrimaryW + dx).clamp(
+      effectiveMin,
+      maxPrimaryW,
+    );
+    final nextRatio = (nextPrimaryW / splitTotalWidth).clamp(0.25, 0.75);
+    _dragSplitRatio.value = nextRatio;
+    _splitPersistTimer?.cancel();
+    _splitPersistTimer = Timer(const Duration(milliseconds: 220), () {
+      if (!mounted) return;
+      ref.read(appSettingsProvider.notifier).setDesktopSplitRatio(nextRatio);
+      _dragSplitRatio.value = null;
+    });
+  }
+
+  void _resetSplitRatio() {
+    _splitPersistTimer?.cancel();
+    _dragSplitRatio.value = null;
+    ref.read(appSettingsProvider.notifier).setDesktopSplitRatio(0.5);
+  }
+
+  void _invalidateNonActiveTabSnapshots(
+    String serverId,
+    Set<String> affectedDirs,
+  ) {
+    if (affectedDirs.isEmpty) return;
+    for (var i = 0; i < _tabs.length; i += 1) {
+      if (i == _activeTabIndex) continue;
+      final tab = _tabs[i];
+      if (tab.section != DesktopContentSection.files ||
+          tab.serverId != serverId ||
+          tab.snapshot == null) {
+        continue;
+      }
+      final tabNorm = normalizeBoundaryPath(tab.path);
+      final stale =
+          tab.snapshot!.isSearching ||
+          affectedDirs.any(
+            (dir) => dir == tabNorm || isPathWithinBoundary(tabNorm, dir),
+          );
+      if (stale) {
+        tab.snapshot = null;
+      }
+    }
+  }
+
   void _toggleTransferDrawer() {
     final opening = !ref.read(transferDrawerProvider);
     ref.read(transferDrawerProvider.notifier).setOpen(opening);
@@ -141,6 +206,7 @@ extension _DesktopShellTabs on _DesktopShellState {
   }
 
   void _openNewTab() {
+    DesktopDragSession.cancelActiveDrag();
     _captureActiveTabState();
     final preferredSid = _activeTab.section == DesktopContentSection.files
         ? (_activeTab.serverId ?? ref.read(activeServerIdProvider))
@@ -153,14 +219,19 @@ extension _DesktopShellTabs on _DesktopShellState {
             isAndroid: ref.read(isAndroidHostProvider),
           )
         : '/';
-    _updateState(() {
-      _tabs.add(
+    final newTab =
         DesktopBrowserTab(
-          id: _nextTabId++,
-          serverId: targetServerId,
-          path: targetPath,
-        ),
-      );
+            id: _nextTabId++,
+            serverId: targetServerId,
+            path: targetPath,
+          )
+          ..trackedNavEntry = DesktopNavEntry(
+            section: DesktopContentSection.files,
+            serverId: targetServerId,
+            path: targetPath,
+          );
+    _updateState(() {
+      _tabs.add(newTab);
       _activeTabIndex = _tabs.length - 1;
       _search.clear();
       _lastPath = targetPath;
@@ -178,8 +249,52 @@ extension _DesktopShellTabs on _DesktopShellState {
     ref.read(browserProvider.notifier).navigateTo(targetPath);
   }
 
+  void _openFolderInNewTab({required String serverId, required String path}) {
+    DesktopDragSession.cancelActiveDrag();
+    _captureActiveTabState();
+    final targetServerId = _resolveValidServerId(serverId);
+    final targetPath = targetServerId == serverId
+        ? normalizeBoundaryPath(path)
+        : (targetServerId == null
+              ? '/'
+              : defaultRootPathForServer(
+                  serverId: targetServerId,
+                  localRoots: ref.read(localRootsProvider),
+                  isAndroid: ref.read(isAndroidHostProvider),
+                ));
+    final newTab =
+        DesktopBrowserTab(
+            id: _nextTabId++,
+            serverId: targetServerId,
+            path: targetPath,
+          )
+          ..trackedNavEntry = DesktopNavEntry(
+            section: DesktopContentSection.files,
+            serverId: targetServerId,
+            path: targetPath,
+          );
+    _updateState(() {
+      _tabs.add(newTab);
+      _activeTabIndex = _tabs.length - 1;
+      _search.clear();
+      _lastPath = targetPath;
+    });
+    final currentSid = ref.read(activeServerIdProvider);
+    if (targetServerId != null && targetServerId != currentSid) {
+      _restoringTabServer = true;
+      try {
+        ref.read(browserProvider.notifier).suppressNextServerAutoLoad();
+        ref.read(activeServerIdProvider.notifier).select(targetServerId);
+      } finally {
+        _restoringTabServer = false;
+      }
+    }
+    unawaited(ref.read(browserProvider.notifier).navigateTo(targetPath));
+  }
+
   void _switchTab(int index) {
     if (index < 0 || index >= _tabs.length || index == _activeTabIndex) return;
+    DesktopDragSession.cancelActiveDrag();
     _captureActiveTabState();
     _updateState(() => _activeTabIndex = index);
     _restoreActiveTabState();
@@ -187,6 +302,7 @@ extension _DesktopShellTabs on _DesktopShellState {
 
   void _closeTab(int index) {
     if (_tabs.length <= 1 || index < 0 || index >= _tabs.length) return;
+    DesktopDragSession.cancelActiveDrag();
     final wasActive = index == _activeTabIndex;
     if (!wasActive) {
       _captureActiveTabState();
@@ -433,6 +549,7 @@ extension _DesktopShellTabs on _DesktopShellState {
   }
 
   void _openSection(DesktopContentSection next) {
+    DesktopDragSession.cancelActiveDrag();
     if (next == DesktopContentSection.files) {
       final sid = _activeTab.serverId ?? ref.read(activeServerIdProvider);
       final path = _activeTab.path.isNotEmpty ? _activeTab.path : '/';
