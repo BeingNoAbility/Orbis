@@ -37,6 +37,7 @@
 - [ ] **Android 系统分享直传（`ACTION_SEND` / `ACTION_SEND_MULTIPLE`）与移动端文件夹上传**：支持从其他 App 直接分享文件上传至 Orbis，并补齐移动端递归文件夹上传。
 - [ ] **Android TV「继续观看」卡片视觉升级**：在播放进度落库时记录 `cover_path` / `thumb_url`（避免冷启动目录探测风暴），补齐海报缩略图与右侧渐隐遮罩。
 - [ ] **零遥测手动「检查更新」（GitHub Releases）与桌面 2D 网格方向键导航**：为侧载手机、TV 与桌面用户提供手动版本检测闭环，并补齐网格视图键盘方向导航。
+- [ ] **桌面端跟进上游新版 `libmpv`（零维护成本升级）**：暂不自编译或 Fork `media_kit`，持续关注上游 `media_kit` / `media_kit_libs_*` 发版（如 Windows 迁至原生共享 D3D11 纹理 + mpv 0.42 的 PR #1481，以及 macOS `libmpv-darwin-build` 升级），待上游正式发布后通过依赖升级直接同步；同步择机将 Linux Release 构建机从 `ubuntu-22.04`（`libmpv.so.1` / mpv 0.34.1）升至 `ubuntu-24.04`（`libmpv.so.2` / mpv 0.37+）。
 
 ---
 
