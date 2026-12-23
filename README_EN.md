@@ -12,6 +12,7 @@ Available for **Windows · macOS · Linux · Android Phone / Tablet · iOS · An
 
 [![GitHub Releases](https://img.shields.io/github/v/release/BeingNoAbility/Orbis?style=flat-square&color=137CF5&label=Download)](https://github.com/BeingNoAbility/Orbis/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-0EA5E9?style=flat-square)](LICENSE)
+[![Sponsor on Ko-fi](https://img.shields.io/badge/Sponsor-Ko--fi-FF5E5B?style=flat-square&logo=ko-fi&logoColor=white)](https://ko-fi.com/beingnoability)
 [![Sponsor on Afdian](https://img.shields.io/badge/Sponsor-Afdian-946CE6?style=flat-square)](https://afdian.com/a/BeingNoAbility)
 
 </div>
@@ -118,7 +119,7 @@ Download prebuilt packages from [GitHub Releases](https://github.com/BeingNoAbil
 
 ## Support & Sponsorship
 
-If Orbis helps with your daily file management or home cinema workflow, consider starring the repository or sponsoring ongoing development on [Afdian](https://afdian.com/a/BeingNoAbility).
+If Orbis helps with your daily file management or home cinema workflow, consider starring the repository or sponsoring ongoing development on [Ko-fi](https://ko-fi.com/beingnoability) or [Afdian](https://afdian.com/a/BeingNoAbility).
 
 ## License
 
