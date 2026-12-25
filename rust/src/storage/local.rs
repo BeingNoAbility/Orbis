@@ -1070,7 +1070,7 @@ impl StorageProvider for LocalStorageProvider {
                 // Case-only rename on a case-insensitive filesystem (NTFS/APFS/exFAT/Android FUSE):
                 // hop through a unique sibling temp name so the new casing sticks.
                 let tmp = unique_sibling_path(&dst, "case");
-                std::fs::rename(&src, &tmp).map_err(&map_rename_err)?;
+                std::fs::rename(&src, &tmp).map_err(map_rename_err)?;
                 if let Err(e) = std::fs::rename(&tmp, &dst) {
                     let _ = std::fs::rename(&tmp, &src);
                     return Err(map_rename_err(e));
@@ -1210,7 +1210,7 @@ impl StorageProvider for LocalStorageProvider {
                         )),
                     };
                     let tmp = unique_sibling_path(&dst, "case");
-                    std::fs::rename(&src, &tmp).map_err(&map_rename_err)?;
+                    std::fs::rename(&src, &tmp).map_err(map_rename_err)?;
                     if let Err(e) = std::fs::rename(&tmp, &dst) {
                         let _ = std::fs::rename(&tmp, &src);
                         return Err(map_rename_err(e));
