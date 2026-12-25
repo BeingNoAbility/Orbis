@@ -22,6 +22,6 @@ python3 tool/mutation_test/run_rust_mutations.py
 dart run tool/mutation_test/run_mutations.dart --jobs=4
 
 ## Android & Release Scripts
-cd android && ./gradlew :app:compileGithubReleaseKotlin :app:compilePlayReleaseKotlin :app:lintGithubRelease :app:lintPlayRelease :app:testGithubDebugUnitTest :app:testPlayDebugUnitTest --no-daemon
+flutter build apk --config-only --flavor github && (cd android && ./gradlew :app:compileGithubReleaseKotlin :app:compilePlayReleaseKotlin :app:lintGithubRelease :app:lintPlayRelease :app:testGithubDebugUnitTest :app:testPlayDebugUnitTest -x :rust_lib_orbis:cargokitCargoBuildRust_lib_orbisRelease -x :rust_lib_orbis:cargokitCargoBuildRust_lib_orbisDebug --no-daemon)
 python3 -m unittest discover -s scripts -p 'test_*.py'
 python3 scripts/verify_android_16kb.py <apk-or-aab...>

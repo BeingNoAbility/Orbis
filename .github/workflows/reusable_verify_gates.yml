@@ -200,6 +200,8 @@ jobs:
           :app:lintPlayRelease
           :app:testGithubDebugUnitTest
           :app:testPlayDebugUnitTest
+          -x :rust_lib_orbis:cargokitCargoBuildRust_lib_orbisRelease
+          -x :rust_lib_orbis:cargokitCargoBuildRust_lib_orbisDebug
           --no-daemon
 
   windows-verify:
