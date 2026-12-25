@@ -1,5 +1,5 @@
-//! Child process spawning, graceful shutdown, env-only admin password initialization,
-//! version probing, and line-bounded stdout/stderr log collection.
+//! Child process spawning, graceful shutdown, env-only bootstrap password passing,
+//! `admin random` password reset, version probing, and redacted bounded log collection.
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use std::path::Path;
@@ -16,6 +16,8 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use tokio::sync::Mutex;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+use zeroize::Zeroizing;
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use super::status::SidecarRuntime;
@@ -64,12 +66,76 @@ pub fn extract_version_from_output(output: &str) -> Option<String> {
     None
 }
 
+/// Strips ANSI CSI escape sequences (e.g. `\x1b[32m`, `\x1b[0m`) from CLI output.
+fn strip_ansi_codes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                let _ = chars.next();
+                for seq_ch in chars.by_ref() {
+                    if ('@'..='~').contains(&seq_ch) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Parses the generated admin password from `openlist admin random` output
+/// (tolerating ANSI color codes and optional logrus prefixes).
+pub fn parse_admin_random_password(output: &str) -> Option<String> {
+    let cleaned = strip_ansi_codes(output);
+    let mut found: Option<String> = None;
+    for line in cleaned.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        let Some(idx) = lower.find("password:") else {
+            continue;
+        };
+        let value_start = idx.saturating_add("password:".len());
+        let Some(rest) = trimmed.get(value_start..) else {
+            continue;
+        };
+        if let Some(token) = rest.split_whitespace().next() {
+            if !token.is_empty() && token != "***" {
+                found = Some(token.to_string());
+            }
+        }
+    }
+    found
+}
+
+/// Redacts an optional bootstrap secret and any OpenList `"initial password is: ..."`
+/// stdout banner from a log line before storing it in the in-memory ring buffer.
+pub fn redact_log_line(line: &str, secret: Option<&str>) -> String {
+    let mut out = match secret {
+        Some(sec) if !sec.is_empty() => line.replace(sec, "***"),
+        _ => line.to_string(),
+    };
+    const MARKER: &str = "initial password is:";
+    let lower = out.to_ascii_lowercase();
+    if let Some(idx) = lower.find(MARKER) {
+        let prefix_end = idx.saturating_add(MARKER.len());
+        if let Some(prefix) = out.get(..prefix_end) {
+            out = format!("{prefix} ***");
+        }
+    }
+    out
+}
+
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(super) fn spawn_server_process(
     bin: &Path,
     data_dir: &Path,
     root_dir: &Path,
     port: u16,
+    initial_admin_password: Option<&str>,
 ) -> CoreResult<RunningProcess> {
     let mut cmd = Command::new(bin);
     cmd.arg("server")
@@ -81,6 +147,9 @@ pub(super) fn spawn_server_process(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    if let Some(pwd) = initial_admin_password.filter(|p| !p.is_empty()) {
+        cmd.env("OPENLIST_ADMIN_PASSWORD", pwd);
+    }
 
     #[cfg(target_os = "windows")]
     {
@@ -151,17 +220,16 @@ pub(super) async fn probe_binary_version(bin: &Path) -> CoreResult<String> {
     Ok(extract_version_from_output(&combined).unwrap_or_else(|| "installed".to_string()))
 }
 
-/// Initializes or updates OpenList's admin password strictly via the
-/// `OPENLIST_ADMIN_PASSWORD` environment variable (never exposing the secret in CLI argv).
+/// Resets OpenList's `admin` password via `openlist admin random --data <dir> --log-std`
+/// (zero secret in CLI argv) and returns the parsed generated password.
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(super) async fn run_admin_set(bin: &Path, data_dir: &Path, password: &str) -> CoreResult<()> {
+pub(super) async fn run_admin_random(bin: &Path, data_dir: &Path) -> CoreResult<String> {
     let mut cmd = Command::new(bin);
     cmd.arg("admin")
-        .arg("set")
+        .arg("random")
         .arg("--data")
         .arg(data_dir)
         .arg("--log-std")
-        .env("OPENLIST_ADMIN_PASSWORD", password)
         .kill_on_drop(true)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -176,30 +244,34 @@ pub(super) async fn run_admin_set(bin: &Path, data_dir: &Path, password: &str) -
     }
     let out = tokio::time::timeout(Duration::from_secs(20), cmd.output())
         .await
-        .map_err(|_| CoreError::Io("timed out initializing OpenList admin password".to_string()))?
-        .map_err(|e| CoreError::Io(format!("failed running `openlist admin set`: {e}")))?;
-    let err_txt = String::from_utf8_lossy(&out.stderr);
+        .map_err(|_| CoreError::Io("timed out resetting OpenList admin password".to_string()))?
+        .map_err(|e| CoreError::Io(format!("failed running `openlist admin random`: {e}")))?;
     let out_txt = String::from_utf8_lossy(&out.stdout);
-    let combined = format!("{err_txt} {out_txt}");
+    let err_txt = String::from_utf8_lossy(&out.stderr);
+    let combined = format!("{out_txt}\n{err_txt}");
     if !out.status.success() || combined.contains("failed get admin user") {
-        let sanitized = if password.is_empty() {
-            combined.trim().to_string()
-        } else {
-            combined.replace(password, "***").trim().to_string()
-        };
+        let sanitized = redact_log_line(&strip_ansi_codes(&combined), None);
         return Err(CoreError::Io(format!(
-            "openlist admin set failed ({}): {sanitized}",
+            "openlist admin random failed ({}): {}",
             out.status,
+            sanitized.trim()
         )));
     }
-    Ok(())
+    parse_admin_random_password(&combined).ok_or_else(|| {
+        CoreError::Io(
+            "openlist admin random succeeded but did not print a password line".to_string(),
+        )
+    })
 }
 
 /// Collects stdout/stderr log lines into the bounded ring buffer, capping each
-/// individual line at 64 KiB so a runaway child process cannot cause OOM.
+/// individual line at 64 KiB and redacting any bootstrap admin secret before storage.
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(super) fn spawn_log_reader<R>(state: Arc<Mutex<SidecarRuntime>>, reader: R)
-where
+pub(super) fn spawn_log_reader<R>(
+    state: Arc<Mutex<SidecarRuntime>>,
+    reader: R,
+    redact_secret: Option<Arc<Zeroizing<String>>>,
+) where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
     tokio::spawn(async move {
@@ -244,10 +316,12 @@ where
             if cleaned.is_empty() {
                 continue;
             }
+            let secret_ref = redact_secret.as_deref().map(|s| s.as_str());
+            let sanitized = redact_log_line(cleaned, secret_ref);
             let entry = if discarded {
-                format!("{cleaned} [truncated]")
+                format!("{sanitized} [truncated]")
             } else {
-                cleaned.to_string()
+                sanitized
             };
             let mut guard = state.lock().await;
             guard.logs.push_back(entry);

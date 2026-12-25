@@ -9,7 +9,8 @@ use md5::{Digest, Md5};
 use rust_lib_orbis::models::{infer_mime_type, LocalOpenListConfigPatch, SidecarPhase};
 use rust_lib_orbis::sidecar::{
     apply_mirror_prefix, extract_version_from_output, find_available_port, generate_admin_password,
-    parse_md5_for_asset, patch_openlist_config, release_asset_name, SidecarManager,
+    parse_admin_random_password, parse_md5_for_asset, patch_openlist_config, redact_log_line,
+    release_asset_name, SidecarManager,
 };
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -124,10 +125,47 @@ fn find_available_port_skips_occupied_port() {
     drop(listener);
 }
 
+#[test]
+fn parse_admin_random_password_and_redact_log_line_handle_real_openlist_formats() {
+    let ansi_output = "\x1b[36mINFO\x1b[0m[2026-12-26 02:15:00] admin user has been updated:\n\
+        username: admin\n\
+        \x1b[32mpassword:\x1b[0m AbC123XyZ987\r\n";
+    assert_eq!(
+        parse_admin_random_password(ansi_output).as_deref(),
+        Some("AbC123XyZ987")
+    );
+
+    let prefixed_output =
+        "INFO[2026-12-26] username: admin\nINFO[2026-12-26] password:   SecRet456  \n";
+    assert_eq!(
+        parse_admin_random_password(prefixed_output).as_deref(),
+        Some("SecRet456")
+    );
+    assert!(parse_admin_random_password("admin user updated without secret").is_none());
+
+    let banner = "INFO[2026-12-26] Successfully created the admin user and the initial password is: TopSecretPwd99";
+    let redacted = redact_log_line(banner, Some("TopSecretPwd99"));
+    assert!(!redacted.contains("TopSecretPwd99"));
+    assert!(redacted.ends_with("initial password is: ***"));
+
+    // Defense in depth: marker tail is redacted even without an explicit secret match.
+    let redacted_no_secret = redact_log_line(banner, None);
+    assert!(!redacted_no_secret.contains("TopSecretPwd99"));
+    assert!(redacted_no_secret.ends_with("initial password is: ***"));
+
+    assert_eq!(
+        redact_log_line(
+            "start HTTP server @ 127.0.0.1:15244",
+            Some("TopSecretPwd99")
+        ),
+        "start HTTP server @ 127.0.0.1:15244"
+    );
+}
+
 #[cfg(unix)]
 fn build_mock_openlist_script() -> String {
     r#"#!/usr/bin/env python3
-import http.server, json, os, signal, socketserver, sys
+import http.server, json, os, secrets, signal, socketserver, string, sys
 
 args = sys.argv[1:]
 if not args:
@@ -139,39 +177,71 @@ def get_data_dir():
             return args[i + 1]
     return "data"
 
+def ensure_config(data_dir):
+    cfg_path = os.path.join(data_dir, "config.json")
+    cfg = {}
+    if os.path.exists(cfg_path):
+        with open(cfg_path) as f:
+            cfg = json.load(f)
+    cfg.setdefault("jwt_secret", "preserve-me")
+    scheme = cfg.setdefault("scheme", {})
+    scheme.setdefault("address", "0.0.0.0")
+    scheme.setdefault("http_port", 5244)
+    scheme.setdefault("https_port", -1)
+    with open(cfg_path, "w") as f:
+        json.dump(cfg, f)
+    return cfg
+
 if args[0] == "version":
     print("Built At: 2026-12-07")
     print("Version: v4.2.10-mock")
     sys.exit(0)
 
+# Real openlist v4.2.10 `admin set` requires a positional password argument and NEVER reads
+# OPENLIST_ADMIN_PASSWORD; reject any regression that invokes `admin set` without it.
 if args[0] == "admin" and len(args) >= 2 and args[1] == "set":
-    pwd = os.environ.get("OPENLIST_ADMIN_PASSWORD", "")
-    if not pwd:
-        sys.stderr.write("missing OPENLIST_ADMIN_PASSWORD env var\n")
-        sys.exit(2)
-    # Security invariant: password must NEVER be passed via argv (visible in ps/proc).
-    if pwd in args:
+    sys.stderr.write("Error: Please enter the new password\n")
+    sys.exit(1)
+
+if args[0] == "admin" and len(args) >= 2 and args[1] == "random":
+    # Security invariant: zero secret passed via argv.
+    data_dir = get_data_dir()
+    allowed = {"admin", "random", "--data", data_dir, "--log-std"}
+    if any(a not in allowed for a in args):
+        sys.stderr.write(f"unexpected argv for admin random: {args}\n")
+        sys.exit(3)
+    os.makedirs(data_dir, exist_ok=True)
+    alphabet = string.ascii_letters + string.digits
+    new_pwd = "".join(secrets.choice(alphabet) for _ in range(16))
+    with open(os.path.join(data_dir, "data.db"), "w") as f:
+        f.write(new_pwd)
+    ensure_config(data_dir)
+    print("\x1b[36mINFO\x1b[0m[2026-12-26] admin user has been updated:", flush=True)
+    print("username: admin", flush=True)
+    print(f"\x1b[32mpassword:\x1b[0m {new_pwd}", flush=True)
+    sys.exit(0)
+
+if args[0] == "server":
+    env_pwd = os.environ.get("OPENLIST_ADMIN_PASSWORD", "")
+    # Security invariant: password must NEVER appear in argv (visible in ps/proc).
+    if env_pwd and env_pwd in args:
         sys.stderr.write("secret leaked into argv\n")
         sys.exit(3)
     data_dir = get_data_dir()
     os.makedirs(data_dir, exist_ok=True)
-    with open(os.path.join(data_dir, "data.db"), "w") as f:
-        f.write(pwd)
-    cfg_path = os.path.join(data_dir, "config.json")
-    if not os.path.exists(cfg_path):
-        with open(cfg_path, "w") as f:
-            json.dump({
-                "jwt_secret": "preserve-me",
-                "scheme": {"address": "0.0.0.0", "http_port": 5244, "https_port": -1}
-            }, f)
-    print("admin password updated", flush=True)
-    sys.exit(0)
-
-if args[0] == "server":
-    data_dir = get_data_dir()
-    cfg_path = os.path.join(data_dir, "config.json")
-    with open(cfg_path) as f:
-        cfg = json.load(f)
+    cfg = ensure_config(data_dir)
+    db_path = os.path.join(data_dir, "data.db")
+    # Real openlist v4.2.10 consumes OPENLIST_ADMIN_PASSWORD only when data.db does not exist.
+    if not os.path.exists(db_path):
+        if not env_pwd:
+            sys.stderr.write("missing OPENLIST_ADMIN_PASSWORD for fresh bootstrap\n")
+            sys.exit(2)
+        with open(db_path, "w") as f:
+            f.write(env_pwd)
+        print(
+            f"INFO[2026-12-26] Successfully created the admin user and the initial password is: {env_pwd}",
+            flush=True,
+        )
     addr = cfg["scheme"]["address"]
     port = int(cfg["scheme"]["http_port"])
 
@@ -338,6 +408,31 @@ async fn sidecar_full_lifecycle_install_md5_start_lan_reset_stop_and_import() {
         .initial_admin_password
         .expect("first start must bootstrap a random admin password");
     assert_eq!(init_pwd.len(), 20);
+    let db_path = Path::new(&started.status.data_dir).join("data.db");
+    assert_eq!(std::fs::read_to_string(&db_path).unwrap(), init_pwd);
+
+    // Wait briefly for stdout log reader and assert the initial password banner is redacted.
+    let mut saw_redacted_banner = false;
+    for _ in 0..20 {
+        let logs = mgr.status().await.recent_logs;
+        assert!(
+            logs.iter().all(|line| !line.contains(&init_pwd)),
+            "initial admin password leaked into sidecar log buffer: {logs:?}"
+        );
+        if logs
+            .iter()
+            .any(|line| line.contains("initial password is: ***"))
+        {
+            saw_redacted_banner = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(
+        saw_redacted_banner,
+        "expected redacted initial password banner in sidecar logs"
+    );
+
     // Verify config.json preserved sentinel jwt_secret while patching address & port.
     let cfg_json: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(Path::new(&started.status.data_dir).join("config.json")).unwrap(),
@@ -361,10 +456,11 @@ async fn sidecar_full_lifecycle_install_md5_start_lan_reset_stop_and_import() {
     assert!(lan_status.bind_lan);
     assert!(lan_status.lan_url.starts_with("http://"));
 
-    // Reset admin password while running -> fresh password & stays running.
+    // Reset admin password while running -> `openlist admin random` (zero argv secret).
     let reset_pwd = mgr.reset_admin_password().await.unwrap();
-    assert_eq!(reset_pwd.len(), 20);
+    assert!(!reset_pwd.is_empty());
     assert_ne!(reset_pwd, init_pwd);
+    assert_eq!(std::fs::read_to_string(&db_path).unwrap(), reset_pwd);
     assert_eq!(mgr.status().await.phase, SidecarPhase::Running);
 
     // Stop cleanly -> port immediately released (no orphan process).
@@ -374,6 +470,32 @@ async fn sidecar_full_lifecycle_install_md5_start_lan_reset_stop_and_import() {
         std::net::TcpListener::bind(("127.0.0.1", free_port)).is_ok(),
         "port {free_port} must be released after stop()"
     );
+
+    // Edge case: `!meta.initialized && db_exists` recovers cleanly via `admin random`.
+    std::fs::remove_file(root.path().join("sidecar_meta.json")).unwrap();
+    let recovered_mgr = SidecarManager::with_release_endpoints(
+        root.path().to_path_buf(),
+        http.clone(),
+        good_server.uri(),
+        format!("{}/dl", good_server.uri()),
+    );
+    recovered_mgr
+        .update_config(LocalOpenListConfigPatch {
+            preferred_port: Some(i32::from(free_port)),
+            bind_lan: Some(false),
+            auto_start: Some(false),
+            mirror_prefix: None,
+        })
+        .await
+        .unwrap();
+    let recovered = recovered_mgr.start().await.unwrap();
+    assert_eq!(recovered.status.phase, SidecarPhase::Running);
+    let recovered_pwd = recovered
+        .initial_admin_password
+        .expect("uninitialized existing DB must rotate admin password via admin random");
+    assert_ne!(recovered_pwd, reset_pwd);
+    assert_eq!(std::fs::read_to_string(&db_path).unwrap(), recovered_pwd);
+    let _ = recovered_mgr.stop().await.unwrap();
 
     // Import from local .zip archive works cleanly.
     let zip_path = root.path().join("manual-openlist.zip");

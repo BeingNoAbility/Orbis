@@ -19,7 +19,7 @@ mod status;
 pub use config::{
     find_available_port, find_available_port_on, generate_admin_password, patch_openlist_config,
 };
-pub use process::extract_version_from_output;
+pub use process::{extract_version_from_output, parse_admin_random_password, redact_log_line};
 pub use release::{
     apply_mirror_prefix, parse_md5_for_asset, parse_sha256_for_asset, release_asset_name,
 };
@@ -43,6 +43,7 @@ mod desktop_impl {
     use std::time::{Duration, Instant};
 
     use tokio::sync::{broadcast, Mutex};
+    use zeroize::Zeroizing;
 
     use super::archive_extract::{copy_raw_binary, extract_tar_gz_binary, extract_zip_binary};
     use super::config::{
@@ -50,8 +51,8 @@ mod desktop_impl {
         save_meta_async,
     };
     use super::process::{
-        probe_binary_version, run_admin_set, spawn_log_reader, spawn_server_process, stop_process,
-        MAX_LOG_LINES,
+        probe_binary_version, run_admin_random, spawn_log_reader, spawn_server_process,
+        stop_process, MAX_LOG_LINES,
     };
     use super::release::{
         download_release_archive, release_asset_name, validate_mirror_prefix, ReleaseDownloadTarget,
@@ -369,8 +370,8 @@ mod desktop_impl {
             Ok(snap)
         }
 
-        /// Resets the managed OpenList `admin` password to a fresh random 20-char
-        /// alphanumeric secret and returns the new password for OS Keychain.
+        /// Resets the managed OpenList `admin` password via `openlist admin random`
+        /// (zero secret in argv) and returns the new password for OS Keychain.
         pub async fn reset_admin_password(&self) -> CoreResult<String> {
             let _op = self.op_lock.lock().await;
             let bin = binary_path_in(&self.root_dir);
@@ -389,8 +390,7 @@ mod desktop_impl {
                 .await
                 .map_err(|e| CoreError::Io(format!("failed creating data dir: {e}")))?;
 
-            let new_pwd = crate::crypto::random_alphanumeric(20)?;
-            run_admin_set(&bin, &data_dir, &new_pwd).await?;
+            let new_pwd = run_admin_random(&bin, &data_dir).await?;
             let meta_clone = {
                 let mut guard = self.state.lock().await;
                 guard.meta.initialized = true;
@@ -488,19 +488,6 @@ mod desktop_impl {
             .await
             .map_err(|e| CoreError::Io(format!("port probe task panicked: {e}")))??;
 
-            let mut initial_password: Option<String> = None;
-            if needs_init {
-                let pwd = crate::crypto::random_alphanumeric(20)?;
-                if let Err(err) = run_admin_set(&bin, &data_dir, &pwd).await {
-                    let mut guard = self.state.lock().await;
-                    guard.phase = SidecarPhase::Error;
-                    guard.last_error = Some(err.to_string());
-                    let _ = self.events.send(self.snapshot(&guard, false));
-                    return Err(err);
-                }
-                initial_password = Some(pwd);
-            }
-
             let config_path = data_dir.join("config.json");
             let bind_owned = bind_addr.to_string();
             tokio::task::spawn_blocking(move || {
@@ -509,12 +496,44 @@ mod desktop_impl {
             .await
             .map_err(|e| CoreError::Io(format!("config patch task panicked: {e}")))??;
 
-            let mut running = spawn_server_process(&bin, &data_dir, &self.root_dir, port)?;
+            let (initial_password, server_env_password): (Option<String>, Option<String>) =
+                if !db_exists {
+                    // Fresh DB: `openlist server` creates the admin user directly from
+                    // `OPENLIST_ADMIN_PASSWORD` env var (zero secret in CLI argv).
+                    let pwd = crate::crypto::random_alphanumeric(20)?;
+                    (Some(pwd.clone()), Some(pwd))
+                } else if needs_init {
+                    // Existing DB without saved Orbis initialization: `openlist server`
+                    // ignores `OPENLIST_ADMIN_PASSWORD`, so rotate via `admin random`.
+                    match run_admin_random(&bin, &data_dir).await {
+                        Ok(pwd) => (Some(pwd), None),
+                        Err(err) => {
+                            let mut guard = self.state.lock().await;
+                            guard.phase = SidecarPhase::Error;
+                            guard.last_error = Some(err.to_string());
+                            let _ = self.events.send(self.snapshot(&guard, false));
+                            return Err(err);
+                        }
+                    }
+                } else {
+                    (None, None)
+                };
+
+            let redact_secret = initial_password
+                .as_ref()
+                .map(|pwd| Arc::new(Zeroizing::new(pwd.clone())));
+            let mut running = spawn_server_process(
+                &bin,
+                &data_dir,
+                &self.root_dir,
+                port,
+                server_env_password.as_deref(),
+            )?;
             if let Some(stdout) = running.child.stdout.take() {
-                spawn_log_reader(Arc::clone(&self.state), stdout);
+                spawn_log_reader(Arc::clone(&self.state), stdout, redact_secret.clone());
             }
             if let Some(stderr) = running.child.stderr.take() {
-                spawn_log_reader(Arc::clone(&self.state), stderr);
+                spawn_log_reader(Arc::clone(&self.state), stderr, redact_secret);
             }
 
             {
