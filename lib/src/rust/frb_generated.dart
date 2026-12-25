@@ -3378,14 +3378,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PlaybackProgress dco_decode_playback_progress(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return PlaybackProgress(
       serverId: dco_decode_String(arr[0]),
       remotePath: dco_decode_String(arr[1]),
       positionMs: dco_decode_i_64(arr[2]),
       durationMs: dco_decode_i_64(arr[3]),
       updatedAt: dco_decode_i_64(arr[4]),
+      coverPath: dco_decode_opt_String(arr[5]),
     );
   }
 
@@ -4282,12 +4283,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_positionMs = sse_decode_i_64(deserializer);
     var var_durationMs = sse_decode_i_64(deserializer);
     var var_updatedAt = sse_decode_i_64(deserializer);
+    var var_coverPath = sse_decode_opt_String(deserializer);
     return PlaybackProgress(
       serverId: var_serverId,
       remotePath: var_remotePath,
       positionMs: var_positionMs,
       durationMs: var_durationMs,
       updatedAt: var_updatedAt,
+      coverPath: var_coverPath,
     );
   }
 
@@ -5153,6 +5156,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.positionMs, serializer);
     sse_encode_i_64(self.durationMs, serializer);
     sse_encode_i_64(self.updatedAt, serializer);
+    sse_encode_opt_String(self.coverPath, serializer);
   }
 
   @protected

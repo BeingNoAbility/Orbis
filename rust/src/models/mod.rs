@@ -379,6 +379,8 @@ pub struct PlaybackProgress {
     pub position_ms: i64,
     pub duration_ms: i64,
     pub updated_at: i64,
+    /// Optional canonical virtual path of sibling/folder cover artwork (never a URL).
+    pub cover_path: Option<String>,
 }
 
 /// Broadcast event emitted after a Stale-While-Revalidate background directory refresh.

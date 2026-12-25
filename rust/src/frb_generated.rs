@@ -3598,12 +3598,14 @@ impl SseDecode for crate::models::PlaybackProgress {
         let mut var_positionMs = <i64>::sse_decode(deserializer);
         let mut var_durationMs = <i64>::sse_decode(deserializer);
         let mut var_updatedAt = <i64>::sse_decode(deserializer);
+        let mut var_coverPath = <Option<String>>::sse_decode(deserializer);
         return crate::models::PlaybackProgress {
             server_id: var_serverId,
             remote_path: var_remotePath,
             position_ms: var_positionMs,
             duration_ms: var_durationMs,
             updated_at: var_updatedAt,
+            cover_path: var_coverPath,
         };
     }
 }
@@ -4557,6 +4559,7 @@ impl flutter_rust_bridge::IntoDart for crate::models::PlaybackProgress {
             self.position_ms.into_into_dart().into_dart(),
             self.duration_ms.into_into_dart().into_dart(),
             self.updated_at.into_into_dart().into_dart(),
+            self.cover_path.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5385,6 +5388,7 @@ impl SseEncode for crate::models::PlaybackProgress {
         <i64>::sse_encode(self.position_ms, serializer);
         <i64>::sse_encode(self.duration_ms, serializer);
         <i64>::sse_encode(self.updated_at, serializer);
+        <Option<String>>::sse_encode(self.cover_path, serializer);
     }
 }
 

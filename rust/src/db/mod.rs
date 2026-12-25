@@ -22,7 +22,7 @@ use crate::error::{CoreError, CoreResult};
 pub mod repository;
 
 /// Current SQLite schema revision tracked in `PRAGMA user_version`.
-pub const CURRENT_SCHEMA_VERSION: i32 = 5;
+pub const CURRENT_SCHEMA_VERSION: i32 = 6;
 
 /// Migration v1: core 6 tables & indexes.
 const MIGRATION_V1_SQL: &str = r#"
@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS playback_progress (
     position_ms INTEGER NOT NULL DEFAULT 0,
     duration_ms INTEGER NOT NULL DEFAULT 0,
     updated_at  INTEGER NOT NULL DEFAULT 0,
+    cover_path  TEXT,
     PRIMARY KEY (server_id, remote_path),
     FOREIGN KEY (server_id) REFERENCES servers (id) ON DELETE CASCADE
 );
@@ -108,7 +109,8 @@ CREATE TABLE IF NOT EXISTS local_playback_progress (
     remote_path TEXT PRIMARY KEY,
     position_ms INTEGER NOT NULL,
     duration_ms INTEGER NOT NULL,
-    updated_at  INTEGER NOT NULL
+    updated_at  INTEGER NOT NULL,
+    cover_path  TEXT
 );
 "#;
 
@@ -328,6 +330,24 @@ fn configure_and_migrate(conn: &Connection) -> CoreResult<()> {
         let tx = conn.unchecked_transaction()?;
         if !column_exists(&tx, "transfer_tasks", "error_code")? {
             tx.execute("ALTER TABLE transfer_tasks ADD COLUMN error_code TEXT", [])?;
+        }
+        tx.pragma_update(None, "user_version", 5)?;
+        tx.commit()?;
+        version = 5;
+    }
+    if version < 6 {
+        let tx = conn.unchecked_transaction()?;
+        if !column_exists(&tx, "playback_progress", "cover_path")? {
+            tx.execute(
+                "ALTER TABLE playback_progress ADD COLUMN cover_path TEXT",
+                [],
+            )?;
+        }
+        if !column_exists(&tx, "local_playback_progress", "cover_path")? {
+            tx.execute(
+                "ALTER TABLE local_playback_progress ADD COLUMN cover_path TEXT",
+                [],
+            )?;
         }
         tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
         tx.commit()?;

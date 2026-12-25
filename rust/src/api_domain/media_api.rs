@@ -195,6 +195,10 @@ pub(crate) async fn extract_archive_entry(
 pub(crate) async fn save_playback_progress(mut progress: PlaybackProgress) -> CoreResult<()> {
     require_id(&progress.server_id, "server_id")?;
     progress.remote_path = validate_media_path(&progress.server_id, &progress.remote_path)?;
+    progress.cover_path = crate::db::repository::normalize_playback_cover_path(
+        &progress.server_id,
+        progress.cover_path.as_deref(),
+    )?;
     if progress.updated_at <= 0 {
         progress.updated_at = now_ms();
     }

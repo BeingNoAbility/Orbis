@@ -523,6 +523,7 @@ fn a24_a27_a30_d18_db_paths_totp_and_epub_continue_watching_filter() {
         position_ms: 45_000,
         duration_ms: 100_000,
         updated_at: 2_000_000,
+        cover_path: None,
     })
     .expect("save epub progress");
     db.save_playback_progress(&PlaybackProgress {
@@ -531,6 +532,7 @@ fn a24_a27_a30_d18_db_paths_totp_and_epub_continue_watching_filter() {
         position_ms: 60_000,
         duration_ms: 600_000,
         updated_at: 1_900_000,
+        cover_path: None,
     })
     .expect("save video progress");
 

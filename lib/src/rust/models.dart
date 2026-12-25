@@ -609,12 +609,16 @@ class PlaybackProgress {
   final PlatformInt64 durationMs;
   final PlatformInt64 updatedAt;
 
+  /// Optional canonical virtual path of sibling/folder cover artwork (never a URL).
+  final String? coverPath;
+
   const PlaybackProgress({
     required this.serverId,
     required this.remotePath,
     required this.positionMs,
     required this.durationMs,
     required this.updatedAt,
+    this.coverPath,
   });
 
   @override
@@ -623,7 +627,8 @@ class PlaybackProgress {
       remotePath.hashCode ^
       positionMs.hashCode ^
       durationMs.hashCode ^
-      updatedAt.hashCode;
+      updatedAt.hashCode ^
+      coverPath.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -634,7 +639,8 @@ class PlaybackProgress {
           remotePath == other.remotePath &&
           positionMs == other.positionMs &&
           durationMs == other.durationMs &&
-          updatedAt == other.updatedAt;
+          updatedAt == other.updatedAt &&
+          coverPath == other.coverPath;
 }
 
 /// Per-item execution plan produced after resolving any name conflicts.

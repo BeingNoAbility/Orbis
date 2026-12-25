@@ -11,6 +11,7 @@ mod servers;
 mod transfers;
 
 pub use dir_cache::DirCacheRow;
+pub use playback::normalize_playback_cover_path;
 pub use transfers::{TransferChunkRow, TransferProgressUpdate};
 
 /// Escapes SQL `LIKE` wildcard characters using `\` as the escape character.

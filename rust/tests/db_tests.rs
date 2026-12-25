@@ -142,6 +142,7 @@ fn deleting_server_cascades_dir_cache_and_transfers() {
         position_ms: 1000,
         duration_ms: 2000,
         updated_at: 1_700_000_000_000,
+        cover_path: None,
     })
     .expect("save progress");
 
@@ -302,6 +303,7 @@ fn playback_progress_round_trip() {
         position_ms: 61_000,
         duration_ms: 7_200_000,
         updated_at: 1_700_000_000_000,
+        cover_path: None,
     })
     .expect("save");
 
@@ -311,6 +313,7 @@ fn playback_progress_round_trip() {
         .expect("present");
     assert_eq!(stored.position_ms, 61_000);
     assert_eq!(stored.duration_ms, 7_200_000);
+    assert_eq!(stored.cover_path, None);
 
     db.save_playback_progress(&PlaybackProgress {
         server_id: "s1".to_string(),
@@ -318,6 +321,7 @@ fn playback_progress_round_trip() {
         position_ms: 120_000,
         duration_ms: 7_200_000,
         updated_at: 1_700_000_100_000,
+        cover_path: Some("/Movies/poster.jpg".to_string()),
     })
     .expect("update");
 
@@ -326,6 +330,7 @@ fn playback_progress_round_trip() {
         .expect("read")
         .expect("present");
     assert_eq!(updated.position_ms, 120_000);
+    assert_eq!(updated.cover_path.as_deref(), Some("/Movies/poster.jpg"));
 }
 
 #[test]
@@ -439,6 +444,7 @@ fn local_playback_progress_and_transfer_crash_recovery_work() {
         position_ms: 95_000,
         duration_ms: 3_600_000,
         updated_at: 2_000,
+        cover_path: None,
     };
     db.save_playback_progress(&local_prog).unwrap();
     let got = db
@@ -532,6 +538,7 @@ fn migrates_legacy_v0_schema_to_current_user_version_with_dedicated_reader() {
         position_ms: 42_000,
         duration_ms: 100_000,
         updated_at: 10,
+        cover_path: None,
     })
     .unwrap();
     let task = sample_task("t-mig", "s-legacy");
@@ -560,6 +567,7 @@ async fn wal_read_write_split_handles_concurrent_blocking_stress() {
                     position_ms: i64::from(i + 1) * 1000,
                     duration_ms: 60_000,
                     updated_at: i64::from(w * 100 + i),
+                    cover_path: None,
                 };
                 db.run_blocking(move |d| d.save_playback_progress(&p))
                     .await
@@ -830,5 +838,389 @@ fn upsert_server_scrubs_password_in_sqlite() {
     assert!(
         raw_pw.is_empty(),
         "servers.password column in SQLite must always be empty"
+    );
+}
+
+#[test]
+fn migrates_v5_schema_to_v6_and_round_trips_cover_path() {
+    use rust_lib_orbis::db::CURRENT_SCHEMA_VERSION;
+    use rust_lib_orbis::models::LOCAL_SERVER_ID;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("legacy_v5.sqlite3");
+
+    // Seed an exact v5 SQLite schema (PRAGMA user_version = 5, no `cover_path` columns)
+    // with pre-existing playback rows in both remote and local tables.
+    {
+        let raw = rusqlite::Connection::open(&db_path).unwrap();
+        raw.execute_batch(
+            r#"
+            CREATE TABLE servers (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                server_type TEXT NOT NULL,
+                base_url TEXT NOT NULL,
+                username TEXT NOT NULL DEFAULT '',
+                password TEXT NOT NULL DEFAULT '',
+                root_path TEXT NOT NULL DEFAULT '/',
+                allow_insecure_tls INTEGER NOT NULL DEFAULT 0,
+                max_concurrency INTEGER NOT NULL DEFAULT 4,
+                created_at INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE dir_cache (
+                server_id TEXT NOT NULL,
+                dir_path TEXT NOT NULL,
+                entries_json TEXT NOT NULL,
+                total INTEGER NOT NULL DEFAULT 0,
+                fetched_at INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (server_id, dir_path),
+                FOREIGN KEY (server_id) REFERENCES servers (id) ON DELETE CASCADE
+            );
+            CREATE TABLE folder_passwords (
+                server_id TEXT NOT NULL,
+                path_prefix TEXT NOT NULL,
+                password TEXT NOT NULL,
+                updated_at INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (server_id, path_prefix),
+                FOREIGN KEY (server_id) REFERENCES servers (id) ON DELETE CASCADE
+            );
+            CREATE TABLE transfer_tasks (
+                id TEXT PRIMARY KEY,
+                server_id TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                remote_path TEXT NOT NULL,
+                local_path TEXT NOT NULL,
+                file_name TEXT NOT NULL,
+                total_bytes INTEGER NOT NULL DEFAULT 0,
+                transferred_bytes INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'pending',
+                error_message TEXT,
+                etag TEXT,
+                created_at INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0,
+                delete_source INTEGER NOT NULL DEFAULT 0,
+                error_code TEXT,
+                FOREIGN KEY (server_id) REFERENCES servers (id) ON DELETE CASCADE
+            );
+            CREATE TABLE transfer_chunks (
+                task_id TEXT NOT NULL,
+                chunk_index INTEGER NOT NULL,
+                start_byte INTEGER NOT NULL,
+                end_byte INTEGER NOT NULL,
+                downloaded_bytes INTEGER NOT NULL DEFAULT 0,
+                completed INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (task_id, chunk_index),
+                FOREIGN KEY (task_id) REFERENCES transfer_tasks (id) ON DELETE CASCADE
+            );
+            CREATE TABLE playback_progress (
+                server_id TEXT NOT NULL,
+                remote_path TEXT NOT NULL,
+                position_ms INTEGER NOT NULL DEFAULT 0,
+                duration_ms INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (server_id, remote_path),
+                FOREIGN KEY (server_id) REFERENCES servers (id) ON DELETE CASCADE
+            );
+            CREATE TABLE local_playback_progress (
+                remote_path TEXT PRIMARY KEY,
+                position_ms INTEGER NOT NULL,
+                duration_ms INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            INSERT INTO servers (id, name, server_type, base_url)
+                VALUES ('s1', 'NAS', 'openlist', 'http://localhost:5244');
+            INSERT INTO playback_progress (server_id, remote_path, position_ms, duration_ms, updated_at)
+                VALUES ('s1', '/Movies/legacy.mkv', 30000, 120000, 1000);
+            INSERT INTO local_playback_progress (remote_path, position_ms, duration_ms, updated_at)
+                VALUES ('/home/user/legacy_local.mkv', 15000, 90000, 1100);
+            PRAGMA user_version = 5;
+            "#,
+        )
+        .unwrap();
+    }
+
+    let db = Database::open(&db_path).expect("v5 -> v6 migration must succeed");
+    assert_eq!(db.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+    assert_eq!(CURRENT_SCHEMA_VERSION, 6);
+
+    // Pre-existing v5 rows must survive with cover_path == None.
+    let legacy_remote = db
+        .get_playback_progress("s1", "/Movies/legacy.mkv")
+        .unwrap()
+        .expect("legacy remote row preserved");
+    assert_eq!(legacy_remote.position_ms, 30_000);
+    assert_eq!(legacy_remote.cover_path, None);
+
+    let legacy_local = db
+        .get_playback_progress(LOCAL_SERVER_ID, "/home/user/legacy_local.mkv")
+        .unwrap()
+        .expect("legacy local row preserved");
+    assert_eq!(legacy_local.position_ms, 15_000);
+    assert_eq!(legacy_local.cover_path, None);
+
+    // Saving rows with cover_path must normalize and round-trip through get & list_recent.
+    db.save_playback_progress(&PlaybackProgress {
+        server_id: "s1".to_string(),
+        remote_path: "/Movies/Dune/dune.mkv".to_string(),
+        position_ms: 45_000,
+        duration_ms: 9_000_000,
+        updated_at: 2_000,
+        cover_path: Some("/Movies//Dune/cover.jpg".to_string()),
+    })
+    .unwrap();
+    let fetched_remote = db
+        .get_playback_progress("s1", "/Movies/Dune/dune.mkv")
+        .unwrap()
+        .expect("remote row saved");
+    assert_eq!(
+        fetched_remote.cover_path.as_deref(),
+        Some("/Movies/Dune/cover.jpg")
+    );
+
+    // Subsequent progress tick with cover_path: None preserves the stored cover_path.
+    db.save_playback_progress(&PlaybackProgress {
+        server_id: "s1".to_string(),
+        remote_path: "/Movies/Dune/dune.mkv".to_string(),
+        position_ms: 90_000,
+        duration_ms: 9_000_000,
+        updated_at: 2_500,
+        cover_path: None,
+    })
+    .unwrap();
+    let recent_remote = db.list_recent_playback_progress("s1", 10).unwrap();
+    assert_eq!(recent_remote.len(), 2);
+    assert_eq!(recent_remote[0].remote_path, "/Movies/Dune/dune.mkv");
+    assert_eq!(recent_remote[0].position_ms, 90_000);
+    assert_eq!(
+        recent_remote[0].cover_path.as_deref(),
+        Some("/Movies/Dune/cover.jpg")
+    );
+    assert_eq!(recent_remote[1].remote_path, "/Movies/legacy.mkv");
+    assert_eq!(recent_remote[1].cover_path, None);
+
+    // Local table also persists, preserves, and returns cover_path.
+    db.save_playback_progress(&PlaybackProgress {
+        server_id: LOCAL_SERVER_ID.to_string(),
+        remote_path: "/home/user/Videos/film.mkv".to_string(),
+        position_ms: 50_000,
+        duration_ms: 500_000,
+        updated_at: 3_000,
+        cover_path: Some("/home/user/Videos//poster.jpg".to_string()),
+    })
+    .unwrap();
+    db.save_playback_progress(&PlaybackProgress {
+        server_id: LOCAL_SERVER_ID.to_string(),
+        remote_path: "/home/user/Videos/film.mkv".to_string(),
+        position_ms: 60_000,
+        duration_ms: 500_000,
+        updated_at: 3_500,
+        cover_path: None,
+    })
+    .unwrap();
+    let recent_local = db
+        .list_recent_playback_progress(LOCAL_SERVER_ID, 10)
+        .unwrap();
+    assert_eq!(recent_local[0].remote_path, "/home/user/Videos/film.mkv");
+    assert_eq!(
+        recent_local[0].cover_path.as_deref(),
+        Some("/home/user/Videos/poster.jpg")
+    );
+}
+
+#[test]
+fn migrate_playback_progress_subtree_preserves_and_rewrites_cover_path() {
+    use rust_lib_orbis::models::LOCAL_SERVER_ID;
+
+    let db = Database::open_in_memory().unwrap();
+    db.upsert_server(&sample_server("s1")).unwrap();
+
+    // 1. Remote subtree move: in-subtree cover rewrites, external cover stays intact,
+    //    and sibling prefix `/Movies/Show2` is untouched.
+    db.save_playback_progress(&PlaybackProgress {
+        server_id: "s1".to_string(),
+        remote_path: "/Movies/Show/S01/ep01.mkv".to_string(),
+        position_ms: 12_000,
+        duration_ms: 60_000,
+        updated_at: 100,
+        cover_path: Some("/Movies/Show/poster.jpg".to_string()),
+    })
+    .unwrap();
+    db.save_playback_progress(&PlaybackProgress {
+        server_id: "s1".to_string(),
+        remote_path: "/Movies/Show/S01/ep02.mkv".to_string(),
+        position_ms: 24_000,
+        duration_ms: 60_000,
+        updated_at: 200,
+        cover_path: Some("/SharedArt/show.jpg".to_string()),
+    })
+    .unwrap();
+    db.save_playback_progress(&PlaybackProgress {
+        server_id: "s1".to_string(),
+        remote_path: "/Movies/Show2/ep01.mkv".to_string(),
+        position_ms: 36_000,
+        duration_ms: 60_000,
+        updated_at: 300,
+        cover_path: Some("/Movies/Show2/poster.jpg".to_string()),
+    })
+    .unwrap();
+
+    db.migrate_playback_progress_subtree("s1", "/Movies/Show", "/Archive/ShowRenamed")
+        .unwrap();
+
+    assert!(db
+        .get_playback_progress("s1", "/Movies/Show/S01/ep01.mkv")
+        .unwrap()
+        .is_none());
+    let ep1 = db
+        .get_playback_progress("s1", "/Archive/ShowRenamed/S01/ep01.mkv")
+        .unwrap()
+        .expect("ep01 migrated");
+    assert_eq!(ep1.position_ms, 12_000);
+    assert_eq!(
+        ep1.cover_path.as_deref(),
+        Some("/Archive/ShowRenamed/poster.jpg")
+    );
+
+    let ep2 = db
+        .get_playback_progress("s1", "/Archive/ShowRenamed/S01/ep02.mkv")
+        .unwrap()
+        .expect("ep02 migrated");
+    assert_eq!(ep2.cover_path.as_deref(), Some("/SharedArt/show.jpg"));
+
+    let show2 = db
+        .get_playback_progress("s1", "/Movies/Show2/ep01.mkv")
+        .unwrap()
+        .expect("sibling prefix untouched");
+    assert_eq!(
+        show2.cover_path.as_deref(),
+        Some("/Movies/Show2/poster.jpg")
+    );
+
+    // Single-file rename preserves sibling cover_path.
+    db.migrate_playback_progress_subtree(
+        "s1",
+        "/Archive/ShowRenamed/S01/ep01.mkv",
+        "/Archive/ShowRenamed/S01/ep01_remux.mkv",
+    )
+    .unwrap();
+    let ep1_renamed = db
+        .get_playback_progress("s1", "/Archive/ShowRenamed/S01/ep01_remux.mkv")
+        .unwrap()
+        .expect("renamed video row");
+    assert_eq!(
+        ep1_renamed.cover_path.as_deref(),
+        Some("/Archive/ShowRenamed/poster.jpg")
+    );
+
+    // Renaming the cover image itself updates referencing rows' cover_path.
+    db.migrate_playback_progress_subtree(
+        "s1",
+        "/Archive/ShowRenamed/poster.jpg",
+        "/Archive/ShowRenamed/folder.jpg",
+    )
+    .unwrap();
+    let ep1_cover_renamed = db
+        .get_playback_progress("s1", "/Archive/ShowRenamed/S01/ep01_remux.mkv")
+        .unwrap()
+        .expect("row after cover rename");
+    assert_eq!(
+        ep1_cover_renamed.cover_path.as_deref(),
+        Some("/Archive/ShowRenamed/folder.jpg")
+    );
+
+    // Deleting the cover file clears cover_path without deleting the video's progress.
+    db.delete_playback_progress_subtree("s1", "/Archive/ShowRenamed/folder.jpg")
+        .unwrap();
+    let ep1_after_cover_del = db
+        .get_playback_progress("s1", "/Archive/ShowRenamed/S01/ep01_remux.mkv")
+        .unwrap()
+        .expect("video progress preserved after cover deletion");
+    assert_eq!(ep1_after_cover_del.cover_path, None);
+
+    // 2. Local subtree move also rewrites in-subtree cover_path and preserves external ones.
+    db.save_playback_progress(&PlaybackProgress {
+        server_id: LOCAL_SERVER_ID.to_string(),
+        remote_path: "/home/user/OldDir/clip.mkv".to_string(),
+        position_ms: 5_000,
+        duration_ms: 50_000,
+        updated_at: 400,
+        cover_path: Some("/home/user/OldDir/cover.jpg".to_string()),
+    })
+    .unwrap();
+    db.migrate_playback_progress_subtree(LOCAL_SERVER_ID, "/home/user/OldDir", "/home/user/NewDir")
+        .unwrap();
+    let local_moved = db
+        .get_playback_progress(LOCAL_SERVER_ID, "/home/user/NewDir/clip.mkv")
+        .unwrap()
+        .expect("local progress migrated");
+    assert_eq!(
+        local_moved.cover_path.as_deref(),
+        Some("/home/user/NewDir/cover.jpg")
+    );
+}
+
+#[test]
+fn save_playback_progress_rejects_urls_and_nul_in_cover_path() {
+    use rust_lib_orbis::db::repository::normalize_playback_cover_path;
+    use rust_lib_orbis::models::LOCAL_SERVER_ID;
+
+    let db = Database::open_in_memory().unwrap();
+    db.upsert_server(&sample_server("s1")).unwrap();
+
+    let forbidden = [
+        "http://cdn.example.com/signed-thumb.jpg?expires=123",
+        "https://cdn.example.com/signed-thumb.jpg",
+        "HTTPS://CDN.EXAMPLE.COM/poster.webp",
+        "http://127.0.0.1:43210/stream/secret-token/session-1",
+        "local:///home/user/poster.jpg",
+        "file:///home/user/poster.jpg",
+        "data:image/png;base64,iVBORw0KGgo=",
+        "/Movies/bad\0poster.jpg",
+        "/",
+    ];
+
+    for bad in forbidden {
+        for sid in ["s1", LOCAL_SERVER_ID] {
+            let err = normalize_playback_cover_path(sid, Some(bad))
+                .expect_err(&format!("expected rejection for sid={sid} cover={bad:?}"));
+            assert!(
+                matches!(err, CoreError::InvalidArgument(_)),
+                "expected InvalidArgument for {bad:?}, got {err:?}"
+            );
+
+            let save_err = db
+                .save_playback_progress(&PlaybackProgress {
+                    server_id: sid.to_string(),
+                    remote_path: "/Movies/video.mkv".to_string(),
+                    position_ms: 10_000,
+                    duration_ms: 60_000,
+                    updated_at: 500,
+                    cover_path: Some(bad.to_string()),
+                })
+                .expect_err(&format!("db must reject URL/NUL cover_path={bad:?}"));
+            assert!(matches!(save_err, CoreError::InvalidArgument(_)));
+        }
+    }
+
+    // Confirm nothing was persisted on failed saves.
+    assert!(db
+        .get_playback_progress("s1", "/Movies/video.mkv")
+        .unwrap()
+        .is_none());
+    assert!(db
+        .get_playback_progress(LOCAL_SERVER_ID, "/Movies/video.mkv")
+        .unwrap()
+        .is_none());
+
+    // Whitespace-only cover_path normalizes cleanly to None.
+    assert_eq!(
+        normalize_playback_cover_path("s1", Some("   ")).unwrap(),
+        None
+    );
+    assert_eq!(
+        normalize_playback_cover_path("s1", Some("/Movies//Dune/../Dune/poster.jpg")).unwrap(),
+        Some("/Movies/Dune/poster.jpg".to_string())
     );
 }
