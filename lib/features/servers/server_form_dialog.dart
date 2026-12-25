@@ -1,15 +1,17 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/servers/local_openlist_dialog.dart';
 import 'package:orbis/features/servers/site_connection_form.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 import 'package:orbis/src/rust/models.dart';
-import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Add/edit modal dialog for OpenList and WebDAV sites.
 class ServerFormDialog extends ConsumerStatefulWidget {
@@ -55,139 +57,163 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
         ref.watch(nativeAndroidTvProvider);
 
     if (isTv) {
-      final size = MediaQuery.sizeOf(context);
-      final dialogWidth = math
-          .min(620.0, size.width - 48.0)
-          .clamp(320.0, 620.0);
-      final dialogMaxHeight = (size.height * 0.90).clamp(360.0, 760.0);
-      return Theme(
-        data: AppTheme.dark(),
-        child: PopScope(
-          canPop: false,
-          onPopInvokedWithResult: (didPop, _) {
-            if (didPop) return;
-            final now = DateTime.now();
-            if (_tvFieldEditing) {
-              _lastEditExitAt = now;
-              _exitEditSignal.value++;
-              return;
-            }
-            // Absorb any trailing Android TV system BACK event delivered right
-            // after exiting text edit mode so a single remote BACK never pops
-            // both the editor and the entire dialog.
-            if (_lastEditExitAt != null &&
-                now.difference(_lastEditExitAt!) <
-                    const Duration(milliseconds: 300)) {
-              return;
-            }
-            Navigator.of(context).pop();
-          },
-          child: Dialog(
-            backgroundColor: const Color(0xFF111827),
-            surfaceTintColor: Colors.transparent,
-            insetPadding: const EdgeInsets.symmetric(
-              horizontal: 24,
-              vertical: 16,
+      return _buildTvDialog(context, strings, existing, isNewSite: isNewSite);
+    }
+    return _buildDesktopDialog(
+      context,
+      strings,
+      existing,
+      isNewSite: isNewSite,
+      isTv: isTv,
+    );
+  }
+
+  Widget _buildTvDialog(
+    BuildContext context,
+    AppLocalizations strings,
+    ServerConfig? existing, {
+    required bool isNewSite,
+  }) {
+    final size = MediaQuery.sizeOf(context);
+    final dialogWidth = math.min(620.0, size.width - 48.0).clamp(320.0, 620.0);
+    final dialogMaxHeight = (size.height * 0.90).clamp(360.0, 760.0);
+    return Theme(
+      data: AppTheme.dark(),
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          final now = DateTime.now();
+          if (_tvFieldEditing) {
+            _lastEditExitAt = now;
+            _exitEditSignal.value++;
+            return;
+          }
+          // Absorb any trailing Android TV system BACK event delivered right
+          // after exiting text edit mode so a single remote BACK never pops
+          // both the editor and the entire dialog.
+          if (_lastEditExitAt != null &&
+              now.difference(_lastEditExitAt!) <
+                  const Duration(milliseconds: 300)) {
+            return;
+          }
+          Navigator.of(context).pop();
+        },
+        child: Dialog(
+          backgroundColor: CinemaPalette.overlaySurface,
+          surfaceTintColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 24,
+            vertical: 16,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+            side: BorderSide(
+              color: Colors.white.withValues(alpha: 0.16),
+              width: 1.5,
             ),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(22),
-              side: BorderSide(
-                color: Colors.white.withValues(alpha: 0.16),
-                width: 1.5,
-              ),
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: dialogWidth,
+              maxHeight: dialogMaxHeight,
             ),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: dialogWidth,
-                maxHeight: dialogMaxHeight,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: AppTheme.focusRing.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: AppTheme.focusRing.withValues(alpha: 0.4),
-                            ),
-                          ),
-                          child: Icon(
-                            isNewSite
-                                ? Icons.add_circle_outline_rounded
-                                : Icons.edit_rounded,
-                            size: 20,
-                            color: AppTheme.focusRing,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                isNewSite ? strings.addSite : strings.editSite,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 19,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                strings.tvFormHintLegend,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Color(0xFFCBD5E1),
-                                  fontSize: 12.5,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildTvHeader(strings, isNewSite: isNewSite),
+                  const SizedBox(height: 14),
+                  Divider(
+                    height: 1,
+                    color: Colors.white.withValues(alpha: 0.10),
+                  ),
+                  const SizedBox(height: 14),
+                  Flexible(
+                    child: SiteConnectionForm(
+                      existing: existing,
+                      compact: true,
+                      tvMode: true,
+                      exitEditSignal: _exitEditSignal,
+                      onFieldEditingChanged: (editing) {
+                        if (!editing && _tvFieldEditing) {
+                          _lastEditExitAt = DateTime.now();
+                        }
+                        if (mounted && _tvFieldEditing != editing) {
+                          setState(() => _tvFieldEditing = editing);
+                        }
+                      },
+                      onCancel: () => Navigator.of(context).pop(),
+                      onSaved: (stored) => Navigator.of(context).pop(stored),
                     ),
-                    const SizedBox(height: 14),
-                    Divider(
-                      height: 1,
-                      color: Colors.white.withValues(alpha: 0.10),
-                    ),
-                    const SizedBox(height: 14),
-                    Flexible(
-                      child: SiteConnectionForm(
-                        existing: existing,
-                        compact: true,
-                        tvMode: true,
-                        exitEditSignal: _exitEditSignal,
-                        onFieldEditingChanged: (editing) {
-                          if (!editing && _tvFieldEditing) {
-                            _lastEditExitAt = DateTime.now();
-                          }
-                          if (mounted && _tvFieldEditing != editing) {
-                            setState(() => _tvFieldEditing = editing);
-                          }
-                        },
-                        onCancel: () => Navigator.of(context).pop(),
-                        onSaved: (stored) => Navigator.of(context).pop(stored),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
         ),
-      );
-    }
+      ),
+    );
+  }
 
+  Widget _buildTvHeader(AppLocalizations strings, {required bool isNewSite}) {
+    return Row(
+      children: [
+        Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: AppTheme.focusRing.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: AppTheme.focusRing.withValues(alpha: 0.4),
+            ),
+          ),
+          child: Icon(
+            isNewSite ? Icons.add_circle_outline_rounded : Icons.edit_rounded,
+            size: 20,
+            color: AppTheme.focusRing,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isNewSite ? strings.addSite : strings.editSite,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                strings.tvFormHintLegend,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: CinemaPalette.textSecondary,
+                  fontSize: 12.5,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDesktopDialog(
+    BuildContext context,
+    AppLocalizations strings,
+    ServerConfig? existing, {
+    required bool isNewSite,
+    required bool isTv,
+  }) {
     final capsOverride = ref.watch(platformCapabilitiesOverrideProvider);
     final caps =
         capsOverride ??
@@ -226,10 +252,12 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
-                    onPressed: () async {
+                    onPressed: () {
                       final nav = Navigator.of(context);
                       nav.pop();
-                      await LocalOpenListDialog.show(nav.context);
+                      if (nav.mounted) {
+                        unawaited(LocalOpenListDialog.show(nav.context));
+                      }
                     },
                     icon: const Icon(Icons.hub_rounded, size: 17),
                     label: Text(strings.noOpenlistServerYetLaunch),

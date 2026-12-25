@@ -41,6 +41,8 @@ class ConfigSyncImportResult {
   final bool settingsApplied;
 }
 
+enum _ServerImportOutcome { added, updated, skipped }
+
 /// Cross-device site & preference synchronization service (`orbis_sync_v1`).
 ///
 /// Security contract:
@@ -148,8 +150,8 @@ abstract final class ConfigSyncService {
       throw const FormatException('Empty configuration payload.');
     }
 
-    final decoded = jsonDecode(trimmed);
-    if (decoded is! Map<String, dynamic>) {
+    final Object? decoded = jsonDecode(trimmed);
+    if (decoded is! Map<String, Object?>) {
       throw const FormatException(
         'Configuration payload must be a JSON object.',
       );
@@ -164,7 +166,7 @@ abstract final class ConfigSyncService {
     }
 
     final rawServers = decoded['servers'];
-    if (rawServers is! List) {
+    if (rawServers is! List<Object?>) {
       throw const FormatException('Missing or invalid "servers" list.');
     }
 
@@ -179,81 +181,20 @@ abstract final class ConfigSyncService {
     final now = DateTime.now().millisecondsSinceEpoch;
 
     for (final item in rawServers) {
-      if (item is! Map<String, dynamic>) {
-        skipped += 1;
-        continue;
-      }
-      final rawUrl = (item['baseUrl'] as String? ?? '').trim();
-      final uri = Uri.tryParse(rawUrl);
-      if (rawUrl.isEmpty ||
-          uri == null ||
-          !uri.hasScheme ||
-          (uri.scheme != 'http' && uri.scheme != 'https') ||
-          uri.host.isEmpty) {
-        skipped += 1;
-        continue;
-      }
-
-      final typeName = (item['serverType'] as String? ?? 'openlist')
-          .toLowerCase();
-      final serverType = typeName == 'webdav'
-          ? ServerType.webDav
-          : ServerType.openList;
-      final rawRoot = (item['rootPath'] as String? ?? '/').trim();
-      final rootPath = rawRoot.isEmpty
-          ? '/'
-          : (rawRoot.startsWith('/') ? rawRoot : '/$rawRoot');
-      final rawName = (item['name'] as String? ?? '').trim();
-      final name = rawName.isNotEmpty ? rawName : uri.host;
-      final username = (item['username'] as String? ?? '').trim();
-      var password = item['password'] as String? ?? '';
-      final allowInsecureTls = item['allowInsecureTls'] as bool? ?? false;
-      final maxConcurrency = ((item['maxConcurrency'] as num?)?.toInt() ?? 4)
-          .clamp(1, 16);
-
-      final key = normalizeSiteKey(serverType, rawUrl, rootPath);
-      final existing = existingByKey[key];
-      if (existing != null) {
-        // Preserve existing Keychain password when importing a redacted bundle.
-        if (password.isEmpty) {
-          final stored = await secretStore.readPassword(existing.id);
-          password = (stored != null && stored.isNotEmpty)
-              ? stored
-              : existing.password;
-        }
-        final merged = ServerConfig(
-          id: existing.id,
-          name: name,
-          serverType: serverType,
-          baseUrl: rawUrl,
-          username: username,
-          password: password,
-          rootPath: rootPath,
-          allowInsecureTls: allowInsecureTls,
-          maxConcurrency: maxConcurrency,
-          createdAt: existing.createdAt,
-          updatedAt: now,
-        );
-        final saved = await serverListNotifier.save(merged);
-        existingByKey[key] = saved;
-        updated += 1;
-      } else {
-        final created = ServerConfig(
-          id: '',
-          name: name,
-          serverType: serverType,
-          baseUrl: rawUrl,
-          username: username,
-          password: password,
-          rootPath: rootPath,
-          allowInsecureTls: allowInsecureTls,
-          maxConcurrency: maxConcurrency,
-          createdAt: now,
-          updatedAt: now,
-        );
-        final saved = await serverListNotifier.save(created);
-        existingByKey[key] = saved;
-        added += 1;
+      final outcome = await _importServerEntry(
+        item,
+        existingByKey: existingByKey,
+        secretStore: secretStore,
+        serverListNotifier: serverListNotifier,
+        now: now,
+      );
+      switch (outcome) {
+        case _ServerImportOutcome.added:
+          added += 1;
+        case _ServerImportOutcome.updated:
+          updated += 1;
+        case _ServerImportOutcome.skipped:
+          skipped += 1;
       }
     }
 
@@ -261,7 +202,7 @@ abstract final class ConfigSyncService {
     final rawSettings = decoded['settings'];
     if (applySettings &&
         settingsNotifier != null &&
-        rawSettings is Map<String, dynamic>) {
+        rawSettings is Map<String, Object?>) {
       _applyPortableSettings(rawSettings, settingsNotifier);
       settingsApplied = true;
     }
@@ -274,8 +215,91 @@ abstract final class ConfigSyncService {
     );
   }
 
+  static Future<_ServerImportOutcome> _importServerEntry(
+    Object? item, {
+    required Map<String, ServerConfig> existingByKey,
+    required SecretStore secretStore,
+    required ServerListNotifier serverListNotifier,
+    required int now,
+  }) async {
+    if (item is! Map<String, Object?>) {
+      return _ServerImportOutcome.skipped;
+    }
+    final rawUrl = (item['baseUrl'] as String? ?? '').trim();
+    final uri = Uri.tryParse(rawUrl);
+    if (rawUrl.isEmpty ||
+        uri == null ||
+        !uri.hasScheme ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      return _ServerImportOutcome.skipped;
+    }
+
+    final typeName = (item['serverType'] as String? ?? 'openlist')
+        .toLowerCase();
+    final serverType = typeName == 'webdav'
+        ? ServerType.webDav
+        : ServerType.openList;
+    final rawRoot = (item['rootPath'] as String? ?? '/').trim();
+    final rootPath = rawRoot.isEmpty
+        ? '/'
+        : (rawRoot.startsWith('/') ? rawRoot : '/$rawRoot');
+    final rawName = (item['name'] as String? ?? '').trim();
+    final name = rawName.isNotEmpty ? rawName : uri.host;
+    final username = (item['username'] as String? ?? '').trim();
+    var password = item['password'] as String? ?? '';
+    final allowInsecureTls = item['allowInsecureTls'] as bool? ?? false;
+    final maxConcurrency = ((item['maxConcurrency'] as num?)?.toInt() ?? 4)
+        .clamp(1, 16);
+
+    final key = normalizeSiteKey(serverType, rawUrl, rootPath);
+    final existing = existingByKey[key];
+    if (existing != null) {
+      // Preserve existing Keychain password when importing a redacted bundle.
+      if (password.isEmpty) {
+        final stored = await secretStore.readPassword(existing.id);
+        password = (stored != null && stored.isNotEmpty)
+            ? stored
+            : existing.password;
+      }
+      final merged = ServerConfig(
+        id: existing.id,
+        name: name,
+        serverType: serverType,
+        baseUrl: rawUrl,
+        username: username,
+        password: password,
+        rootPath: rootPath,
+        allowInsecureTls: allowInsecureTls,
+        maxConcurrency: maxConcurrency,
+        createdAt: existing.createdAt,
+        updatedAt: now,
+      );
+      final saved = await serverListNotifier.save(merged);
+      existingByKey[key] = saved;
+      return _ServerImportOutcome.updated;
+    }
+
+    final created = ServerConfig(
+      id: '',
+      name: name,
+      serverType: serverType,
+      baseUrl: rawUrl,
+      username: username,
+      password: password,
+      rootPath: rootPath,
+      allowInsecureTls: allowInsecureTls,
+      maxConcurrency: maxConcurrency,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final saved = await serverListNotifier.save(created);
+    existingByKey[key] = saved;
+    return _ServerImportOutcome.added;
+  }
+
   static void _applyPortableSettings(
-    Map<String, dynamic> map,
+    Map<String, Object?> map,
     AppSettingsNotifier notifier,
   ) {
     final themeName = map['themeMode'] as String?;

@@ -1,11 +1,15 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/providers/offline_download_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
-import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Opens the OpenList Cloud Offline Download submission dialog.
 ///
@@ -54,7 +58,7 @@ class _OfflineDownloadDialogState
   void initState() {
     super.initState();
     _pathController = TextEditingController(text: widget.targetPath);
-    _prefillFromClipboard();
+    unawaited(_prefillFromClipboard());
   }
 
   Future<void> _prefillFromClipboard() async {
@@ -65,12 +69,16 @@ class _OfflineDownloadDialogState
       final matched = text
           .split(RegExp(r'[\r\n]+'))
           .map((l) => l.trim())
-          .where((l) => _supportedLinkPattern.hasMatch(l))
+          .where(_supportedLinkPattern.hasMatch)
           .toList(growable: false);
       if (matched.isNotEmpty && _urlsController.text.isEmpty) {
         _urlsController.text = matched.join('\n');
       }
-    } catch (_) {}
+    } on Object catch (error) {
+      if (kDebugMode) {
+        debugPrint('Clipboard prefill skipped: $error');
+      }
+    }
   }
 
   @override
@@ -129,13 +137,164 @@ class _OfflineDownloadDialogState
           ),
         ),
       );
-    } catch (err) {
+    } on Object catch (err) {
       if (!mounted) return;
       setState(() {
         _submitting = false;
         _error = formatCoreError(err, strings);
       });
     }
+  }
+
+  Widget _buildHeader(
+    BuildContext context,
+    ThemeData theme,
+    ColorScheme scheme,
+    AppLocalizations strings,
+  ) {
+    return Row(
+      children: [
+        Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: scheme.primary.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(
+            Icons.cloud_download_outlined,
+            size: 18,
+            color: scheme.primary,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            strings.addOpenListOfflineDownload,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: strings.close,
+          visualDensity: VisualDensity.compact,
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
+          icon: const Icon(Icons.close_rounded, size: 18),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildToolAndPolicyRow({
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required AppLocalizations strings,
+    required List<String> tools,
+    required String activeTool,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                strings.tool,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 5),
+              OrbisFrostedDropdown<String>(
+                expand: true,
+                value: activeTool,
+                labelOverride: activeTool.isEmpty ? strings.none : activeTool,
+                items: <OrbisDropdownItem<String>>[
+                  for (final t in tools)
+                    OrbisDropdownItem<String>(
+                      value: t,
+                      label: t,
+                      icon: Icons.build_outlined,
+                    ),
+                ],
+                onChanged: (v) => setState(() => _selectedTool = v),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                strings.deletePolicy,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 5),
+              OrbisFrostedDropdown<String>(
+                expand: true,
+                value: _deletePolicy,
+                items: <OrbisDropdownItem<String>>[
+                  OrbisDropdownItem<String>(
+                    value: 'delete_on_upload_succeed',
+                    label: strings.deleteOnSucceed,
+                  ),
+                  OrbisDropdownItem<String>(
+                    value: 'delete_on_upload_failed',
+                    label: strings.deleteOnFail,
+                  ),
+                  OrbisDropdownItem<String>(
+                    value: 'delete_never',
+                    label: strings.neverDelete,
+                  ),
+                  OrbisDropdownItem<String>(
+                    value: 'delete_always',
+                    label: strings.alwaysDelete,
+                  ),
+                ],
+                onChanged: (v) => setState(() => _deletePolicy = v),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildActions(
+    BuildContext context,
+    AppLocalizations strings,
+    List<String> tools,
+  ) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
+          child: Text(strings.cancel),
+        ),
+        const SizedBox(width: 8),
+        FilledButton.icon(
+          onPressed: _submitting || tools.isEmpty
+              ? null
+              : () => unawaited(_submit(tools)),
+          icon: _submitting
+              ? const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.cloud_download_rounded, size: 16),
+          label: Text(strings.submitTask),
+        ),
+      ],
+    );
   }
 
   @override
@@ -158,40 +317,7 @@ class _OfflineDownloadDialogState
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: scheme.primary.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  Icons.cloud_download_outlined,
-                  size: 18,
-                  color: scheme.primary,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  strings.addOpenListOfflineDownload,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: strings.close,
-                visualDensity: VisualDensity.compact,
-                onPressed: _submitting
-                    ? null
-                    : () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.close_rounded, size: 18),
-              ),
-            ],
-          ),
+          _buildHeader(context, theme, scheme, strings),
           const SizedBox(height: 14),
           Flexible(
             child: SingleChildScrollView(
@@ -217,81 +343,12 @@ class _OfflineDownloadDialogState
                     ),
                   ),
                   const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              strings.tool,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            OrbisFrostedDropdown<String>(
-                              expand: true,
-                              value: activeTool,
-                              labelOverride: activeTool.isEmpty
-                                  ? (strings.none)
-                                  : activeTool,
-                              items: [
-                                for (final t in tools)
-                                  OrbisDropdownItem<String>(
-                                    value: t,
-                                    label: t,
-                                    icon: Icons.build_outlined,
-                                  ),
-                              ],
-                              onChanged: (v) =>
-                                  setState(() => _selectedTool = v),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              strings.deletePolicy,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            OrbisFrostedDropdown<String>(
-                              expand: true,
-                              value: _deletePolicy,
-                              items: [
-                                OrbisDropdownItem<String>(
-                                  value: 'delete_on_upload_succeed',
-                                  label: strings.deleteOnSucceed,
-                                ),
-                                OrbisDropdownItem<String>(
-                                  value: 'delete_on_upload_failed',
-                                  label: strings.deleteOnFail,
-                                ),
-                                OrbisDropdownItem<String>(
-                                  value: 'delete_never',
-                                  label: strings.neverDelete,
-                                ),
-                                OrbisDropdownItem<String>(
-                                  value: 'delete_always',
-                                  label: strings.alwaysDelete,
-                                ),
-                              ],
-                              onChanged: (v) =>
-                                  setState(() => _deletePolicy = v),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                  _buildToolAndPolicyRow(
+                    theme: theme,
+                    scheme: scheme,
+                    strings: strings,
+                    tools: tools,
+                    activeTool: activeTool,
                   ),
                   if (_error != null) ...[
                     const SizedBox(height: 10),
@@ -307,31 +364,7 @@ class _OfflineDownloadDialogState
             ),
           ),
           const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TextButton(
-                onPressed: _submitting
-                    ? null
-                    : () => Navigator.of(context).pop(),
-                child: Text(strings.cancel),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.icon(
-                onPressed: _submitting || tools.isEmpty
-                    ? null
-                    : () => _submit(tools),
-                icon: _submitting
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.cloud_download_rounded, size: 16),
-                label: Text(strings.submitTask),
-              ),
-            ],
-          ),
+          _buildActions(context, strings, tools),
         ],
       ),
     );

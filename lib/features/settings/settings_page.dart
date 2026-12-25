@@ -52,7 +52,7 @@ class SettingsPage extends ConsumerWidget {
       return Theme(
         data: AppTheme.dark(),
         child: Scaffold(
-          backgroundColor: const Color(0xFF070C16),
+          backgroundColor: TvPalette.canvas,
           appBar: AppBar(
             backgroundColor: Colors.transparent,
             foregroundColor: Colors.white,

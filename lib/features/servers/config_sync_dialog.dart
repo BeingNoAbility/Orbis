@@ -1,7 +1,4 @@
 import 'dart:async';
-
-import 'package:orbis/core/l10n/l10n_provider.dart';
-
 import 'dart:convert';
 import 'dart:io';
 
@@ -9,16 +6,18 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
-import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/browser/widgets/scannable_qr_code.dart';
 import 'package:orbis/features/servers/config_sync_service.dart';
-import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/features/servers/config_sync_tv_view.dart';
 import 'package:orbis/l10n/app_localizations.dart';
+import 'package:orbis/src/rust/models.dart';
 
 /// Opens the cross-device site & preference sync modal dialog (Export / Import).
 Future<void> showConfigSyncDialog(BuildContext context) {
@@ -60,23 +59,6 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
   String? _importFeedback;
   bool _importIsError = false;
 
-  // 10-foot Android TV focus nodes + two-stage edit exit guard
-  final FocusNode _tvTabExportNode = FocusNode(debugLabel: 'tv-sync-tab-exp');
-  final FocusNode _tvTabImportNode = FocusNode(debugLabel: 'tv-sync-tab-imp');
-  final FocusNode _tvIncPassNode = FocusNode(debugLabel: 'tv-sync-inc-pass');
-  final FocusNode _tvIncSetNode = FocusNode(debugLabel: 'tv-sync-inc-set');
-  final FocusNode _tvCopyNode = FocusNode(debugLabel: 'tv-sync-copy');
-  final FocusNode _tvImportFieldNode = FocusNode(
-    debugLabel: 'tv-sync-imp-field',
-  );
-  final FocusNode _tvApplySetNode = FocusNode(debugLabel: 'tv-sync-apply-set');
-  final FocusNode _tvPasteNode = FocusNode(debugLabel: 'tv-sync-paste');
-  final FocusNode _tvRunImportNode = FocusNode(debugLabel: 'tv-sync-run');
-  final FocusNode _tvCloseNode = FocusNode(debugLabel: 'tv-sync-close');
-  final ValueNotifier<int> _exitEditSignal = ValueNotifier<int>(0);
-  bool _tvEditing = false;
-  DateTime? _lastEditExitAt;
-
   bool get _isDesktopFilePickerSupported =>
       !kIsWeb && (Platform.isLinux || Platform.isMacOS || Platform.isWindows);
 
@@ -89,17 +71,6 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
   @override
   void dispose() {
     _importController.dispose();
-    _tvTabExportNode.dispose();
-    _tvTabImportNode.dispose();
-    _tvIncPassNode.dispose();
-    _tvIncSetNode.dispose();
-    _tvCopyNode.dispose();
-    _tvImportFieldNode.dispose();
-    _tvApplySetNode.dispose();
-    _tvPasteNode.dispose();
-    _tvRunImportNode.dispose();
-    _tvCloseNode.dispose();
-    _exitEditSignal.dispose();
     super.dispose();
   }
 
@@ -134,13 +105,14 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
         _exportBytes = utf8.encode(payload).length;
         _buildingExport = false;
       });
-    } catch (error) {
+    } on Object catch (error) {
       if (!mounted || seq != _exportSeq) return;
+      final l10n = ref.read(appLocalizationsProvider);
       setState(() {
         _exportJson = '';
         _exportBytes = 0;
         _buildingExport = false;
-        _exportNotice = error.toString();
+        _exportNotice = formatCoreError(error, l10n);
       });
     }
   }
@@ -167,10 +139,10 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
       setState(() {
         _exportNotice = l10n.savedTo(path);
       });
-    } catch (error) {
+    } on Object catch (error) {
       if (!mounted) return;
       setState(() {
-        _exportNotice = l10n.saveFailed(error);
+        _exportNotice = l10n.saveFailed(formatCoreError(error, l10n));
       });
     }
   }
@@ -201,10 +173,10 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
         _importFeedback = l10n.loadedFileClickImportBelow;
         _importIsError = false;
       });
-    } catch (error) {
+    } on Object catch (error) {
       if (!mounted) return;
       setState(() {
-        _importFeedback = l10n.failedToReadFile(error);
+        _importFeedback = l10n.failedToReadFile(formatCoreError(error, l10n));
         _importIsError = true;
       });
     }
@@ -240,31 +212,72 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
         _importIsError = false;
         final summary = parts.join(l10n.msgText);
         _importFeedback = result.settingsApplied
-            ? (l10n.importedPreferencesApplied(summary))
-            : (l10n.imported(summary));
+            ? l10n.importedPreferencesApplied(summary)
+            : l10n.imported(summary);
       });
       unawaited(_rebuildExport());
-    } catch (error) {
+    } on Object catch (error) {
       if (!mounted) return;
       setState(() {
         _importing = false;
         _importIsError = true;
-        _importFeedback = l10n.importFailedInvalidBundle(error);
+        _importFeedback = l10n.importFailedInvalidBundle(
+          formatCoreError(error, l10n),
+        );
       });
     }
   }
 
+  void _setIncludePasswords(bool value) {
+    setState(() {
+      _includePasswords = value;
+      _exportNotice = null;
+    });
+    unawaited(_rebuildExport());
+  }
+
+  void _setIncludeSettings(bool value) {
+    setState(() {
+      _includeSettings = value;
+      _exportNotice = null;
+    });
+    unawaited(_rebuildExport());
+  }
+
   @override
   Widget build(BuildContext context) {
-    final strings = ref.watch(appLocalizationsProvider);
+    final l10n = ref.watch(appLocalizationsProvider);
     final isTv =
         const bool.fromEnvironment('ORBIS_FORCE_TV') ||
         ref.watch(nativeAndroidTvProvider);
-    final l10n = strings;
     final scheme = Theme.of(context).colorScheme;
 
     if (isTv) {
-      return _buildTvDialog(context, strings, l10n);
+      return ConfigSyncTvView(
+        l10n: l10n,
+        tabIndex: _tabIndex,
+        includePasswords: _includePasswords,
+        includeSettings: _includeSettings,
+        exportJson: _exportJson,
+        exportBytes: _exportBytes,
+        buildingExport: _buildingExport,
+        exportNotice: _exportNotice,
+        importController: _importController,
+        applySettings: _applySettings,
+        importing: _importing,
+        importFeedback: _importFeedback,
+        importIsError: _importIsError,
+        onTabChanged: (idx) => setState(() => _tabIndex = idx),
+        onToggleIncludePasswords: () =>
+            _setIncludePasswords(!_includePasswords),
+        onToggleIncludeSettings: () => _setIncludeSettings(!_includeSettings),
+        onCopyExport: () => unawaited(_copyExport()),
+        onToggleApplySettings: () =>
+            setState(() => _applySettings = !_applySettings),
+        onPasteClipboard: () => unawaited(_pasteClipboard()),
+        onRunImport: () => unawaited(_runImport()),
+        onClose: () => Navigator.of(context).pop(),
+      );
     }
 
     return AlertDialog(
@@ -322,6 +335,70 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
     );
   }
 
+  Widget _buildExportPasswordWarning(
+    BuildContext context,
+    AppLocalizations l10n,
+  ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final warningAccent = isDark
+        ? OrbisPalettes.warningDark
+        : OrbisPalettes.warningLight;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: warningAccent.withValues(alpha: isDark ? 0.14 : 0.10),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: warningAccent.withValues(alpha: 0.55)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.warning_amber_rounded, color: warningAccent, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              l10n.exportBundleCurrentlyContainsPlaintext,
+              style: const TextStyle(fontSize: 12),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildExportPayloadPreview(ColorScheme scheme, bool canQr) {
+    if (_buildingExport) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 28),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (canQr) {
+      return Center(
+        child: Container(
+          padding: const EdgeInsets.all(6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: scheme.outlineVariant),
+          ),
+          child: ScannableQrCode(data: _exportJson, size: 176),
+        ),
+      );
+    }
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+      ),
+      child: SelectableText(
+        _exportJson,
+        maxLines: 6,
+        style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+      ),
+    );
+  }
+
   Widget _buildExportTab(
     BuildContext context,
     AppLocalizations l10n,
@@ -348,53 +425,9 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
             style: const TextStyle(fontSize: 12),
           ),
           value: _includePasswords,
-          onChanged: (v) {
-            setState(() {
-              _includePasswords = v;
-              _exportNotice = null;
-            });
-            unawaited(_rebuildExport());
-          },
+          onChanged: _setIncludePasswords,
         ),
-        if (_includePasswords)
-          Builder(
-            builder: (context) {
-              final isDark = Theme.of(context).brightness == Brightness.dark;
-              final warningAccent = isDark
-                  ? const Color(0xFFFBBF24)
-                  : const Color(0xFFB45309);
-              return Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: warningAccent.withValues(alpha: isDark ? 0.14 : 0.10),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: warningAccent.withValues(alpha: 0.55),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.warning_amber_rounded,
-                      color: warningAccent,
-                      size: 18,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        l10n.exportBundleCurrentlyContainsPlaintext,
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
+        if (_includePasswords) _buildExportPasswordWarning(context, l10n),
         SwitchListTile(
           dense: true,
           contentPadding: EdgeInsets.zero,
@@ -403,13 +436,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
             style: const TextStyle(fontSize: 13),
           ),
           value: _includeSettings,
-          onChanged: (v) {
-            setState(() {
-              _includeSettings = v;
-              _exportNotice = null;
-            });
-            unawaited(_rebuildExport());
-          },
+          onChanged: _setIncludeSettings,
         ),
         const SizedBox(height: 8),
         Row(
@@ -423,8 +450,8 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
             Expanded(
               child: Text(
                 canQr
-                    ? (l10n.payloadSizeBytesQrScan(_exportBytes))
-                    : (l10n.payloadSizeBytesOverLimit(_exportBytes)),
+                    ? l10n.payloadSizeBytesQrScan(_exportBytes)
+                    : l10n.payloadSizeBytesOverLimit(_exportBytes),
                 style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: scheme.onSurfaceVariant),
               ),
@@ -432,35 +459,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
           ],
         ),
         const SizedBox(height: 12),
-        if (_buildingExport)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 28),
-            child: Center(child: CircularProgressIndicator()),
-          )
-        else if (canQr)
-          Center(
-            child: Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: scheme.outlineVariant),
-              ),
-              child: ScannableQrCode(data: _exportJson, size: 176),
-            ),
-          )
-        else
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            ),
-            child: SelectableText(
-              _exportJson,
-              maxLines: 6,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
-            ),
-          ),
+        _buildExportPayloadPreview(scheme, canQr),
         const SizedBox(height: 14),
         Wrap(
           spacing: 10,
@@ -575,770 +574,6 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
           ),
         ],
       ],
-    );
-  }
-
-  Widget _buildTvDialog(
-    BuildContext context,
-    AppLocalizations strings,
-    AppLocalizations l10n,
-  ) {
-    final tabNodes = <FocusNode>[_tvTabExportNode, _tvTabImportNode];
-    final canQr =
-        !_buildingExport &&
-        _exportJson.isNotEmpty &&
-        _exportBytes <= kOrbisSyncQrMaxBytes;
-    final exportActions = <FocusNode>[
-      if (!_buildingExport && _exportJson.isNotEmpty) _tvCopyNode,
-      _tvCloseNode,
-    ];
-    final importActions = <FocusNode>[
-      _tvPasteNode,
-      if (!_importing) _tvRunImportNode,
-      _tvCloseNode,
-    ];
-
-    Widget buildTvToggleRow({
-      required FocusNode focusNode,
-      required String title,
-      String? subtitle,
-      required bool value,
-      required VoidCallback onToggle,
-      required VoidCallback onMoveUp,
-      required VoidCallback onMoveDown,
-    }) {
-      return TvFocusableSurface(
-        focusNode: focusNode,
-        toggled: value,
-        borderRadius: 14,
-        borderWidth: 2.2,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        backgroundColor: const Color(0xFF0B1220),
-        focusedBackgroundColor: const Color(0xFF1A2B49),
-        borderColor: Colors.white.withValues(alpha: 0.14),
-        focusedBorderColor: Colors.white,
-        clampLeft: true,
-        clampRight: true,
-        onMoveUp: onMoveUp,
-        onMoveDown: onMoveDown,
-        onPressed: onToggle,
-        builder: (context, focused) => Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  if (subtitle != null) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: focused
-                            ? Colors.white70
-                            : const Color(0xFF94A3B8),
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            Icon(
-              value ? Icons.toggle_on_rounded : Icons.toggle_off_outlined,
-              size: 34,
-              color: value ? AppTheme.focusRing : Colors.white38,
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Theme(
-      data: AppTheme.dark(),
-      child: PopScope(
-        canPop: false,
-        onPopInvokedWithResult: (didPop, _) {
-          if (didPop) return;
-          final now = DateTime.now();
-          if (_tvEditing) {
-            _lastEditExitAt = now;
-            _exitEditSignal.value++;
-            return;
-          }
-          if (_lastEditExitAt != null &&
-              now.difference(_lastEditExitAt!) <
-                  const Duration(milliseconds: 300)) {
-            return;
-          }
-          Navigator.of(context).pop();
-        },
-        child: Dialog(
-          backgroundColor: const Color(0xFF141B29),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(22),
-            side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
-          ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640, maxHeight: 510),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 18, 24, 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.sync_alt_rounded,
-                        color: AppTheme.focusRing,
-                        size: 22,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          l10n.crossDeviceConfigSync,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 19,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TvFocusableSurface(
-                          focusNode: _tvTabExportNode,
-                          autofocus: true,
-                          selected: _tabIndex == 0,
-                          height: 42,
-                          borderRadius: 12,
-                          borderWidth: 2.2,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          backgroundColor: _tabIndex == 0
-                              ? AppTheme.seed.withValues(alpha: 0.28)
-                              : const Color(0xFF0B1220),
-                          focusedBackgroundColor: AppTheme.focusRing.withValues(
-                            alpha: 0.28,
-                          ),
-                          borderColor: _tabIndex == 0
-                              ? AppTheme.focusRing.withValues(alpha: 0.6)
-                              : Colors.white.withValues(alpha: 0.16),
-                          focusedBorderColor: Colors.white,
-                          onDirectionalKey: (e) =>
-                              TvLinearFocusHelper.handleRowKey(
-                                e,
-                                current: _tvTabExportNode,
-                                nodes: tabNodes,
-                                onMoveDown: () =>
-                                    TvLinearFocusHelper.focusAndReveal(
-                                      _tabIndex == 0
-                                          ? _tvIncPassNode
-                                          : _tvImportFieldNode,
-                                    ),
-                                clampHorizontal: true,
-                                clampUp: true,
-                                clampDown: true,
-                              ),
-                          onPressed: () => setState(() => _tabIndex = 0),
-                          builder: (_, focused) => Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.qr_code_2_rounded,
-                                size: 18,
-                                color: focused || _tabIndex == 0
-                                    ? AppTheme.focusRing
-                                    : Colors.white70,
-                              ),
-                              const SizedBox(width: 8),
-                              Flexible(
-                                child: Text(
-                                  l10n.l10nExport,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TvFocusableSurface(
-                          focusNode: _tvTabImportNode,
-                          selected: _tabIndex == 1,
-                          height: 42,
-                          borderRadius: 12,
-                          borderWidth: 2.2,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          backgroundColor: _tabIndex == 1
-                              ? AppTheme.seed.withValues(alpha: 0.28)
-                              : const Color(0xFF0B1220),
-                          focusedBackgroundColor: AppTheme.focusRing.withValues(
-                            alpha: 0.28,
-                          ),
-                          borderColor: _tabIndex == 1
-                              ? AppTheme.focusRing.withValues(alpha: 0.6)
-                              : Colors.white.withValues(alpha: 0.16),
-                          focusedBorderColor: Colors.white,
-                          onDirectionalKey: (e) =>
-                              TvLinearFocusHelper.handleRowKey(
-                                e,
-                                current: _tvTabImportNode,
-                                nodes: tabNodes,
-                                onMoveDown: () =>
-                                    TvLinearFocusHelper.focusAndReveal(
-                                      _tabIndex == 0
-                                          ? _tvIncPassNode
-                                          : _tvImportFieldNode,
-                                    ),
-                                clampHorizontal: true,
-                                clampUp: true,
-                                clampDown: true,
-                              ),
-                          onPressed: () => setState(() => _tabIndex = 1),
-                          builder: (_, focused) => Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.download_rounded,
-                                size: 18,
-                                color: focused || _tabIndex == 1
-                                    ? AppTheme.focusRing
-                                    : Colors.white70,
-                              ),
-                              const SizedBox(width: 8),
-                              Flexible(
-                                child: Text(
-                                  l10n.l10nImport,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Flexible(
-                    child: SingleChildScrollView(
-                      child: _tabIndex == 0
-                          ? Row(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                if (_buildingExport)
-                                  const SizedBox(
-                                    width: 176,
-                                    height: 176,
-                                    child: Center(
-                                      child: CircularProgressIndicator(),
-                                    ),
-                                  )
-                                else if (canQr)
-                                  ScannableQrCode(data: _exportJson, size: 160)
-                                else
-                                  Container(
-                                    width: 176,
-                                    height: 176,
-                                    padding: const EdgeInsets.all(10),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF0B1220),
-                                      borderRadius: BorderRadius.circular(14),
-                                      border: Border.all(
-                                        color: Colors.white.withValues(
-                                          alpha: 0.14,
-                                        ),
-                                      ),
-                                    ),
-                                    child: Center(
-                                      child: Text(
-                                        l10n.payloadSizeBytesOverLimit(
-                                          _exportBytes,
-                                        ),
-                                        textAlign: TextAlign.center,
-                                        style: const TextStyle(
-                                          color: Colors.white70,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                const SizedBox(width: 16),
-                                Expanded(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      buildTvToggleRow(
-                                        focusNode: _tvIncPassNode,
-                                        title: l10n.includeSitePasswordsOffBy,
-                                        subtitle: l10n.enableOnlyBetweenYourOwn,
-                                        value: _includePasswords,
-                                        onToggle: () {
-                                          setState(() {
-                                            _includePasswords =
-                                                !_includePasswords;
-                                            _exportNotice = null;
-                                          });
-                                          unawaited(_rebuildExport());
-                                        },
-                                        onMoveUp: () =>
-                                            TvLinearFocusHelper.focusAndReveal(
-                                              _tvTabExportNode,
-                                            ),
-                                        onMoveDown: () =>
-                                            TvLinearFocusHelper.focusAndReveal(
-                                              _tvIncSetNode,
-                                            ),
-                                      ),
-                                      const SizedBox(height: 8),
-                                      buildTvToggleRow(
-                                        focusNode: _tvIncSetNode,
-                                        title: l10n
-                                            .includeAppearancePlaybackSettings,
-                                        value: _includeSettings,
-                                        onToggle: () {
-                                          setState(() {
-                                            _includeSettings =
-                                                !_includeSettings;
-                                            _exportNotice = null;
-                                          });
-                                          unawaited(_rebuildExport());
-                                        },
-                                        onMoveUp: () =>
-                                            TvLinearFocusHelper.focusAndReveal(
-                                              _tvIncPassNode,
-                                            ),
-                                        onMoveDown: () =>
-                                            TvLinearFocusHelper.focusAndReveal(
-                                              exportActions.first,
-                                            ),
-                                      ),
-                                      const SizedBox(height: 8),
-                                      Text(
-                                        canQr
-                                            ? l10n.payloadSizeBytesQrScan(
-                                                _exportBytes,
-                                              )
-                                            : l10n.payloadSizeBytesOverLimit(
-                                                _exportBytes,
-                                              ),
-                                        style: const TextStyle(
-                                          color: Color(0xFF94A3B8),
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                      if (_exportNotice != null) ...[
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          _exportNotice!,
-                                          style: const TextStyle(
-                                            color: AppTheme.focusRing,
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            )
-                          : Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                TvEditableField(
-                                  controller: _importController,
-                                  focusNode: _tvImportFieldNode,
-                                  label: l10n.pasteOrbisSyncV1Json,
-                                  hintText: '{"format":"orbis_sync_v1","version":1,...}',
-                                  icon: Icons.data_object_rounded,
-                                  editHint: l10n.tvPressOkToEdit,
-                                  editingHint: l10n.tvPressBackWhenDone,
-                                  exitEditSignal: _exitEditSignal,
-                                  onEditingChanged: (editing) {
-                                    if (!editing) {
-                                      _lastEditExitAt = DateTime.now();
-                                    }
-                                    if (mounted && _tvEditing != editing) {
-                                      setState(() => _tvEditing = editing);
-                                    }
-                                  },
-                                  clampLeft: true,
-                                  clampRight: true,
-                                  onMoveUp: () =>
-                                      TvLinearFocusHelper.focusAndReveal(
-                                        _tvTabImportNode,
-                                      ),
-                                  onMoveDown: () =>
-                                      TvLinearFocusHelper.focusAndReveal(
-                                        _tvApplySetNode,
-                                      ),
-                                ),
-                                const SizedBox(height: 10),
-                                buildTvToggleRow(
-                                  focusNode: _tvApplySetNode,
-                                  title: l10n.applyAppearancePlaybackSettings,
-                                  value: _applySettings,
-                                  onToggle: () => setState(
-                                    () => _applySettings = !_applySettings,
-                                  ),
-                                  onMoveUp: () =>
-                                      TvLinearFocusHelper.focusAndReveal(
-                                        _tvImportFieldNode,
-                                      ),
-                                  onMoveDown: () =>
-                                      TvLinearFocusHelper.focusAndReveal(
-                                        importActions.first,
-                                      ),
-                                ),
-                                if (_importFeedback != null) ...[
-                                  const SizedBox(height: 10),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 8,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          (_importIsError
-                                                  ? const Color(0xFF7F1D1D)
-                                                  : const Color(0xFF14532D))
-                                              .withValues(alpha: 0.45),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color:
-                                            (_importIsError
-                                                    ? const Color(0xFFF87171)
-                                                    : const Color(0xFF4ADE80))
-                                                .withValues(alpha: 0.55),
-                                      ),
-                                    ),
-                                    child: Text(
-                                      _importFeedback!,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Divider(
-                    height: 1,
-                    color: Colors.white.withValues(alpha: 0.10),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: _tabIndex == 0
-                        ? [
-                            Flexible(
-                              child: TvFocusableSurface(
-                                focusNode: _tvCopyNode,
-                                enabled: !_buildingExport,
-                                height: 42,
-                                borderRadius: 12,
-                                borderWidth: 2.2,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                ),
-                                backgroundColor: AppTheme.focusRing.withValues(
-                                  alpha: 0.22,
-                                ),
-                                focusedBackgroundColor: AppTheme.focusRing,
-                                borderColor: AppTheme.focusRing.withValues(
-                                  alpha: 0.55,
-                                ),
-                                focusedBorderColor: Colors.white,
-                                onDirectionalKey: (e) =>
-                                    TvLinearFocusHelper.handleRowKey(
-                                      e,
-                                      current: _tvCopyNode,
-                                      nodes: exportActions,
-                                      onMoveUp: () =>
-                                          TvLinearFocusHelper.focusAndReveal(
-                                            _tvIncSetNode,
-                                          ),
-                                      clampHorizontal: true,
-                                      clampUp: true,
-                                      clampDown: true,
-                                    ),
-                                onPressed: _buildingExport
-                                    ? null
-                                    : () => unawaited(_copyExport()),
-                                builder: (_, focused) => Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.copy_rounded,
-                                      size: 16,
-                                      color: focused
-                                          ? const Color(0xFF07111F)
-                                          : AppTheme.focusRing,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Flexible(
-                                      child: Text(
-                                        l10n.copyJson,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: focused
-                                              ? const Color(0xFF07111F)
-                                              : Colors.white,
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Flexible(
-                              child: TvFocusableSurface(
-                                focusNode: _tvCloseNode,
-                                height: 42,
-                                borderRadius: 12,
-                                borderWidth: 2.2,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 18,
-                                ),
-                                backgroundColor: Colors.white.withValues(
-                                  alpha: 0.08,
-                                ),
-                                focusedBackgroundColor: AppTheme.focusRing
-                                    .withValues(alpha: 0.28),
-                                borderColor: Colors.white.withValues(
-                                  alpha: 0.16,
-                                ),
-                                focusedBorderColor: Colors.white,
-                                onDirectionalKey: (e) =>
-                                    TvLinearFocusHelper.handleRowKey(
-                                      e,
-                                      current: _tvCloseNode,
-                                      nodes: exportActions,
-                                      onMoveUp: () =>
-                                          TvLinearFocusHelper.focusAndReveal(
-                                            _tvIncSetNode,
-                                          ),
-                                      clampHorizontal: true,
-                                      clampUp: true,
-                                      clampDown: true,
-                                    ),
-                                onPressed: () => Navigator.of(context).pop(),
-                                builder: (_, _) => Center(
-                                  widthFactor: 1.0,
-                                  child: Text(
-                                    l10n.close,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ]
-                        : [
-                            Flexible(
-                              child: TvFocusableSurface(
-                                focusNode: _tvPasteNode,
-                                height: 42,
-                                borderRadius: 12,
-                                borderWidth: 2.2,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                ),
-                                backgroundColor: Colors.white.withValues(
-                                  alpha: 0.08,
-                                ),
-                                focusedBackgroundColor: AppTheme.focusRing
-                                    .withValues(alpha: 0.28),
-                                borderColor: Colors.white.withValues(
-                                  alpha: 0.16,
-                                ),
-                                focusedBorderColor: Colors.white,
-                                onDirectionalKey: (e) =>
-                                    TvLinearFocusHelper.handleRowKey(
-                                      e,
-                                      current: _tvPasteNode,
-                                      nodes: importActions,
-                                      onMoveUp: () =>
-                                          TvLinearFocusHelper.focusAndReveal(
-                                            _tvApplySetNode,
-                                          ),
-                                      clampHorizontal: true,
-                                      clampUp: true,
-                                      clampDown: true,
-                                    ),
-                                onPressed: () => unawaited(_pasteClipboard()),
-                                builder: (_, _) => Center(
-                                  widthFactor: 1.0,
-                                  child: Text(
-                                    l10n.pasteClipboard,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Flexible(
-                              child: TvFocusableSurface(
-                                focusNode: _tvRunImportNode,
-                                enabled: !_importing,
-                                height: 42,
-                                borderRadius: 12,
-                                borderWidth: 2.2,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                ),
-                                backgroundColor: AppTheme.focusRing.withValues(
-                                  alpha: 0.22,
-                                ),
-                                focusedBackgroundColor: AppTheme.focusRing,
-                                borderColor: AppTheme.focusRing.withValues(
-                                  alpha: 0.55,
-                                ),
-                                focusedBorderColor: Colors.white,
-                                onDirectionalKey: (e) =>
-                                    TvLinearFocusHelper.handleRowKey(
-                                      e,
-                                      current: _tvRunImportNode,
-                                      nodes: importActions,
-                                      onMoveUp: () =>
-                                          TvLinearFocusHelper.focusAndReveal(
-                                            _tvApplySetNode,
-                                          ),
-                                      clampHorizontal: true,
-                                      clampUp: true,
-                                      clampDown: true,
-                                    ),
-                                onPressed: _importing
-                                    ? null
-                                    : () => unawaited(_runImport()),
-                                builder: (_, focused) => Center(
-                                  widthFactor: 1.0,
-                                  child: Text(
-                                    l10n.parseImport,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: focused
-                                          ? const Color(0xFF07111F)
-                                          : Colors.white,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Flexible(
-                              child: TvFocusableSurface(
-                                focusNode: _tvCloseNode,
-                                height: 42,
-                                borderRadius: 12,
-                                borderWidth: 2.2,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                ),
-                                backgroundColor: Colors.white.withValues(
-                                  alpha: 0.08,
-                                ),
-                                focusedBackgroundColor: AppTheme.focusRing
-                                    .withValues(alpha: 0.28),
-                                borderColor: Colors.white.withValues(
-                                  alpha: 0.16,
-                                ),
-                                focusedBorderColor: Colors.white,
-                                onDirectionalKey: (e) =>
-                                    TvLinearFocusHelper.handleRowKey(
-                                      e,
-                                      current: _tvCloseNode,
-                                      nodes: importActions,
-                                      onMoveUp: () =>
-                                          TvLinearFocusHelper.focusAndReveal(
-                                            _tvApplySetNode,
-                                          ),
-                                      clampHorizontal: true,
-                                      clampUp: true,
-                                      clampDown: true,
-                                    ),
-                                onPressed: () => Navigator.of(context).pop(),
-                                builder: (_, _) => Center(
-                                  widthFactor: 1.0,
-                                  child: Text(
-                                    l10n.close,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 }
