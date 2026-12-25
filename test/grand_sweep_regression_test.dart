@@ -43,6 +43,7 @@ import 'package:orbis/src/rust/models.dart';
 import 'package:path/path.dart' as p;
 
 import 'fakes/fake_core_repository.dart';
+import 'fakes/fake_player_backend.dart';
 
 import 'package:orbis/features/preview/player_providers.dart';
 
@@ -130,85 +131,18 @@ class _HeaderWarningShareRepo extends FakeCoreRepository {
   }
 }
 
-class _FakePlayerBackend implements PlayerBackend {
-  final StreamController<PlaybackStatus> _controller =
-      StreamController<PlaybackStatus>.broadcast();
-  PlaybackStatus _status = const PlaybackStatus(
+FakePlayerBackend _createGrandSweepFakeBackend() => FakePlayerBackend(
+  initialStatus: const PlaybackStatus(
     state: PlaybackState.playing,
     position: Duration(seconds: 42),
     duration: Duration(minutes: 10),
-  );
-
-  @override
-  Stream<PlaybackStatus> get statusStream => _controller.stream;
-
-  @override
-  PlaybackStatus get status => _status;
-
-  void emit(PlaybackStatus next) {
-    _status = next;
-    if (!_controller.isClosed) _controller.add(_status);
-  }
-
-  @override
-  Future<void> open(
-    String url, {
-    bool autoPlay = true,
-    Duration? startPosition,
-  }) async {
-    emit(
-      const PlaybackStatus(
-        state: PlaybackState.playing,
-        position: Duration(seconds: 42),
-        duration: Duration(minutes: 10),
-      ),
-    );
-  }
-
-  @override
-  Future<void> play() async {}
-
-  @override
-  Future<void> pause() async {}
-
-  @override
-  Future<void> seek(Duration position) async {}
-
-  @override
-  Future<void> setVolume(double volume) async {}
-
-  @override
-  Future<void> setRate(double rate) async {}
-
-  @override
-  Future<void> setHardwareDecode({required bool enabled}) async {
-    emit(_status.copyWith(hardwareDecode: enabled));
-  }
-
-  @override
-  Future<void> setAudioTrack(String trackId) async {}
-
-  @override
-  Future<void> setSubtitleTrack(String? trackId) async {}
-
-  @override
-  Future<void> loadExternalSubtitle(
-    String uri, {
-    String? title,
-    String? language,
-  }) async {}
-
-  @override
-  Future<void> setSubtitleDelay(Duration delay) async {}
-
-  @override
-  Future<void> setFitMode(VideoFitMode mode) async {}
-
-  @override
-  Future<void> dispose() async {
-    await _controller.close();
-  }
-}
+  ),
+  onOpen: (_, _, _, _) => const PlaybackStatus(
+    state: PlaybackState.playing,
+    position: Duration(seconds: 42),
+    duration: Duration(minutes: 10),
+  ),
+);
 
 class _MultiExtConflictRepo extends FakeCoreRepository {
   _MultiExtConflictRepo({super.tree});
@@ -548,7 +482,7 @@ void main() {
           coreRepositoryProvider.overrideWithValue(repo),
           secretStoreProvider.overrideWithValue(MemorySecretStore()),
           playerBackendFactoryProvider.overrideWithValue(
-            _FakePlayerBackend.new,
+            _createGrandSweepFakeBackend,
           ),
         ],
       );
@@ -1267,7 +1201,7 @@ void main() {
 
       // 2. MediaPlayerPage in ZH: localized decoderFallback banner + localized HW/SW HUD
       final repo = FakeCoreRepository();
-      final backend = _FakePlayerBackend();
+      final backend = _createGrandSweepFakeBackend();
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repo),

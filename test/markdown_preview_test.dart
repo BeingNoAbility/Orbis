@@ -1896,11 +1896,8 @@ final ok = true;
               () => Future<void>.delayed(const Duration(milliseconds: 25)),
             );
             await tester.pump();
-            if (find.byType(RawImage).evaluate().isNotEmpty &&
-                find
-                    .byIcon(Icons.broken_image_outlined)
-                    .evaluate()
-                    .isNotEmpty) {
+            if (tester.any(find.byType(RawImage)) &&
+                tester.any(find.byIcon(Icons.broken_image_outlined))) {
               break;
             }
           }
@@ -2055,10 +2052,9 @@ final ok = true;
             () => Future<void>.delayed(const Duration(milliseconds: 25)),
           );
           await tester.pump();
-          if (find
-              .byKey(const ValueKey<String>('markdown-rendered-list'))
-              .evaluate()
-              .isNotEmpty) {
+          if (tester.any(
+            find.byKey(const ValueKey<String>('markdown-rendered-list')),
+          )) {
             break;
           }
         }
@@ -2475,8 +2471,7 @@ ${List<String>.generate(25, (i) => 'Trailing paragraph $i to ensure vertical scr
           await tester.pump();
           final codeFinder = find.textContaining('CODE_END');
           final tableFinder = find.byType(Table);
-          if (codeFinder.evaluate().isNotEmpty &&
-              tableFinder.evaluate().isNotEmpty) {
+          if (tester.any(codeFinder) && tester.any(tableFinder)) {
             final tableRect = tester.getRect(
               horizontalScrollableAncestor(tableFinder.first),
             );
@@ -2550,10 +2545,10 @@ ${List<String>.generate(25, (i) => 'Trailing paragraph $i to ensure vertical scr
           await tester.pump();
           final tableFinder = find.byType(Table);
           final tableStillVisible =
-              tableFinder.evaluate().isNotEmpty &&
+              tester.any(tableFinder) &&
               tester.getRect(tableFinder.first).bottom > listRect.top + 24;
           if (!tableStillVisible &&
-              find.textContaining('CODE_END').evaluate().isNotEmpty) {
+              tester.any(find.textContaining('CODE_END'))) {
             break;
           }
         }

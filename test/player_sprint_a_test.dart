@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,15 +10,13 @@ import 'package:orbis/features/preview/sidecar_subtitle_matcher.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+import 'fakes/fake_player_backend.dart';
 
 import 'package:orbis/features/preview/player_providers.dart';
 import 'package:orbis/core/security/secret_store.dart';
 
-class _FullFakePlayerBackend implements PlayerBackend {
-  final StreamController<PlaybackStatus> _controller =
-      StreamController<PlaybackStatus>.broadcast();
-
-  PlaybackStatus _status = const PlaybackStatus(
+FakePlayerBackend _createFullFakeBackend() => FakePlayerBackend(
+  initialStatus: const PlaybackStatus(
     state: PlaybackState.idle,
     duration: Duration(minutes: 45),
     audioTracks: <MediaTrackInfo>[
@@ -36,110 +32,9 @@ class _FullFakePlayerBackend implements PlayerBackend {
         codec: 'subrip',
       ),
     ],
-  );
-
-  final List<String> openedUrls = <String>[];
-  final List<String> loadedExternalSubtitles = <String>[];
-  final List<double> rates = <double>[];
-
-  @override
-  PlaybackStatus get status => _status;
-
-  @override
-  Stream<PlaybackStatus> get statusStream => _controller.stream;
-
-  void _emit(PlaybackStatus next) {
-    _status = next;
-    if (!_controller.isClosed) _controller.add(next);
-  }
-
-  void triggerCompleted() {
-    _emit(_status.copyWith(state: PlaybackState.completed));
-  }
-
-  @override
-  Future<void> open(
-    String url, {
-    bool autoPlay = true,
-    Duration? startPosition,
-  }) async {
-    openedUrls.add(url);
-    _emit(_status.copyWith(state: PlaybackState.playing));
-  }
-
-  @override
-  Future<void> play() async =>
-      _emit(_status.copyWith(state: PlaybackState.playing));
-
-  @override
-  Future<void> pause() async =>
-      _emit(_status.copyWith(state: PlaybackState.paused));
-
-  @override
-  Future<void> seek(Duration position) async =>
-      _emit(_status.copyWith(position: position));
-
-  @override
-  Future<void> setHardwareDecode({required bool enabled}) async =>
-      _emit(_status.copyWith(hardwareDecode: enabled));
-
-  @override
-  Future<void> setRate(double rate) async {
-    rates.add(rate);
-    _emit(_status.copyWith(rate: rate));
-  }
-
-  @override
-  Future<void> setVolume(double volume) async =>
-      _emit(_status.copyWith(volume: volume));
-
-  @override
-  Future<void> setAudioTrack(String trackId) async =>
-      _emit(_status.copyWith(activeAudioTrackId: trackId));
-
-  @override
-  Future<void> setSubtitleTrack(String? trackId) async => _emit(
-    _status.copyWith(
-      activeSubtitleTrackId: trackId,
-      clearSubtitleTrack: trackId == null,
-    ),
-  );
-
-  @override
-  Future<void> loadExternalSubtitle(
-    String uri, {
-    String? title,
-    String? language,
-  }) async {
-    loadedExternalSubtitles.add(uri);
-    _emit(
-      _status.copyWith(
-        subtitleTracks: <MediaTrackInfo>[
-          ..._status.subtitleTracks,
-          MediaTrackInfo(
-            id: uri,
-            title: title,
-            language: language,
-            isExternal: true,
-            uri: uri,
-          ),
-        ],
-        activeSubtitleTrackId: uri,
-      ),
-    );
-  }
-
-  @override
-  Future<void> setSubtitleDelay(Duration delay) async =>
-      _emit(_status.copyWith(subtitleDelay: delay));
-
-  @override
-  Future<void> setFitMode(VideoFitMode mode) async =>
-      _emit(_status.copyWith(fitMode: mode));
-
-  @override
-  Future<void> dispose() => _controller.close();
-}
+  ),
+  onOpen: (current, _, _, _) => current.copyWith(state: PlaybackState.playing),
+);
 
 FileEntry _entry(String path, FileType type) {
   final name = path.split('/').last;
@@ -198,7 +93,7 @@ void main() {
           ],
         },
       );
-      final backend = _FullFakePlayerBackend();
+      final backend = _createFullFakeBackend();
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repo),
@@ -224,11 +119,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Auto-loaded same-directory matching subtitle.
-      expect(backend.loadedExternalSubtitles.length, 1);
-      expect(
-        backend.loadedExternalSubtitles.first,
-        contains('/Anime/EP01.chs.ass'),
-      );
+      expect(backend.externalSubtitles.length, 1);
+      expect(backend.externalSubtitles.first, contains('/Anime/EP01.chs.ass'));
 
       // Open Subtitles sheet and verify both embedded and same-directory tracks appear.
       await tester.tap(find.text('Subtitles'));

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,106 +24,9 @@ import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+import 'fakes/fake_player_backend.dart';
 
 import 'package:orbis/features/preview/player_providers.dart';
-
-class _TickableFakePlayerBackend implements PlayerBackend {
-  _TickableFakePlayerBackend({this.supportsSubtitleDelay = true});
-
-  final bool supportsSubtitleDelay;
-  final StreamController<PlaybackStatus> _controller =
-      StreamController<PlaybackStatus>.broadcast();
-
-  late PlaybackStatus _status = PlaybackStatus(
-    state: PlaybackState.idle,
-    duration: const Duration(minutes: 30),
-    supportsSubtitleDelay: supportsSubtitleDelay,
-  );
-
-  @override
-  PlaybackStatus get status => _status;
-
-  @override
-  Stream<PlaybackStatus> get statusStream => _controller.stream;
-
-  void emitPosition(Duration position) {
-    _status = _status.copyWith(
-      state: PlaybackState.playing,
-      position: position,
-    );
-    if (!_controller.isClosed) _controller.add(_status);
-  }
-
-  @override
-  Future<void> open(
-    String url, {
-    bool autoPlay = true,
-    Duration? startPosition,
-  }) async {
-    _status = _status.copyWith(state: PlaybackState.playing);
-    if (!_controller.isClosed) _controller.add(_status);
-  }
-
-  @override
-  Future<void> play() async {
-    _status = _status.copyWith(state: PlaybackState.playing);
-    if (!_controller.isClosed) _controller.add(_status);
-  }
-
-  @override
-  Future<void> pause() async {
-    _status = _status.copyWith(state: PlaybackState.paused);
-    if (!_controller.isClosed) _controller.add(_status);
-  }
-
-  @override
-  Future<void> seek(Duration position) async => emitPosition(position);
-
-  @override
-  Future<void> setHardwareDecode({required bool enabled}) async {
-    _status = _status.copyWith(hardwareDecode: enabled);
-    if (!_controller.isClosed) _controller.add(_status);
-  }
-
-  @override
-  Future<void> setRate(double rate) async {
-    _status = _status.copyWith(rate: rate);
-    if (!_controller.isClosed) _controller.add(_status);
-  }
-
-  @override
-  Future<void> setVolume(double volume) async {
-    _status = _status.copyWith(volume: volume);
-    if (!_controller.isClosed) _controller.add(_status);
-  }
-
-  @override
-  Future<void> setAudioTrack(String trackId) async {}
-
-  @override
-  Future<void> setSubtitleTrack(String? trackId) async {}
-
-  @override
-  Future<void> loadExternalSubtitle(
-    String url, {
-    String? title,
-    String? language,
-  }) async {}
-
-  @override
-  Future<void> setSubtitleDelay(Duration delay) async {}
-
-  @override
-  Future<void> setFitMode(VideoFitMode mode) async {
-    _status = _status.copyWith(fitMode: mode);
-    if (!_controller.isClosed) _controller.add(_status);
-  }
-
-  @override
-  Future<void> dispose() async {
-    await _controller.close();
-  }
-}
 
 void main() {
   group('Perf & Architecture Audit Regressions', () {
@@ -143,7 +44,15 @@ void main() {
 
         final repo = FakeCoreRepository();
         addTearDown(repo.dispose);
-        final backend = _TickableFakePlayerBackend(supportsSubtitleDelay: true);
+        final backend = FakePlayerBackend(
+          initialStatus: const PlaybackStatus(
+            state: PlaybackState.idle,
+            duration: Duration(minutes: 30),
+            supportsSubtitleDelay: true,
+          ),
+          onOpen: (current, _, _, _) =>
+              current.copyWith(state: PlaybackState.playing),
+        );
 
         final container = ProviderContainer(
           overrides: [

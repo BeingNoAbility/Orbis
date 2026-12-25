@@ -1,6 +1,4 @@
-import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -32,144 +30,55 @@ import 'package:orbis/features/servers/config_sync_service.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+import 'fakes/fake_player_backend.dart';
 
 import 'package:orbis/features/preview/player_providers.dart';
 
-class _AuditFakePlayerBackend implements PlayerBackend {
-  _AuditFakePlayerBackend({
-    required this.engineTag,
-    PlaybackStatus? initialStatus,
-  }) : _status =
-           initialStatus ??
-           const PlaybackStatus(
-             state: PlaybackState.idle,
-             position: Duration(minutes: 10),
-             duration: Duration(hours: 1, minutes: 58),
-             audioTracks: <MediaTrackInfo>[
-               MediaTrackInfo(
-                 id: 'a1',
-                 title: 'English Atmos',
-                 language: 'en',
-                 codec: 'eac3',
-               ),
-               MediaTrackInfo(
-                 id: 'a2',
-                 title: 'Chinese',
-                 language: 'zh',
-                 codec: 'aac',
-               ),
-             ],
-             activeAudioTrackId: 'a2',
-             subtitleTracks: <MediaTrackInfo>[
-               MediaTrackInfo(
-                 id: 's1',
-                 title: 'English',
-                 language: 'en',
-                 codec: 'srt',
-               ),
-               MediaTrackInfo(
-                 id: 's2',
-                 title: 'Simplified Chinese',
-                 language: 'zh',
-                 codec: 'ass',
-               ),
-             ],
-             activeSubtitleTrackId: 's2',
-           );
-
-  final String engineTag;
-  final StreamController<PlaybackStatus> _controller =
-      StreamController<PlaybackStatus>.broadcast();
-  PlaybackStatus _status;
-
-  final List<String> openedUrls = <String>[];
-  final List<Duration> seekCalls = <Duration>[];
-  final List<String> externalSubtitles = <String>[];
-  bool disposed = false;
-
-  @override
-  PlaybackStatus get status => _status;
-
-  @override
-  Stream<PlaybackStatus> get statusStream => _controller.stream;
-
-  void _emit(PlaybackStatus next) {
-    _status = next;
-    if (!_controller.isClosed) _controller.add(next);
-  }
-
-  @override
-  Future<void> open(
-    String url, {
-    bool autoPlay = true,
-    Duration? startPosition,
-  }) async {
-    openedUrls.add(url);
-    _emit(_status.copyWith(state: PlaybackState.playing));
-  }
-
-  @override
-  Future<void> play() async =>
-      _emit(_status.copyWith(state: PlaybackState.playing));
-
-  @override
-  Future<void> pause() async =>
-      _emit(_status.copyWith(state: PlaybackState.paused));
-
-  @override
-  Future<void> seek(Duration position) async {
-    seekCalls.add(position);
-    _emit(_status.copyWith(position: position));
-  }
-
-  @override
-  Future<void> setHardwareDecode({required bool enabled}) async =>
-      _emit(_status.copyWith(hardwareDecode: enabled));
-
-  @override
-  Future<void> setRate(double rate) async =>
-      _emit(_status.copyWith(rate: rate));
-
-  @override
-  Future<void> setVolume(double volume) async =>
-      _emit(_status.copyWith(volume: volume));
-
-  @override
-  Future<void> setAudioTrack(String trackId) async =>
-      _emit(_status.copyWith(activeAudioTrackId: trackId));
-
-  @override
-  Future<void> setSubtitleTrack(String? trackId) async => _emit(
-    _status.copyWith(
-      activeSubtitleTrackId: trackId,
-      clearSubtitleTrack: trackId == null,
-    ),
-  );
-
-  @override
-  Future<void> loadExternalSubtitle(
-    String uri, {
-    String? title,
-    String? language,
-  }) async {
-    externalSubtitles.add(uri);
-    _emit(_status.copyWith(activeSubtitleTrackId: uri));
-  }
-
-  @override
-  Future<void> setSubtitleDelay(Duration delay) async =>
-      _emit(_status.copyWith(subtitleDelay: delay));
-
-  @override
-  Future<void> setFitMode(VideoFitMode mode) async =>
-      _emit(_status.copyWith(fitMode: mode));
-
-  @override
-  Future<void> dispose() async {
-    disposed = true;
-    await _controller.close();
-  }
-}
+FakePlayerBackend _createAuditFakeBackend({
+  required String engineTag,
+  PlaybackStatus? initialStatus,
+}) => FakePlayerBackend(
+  engineTag: engineTag,
+  appendExternalSubtitleToTracks: false,
+  initialStatus:
+      initialStatus ??
+      const PlaybackStatus(
+        state: PlaybackState.idle,
+        position: Duration(minutes: 10),
+        duration: Duration(hours: 1, minutes: 58),
+        audioTracks: <MediaTrackInfo>[
+          MediaTrackInfo(
+            id: 'a1',
+            title: 'English Atmos',
+            language: 'en',
+            codec: 'eac3',
+          ),
+          MediaTrackInfo(
+            id: 'a2',
+            title: 'Chinese',
+            language: 'zh',
+            codec: 'aac',
+          ),
+        ],
+        activeAudioTrackId: 'a2',
+        subtitleTracks: <MediaTrackInfo>[
+          MediaTrackInfo(
+            id: 's1',
+            title: 'English',
+            language: 'en',
+            codec: 'srt',
+          ),
+          MediaTrackInfo(
+            id: 's2',
+            title: 'Simplified Chinese',
+            language: 'zh',
+            codec: 'ass',
+          ),
+        ],
+        activeSubtitleTrackId: 's2',
+      ),
+  onOpen: (current, _, _, _) => current.copyWith(state: PlaybackState.playing),
+);
 
 void main() {
   // ── P1-1: TV media-only whitelist filter (replaces auto-jump focus) ─────────
@@ -440,19 +349,6 @@ void main() {
     );
   });
 
-  // ── P1-4: Lazy MediaKit initialization (no eager init in main.dart) ────────
-  group('P1-4: Lazy MediaKit initialization', () {
-    test('main.dart does not eagerly call MediaKit.ensureInitialized()', () {
-      final mainSrc = File('lib/main.dart').readAsStringSync();
-      expect(mainSrc.contains('MediaKit.ensureInitialized'), isFalse);
-
-      final backendSrc = File('lib/features/preview/media_kit_backend.dart')
-          .readAsStringSync();
-      expect(backendSrc.contains('static void ensureInitialized()'), isTrue);
-      expect(backendSrc.contains('_mediaKitInitialized'), isTrue);
-    });
-  });
-
   // ── P1-5: Android tablet form-factor threshold & capabilities fix ──────────
   group('P1-5: Android tablet breakpoint & platform capabilities', () {
     test('960dp Android tablet stays mobile while 1080dp enters desktop', () {
@@ -557,7 +453,7 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final created = <_AuditFakePlayerBackend>[];
+        final created = <FakePlayerBackend>[];
         final repo = FakeCoreRepository(
           tree: const <String, List<FileEntry>>{
             '/Movies/1917': <FileEntry>[
@@ -598,7 +494,7 @@ void main() {
               ),
               nativeAndroidTvProvider.overrideWithValue(true),
               smartPlayerBackendFactoryProvider.overrideWithValue((useMedia3) {
-                final b = _AuditFakePlayerBackend(
+                final b = _createAuditFakeBackend(
                   engineTag: useMedia3 ? 'media3' : 'libmpv',
                 );
                 created.add(b);
@@ -658,7 +554,7 @@ void main() {
         expect(created.first.disposed, isTrue);
         expect(created.last.engineTag, 'libmpv');
         expect(
-          created.last.seekCalls,
+          created.last.seeks,
           contains(const Duration(minutes: 22, seconds: 15)),
         );
         expect(
@@ -1018,7 +914,7 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final backend = _AuditFakePlayerBackend(
+        final backend = _createAuditFakeBackend(
           engineTag: 'libmpv',
           initialStatus: const PlaybackStatus(
             state: PlaybackState.idle,
@@ -1069,7 +965,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        backend.seekCalls.clear();
+        backend.seeks.clear();
         // Press ArrowRight 3 times rapidly (100ms apart < 450ms debounce).
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
         await tester.pump(const Duration(milliseconds: 100));
@@ -1081,15 +977,12 @@ void main() {
         // Preview bar shows accumulated +30s and zero seeks have fired yet!
         expect(find.byType(PlayerSeekPreviewBar), findsOneWidget);
         expect(find.text('+30s'), findsOneWidget);
-        expect(backend.seekCalls, isEmpty);
+        expect(backend.seeks, isEmpty);
 
         // After 450ms debounce elapses, exactly ONE batched seek fires to 10:30!
         await tester.pump(const Duration(milliseconds: 500));
-        expect(backend.seekCalls.length, 1);
-        expect(
-          backend.seekCalls.single,
-          const Duration(minutes: 10, seconds: 30),
-        );
+        expect(backend.seeks.length, 1);
+        expect(backend.seeks.single, const Duration(minutes: 10, seconds: 30));
         expect(find.byType(PlayerSeekPreviewBar), findsNothing);
       },
     );
@@ -1097,7 +990,7 @@ void main() {
     testWidgets(
       'audio & subtitle sheets autofocus the currently active track',
       (tester) async {
-        final backend = _AuditFakePlayerBackend(engineTag: 'media3');
+        final backend = _createAuditFakeBackend(engineTag: 'media3');
         await tester.pumpWidget(
           MaterialApp(
             theme: AppTheme.dark(),

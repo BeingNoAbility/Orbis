@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,13 +25,12 @@ import 'package:orbis/features/settings/tv_settings_view.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+import 'fakes/fake_player_backend.dart';
 
 import 'package:orbis/features/preview/player_providers.dart';
 
-class _TestPlayerBackend implements PlayerBackend {
-  final StreamController<PlaybackStatus> _controller =
-      StreamController<PlaybackStatus>.broadcast();
-  PlaybackStatus _status = const PlaybackStatus(
+FakePlayerBackend _createV24FakeBackend() => FakePlayerBackend(
+  initialStatus: const PlaybackStatus(
     state: PlaybackState.paused,
     position: Duration(minutes: 2),
     duration: Duration(minutes: 45),
@@ -44,76 +41,9 @@ class _TestPlayerBackend implements PlayerBackend {
     subtitleTracks: <MediaTrackInfo>[
       MediaTrackInfo(id: 's1', title: 'ZH', language: 'zh', codec: 'ass'),
     ],
-  );
-
-  @override
-  PlaybackStatus get status => _status;
-
-  @override
-  Stream<PlaybackStatus> get statusStream => _controller.stream;
-
-  void _emit(PlaybackStatus next) {
-    _status = next;
-    if (!_controller.isClosed) _controller.add(next);
-  }
-
-  @override
-  Future<void> open(
-    String url, {
-    bool autoPlay = true,
-    Duration? startPosition,
-  }) async => _emit(_status.copyWith(state: PlaybackState.paused));
-
-  @override
-  Future<void> play() async =>
-      _emit(_status.copyWith(state: PlaybackState.playing));
-
-  @override
-  Future<void> pause() async =>
-      _emit(_status.copyWith(state: PlaybackState.paused));
-
-  @override
-  Future<void> seek(Duration position) async =>
-      _emit(_status.copyWith(position: position));
-
-  @override
-  Future<void> setVolume(double volume) async =>
-      _emit(_status.copyWith(volume: volume));
-
-  @override
-  Future<void> setRate(double rate) async =>
-      _emit(_status.copyWith(rate: rate));
-
-  @override
-  Future<void> setFitMode(VideoFitMode fitMode) async =>
-      _emit(_status.copyWith(fitMode: fitMode));
-
-  @override
-  Future<void> setHardwareDecode({required bool enabled}) async =>
-      _emit(_status.copyWith(hardwareDecode: enabled));
-
-  @override
-  Future<void> setAudioTrack(String trackId) async =>
-      _emit(_status.copyWith(activeAudioTrackId: trackId));
-
-  @override
-  Future<void> setSubtitleTrack(String? trackId) async =>
-      _emit(_status.copyWith(activeSubtitleTrackId: trackId));
-
-  @override
-  Future<void> setSubtitleDelay(Duration delay) async =>
-      _emit(_status.copyWith(subtitleDelay: delay));
-
-  @override
-  Future<void> loadExternalSubtitle(
-    String url, {
-    String? title,
-    String? language,
-  }) async {}
-
-  @override
-  Future<void> dispose() async => _controller.close();
-}
+  ),
+  onOpen: (current, _, _, _) => current.copyWith(state: PlaybackState.paused),
+);
 
 void main() {
   group('v2.4.0 TV Zero-Jitter & Deterministic Focus Architecture', () {
@@ -326,7 +256,7 @@ void main() {
           },
         );
 
-        final fakeBackend = _TestPlayerBackend();
+        final fakeBackend = _createV24FakeBackend();
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
@@ -792,7 +722,7 @@ void main() {
         addTearDown(tester.view.reset);
 
         final repo = FakeCoreRepository();
-        final backend = _TestPlayerBackend();
+        final backend = _createV24FakeBackend();
         await backend.play(); // playing state -> auto-hide timer would fire if not locked!
         addTearDown(backend.dispose);
 

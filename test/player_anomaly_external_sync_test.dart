@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,93 +14,17 @@ import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+import 'fakes/fake_player_backend.dart';
 
 import 'package:orbis/features/preview/player_providers.dart';
 
-class _ControllableBackend implements PlayerBackend {
-  final StreamController<PlaybackStatus> _controller =
-      StreamController<PlaybackStatus>.broadcast();
-  PlaybackStatus _status = const PlaybackStatus();
-  int pauseCalls = 0;
-  final List<Duration> seeks = <Duration>[];
-
-  @override
-  PlaybackStatus get status => _status;
-
-  @override
-  Stream<PlaybackStatus> get statusStream => _controller.stream;
-
-  void emit(PlaybackStatus next) {
-    _status = next;
-    if (!_controller.isClosed) {
-      _controller.add(next);
-    }
-  }
-
-  @override
-  Future<void> open(
-    String url, {
-    bool autoPlay = true,
-    Duration? startPosition,
-  }) async {
-    emit(
-      PlaybackStatus(
-        state: autoPlay ? PlaybackState.playing : PlaybackState.paused,
-        position: startPosition ?? const Duration(minutes: 10),
-        duration: const Duration(hours: 2),
-      ),
-    );
-  }
-
-  @override
-  Future<void> play() async =>
-      emit(_status.copyWith(state: PlaybackState.playing));
-
-  @override
-  Future<void> pause() async {
-    pauseCalls += 1;
-    emit(_status.copyWith(state: PlaybackState.paused));
-  }
-
-  @override
-  Future<void> seek(Duration position) async {
-    seeks.add(position);
-    emit(_status.copyWith(position: position));
-  }
-
-  @override
-  Future<void> setHardwareDecode({required bool enabled}) async {}
-
-  @override
-  Future<void> setRate(double rate) async {}
-
-  @override
-  Future<void> setVolume(double volume) async {}
-
-  @override
-  Future<void> setAudioTrack(String trackId) async {}
-
-  @override
-  Future<void> setSubtitleTrack(String? trackId) async {}
-
-  @override
-  Future<void> loadExternalSubtitle(
-    String uri, {
-    String? title,
-    String? language,
-  }) async {}
-
-  @override
-  Future<void> setSubtitleDelay(Duration delay) async {}
-
-  @override
-  Future<void> setFitMode(VideoFitMode mode) async {}
-
-  @override
-  Future<void> dispose() async {
-    await _controller.close();
-  }
-}
+FakePlayerBackend _createControllableBackend() => FakePlayerBackend(
+  onOpen: (_, _, autoPlay, startPosition) => PlaybackStatus(
+    state: autoPlay ? PlaybackState.playing : PlaybackState.paused,
+    position: startPosition ?? const Duration(minutes: 10),
+    duration: const Duration(hours: 2),
+  ),
+);
 
 void main() {
   tearDown(() {
@@ -520,7 +442,7 @@ void main() {
       'surfaces non-blocking anomaly banner, dismisses cleanly, and pauses+syncs on external jump',
       (tester) async {
         final repo = FakeCoreRepository();
-        final backend = _ControllableBackend();
+        final backend = _createControllableBackend();
 
         Duration? passedStart;
         NativeFileBridge.debugExternalMediaResultLauncher =
@@ -614,7 +536,7 @@ void main() {
       'formatUnsupported fatal error promotes Open External App as primary FilledButton',
       (tester) async {
         final repo = FakeCoreRepository();
-        final backend = _ControllableBackend();
+        final backend = _createControllableBackend();
 
         final container = ProviderContainer(
           overrides: [

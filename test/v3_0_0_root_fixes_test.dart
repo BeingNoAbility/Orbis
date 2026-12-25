@@ -23,111 +23,31 @@ import 'package:orbis/features/preview/sidecar_subtitle_matcher.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+import 'fakes/fake_player_backend.dart';
 
 import 'package:orbis/features/preview/player_providers.dart';
 import 'package:orbis/core/security/secret_store.dart';
 
-class _SwitchTrackingBackend implements PlayerBackend {
-  _SwitchTrackingBackend({required this.name, this.stayOpeningOnOpen = false});
-
-  final String name;
-  final bool stayOpeningOnOpen;
-  final StreamController<PlaybackStatus> _controller =
-      StreamController<PlaybackStatus>.broadcast();
-  PlaybackStatus _status = const PlaybackStatus();
-  Duration? openedStartPosition;
-  final List<Duration> seeks = <Duration>[];
-  final List<String> audioTrackSelections = <String>[];
-
-  @override
-  PlaybackStatus get status => _status;
-
-  @override
-  Stream<PlaybackStatus> get statusStream => _controller.stream;
-
-  void emit(PlaybackStatus next) {
-    _status = next;
-    if (!_controller.isClosed) {
-      _controller.add(next);
-    }
-  }
-
-  @override
-  Future<void> open(
-    String url, {
-    bool autoPlay = true,
-    Duration? startPosition,
-  }) async {
-    openedStartPosition = startPosition;
+FakePlayerBackend _createSwitchTrackingBackend({
+  required String name,
+  bool stayOpeningOnOpen = false,
+}) => FakePlayerBackend(
+  engineTag: name,
+  onOpen: (_, _, autoPlay, startPosition) {
     if (stayOpeningOnOpen) {
-      emit(
-        PlaybackStatus(
-          state: PlaybackState.opening,
-          position: Duration.zero,
-          duration: Duration.zero,
-        ),
+      return const PlaybackStatus(
+        state: PlaybackState.opening,
+        position: Duration.zero,
+        duration: Duration.zero,
       );
-      return;
     }
-    emit(
-      PlaybackStatus(
-        state: autoPlay ? PlaybackState.playing : PlaybackState.paused,
-        position: startPosition ?? Duration.zero,
-        duration: const Duration(hours: 2),
-      ),
+    return PlaybackStatus(
+      state: autoPlay ? PlaybackState.playing : PlaybackState.paused,
+      position: startPosition ?? Duration.zero,
+      duration: const Duration(hours: 2),
     );
-  }
-
-  @override
-  Future<void> play() async =>
-      emit(_status.copyWith(state: PlaybackState.playing));
-
-  @override
-  Future<void> pause() async =>
-      emit(_status.copyWith(state: PlaybackState.paused));
-
-  @override
-  Future<void> seek(Duration position) async {
-    seeks.add(position);
-    emit(_status.copyWith(position: position));
-  }
-
-  @override
-  Future<void> setHardwareDecode({required bool enabled}) async {}
-
-  @override
-  Future<void> setRate(double rate) async {}
-
-  @override
-  Future<void> setVolume(double volume) async {}
-
-  @override
-  Future<void> setAudioTrack(String trackId) async {
-    audioTrackSelections.add(trackId);
-    emit(_status.copyWith(activeAudioTrackId: trackId));
-  }
-
-  @override
-  Future<void> setSubtitleTrack(String? trackId) async {}
-
-  @override
-  Future<void> loadExternalSubtitle(
-    String uri, {
-    String? title,
-    String? language,
-  }) async {}
-
-  @override
-  Future<void> setSubtitleDelay(Duration delay) async {}
-
-  @override
-  Future<void> setFitMode(VideoFitMode mode) async {}
-
-  @override
-  Future<void> dispose() async {
-    await _controller.close();
-  }
-}
+  },
+);
 
 void main() {
   group('v3.0.0 Root-Cause Fixes & Re-Evaluation Closures (U1-U4, R1-R5)', () {
@@ -281,7 +201,7 @@ void main() {
 
         final fake = FakeCoreRepository();
         addTearDown(fake.dispose);
-        final created = <_SwitchTrackingBackend>[];
+        final created = <FakePlayerBackend>[];
         var seq = 0;
 
         final container = ProviderContainer(
@@ -297,7 +217,7 @@ void main() {
               seq += 1;
               // 2nd backend simulates slow buffering (stays opening at 00:00),
               // 3rd backend completes opening cleanly.
-              final b = _SwitchTrackingBackend(
+              final b = _createSwitchTrackingBackend(
                 name: '${useMedia3 ? "media3" : "mpv"}#$seq',
                 stayOpeningOnOpen: seq == 2,
               );
@@ -424,7 +344,7 @@ void main() {
 
         final fake = FakeCoreRepository();
         addTearDown(fake.dispose);
-        final backend = _SwitchTrackingBackend(name: 'media3-nextlib');
+        final backend = _createSwitchTrackingBackend(name: 'media3-nextlib');
 
         final container = ProviderContainer(
           overrides: [
@@ -631,7 +551,7 @@ void main() {
         expect(find.text('Oppenheimer.mkv'), findsOneWidget);
 
         // Subtitle sheet deduplication & single-checkmark check
-        final dummyBackend = _SwitchTrackingBackend(name: 'media3');
+        final dummyBackend = _createSwitchTrackingBackend(name: 'media3');
         unawaited(
           showPlayerSubtitleSheet(
             context: tester.element(find.byType(TvShell)),

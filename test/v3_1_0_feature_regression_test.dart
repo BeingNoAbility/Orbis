@@ -1522,12 +1522,10 @@ void main() {
           );
           await tester.pumpAndSettle();
 
-          // Enter the seeded site from Files Home if hub is currently shown.
-          if (find.byType(GridView).evaluate().isEmpty &&
-              find.text('Living Room NAS').evaluate().isNotEmpty) {
-            await tester.tap(find.text('Living Room NAS'));
-            await tester.pumpAndSettle();
-          }
+          // Tap into the seeded site from MobileShell's Files Home hub.
+          expect(find.text('Living Room NAS'), findsOneWidget);
+          await tester.tap(find.text('Living Room NAS'));
+          await tester.pumpAndSettle();
 
           final gridMoreBtns = find.descendant(
             of: find.byType(GridView),

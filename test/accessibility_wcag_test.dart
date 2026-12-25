@@ -1,4 +1,4 @@
-import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -26,6 +26,7 @@ import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+import 'fakes/fake_player_backend.dart';
 
 import 'package:orbis/core/security/secret_store.dart';
 
@@ -378,7 +379,7 @@ void main() {
           );
           addTearDown(container.dispose);
 
-          final dummyBackend = _DummyDockBackend();
+          final dummyBackend = FakePlayerBackend();
           addTearDown(dummyBackend.dispose);
 
           await tester.pumpWidget(
@@ -813,7 +814,7 @@ void main() {
             ],
           );
           addTearDown(container.dispose);
-          final dummyBackend = _DummyDockBackend();
+          final dummyBackend = FakePlayerBackend();
           addTearDown(dummyBackend.dispose);
 
           await tester.pumpWidget(
@@ -942,63 +943,67 @@ void main() {
         }
       },
     );
+
+    testWidgets(
+      'showOrbisFrostedMenu exposes Semantics(enabled: false) on disabled items and enabled: true on active items',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: AppTheme.dark(),
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => Center(
+                    child: FilledButton(
+                      onPressed: () async {
+                        await showOrbisFrostedMenu(
+                          context: context,
+                          anchorPosition: const Offset(120, 120),
+                          entries: const <OrbisMenuEntry>[
+                            OrbisMenuAction(
+                              OrbisMenuItem(
+                                id: 'paste',
+                                icon: Icons.paste_rounded,
+                                label: 'Paste here',
+                                enabled: false,
+                              ),
+                            ),
+                            OrbisMenuAction(
+                              OrbisMenuItem(
+                                id: 'copy',
+                                icon: Icons.copy_rounded,
+                                label: 'Copy item',
+                                enabled: true,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                      child: const Text('OpenMenu'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.text('OpenMenu'));
+          await tester.pumpAndSettle();
+
+          final disabledSemantics = tester.getSemantics(
+            find.text('Paste here'),
+          );
+          expect(
+            disabledSemantics.flagsCollection.isEnabled,
+            isNot(Tristate.isTrue),
+          );
+
+          final enabledSemantics = tester.getSemantics(find.text('Copy item'));
+          expect(enabledSemantics.flagsCollection.isEnabled, Tristate.isTrue);
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
   });
-}
-
-class _DummyDockBackend implements PlayerBackend {
-  final StreamController<PlaybackStatus> _ctrl =
-      StreamController<PlaybackStatus>.broadcast();
-
-  @override
-  PlaybackStatus get status => const PlaybackStatus();
-
-  @override
-  Stream<PlaybackStatus> get statusStream => _ctrl.stream;
-
-  @override
-  Future<void> open(
-    String url, {
-    bool autoPlay = true,
-    Duration? startPosition,
-  }) async {}
-
-  @override
-  Future<void> play() async {}
-
-  @override
-  Future<void> pause() async {}
-
-  @override
-  Future<void> seek(Duration position) async {}
-
-  @override
-  Future<void> setHardwareDecode({required bool enabled}) async {}
-
-  @override
-  Future<void> setRate(double rate) async {}
-
-  @override
-  Future<void> setVolume(double volume) async {}
-
-  @override
-  Future<void> setAudioTrack(String trackId) async {}
-
-  @override
-  Future<void> setSubtitleTrack(String? trackId) async {}
-
-  @override
-  Future<void> loadExternalSubtitle(
-    String uri, {
-    String? title,
-    String? language,
-  }) async {}
-
-  @override
-  Future<void> setSubtitleDelay(Duration delay) async {}
-
-  @override
-  Future<void> setFitMode(VideoFitMode mode) async {}
-
-  @override
-  Future<void> dispose() async => _ctrl.close();
 }

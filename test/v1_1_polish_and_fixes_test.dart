@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:orbis/core/platform/form_factor.dart';
@@ -20,74 +18,10 @@ import 'package:orbis/features/preview/media_player_page.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 
 import 'fakes/fake_core_repository.dart';
+import 'fakes/fake_player_backend.dart';
 
 import 'package:orbis/features/preview/player_providers.dart';
 import 'package:orbis/core/security/secret_store.dart';
-
-class _SimplePlayerBackend implements PlayerBackend {
-  final StreamController<PlaybackStatus> _c =
-      StreamController<PlaybackStatus>.broadcast();
-  PlaybackStatus _s = const PlaybackStatus(
-    state: PlaybackState.playing,
-    duration: Duration(minutes: 20),
-  );
-  int playCalls = 0;
-  int pauseCalls = 0;
-
-  @override
-  PlaybackStatus get status => _s;
-  @override
-  Stream<PlaybackStatus> get statusStream => _c.stream;
-
-  void _emit(PlaybackStatus next) {
-    _s = next;
-    if (!_c.isClosed) _c.add(next);
-  }
-
-  @override
-  Future<void> open(
-    String url, {
-    bool autoPlay = true,
-    Duration? startPosition,
-  }) async => _emit(_s.copyWith(state: PlaybackState.playing));
-  @override
-  Future<void> play() async {
-    playCalls++;
-    _emit(_s.copyWith(state: PlaybackState.playing));
-  }
-
-  @override
-  Future<void> pause() async {
-    pauseCalls++;
-    _emit(_s.copyWith(state: PlaybackState.paused));
-  }
-
-  @override
-  Future<void> seek(Duration position) async =>
-      _emit(_s.copyWith(position: position));
-  @override
-  Future<void> setHardwareDecode({required bool enabled}) async {}
-  @override
-  Future<void> setRate(double rate) async {}
-  @override
-  Future<void> setVolume(double volume) async {}
-  @override
-  Future<void> setAudioTrack(String trackId) async {}
-  @override
-  Future<void> setSubtitleTrack(String? trackId) async {}
-  @override
-  Future<void> loadExternalSubtitle(
-    String uri, {
-    String? title,
-    String? language,
-  }) async {}
-  @override
-  Future<void> setSubtitleDelay(Duration delay) async {}
-  @override
-  Future<void> setFitMode(VideoFitMode mode) async {}
-  @override
-  Future<void> dispose() => _c.close();
-}
 
 void main() {
   test('AppSettingsNotifier follows OS locale by default and persists language, font scale, tray, and shortcuts', () async {
@@ -132,7 +66,14 @@ void main() {
     'MediaPlayerPage has fullscreen button, no Skip Intro, double-click pauses, and auto-hides controls',
     (tester) async {
       final repo = FakeCoreRepository();
-      final backend = _SimplePlayerBackend();
+      final backend = FakePlayerBackend(
+        initialStatus: const PlaybackStatus(
+          state: PlaybackState.playing,
+          duration: Duration(minutes: 20),
+        ),
+        onOpen: (current, _, _, _) =>
+            current.copyWith(state: PlaybackState.playing),
+      );
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repo),

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,122 +13,10 @@ import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+import 'fakes/fake_player_backend.dart';
 
 import 'package:orbis/features/preview/player_providers.dart';
 import 'package:orbis/core/security/secret_store.dart';
-
-class _RecordingPlayerBackend implements PlayerBackend {
-  final StreamController<PlaybackStatus> _controller =
-      StreamController<PlaybackStatus>.broadcast();
-  PlaybackStatus _status = const PlaybackStatus(
-    state: PlaybackState.idle,
-    position: Duration.zero,
-    duration: Duration(minutes: 10),
-    hardwareDecode: true,
-  );
-
-  final List<Duration> seeks = <Duration>[];
-  String? openedUrl;
-
-  @override
-  PlaybackStatus get status => _status;
-
-  @override
-  Stream<PlaybackStatus> get statusStream => _controller.stream;
-
-  void emitStatus(PlaybackStatus next) {
-    _status = next;
-    _controller.add(next);
-  }
-
-  @override
-  Future<void> open(
-    String url, {
-    bool autoPlay = true,
-    Duration? startPosition,
-  }) async {
-    openedUrl = url;
-    emitStatus(
-      PlaybackStatus(
-        state: PlaybackState.playing,
-        position: Duration.zero,
-        duration: const Duration(minutes: 10),
-        hardwareDecode: _status.hardwareDecode,
-      ),
-    );
-  }
-
-  @override
-  Future<void> play() async {}
-
-  @override
-  Future<void> pause() async {}
-
-  @override
-  Future<void> seek(Duration position) async {
-    seeks.add(position);
-    emitStatus(
-      PlaybackStatus(
-        state: _status.state,
-        position: position,
-        duration: _status.duration,
-        hardwareDecode: _status.hardwareDecode,
-      ),
-    );
-  }
-
-  @override
-  Future<void> setHardwareDecode({required bool enabled}) async {}
-
-  @override
-  Future<void> setRate(double rate) async {
-    emitStatus(_status.copyWith(rate: rate));
-  }
-
-  @override
-  Future<void> setVolume(double volume) async {
-    emitStatus(_status.copyWith(volume: volume));
-  }
-
-  @override
-  Future<void> setAudioTrack(String trackId) async {
-    emitStatus(_status.copyWith(activeAudioTrackId: trackId));
-  }
-
-  @override
-  Future<void> setSubtitleTrack(String? trackId) async {
-    emitStatus(
-      _status.copyWith(
-        activeSubtitleTrackId: trackId,
-        clearSubtitleTrack: trackId == null,
-      ),
-    );
-  }
-
-  @override
-  Future<void> loadExternalSubtitle(
-    String uri, {
-    String? title,
-    String? language,
-  }) async {
-    emitStatus(_status.copyWith(activeSubtitleTrackId: uri));
-  }
-
-  @override
-  Future<void> setSubtitleDelay(Duration delay) async {
-    emitStatus(_status.copyWith(subtitleDelay: delay));
-  }
-
-  @override
-  Future<void> setFitMode(VideoFitMode mode) async {
-    emitStatus(_status.copyWith(fitMode: mode));
-  }
-
-  @override
-  Future<void> dispose() async {
-    await _controller.close();
-  }
-}
 
 void main() {
   test('BrowserNotifier supports incremental loadMore pagination', () async {
@@ -353,7 +239,20 @@ void main() {
         updatedAt: 1714650000000,
       ),
     );
-    final backend = _RecordingPlayerBackend();
+    final backend = FakePlayerBackend(
+      initialStatus: const PlaybackStatus(
+        state: PlaybackState.idle,
+        position: Duration.zero,
+        duration: Duration(minutes: 10),
+        hardwareDecode: true,
+      ),
+      onOpen: (current, _, _, _) => PlaybackStatus(
+        state: PlaybackState.playing,
+        position: Duration.zero,
+        duration: const Duration(minutes: 10),
+        hardwareDecode: current.hardwareDecode,
+      ),
+    );
     addTearDown(fake.dispose);
 
     final container = ProviderContainer(
@@ -384,7 +283,7 @@ void main() {
     expect(backend.seeks, contains(const Duration(milliseconds: 42000)));
 
     // Emit a new playback position > 5s later and verify persistence.
-    backend.emitStatus(
+    backend.emit(
       const PlaybackStatus(
         state: PlaybackState.playing,
         position: Duration(milliseconds: 60000),

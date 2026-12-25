@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -37,99 +35,9 @@ import 'package:orbis/features/settings/tv_settings_view.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+import 'fakes/fake_player_backend.dart';
 
 import 'package:orbis/features/preview/player_providers.dart';
-
-class _TestPlayerBackend implements PlayerBackend {
-  final StreamController<PlaybackStatus> _controller =
-      StreamController<PlaybackStatus>.broadcast();
-  PlaybackStatus _status = const PlaybackStatus(
-    state: PlaybackState.playing,
-    position: Duration(seconds: 120),
-    duration: Duration(minutes: 45),
-    volume: 60,
-  );
-  Duration? lastSeek;
-  double? lastRate;
-  double? lastVolume;
-  VideoFitMode? lastFit;
-
-  @override
-  Stream<PlaybackStatus> get statusStream => _controller.stream;
-
-  @override
-  PlaybackStatus get status => _status;
-
-  void _emit(PlaybackStatus next) {
-    _status = next;
-    if (!_controller.isClosed) _controller.add(next);
-  }
-
-  @override
-  Future<void> open(
-    String url, {
-    bool autoPlay = true,
-    Duration? startPosition,
-  }) async => _emit(_status);
-
-  @override
-  Future<void> play() async =>
-      _emit(_status.copyWith(state: PlaybackState.playing));
-
-  @override
-  Future<void> pause() async =>
-      _emit(_status.copyWith(state: PlaybackState.paused));
-
-  @override
-  Future<void> seek(Duration position) async {
-    lastSeek = position;
-    _emit(_status.copyWith(position: position));
-  }
-
-  @override
-  Future<void> setVolume(double volume) async {
-    lastVolume = volume;
-    _emit(_status.copyWith(volume: volume));
-  }
-
-  @override
-  Future<void> setRate(double rate) async {
-    lastRate = rate;
-    _emit(_status.copyWith(rate: rate));
-  }
-
-  @override
-  Future<void> setAudioTrack(String trackId) async =>
-      _emit(_status.copyWith(activeAudioTrackId: trackId));
-
-  @override
-  Future<void> setSubtitleTrack(String? trackId) async =>
-      _emit(_status.copyWith(activeSubtitleTrackId: trackId));
-
-  @override
-  Future<void> loadExternalSubtitle(
-    String url, {
-    String? title,
-    String? language,
-  }) async {}
-
-  @override
-  Future<void> setSubtitleDelay(Duration delay) async =>
-      _emit(_status.copyWith(subtitleDelay: delay));
-
-  @override
-  Future<void> setFitMode(VideoFitMode mode) async {
-    lastFit = mode;
-    _emit(_status.copyWith(fitMode: mode));
-  }
-
-  @override
-  Future<void> setHardwareDecode({required bool enabled}) async =>
-      _emit(_status.copyWith(hardwareDecode: enabled));
-
-  @override
-  Future<void> dispose() async => _controller.close();
-}
 
 void main() {
   group('v2.3 Typography & ShortcutMatcher', () {
@@ -551,7 +459,15 @@ void main() {
 
           final repo = FakeCoreRepository();
           addTearDown(repo.dispose);
-          final backend = _TestPlayerBackend();
+          final backend = FakePlayerBackend(
+            initialStatus: const PlaybackStatus(
+              state: PlaybackState.playing,
+              position: Duration(seconds: 120),
+              duration: Duration(minutes: 45),
+              volume: 60,
+            ),
+            onOpen: (current, _, _, _) => current,
+          );
           final storage = MemorySettingsStorage();
           final container = ProviderContainer(
             overrides: [

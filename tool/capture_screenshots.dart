@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -25,14 +24,13 @@ import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/settings/settings_page.dart';
 import 'package:orbis/src/rust/models.dart';
 
-import 'fakes/fake_core_repository.dart';
+import '../test/fakes/fake_core_repository.dart';
+import '../test/fakes/fake_player_backend.dart';
 
 import 'package:orbis/features/preview/player_providers.dart';
 
-class _PreviewFakePlayerBackend implements PlayerBackend {
-  final StreamController<PlaybackStatus> _controller =
-      StreamController<PlaybackStatus>.broadcast();
-  PlaybackStatus _status = const PlaybackStatus(
+FakePlayerBackend _createPreviewFakeBackend() => FakePlayerBackend(
+  initialStatus: const PlaybackStatus(
     state: PlaybackState.playing,
     position: Duration(minutes: 14, seconds: 25),
     duration: Duration(hours: 1, minutes: 52, seconds: 10),
@@ -46,99 +44,9 @@ class _PreviewFakePlayerBackend implements PlayerBackend {
       MediaTrackInfo(id: '1', title: '简体中文', language: 'zh', codec: 'ass'),
     ],
     activeSubtitleTrackId: '1',
-  );
-
-  @override
-  Stream<PlaybackStatus> get statusStream => _controller.stream;
-
-  @override
-  PlaybackStatus get status => _status;
-
-  @override
-  Future<void> open(
-    String url, {
-    bool autoPlay = true,
-    Duration? startPosition,
-  }) async {
-    _controller.add(_status);
-  }
-
-  @override
-  Future<void> play() async {
-    _status = _status.copyWith(state: PlaybackState.playing);
-    _controller.add(_status);
-  }
-
-  @override
-  Future<void> pause() async {
-    _status = _status.copyWith(state: PlaybackState.paused);
-    _controller.add(_status);
-  }
-
-  @override
-  Future<void> seek(Duration position) async {
-    _status = _status.copyWith(position: position);
-    _controller.add(_status);
-  }
-
-  @override
-  Future<void> setHardwareDecode({required bool enabled}) async {
-    _status = _status.copyWith(hardwareDecode: enabled);
-    _controller.add(_status);
-  }
-
-  @override
-  Future<void> setRate(double rate) async {
-    _status = _status.copyWith(rate: rate);
-    _controller.add(_status);
-  }
-
-  @override
-  Future<void> setVolume(double volume) async {
-    _status = _status.copyWith(volume: volume);
-    _controller.add(_status);
-  }
-
-  @override
-  Future<void> setAudioTrack(String trackId) async {
-    _status = _status.copyWith(activeAudioTrackId: trackId);
-    _controller.add(_status);
-  }
-
-  @override
-  Future<void> setSubtitleTrack(String? trackId) async {
-    _status = _status.copyWith(
-      activeSubtitleTrackId: trackId,
-      clearSubtitleTrack: trackId == null,
-    );
-    _controller.add(_status);
-  }
-
-  @override
-  Future<void> loadExternalSubtitle(
-    String uri, {
-    String? title,
-    String? language,
-  }) async {
-    _status = _status.copyWith(activeSubtitleTrackId: uri);
-    _controller.add(_status);
-  }
-
-  @override
-  Future<void> setSubtitleDelay(Duration delay) async {
-    _status = _status.copyWith(subtitleDelay: delay);
-    _controller.add(_status);
-  }
-
-  @override
-  Future<void> setFitMode(VideoFitMode mode) async {
-    _status = _status.copyWith(fitMode: mode);
-    _controller.add(_status);
-  }
-
-  @override
-  Future<void> dispose() => _controller.close();
-}
+  ),
+  onOpen: (current, _, _, _) => current,
+);
 
 Future<void> _loadRealFonts() async {
   final home = Platform.environment['HOME'] ?? '/home/agent';
@@ -324,7 +232,7 @@ void main() {
           coreRepositoryProvider.overrideWithValue(repo),
           secretStoreProvider.overrideWithValue(vault),
           playerBackendFactoryProvider.overrideWithValue(
-            _PreviewFakePlayerBackend.new,
+            _createPreviewFakeBackend,
           ),
         ],
       );
@@ -394,7 +302,7 @@ void main() {
       afterPump: (_) async {
         final nextEn = find.text('Next: Connect Server');
         final nextZh = find.text('下一步：连接站点');
-        await tester.tap(nextEn.evaluate().isNotEmpty ? nextEn : nextZh);
+        await tester.tap(tester.any(nextEn) ? nextEn : nextZh);
         await tester.pumpAndSettle();
         final fields = find.byType(TextField);
         await tester.enterText(fields.at(1), 'https://nas.example.com/dav');
@@ -435,7 +343,7 @@ void main() {
       afterPump: (_) async {
         final nextEn = find.text('Next: Connect Server');
         final nextZh = find.text('下一步：连接站点');
-        await tester.tap(nextEn.evaluate().isNotEmpty ? nextEn : nextZh);
+        await tester.tap(tester.any(nextEn) ? nextEn : nextZh);
         await tester.pumpAndSettle();
       },
     );
@@ -801,7 +709,7 @@ void main() {
               ),
             ),
             playerBackendFactoryProvider.overrideWithValue(
-              _PreviewFakePlayerBackend.new,
+              _createPreviewFakeBackend,
             ),
           ],
         );

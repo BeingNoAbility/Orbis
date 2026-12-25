@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -23,83 +22,9 @@ import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+import 'fakes/fake_player_backend.dart';
 
 import 'package:orbis/features/preview/player_providers.dart';
-
-class _TvErrorFakeBackend implements PlayerBackend {
-  final StreamController<PlaybackStatus> _controller =
-      StreamController<PlaybackStatus>.broadcast();
-  PlaybackStatus _status = const PlaybackStatus();
-
-  @override
-  PlaybackStatus get status => _status;
-
-  @override
-  Stream<PlaybackStatus> get statusStream => _controller.stream;
-
-  void emit(PlaybackStatus next) {
-    _status = next;
-    if (!_controller.isClosed) {
-      _controller.add(next);
-    }
-  }
-
-  @override
-  Future<void> open(
-    String url, {
-    bool autoPlay = true,
-    Duration? startPosition,
-  }) async {
-    emit(
-      const PlaybackStatus(
-        state: PlaybackState.error,
-        errorMessage:
-            'Media3 (ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED): unsupported',
-        errorCategory: PlaybackErrorCategory.formatUnsupported,
-      ),
-    );
-  }
-
-  @override
-  Future<void> play() async {}
-
-  @override
-  Future<void> pause() async {}
-
-  @override
-  Future<void> seek(Duration position) async {}
-
-  @override
-  Future<void> setHardwareDecode({required bool enabled}) async {}
-
-  @override
-  Future<void> setRate(double rate) async {}
-
-  @override
-  Future<void> setVolume(double volume) async {}
-
-  @override
-  Future<void> setAudioTrack(String trackId) async {}
-
-  @override
-  Future<void> setSubtitleTrack(String? trackId) async {}
-
-  @override
-  Future<void> loadExternalSubtitle(
-    String uri, {
-    String? title,
-    String? language,
-  }) async {}
-
-  @override
-  Future<void> setSubtitleDelay(Duration delay) async {}
-
-  @override
-  Future<void> setFitMode(VideoFitMode mode) async {}
-
-  @override
-  Future<void> dispose() => _controller.close();
-}
 
 double _contrastRatio(Color fg, Color bg) {
   final l1 = fg.computeLuminance();
@@ -524,7 +449,13 @@ void main() {
 
         final repo = FakeCoreRepository();
         addTearDown(repo.dispose);
-        final backend = _TvErrorFakeBackend();
+        final backend = FakePlayerBackend(
+          onOpen: (_, _, _, _) => const PlaybackStatus(
+            state: PlaybackState.error,
+            errorMessage: 'Media3 (ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED): unsupported',
+            errorCategory: PlaybackErrorCategory.formatUnsupported,
+          ),
+        );
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
