@@ -1,6 +1,7 @@
 package com.orbis.orbis
 
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.annotation.VisibleForTesting
 import androidx.media3.common.C
@@ -13,6 +14,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.source.ClippingMediaSource
 import androidx.media3.exoplayer.source.ForwardingTimeline
@@ -35,6 +37,7 @@ import androidx.media3.extractor.text.SubtitleTranscodingExtractorOutput
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegLibrary
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
+import java.io.IOException
 import java.util.TreeMap
 import kotlin.math.abs
 
@@ -101,34 +104,7 @@ internal class OrbisSupSubtitleSourceFactory(
             if (useNativePgs) null else DefaultSubtitleParserFactory()
 
         for (subCfg in pgsSubs) {
-            val rawFormat = Format.Builder()
-                .setId(subCfg.id)
-                .setSampleMimeType(MimeTypes.APPLICATION_PGS)
-                .setLanguage(subCfg.language)
-                .setLabel(subCfg.label)
-                .setSelectionFlags(subCfg.selectionFlags)
-                .setRoleFlags(subCfg.roleFlags)
-                .setSubsampleOffsetUs(0L)
-                .build()
-
-            val extractorsFactory = ExtractorsFactory {
-                val inner = OrbisSupPgsExtractor(
-                    format = rawFormat,
-                    uri = subCfg.uri,
-                    probeDataSourceFactory = probeDataSourceFactory,
-                )
-                if (fallbackParsers == null) {
-                    arrayOf(inner)
-                } else {
-                    arrayOf(TranscodingSupExtractor(inner, fallbackParsers))
-                }
-            }
-
-            val supFactory = ProgressiveMediaSource.Factory(dataSourceFactory, extractorsFactory)
-                .setLoadOnlySelectedTracks(true)
-                .setContinueLoadingCheckIntervalBytes(CONTINUE_LOADING_CHECK_BYTES)
-            loadErrorPolicy?.let { supFactory.setLoadErrorHandlingPolicy(it) }
-            sources.add(supFactory.createMediaSource(MediaItem.fromUri(subCfg.uri)))
+            sources.add(createSupMediaSource(subCfg, fallbackParsers))
         }
 
         val merged: MediaSource = MergingMediaSource(*sources.toTypedArray())
@@ -140,6 +116,49 @@ internal class OrbisSupSubtitleSourceFactory(
                 .build()
         }
         return PublicMediaItemWrapper(clipped, mediaItem)
+    }
+
+    internal fun createSupMediaSource(
+        subCfg: MediaItem.SubtitleConfiguration,
+        fallbackParsers: SubtitleParser.Factory? = defaultFallbackParsers(),
+    ): MediaSource {
+        val rawFormat = Format.Builder()
+            .setId(subCfg.id)
+            .setSampleMimeType(MimeTypes.APPLICATION_PGS)
+            .setLanguage(subCfg.language)
+            .setLabel(subCfg.label)
+            .setSelectionFlags(subCfg.selectionFlags)
+            .setRoleFlags(subCfg.roleFlags)
+            .setSubsampleOffsetUs(0L)
+            .build()
+
+        val extractorsFactory = ExtractorsFactory {
+            val inner = OrbisSupPgsExtractor(
+                format = rawFormat,
+                uri = subCfg.uri,
+                probeDataSourceFactory = probeDataSourceFactory,
+            )
+            if (fallbackParsers == null) {
+                arrayOf(inner)
+            } else {
+                arrayOf(TranscodingSupExtractor(inner, fallbackParsers))
+            }
+        }
+
+        val isolatedDataSourceFactory = DataSource.Factory {
+            FaultIsolatingSupDataSource(dataSourceFactory.createDataSource())
+        }
+        val supFactory = ProgressiveMediaSource.Factory(isolatedDataSourceFactory, extractorsFactory)
+            .setLoadOnlySelectedTracks(true)
+            .setContinueLoadingCheckIntervalBytes(CONTINUE_LOADING_CHECK_BYTES)
+        loadErrorPolicy?.let { supFactory.setLoadErrorHandlingPolicy(it) }
+        return supFactory.createMediaSource(MediaItem.fromUri(subCfg.uri))
+    }
+
+    private fun defaultFallbackParsers(): SubtitleParser.Factory? {
+        val useNativePgs = FfmpegLibrary.isAvailable() &&
+            FfmpegLibrary.supportsFormat(MimeTypes.APPLICATION_PGS)
+        return if (useNativePgs) null else DefaultSubtitleParserFactory()
     }
 
     private class PublicMediaItemWrapper(
@@ -191,8 +210,67 @@ internal class OrbisSupSubtitleSourceFactory(
         }
     }
 
+    /**
+     * Wraps an upstream [DataSource] for external `.sup` subtitle tracks so HTTP 404/5xx
+     * or network timeouts degrade gracefully to an empty subtitle stream instead of propagating
+     * an [IOException] through [MergingMediaSource] and aborting main video playback.
+     */
+    @VisibleForTesting
+    internal class FaultIsolatingSupDataSource(
+        private val upstream: DataSource,
+    ) : DataSource {
+        private var failed: Boolean = false
+        private var lastUri: Uri? = null
+
+        override fun addTransferListener(transferListener: TransferListener) {
+            upstream.addTransferListener(transferListener)
+        }
+
+        override fun open(dataSpec: DataSpec): Long =
+            openSafely(dataSpec.uri) { upstream.open(dataSpec) }
+
+        @VisibleForTesting
+        internal fun openSafely(uri: Uri?, opener: () -> Long): Long {
+            failed = false
+            lastUri = uri
+            return try {
+                opener()
+            } catch (e: IOException) {
+                Log.w(TAG, "Isolating external .sup subtitle open failure; video continues", e)
+                failed = true
+                0L
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Isolating unexpected external .sup open error; video continues", e)
+                failed = true
+                0L
+            }
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (failed) return C.RESULT_END_OF_INPUT
+            return try {
+                upstream.read(buffer, offset, length)
+            } catch (e: IOException) {
+                Log.w(TAG, "Isolating external .sup subtitle read failure; ending subtitle track", e)
+                failed = true
+                C.RESULT_END_OF_INPUT
+            }
+        }
+
+        override fun getUri(): Uri? = if (failed) lastUri else upstream.uri
+
+        override fun close() {
+            try {
+                upstream.close()
+            } catch (e: IOException) {
+                Log.w(TAG, "Ignoring error while closing isolated .sup DataSource", e)
+            }
+        }
+    }
+
     companion object {
-        // Check LoadControl every 64 KB so ExoPlayer pauses buffering ~25 s (~1–2 MB) ahead.
+        private const val TAG = "OrbisSupSourceFactory"
+        // Check LoadControl every 64 KB so ExoPlayer pauses buffering ~25 s (~1-2 MB) ahead.
         private const val CONTINUE_LOADING_CHECK_BYTES = 64 * 1024
     }
 }
@@ -218,7 +296,6 @@ internal class OrbisSupPgsExtractor(
 ) : Extractor {
 
     private var trackOutput: TrackOutput? = null
-    private var output: ExtractorOutput? = null
 
     @Volatile
     private var released: Boolean = false
@@ -241,7 +318,7 @@ internal class OrbisSupPgsExtractor(
     private var displaySetOverflowed: Boolean = false
     private var currentDisplaySetPtsUs: Long = 0L
     private var currentDisplaySetStartPos: Long = 0L
-    @Volatile
+    private val probeLock = Any()
     private var activeProbeDs: DataSource? = null
 
     private val dynamicSeekMap = object : SeekMap {
@@ -263,7 +340,6 @@ internal class OrbisSupPgsExtractor(
     override fun sniff(input: ExtractorInput): Boolean = true
 
     override fun init(output: ExtractorOutput) {
-        this.output = output
         val track = output.track(0, C.TRACK_TYPE_TEXT)
         track.format(format)
         trackOutput = track
@@ -282,14 +358,19 @@ internal class OrbisSupPgsExtractor(
     }
 
     override fun release() {
-        released = true
-        activeProbeDs?.let { ds ->
+        val dsToClose = synchronized(probeLock) {
+            released = true
+            val ds = activeProbeDs
+            activeProbeDs = null
+            ds
+        }
+        if (dsToClose != null) {
             try {
-                ds.close()
-            } catch (_: Throwable) {
+                dsToClose.close()
+            } catch (e: IOException) {
+                Log.w(TAG, "Ignoring error closing active PGS probe DataSource on release", e)
             }
         }
-        activeProbeDs = null
         displaySetBuf.reset()
     }
 
@@ -297,137 +378,154 @@ internal class OrbisSupPgsExtractor(
         if (released) return Extractor.RESULT_END_OF_INPUT
         val track = trackOutput ?: return Extractor.RESULT_END_OF_INPUT
 
-        // 1. Resolve any pending non-zero seek via bounded HTTP Range interpolation probes.
-        val wantTimeUs = pendingSeekTargetUs
-        if (wantTimeUs != C.TIME_UNSET) {
-            pendingSeekTargetUs = C.TIME_UNSET
-            val targetSearchUs = (wantTimeUs - SEEK_LOOKBACK_US).coerceAtLeast(0L)
-            val fileLen = input.length
-            if (targetSearchUs > INITIAL_LINEAR_THRESHOLD_US && fileLen > PROBE_WINDOW_BYTES) {
-                val cachedEntry = synchronized(seekIndex) { seekIndex.floorEntry(targetSearchUs) }
-                val alreadyClose = cachedEntry != null &&
-                    abs(cachedEntry.value - input.position) <= CLOSE_OFFSET_BYTES &&
-                    (targetSearchUs - cachedEntry.key) <= CLOSE_PTS_GAP_US
-                if (!alreadyClose) {
-                    val resolvedOffset = try {
-                        resolveSeekByteOffset(targetSearchUs, fileLen)
-                    } catch (_: Throwable) {
-                        -1L
-                    }
-                    if (released) return Extractor.RESULT_END_OF_INPUT
-                    if (resolvedOffset >= 0L && abs(resolvedOffset - input.position) > CLOSE_OFFSET_BYTES) {
-                        seekPosition.position = resolvedOffset
-                        resyncNeeded = resolvedOffset > 0L
-                        hasPcs = false
-                        displaySetBuf.reset()
-                        return Extractor.RESULT_SEEK
-                    }
-                }
-            }
-        }
+        val seekAction = handlePendingSeek(input, seekPosition)
+        if (seekAction != null) return seekAction
 
-        // 2. Resync to a validated `PG` chain if we landed mid-packet or after a corrupt byte.
         if (resyncNeeded) {
             val synced = try {
                 resyncToPgHeader(input)
-            } catch (_: Throwable) {
+            } catch (e: IOException) {
+                Log.w(TAG, "Failed resyncing external PGS stream", e)
                 false
             }
             if (!synced) return Extractor.RESULT_END_OF_INPUT
             resyncNeeded = false
         }
 
-        // 3. Stream segments until ONE Display Set (`PCS` .. `END`) is complete.
         var segmentsInCall = 0
         while (!released && segmentsInCall < MAX_SEGMENTS_PER_READ) {
             segmentsInCall += 1
             val segStartPos = input.position
             val ok = try {
-                input.readFully(headerBuf, 0, PG_HEADER_BYTES, /* allowEndOfInput= */ true)
+                input.readFully(headerBuf, 0, PG_HEADER_BYTES, true)
             } catch (_: EOFException) {
                 return Extractor.RESULT_END_OF_INPUT
-            } catch (_: Throwable) {
-                // Non-fatal isolation: end the external subtitle track without breaking video.
+            } catch (e: IOException) {
+                Log.w(TAG, "Ending external PGS track after header IO failure", e)
                 return Extractor.RESULT_END_OF_INPUT
             }
             if (!ok) return Extractor.RESULT_END_OF_INPUT
 
             if (headerBuf[0] != PG_MAGIC_0 || headerBuf[1] != PG_MAGIC_1) {
-                hasPcs = false
-                displaySetBuf.reset()
-                resyncNeeded = true
+                resetDisplaySetForResync()
                 return Extractor.RESULT_CONTINUE
             }
 
             val segType = headerBuf[10].toInt() and 0xFF
-            val segLen = ((headerBuf[11].toInt() and 0xFF) shl 8) or
-                (headerBuf[12].toInt() and 0xFF)
+            val segLen = ((headerBuf[11].toInt() and 0xFF) shl 8) or (headerBuf[12].toInt() and 0xFF)
             if (!isValidSegmentType(segType)) {
-                hasPcs = false
-                displaySetBuf.reset()
-                resyncNeeded = true
+                resetDisplaySetForResync()
                 return Extractor.RESULT_CONTINUE
             }
 
             if (segLen > 0) {
                 val readPayload = try {
-                    input.readFully(payloadBuf, 0, segLen, /* allowEndOfInput= */ true)
-                } catch (_: Throwable) {
+                    input.readFully(payloadBuf, 0, segLen, true)
+                } catch (e: IOException) {
+                    Log.w(TAG, "Ending external PGS track after payload IO failure", e)
                     return Extractor.RESULT_END_OF_INPUT
                 }
                 if (!readPayload) return Extractor.RESULT_END_OF_INPUT
             }
 
-            when (segType) {
-                TYPE_PCS -> {
-                    val rawPts = readUint32Be(headerBuf, 2)
-                    currentDisplaySetPtsUs = rawPtsToUs(rawPts)
-                    currentDisplaySetStartPos = segStartPos
-                    hasPcs = true
-                    displaySetOverflowed = false
-                    displaySetBuf.reset()
-                    appendSegment(segType, segLen)
-                }
-
-                TYPE_END -> {
-                    if (hasPcs && !displaySetOverflowed) {
-                        appendSegment(TYPE_END, 0)
-                        val bytes = displaySetBuf.toByteArray()
-                        recordSparseIndex(currentDisplaySetPtsUs, currentDisplaySetStartPos)
-                        sampleScratch.reset(bytes, bytes.size)
-                        track.sampleData(sampleScratch, bytes.size)
-                        track.sampleMetadata(
-                            currentDisplaySetPtsUs,
-                            C.BUFFER_FLAG_KEY_FRAME,
-                            bytes.size,
-                            0,
-                            null,
-                        )
-                        hasPcs = false
-                        displaySetOverflowed = false
-                        displaySetBuf.reset()
-                        return Extractor.RESULT_CONTINUE
-                    }
-                    hasPcs = false
-                    displaySetOverflowed = false
-                    displaySetBuf.reset()
-                }
-
-                else -> {
-                    if (hasPcs && !displaySetOverflowed) {
-                        if (displaySetBuf.size() + 3 + segLen <= MAX_DISPLAY_SET_BYTES) {
-                            appendSegment(segType, segLen)
-                        } else {
-                            // Oversized Display Set (>2 MiB): drop the entire Display Set cleanly
-                            // instead of emitting a truncated, corrupt packet to the PGS decoder.
-                            displaySetOverflowed = true
-                            displaySetBuf.reset()
-                        }
-                    }
-                }
+            if (processSegment(track, segType, segLen, segStartPos)) {
+                return Extractor.RESULT_CONTINUE
             }
         }
         return Extractor.RESULT_CONTINUE
+    }
+
+    private fun resetDisplaySetForResync() {
+        hasPcs = false
+        displaySetOverflowed = false
+        displaySetBuf.reset()
+        resyncNeeded = true
+    }
+
+    private fun handlePendingSeek(input: ExtractorInput, seekPosition: PositionHolder): Int? {
+        val wantTimeUs = pendingSeekTargetUs
+        if (wantTimeUs == C.TIME_UNSET) return null
+        pendingSeekTargetUs = C.TIME_UNSET
+        val targetSearchUs = (wantTimeUs - SEEK_LOOKBACK_US).coerceAtLeast(0L)
+        val fileLen = input.length
+        if (targetSearchUs <= INITIAL_LINEAR_THRESHOLD_US || fileLen <= PROBE_WINDOW_BYTES) return null
+
+        val cachedEntry = synchronized(seekIndex) { seekIndex.floorEntry(targetSearchUs) }
+        val alreadyClose = cachedEntry != null &&
+            abs(cachedEntry.value - input.position) <= CLOSE_OFFSET_BYTES &&
+            (targetSearchUs - cachedEntry.key) <= CLOSE_PTS_GAP_US
+        if (alreadyClose) return null
+
+        val resolvedOffset = try {
+            resolveSeekByteOffset(targetSearchUs, fileLen)
+        } catch (e: IOException) {
+            Log.w(TAG, "PGS range seek probe failed; continuing linearly", e)
+            -1L
+        }
+        if (released) return Extractor.RESULT_END_OF_INPUT
+        if (resolvedOffset >= 0L && abs(resolvedOffset - input.position) > CLOSE_OFFSET_BYTES) {
+            seekPosition.position = resolvedOffset
+            resyncNeeded = resolvedOffset > 0L
+            hasPcs = false
+            displaySetBuf.reset()
+            return Extractor.RESULT_SEEK
+        }
+        return null
+    }
+
+    private fun processSegment(
+        track: TrackOutput,
+        segType: Int,
+        segLen: Int,
+        segStartPos: Long,
+    ): Boolean {
+        when (segType) {
+            TYPE_PCS -> {
+                val rawPts = readUint32Be(headerBuf, 2)
+                currentDisplaySetPtsUs = rawPtsToUs(rawPts)
+                currentDisplaySetStartPos = segStartPos
+                hasPcs = true
+                displaySetOverflowed = false
+                displaySetBuf.reset()
+                appendSegment(segType, segLen)
+                return false
+            }
+            TYPE_END -> {
+                if (hasPcs && !displaySetOverflowed) {
+                    appendSegment(TYPE_END, 0)
+                    val bytes = displaySetBuf.toByteArray()
+                    recordSparseIndex(currentDisplaySetPtsUs, currentDisplaySetStartPos)
+                    sampleScratch.reset(bytes, bytes.size)
+                    track.sampleData(sampleScratch, bytes.size)
+                    track.sampleMetadata(
+                        currentDisplaySetPtsUs,
+                        C.BUFFER_FLAG_KEY_FRAME,
+                        bytes.size,
+                        0,
+                        null,
+                    )
+                    hasPcs = false
+                    displaySetOverflowed = false
+                    displaySetBuf.reset()
+                    return true
+                }
+                hasPcs = false
+                displaySetOverflowed = false
+                displaySetBuf.reset()
+                return false
+            }
+            else -> {
+                if (hasPcs && !displaySetOverflowed) {
+                    if (displaySetBuf.size() + 3 + segLen <= MAX_DISPLAY_SET_BYTES) {
+                        appendSegment(segType, segLen)
+                    } else {
+                        displaySetOverflowed = true
+                        displaySetBuf.reset()
+                    }
+                }
+                return false
+            }
+        }
     }
 
     private fun appendSegment(segType: Int, segLen: Int) {
@@ -481,14 +579,28 @@ internal class OrbisSupPgsExtractor(
         return true
     }
 
+    private fun probeTailLastPts(fileLen: Long): Pair<Long, Long>? {
+        val tailStart = (fileLen - PROBE_WINDOW_BYTES).coerceAtLeast(0L)
+        val tailBytes = probeRange(tailStart, (fileLen - tailStart).coerceAtMost(PROBE_WINDOW_BYTES))
+            ?: return null
+        if (tailBytes.size < PG_HEADER_BYTES) return null
+        val tailPcs = scanAllPcsInBuffer(tailBytes, tailBytes.size, tailStart)
+        if (tailPcs.isEmpty()) return null
+        val last = tailPcs.last()
+        knownLastPtsUs = last.second
+        synchronized(seekIndex) {
+            seekIndex[last.second] = last.first
+        }
+        return last
+    }
+
     /**
      * Resolves the nearest `PCS` byte offset at or just before [targetUs] using bounded
      * HTTP Range probes (`DataSpec.length = PROBE_WINDOW_BYTES`) so upstream keep-alive
-     * connections stay pooled and only ~0.5–1.2 MB is fetched across an 80 MB `.sup` file.
+     * connections stay pooled and only ~0.5-1.2 MB is fetched across an 80 MB `.sup` file.
      */
     @VisibleForTesting
     internal fun resolveSeekByteOffset(targetUs: Long, fileLen: Long): Long {
-        // Check if our existing sparse index already bounds [targetUs] tightly.
         var loPos = 0L
         var loPts = 0L
         var hiPos = fileLen
@@ -511,26 +623,14 @@ internal class OrbisSupPgsExtractor(
             return bestPos
         }
 
-        // Probe file tail ONCE to learn the true last PTS for accurate linear interpolation.
         if (hiPts == C.TIME_UNSET) {
-            val tailStart = (fileLen - PROBE_WINDOW_BYTES).coerceAtLeast(0L)
-            val tailBytes = probeRange(tailStart, (fileLen - tailStart).coerceAtMost(PROBE_WINDOW_BYTES))
-            if (tailBytes != null && tailBytes.size >= PG_HEADER_BYTES) {
-                val tailPcs = scanAllPcsInBuffer(tailBytes, tailBytes.size, tailStart)
-                if (tailPcs.isNotEmpty()) {
-                    val last = tailPcs.last()
-                    knownLastPtsUs = last.second
-                    hiPts = last.second
-                    synchronized(seekIndex) {
-                        seekIndex[last.second] = last.first
-                    }
-                    if (targetUs >= last.second) {
-                        return last.first
-                    }
+            val tailLast = probeTailLastPts(fileLen)
+            if (tailLast != null) {
+                hiPts = tailLast.second
+                if (targetUs >= tailLast.second) {
+                    return tailLast.first
                 }
-            }
-            if (hiPts == C.TIME_UNSET) {
-                // Fallback estimate if tail had no PCS (assume 2 hours).
+            } else {
                 hiPts = 7_200_000_000L
             }
         }
@@ -539,7 +639,6 @@ internal class OrbisSupPgsExtractor(
         while (!released && !Thread.currentThread().isInterrupted && probes < MAX_SEEK_PROBES && (hiPos - loPos) > PROBE_WINDOW_BYTES) {
             val ptsSpan = (hiPts - loPts).coerceAtLeast(1L)
             val frac = ((targetUs - loPts).toDouble() / ptsSpan.toDouble()).coerceIn(0.05, 0.95)
-            // Blend interpolation with bisection after 4 probes to guarantee O(log N) convergence.
             val effectiveFrac = if (probes >= 4) (frac * 0.5 + 0.25) else frac
             val probeStart = (loPos + ((hiPos - loPos) * effectiveFrac).toLong())
                 .coerceIn(loPos, (fileLen - PG_HEADER_BYTES).coerceAtLeast(0L))
@@ -549,13 +648,8 @@ internal class OrbisSupPgsExtractor(
 
             val pcsList = scanAllPcsInBuffer(buf, buf.size, probeStart)
             if (pcsList.isEmpty()) {
-                // Rare >192 KB single-frame ODS span with no PCS: use first valid segment PTS
-                // to bisect safely without overshooting targetUs. If no valid PTS exists at all
-                // (`TIME_UNSET`), stop bisecting and keep `bestPos` instead of blindly advancing `loPos`.
                 val fallbackPts = findFirstValidSegmentPts(buf, buf.size)
-                if (fallbackPts == C.TIME_UNSET) {
-                    break
-                }
+                if (fallbackPts == C.TIME_UNSET) break
                 if (fallbackPts > targetUs) {
                     hiPos = probeStart
                     hiPts = fallbackPts
@@ -567,23 +661,17 @@ internal class OrbisSupPgsExtractor(
             }
 
             synchronized(seekIndex) {
-                val first = pcsList.first()
-                val last = pcsList.last()
-                seekIndex[first.second] = first.first
-                seekIndex[last.second] = last.first
+                seekIndex[pcsList.first().second] = pcsList.first().first
+                seekIndex[pcsList.last().second] = pcsList.last().first
             }
 
             val firstPcs = pcsList.first()
             if (firstPcs.second > targetUs) {
-                // Every PCS inside [probeStart, probeStart + probeLen) is > targetUs, so no
-                // matching PCS can start at or after probeStart; clamp strictly below hiPos
-                // (never expand hiPos when probeLen crosses the previous upper bound).
                 hiPos = probeStart
                 hiPts = firstPcs.second
                 continue
             }
 
-            // Advance to the LAST PCS in this buffer whose PTS <= targetUs (0 extra HTTP bytes!).
             var bestInBuf = firstPcs
             var firstAfterInBuf: Pair<Long, Long>? = null
             for (p in pcsList) {
@@ -599,15 +687,10 @@ internal class OrbisSupPgsExtractor(
             bestPos = bestInBuf.first
             bestPts = bestInBuf.second
 
-            if (firstAfterInBuf != null) {
-                // Exact target lies RIGHT INSIDE this buffer! Zero further probes needed!
-                return bestPos
-            }
-            if (targetUs - bestPts <= CLOSE_PTS_GAP_US) {
+            if (firstAfterInBuf != null || targetUs - bestPts <= CLOSE_PTS_GAP_US) {
                 return bestPos
             }
         }
-
         return bestPos
     }
 
@@ -615,8 +698,10 @@ internal class OrbisSupPgsExtractor(
         if (released || Thread.currentThread().isInterrupted || length <= 0L) return null
         probeRangeOverride?.let { return it(offset, length) }
         val targetUri = uri ?: return null
-        val ds = probeDataSourceFactory.createDataSource()
-        activeProbeDs = ds
+        val ds = synchronized(probeLock) {
+            if (released) return null
+            probeDataSourceFactory.createDataSource().also { activeProbeDs = it }
+        }
         return try {
             val spec = DataSpec.Builder()
                 .setUri(targetUri)
@@ -625,8 +710,6 @@ internal class OrbisSupPgsExtractor(
                 .build()
             ds.open(spec)
             if (released || Thread.currentThread().isInterrupted) return null
-            // Require HTTP 206 Partial Content for non-zero offset probes so a server
-            // that ignores Range and responds 200 OK never causes us to read/discard MBs.
             if (offset > 0L && ds is HttpDataSource && ds.responseCode != 206) {
                 return null
             }
@@ -645,18 +728,33 @@ internal class OrbisSupPgsExtractor(
             } else {
                 out.copyOf(total)
             }
-        } catch (_: Throwable) {
+        } catch (e: IOException) {
+            Log.w(TAG, "PGS HTTP Range probe failed at offset=$offset", e)
+            null
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Unexpected PGS HTTP Range probe failure at offset=$offset", e)
             null
         } finally {
-            activeProbeDs = null
-            try {
-                ds.close()
-            } catch (_: Throwable) {
+            val shouldClose = synchronized(probeLock) {
+                if (activeProbeDs === ds) {
+                    activeProbeDs = null
+                    true
+                } else {
+                    false
+                }
+            }
+            if (shouldClose) {
+                try {
+                    ds.close()
+                } catch (e: IOException) {
+                    Log.w(TAG, "Ignoring error closing PGS probe DataSource", e)
+                }
             }
         }
     }
 
     companion object {
+        private const val TAG = "OrbisSupPgsExtractor"
         private const val PG_MAGIC_0: Byte = 0x50 // 'P'
         private const val PG_MAGIC_1: Byte = 0x47 // 'G'
         private const val PG_HEADER_BYTES = 13

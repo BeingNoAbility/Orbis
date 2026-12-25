@@ -8,6 +8,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorInput
 import androidx.media3.extractor.ExtractorOutput
@@ -21,6 +23,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
+import java.io.IOException
 
 @OptIn(UnstableApi::class)
 class OrbisSupSubtitleSourceFactoryTest {
@@ -422,5 +425,40 @@ class OrbisSupSubtitleSourceFactoryTest {
         val bisectionStarts = probedStarts.drop(1)
         assertEquals("No duplicate probe offsets should occur; got $probedStarts", bisectionStarts.size, bisectionStarts.toSet().size)
         assertTrue("Expected fast convergence (<= 5 total probes), got ${probedStarts.size}: $probedStarts", probedStarts.size <= 5)
+    }
+
+    @Test
+    fun faultIsolatingSupDataSource_convertsOpenAndReadFailuresIntoGracefulEmptyEof() {
+        val openFailingUpstream = object : DataSource {
+            override fun addTransferListener(transferListener: TransferListener) {}
+            override fun open(dataSpec: DataSpec): Long = throw IOException("HTTP 404 Not Found")
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                throw AssertionError("read must not be invoked after failed open")
+            override fun getUri() = null
+            override fun close() {}
+        }
+        val isolatedOpen = OrbisSupSubtitleSourceFactory.FaultIsolatingSupDataSource(openFailingUpstream)
+        assertEquals(0L, isolatedOpen.openSafely(null) { throw IOException("HTTP 404 Not Found") })
+        assertEquals(C.RESULT_END_OF_INPUT, isolatedOpen.read(ByteArray(16), 0, 16))
+        isolatedOpen.close()
+
+        var closeCount = 0
+        val readFailingUpstream = object : DataSource {
+            override fun addTransferListener(transferListener: TransferListener) {}
+            override fun open(dataSpec: DataSpec): Long = 1024L
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                throw IOException("Connection reset by peer")
+            override fun getUri() = null
+            override fun close() {
+                closeCount += 1
+                throw IOException("close error")
+            }
+        }
+        val isolatedRead = OrbisSupSubtitleSourceFactory.FaultIsolatingSupDataSource(readFailingUpstream)
+        assertEquals(1024L, isolatedRead.openSafely(null) { 1024L })
+        assertEquals(C.RESULT_END_OF_INPUT, isolatedRead.read(ByteArray(16), 0, 16))
+        assertEquals(C.RESULT_END_OF_INPUT, isolatedRead.read(ByteArray(16), 0, 16))
+        isolatedRead.close()
+        assertEquals(1, closeCount)
     }
 }

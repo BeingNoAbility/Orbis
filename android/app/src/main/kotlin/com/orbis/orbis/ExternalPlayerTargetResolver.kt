@@ -1,6 +1,8 @@
 package com.orbis.orbis
 
 import android.content.ActivityNotFoundException
+import android.util.Log
+import java.util.Locale
 
 /**
  * Resolved explicit Android launch target for a user-chosen default external
@@ -64,7 +66,7 @@ object ExternalPlayerTargetResolver {
         val pkg = preferredPackage?.trim().orEmpty()
         if (pkg.isEmpty()) return null
         val act = preferredActivity?.trim().orEmpty()
-        val isVideo = mimeType.trim().lowercase().startsWith("video/")
+        val isVideo = mimeType.trim().lowercase(Locale.ROOT).startsWith("video/")
 
         if (isVlcPackage(pkg)) {
             if (isVideo && isComponentResolvable(pkg, VLC_VIDEO_PLAYER_ACTIVITY)) {
@@ -100,7 +102,8 @@ object ExternalPlayerTargetResolver {
             return try {
                 clearTargetAndLaunchChooser()
                 ExternalPlayerLaunchOutcome(launched = true, fallbackToChooser = false)
-            } catch (_: Throwable) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed launching system media chooser", e)
                 ExternalPlayerLaunchOutcome(launched = false, fallbackToChooser = false)
             }
         }
@@ -111,14 +114,16 @@ object ExternalPlayerTargetResolver {
             try {
                 clearTargetAndLaunchChooser()
                 ExternalPlayerLaunchOutcome(launched = true, fallbackToChooser = true)
-            } catch (_: Throwable) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Chooser fallback failed after ActivityNotFoundException", e)
                 ExternalPlayerLaunchOutcome(launched = false, fallbackToChooser = true)
             }
         } catch (_: SecurityException) {
             try {
                 clearTargetAndLaunchChooser()
                 ExternalPlayerLaunchOutcome(launched = true, fallbackToChooser = true)
-            } catch (_: Throwable) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Chooser fallback failed after SecurityException", e)
                 ExternalPlayerLaunchOutcome(launched = false, fallbackToChooser = true)
             }
         }
@@ -159,9 +164,14 @@ object ExternalPlayerTargetResolver {
             }
         }
         return byPkg.values.sortedWith(
-            compareBy<ExternalPlayerCandidate>({ it.label.lowercase() }, { it.packageName.lowercase() }),
+            compareBy<ExternalPlayerCandidate>(
+                { it.label.lowercase(Locale.ROOT) },
+                { it.packageName.lowercase(Locale.ROOT) },
+            ),
         )
     }
+
+    private const val TAG = "ExternalPlayerResolver"
 }
 
 /**
@@ -206,16 +216,14 @@ class PendingExternalPlayTracker<T>(
         pendingCallback = null
         pendingFallbackToChooser = false
         if (stale != null) {
-            try {
-                deliver(
-                    stale,
-                    mapOf(
-                        "launched" to true,
-                        "fallbackToChooser" to fallback,
-                    ),
-                )
-            } catch (_: Throwable) {
-            }
+            deliverSafely(
+                callback = stale,
+                payload = mapOf(
+                    "launched" to true,
+                    "fallbackToChooser" to fallback,
+                ),
+                deliver = deliver,
+            )
         }
     }
 
@@ -236,22 +244,21 @@ class PendingExternalPlayTracker<T>(
         pendingFallbackToChooser = false
         val outcome = try {
             launcher(requestCode)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TRACKER_TAG, "External player launcher threw unexpectedly", e)
             if (activeRequestCode == requestCode) {
                 activeRequestCode = null
                 pendingCallback = null
                 pendingFallbackToChooser = false
             }
-            try {
-                deliver(
-                    callback,
-                    mapOf(
-                        "launched" to false,
-                        "fallbackToChooser" to false,
-                    ),
-                )
-            } catch (_: Throwable) {
-            }
+            deliverSafely(
+                callback = callback,
+                payload = mapOf(
+                    "launched" to false,
+                    "fallbackToChooser" to false,
+                ),
+                deliver = deliver,
+            )
             return
         }
         if (outcome.launched) {
@@ -264,16 +271,14 @@ class PendingExternalPlayTracker<T>(
                 pendingCallback = null
                 pendingFallbackToChooser = false
             }
-            try {
-                deliver(
-                    callback,
-                    mapOf(
-                        "launched" to false,
-                        "fallbackToChooser" to outcome.fallbackToChooser,
-                    ),
-                )
-            } catch (_: Throwable) {
-            }
+            deliverSafely(
+                callback = callback,
+                payload = mapOf(
+                    "launched" to false,
+                    "fallbackToChooser" to outcome.fallbackToChooser,
+                ),
+                deliver = deliver,
+            )
         }
     }
 
@@ -302,11 +307,20 @@ class PendingExternalPlayTracker<T>(
         if (positionMs != null) payload["positionMs"] = positionMs
         if (durationMs != null) payload["durationMs"] = durationMs
         if (endBy != null) payload["endBy"] = endBy
+        deliverSafely(callback, payload, deliver)
+        return true
+    }
+
+    private fun deliverSafely(
+        callback: T,
+        payload: Map<String, Any?>,
+        deliver: (callback: T, payload: Map<String, Any?>) -> Unit,
+    ) {
         try {
             deliver(callback, payload)
-        } catch (_: Throwable) {
+        } catch (e: Exception) {
+            Log.w(TRACKER_TAG, "Ignoring external player callback delivery error", e)
         }
-        return true
     }
 
     private fun allocateRequestCode(): Int {
@@ -315,3 +329,5 @@ class PendingExternalPlayTracker<T>(
         return code
     }
 }
+
+private const val TRACKER_TAG = "ExternalPlayTracker"

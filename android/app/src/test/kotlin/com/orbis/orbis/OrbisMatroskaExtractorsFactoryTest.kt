@@ -24,6 +24,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
+import java.util.Locale
 import java.util.zip.Deflater
 
 @OptIn(UnstableApi::class)
@@ -85,6 +86,17 @@ class OrbisMatroskaExtractorsFactoryTest {
         for (mime in nonFontMimes) {
             // Explicit non-font MIME must override even a misleading .ttf filename.
             assertEquals("Expected false for $mime", false, OrbisZlibSubtitleMatroskaExtractor.classifyFontAttachment(mime, "cover.ttf"))
+        }
+
+        // Verify Locale.ROOT protects uppercase I/i MIME classification under Turkish locale.
+        val prevLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            assertEquals(false, OrbisZlibSubtitleMatroskaExtractor.classifyFontAttachment("IMAGE/JPEG", "cover.ttf"))
+            assertEquals(true, OrbisZlibSubtitleMatroskaExtractor.classifyFontAttachment("APPLICATION/X-TRUETYPE-FONT", "blob.bin"))
+            assertEquals(false, OrbisZlibSubtitleMatroskaExtractor.classifyFontAttachment("VIDEO/MP4", "x.otf"))
+        } finally {
+            Locale.setDefault(prevLocale)
         }
     }
 
@@ -528,16 +540,8 @@ class OrbisMatroskaExtractorsFactoryTest {
 
         val input = SimpleMemoryExtractorInput(mkv)
         val posHolder = PositionHolder()
-        try {
-            extractor.read(input, posHolder)
-        } catch (e: RuntimeException) {
-            // MatroskaExtractor.read() loops until EOF, then flushes `tracks` (android.util.SparseArray.size),
-            // which is unmocked on pure JVM. Verify the entire EBML stream was consumed before EOF flush.
-            assertTrue(
-                "Unexpected RuntimeException before EOF: ${e.message}",
-                e.message?.contains("SparseArray not mocked") == true,
-            )
-        }
+        val readResult = extractor.read(input, posHolder)
+        assertEquals(Extractor.RESULT_END_OF_INPUT, readResult)
         assertEquals("Entire EBML attachment stream must be parsed to EOF", mkv.size.toLong(), input.position)
         extractor.clearAttachmentBuffers()
         extractor.release()

@@ -101,6 +101,39 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
+    packaging {
+        jniLibs {
+            // Store native .so libraries uncompressed & 16 KB page-aligned in APKs (Android 15+).
+            useLegacyPackaging = false
+        }
+    }
+
+    testOptions {
+        unitTests {
+            isReturnDefaultValues = true
+        }
+    }
+
+    lint {
+        abortOnError = true
+        warningsAsErrors = true
+        checkReleaseBuilds = true
+        checkDependencies = false
+        // Zero baseline: only explicitly justified non-deterministic/policy checks disabled.
+        disable += setOf(
+            "GradleDependency",
+            "AndroidGradlePluginVersion",
+            "NewerVersionAvailable",
+            "OldTargetApi",
+            "ScopedStorage",
+            "InsecureBaseConfiguration",
+        )
+    }
+
     defaultConfig {
         applicationId = "io.github.beingnoability.orbis"
         minSdk = maxOf(flutter.minSdkVersion, 24)
@@ -236,6 +269,7 @@ gradle.taskGraph.whenReady {
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+        allWarningsAsErrors.set(true)
     }
 }
 

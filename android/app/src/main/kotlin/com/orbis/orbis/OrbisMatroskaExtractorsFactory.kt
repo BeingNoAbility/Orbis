@@ -7,6 +7,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.Metadata
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.Extractor
@@ -25,6 +26,8 @@ import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.extractor.text.SubtitleTranscodingExtractorOutput
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
+import java.util.Locale
+import java.util.zip.DataFormatException
 import java.util.zip.Inflater
 
 /**
@@ -47,14 +50,17 @@ import java.util.zip.Inflater
  *    `BinaryFrame("nextlib/matroska-font", bytes)` on every `text/x-ssa` track so NextLib's
  *    `FfmpegTextRenderer` (`libass 0.17.5`) renders anime fansub fonts accurately.
  */
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalApi::class)
 internal class OrbisMatroskaExtractorsFactory(
     private val delegate: DefaultExtractorsFactory = DefaultExtractorsFactory(),
     private val matroskaFlags: Int = 0,
     private val maxTotalFontBytes: Int = DEFAULT_MAX_TOTAL_FONT_BYTES,
 ) : ExtractorsFactory {
 
+    @Volatile
     private var parsers: SubtitleParser.Factory = DefaultSubtitleParserFactory()
+
+    @Volatile
     private var transcode: Boolean = true
 
     override fun setSubtitleParserFactory(
@@ -65,6 +71,8 @@ internal class OrbisMatroskaExtractorsFactory(
         return this
     }
 
+    @Deprecated("Deprecated in Media3 ExtractorsFactory")
+    @Suppress("DEPRECATION")
     override fun experimentalSetTextTrackTranscodingEnabled(
         textTrackTranscodingEnabled: Boolean,
     ): ExtractorsFactory {
@@ -278,9 +286,9 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
                     classified != null -> classified
                     contentSize >= 4 -> {
                         val magic = ByteArray(4)
-                        input.peekFully(magic, 0, 4)
+                        val peeked = input.peekFully(magic, 0, 4, true)
                         input.resetPeekPosition()
-                        looksLikeFontMagic(magic)
+                        peeked && looksLikeFontMagic(magic)
                     }
                     else -> false
                 }
@@ -457,7 +465,7 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
          */
         @VisibleForTesting
         internal fun classifyFontAttachment(mime: String?, fileName: String?): Boolean? {
-            val m = mime?.trim()?.lowercase()
+            val m = mime?.trim()?.lowercase(Locale.ROOT)
             if (m != null) {
                 if (m.startsWith("font/") ||
                     m == "application/x-truetype-font" ||
@@ -482,7 +490,7 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
                     return false
                 }
             }
-            val n = fileName?.trim()?.lowercase()
+            val n = fileName?.trim()?.lowercase(Locale.ROOT)
             if (n != null) {
                 if (n.endsWith(".ttf") ||
                     n.endsWith(".otf") ||
@@ -579,41 +587,25 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
                     }
                 }
                 return if (total > 0 || inflater.finished()) out.toByteArray() else null
-            } catch (_: Throwable) {
+            } catch (_: DataFormatException) {
+                return null
+            } catch (_: RuntimeException) {
                 return null
             } finally {
                 inflater.end()
             }
         }
 
-        /**
-         * Decompresses a Matroska `Block` / `SimpleBlock` whose payload frames are zlib-compressed.
-         * Supports unlaced blocks (`lacing == 0`) as well as Xiph/Fixed/EBML laced blocks.
-         */
-        @VisibleForTesting
-        internal fun decompressBlockPayload(raw: ByteArray, trackVintLen: Int): ByteArray? {
-            val headerLen = trackVintLen + 3 // TrackNumber VINT + 2-byte timecode + 1-byte flags
-            if (raw.size <= headerLen) return null
-            val flags = raw[trackVintLen + 2].toInt() and 0xFF
-            val lacing = (flags ushr 1) and 0x03
-
-            if (lacing == 0) {
-                val inflated = inflateZlib(raw, headerLen, raw.size - headerLen) ?: return null
-                val out = ByteArray(headerLen + inflated.size)
-                System.arraycopy(raw, 0, out, 0, headerLen)
-                System.arraycopy(inflated, 0, out, headerLen, inflated.size)
-                return out
-            }
-
-            // Laced block: extract compressed frame sizes using 64-bit arithmetic to prevent
-            // integer overflow, enforce a whole-block inflated budget, and re-pack as Xiph lacing.
-            if (raw.size <= headerLen + 1) return null
-            val frameCount = (raw[headerLen].toInt() and 0xFF) + 1
-            var cursor = headerLen + 1
+        private fun parseLacedFrameSizes(
+            raw: ByteArray,
+            startCursor: Int,
+            lacing: Int,
+            frameCount: Int,
+        ): Pair<IntArray, Int>? {
+            var cursor = startCursor
             val compSizes = IntArray(frameCount)
             when (lacing) {
                 1 -> {
-                    // Xiph lacing
                     var sum = 0L
                     for (i in 0 until frameCount - 1) {
                         var sz = 0L
@@ -637,14 +629,11 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
                     compSizes[frameCount - 1] = last.toInt()
                 }
                 2 -> {
-                    // Fixed-size lacing
                     val remaining = raw.size - cursor
                     if (remaining < 0 || remaining % frameCount != 0) return null
-                    val each = remaining / frameCount
-                    compSizes.fill(each)
+                    compSizes.fill(remaining / frameCount)
                 }
                 3 -> {
-                    // EBML lacing
                     if (frameCount == 1) {
                         val rem = raw.size - cursor
                         if (rem < 0) return null
@@ -674,6 +663,33 @@ internal class OrbisZlibSubtitleMatroskaExtractor(
                     }
                 }
             }
+            return compSizes to cursor
+        }
+
+        /**
+         * Decompresses a Matroska `Block` / `SimpleBlock` whose payload frames are zlib-compressed.
+         * Supports unlaced blocks (`lacing == 0`) as well as Xiph/Fixed/EBML laced blocks.
+         */
+        @VisibleForTesting
+        internal fun decompressBlockPayload(raw: ByteArray, trackVintLen: Int): ByteArray? {
+            val headerLen = trackVintLen + 3 // TrackNumber VINT + 2-byte timecode + 1-byte flags
+            if (raw.size <= headerLen) return null
+            val flags = raw[trackVintLen + 2].toInt() and 0xFF
+            val lacing = (flags ushr 1) and 0x03
+
+            if (lacing == 0) {
+                val inflated = inflateZlib(raw, headerLen, raw.size - headerLen) ?: return null
+                val out = ByteArray(headerLen + inflated.size)
+                System.arraycopy(raw, 0, out, 0, headerLen)
+                System.arraycopy(inflated, 0, out, headerLen, inflated.size)
+                return out
+            }
+
+            if (raw.size <= headerLen + 1) return null
+            val frameCount = (raw[headerLen].toInt() and 0xFF) + 1
+            val (compSizes, initialCursor) = parseLacedFrameSizes(raw, headerLen + 1, lacing, frameCount)
+                ?: return null
+            var cursor = initialCursor
 
             val frames = ArrayList<ByteArray>(frameCount)
             var totalInflated = 0

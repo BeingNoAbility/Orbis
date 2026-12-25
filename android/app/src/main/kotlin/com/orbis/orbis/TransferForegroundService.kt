@@ -10,26 +10,49 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
+import com.orbis.orbis.platform.TransferNotificationSpec
+import com.orbis.orbis.platform.TransferServiceStateMachine
+import com.orbis.orbis.platform.TransferStartCommandOutcome
+import com.orbis.orbis.platform.TransferStopAction
+import com.orbis.orbis.platform.TransferUpdateAction
+import java.lang.ref.WeakReference
 
 /**
- * Foreground service (`dataSync`) that keeps Orbis's Rust transfer workers alive
- * while the screen is locked or the app moves to the background on Android 10–16.
+ * Foreground service (`dataSync`) keeping Orbis's Rust transfer workers alive while
+ * the screen is locked or the app moves to the background on Android 7-16.
  */
 class TransferForegroundService : Service() {
+    private var activeGeneration: Long = 0L
+    private var lastStartId: Int = 0
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val activeCount = intent?.getIntExtra(EXTRA_ACTIVE_COUNT, 1) ?: 1
-        val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
-            ?: "Orbis Transfers"
-        val progress = intent?.getIntExtra(EXTRA_PROGRESS, -1) ?: -1
+        lastStartId = startId
+        val incomingGen = intent?.getLongExtra(EXTRA_GENERATION, 0L) ?: 0L
+        val incomingSpec = TransferNotificationSpec(
+            title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: DEFAULT_TITLE,
+            subtitle = intent?.getStringExtra(EXTRA_SUBTITLE)?.takeIf { it.isNotBlank() },
+            activeCount = intent?.getIntExtra(EXTRA_ACTIVE_COUNT, 1) ?: 1,
+            progress = intent?.getIntExtra(EXTRA_PROGRESS, -1) ?: -1,
+        )
+        val isStopAction = intent?.action == actionStop(this)
+
+        val outcome = synchronized(stateLock) {
+            stateMachine.onStartCommand(
+                incomingSpec = incomingSpec,
+                incomingGeneration = incomingGen,
+                isStopAction = isStopAction,
+            )
+        }
+        val spec = when (outcome) {
+            is TransferStartCommandOutcome.StayRunning -> outcome.spec
+            is TransferStartCommandOutcome.StopImmediately -> outcome.spec
+        }
 
         ensureChannel(this)
-        val notification = buildNotification(this, title, activeCount, progress)
-
-        // Android 8-12 requires every `startForegroundService()` call to be matched by
-        // `startForeground()` before stopping the service, even if the transfer already
-        // finished in <200ms while `onStartCommand` was still queued.
+        val notification = buildNotification(this, spec)
         val startedForeground = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -41,59 +64,58 @@ class TransferForegroundService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
             true
-        } catch (_: Throwable) {
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Failed to enter foreground dataSync state", e)
             false
         }
 
         if (!startedForeground) {
             synchronized(stateLock) {
-                serviceRunning = false
-                startRequested = false
-                pendingStop = false
+                stateMachine.onStartForegroundFailed(incomingGen)
+                clearActiveRefIfMatches(this)
             }
             stopSelf(startId)
             return START_NOT_STICKY
         }
 
-        val shouldStopImmediately = synchronized(stateLock) {
-            serviceRunning = true
-            startRequested = false
-            val stopNow = pendingStop || intent?.action == actionStop(this)
-            if (stopNow) {
-                serviceRunning = false
-                pendingStop = false
+        when (outcome) {
+            is TransferStartCommandOutcome.StayRunning -> {
+                synchronized(stateLock) {
+                    activeGeneration = outcome.generation
+                    activeInstanceRef = WeakReference(this)
+                }
             }
-            stopNow
+            is TransferStartCommandOutcome.StopImmediately -> {
+                synchronized(stateLock) {
+                    clearActiveRefIfMatches(this)
+                }
+                stopForegroundCompat()
+                stopSelf(startId)
+            }
         }
-
-        if (shouldStopImmediately) {
-            stopForegroundCompat()
-            stopSelf(startId)
-        }
-
         return START_NOT_STICKY
+    }
+
+    private fun stopSelfForGeneration(expectedGeneration: Long): Boolean {
+        if (activeGeneration != expectedGeneration) return false
+        stopForegroundCompat()
+        stopSelf(lastStartId)
+        return true
     }
 
     private fun stopForegroundCompat() {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
-            }
-        } catch (_: Throwable) {
-            // Non-fatal.
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Failed to detach foreground notification", e)
         }
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        // Android 15/16 enforces a 6-hour rolling quota on `dataSync` foreground services.
-        // Gracefully stop the service before the OS throws RemoteServiceException.
+        Log.w(TAG, "dataSync foreground service timeout reached (fgsType=$fgsType); stopping gracefully")
         synchronized(stateLock) {
-            serviceRunning = false
-            startRequested = false
-            pendingStop = false
+            stateMachine.onTimeout(activeGeneration)
+            clearActiveRefIfMatches(this)
         }
         stopForegroundCompat()
         stopSelf(startId)
@@ -101,38 +123,35 @@ class TransferForegroundService : Service() {
 
     override fun onDestroy() {
         synchronized(stateLock) {
-            serviceRunning = false
-            // Only clear `startRequested` / `pendingStop` if no newer
-            // `startForegroundService()` request is currently in-flight;
-            // otherwise an async teardown of the prior instance would clobber
-            // the new request and drop a rapid `<200ms` stop().
-            if (!startRequested) {
-                pendingStop = false
-            }
+            stateMachine.onDestroy(activeGeneration)
+            clearActiveRefIfMatches(this)
         }
         super.onDestroy()
     }
 
     companion object {
+        private const val TAG = "TransferFgService"
+        private const val DEFAULT_TITLE = "Orbis"
         const val CHANNEL_ID = "orbis_transfer_channel"
         const val NOTIFICATION_ID = 4102
         const val EXTRA_ACTIVE_COUNT = "activeCount"
         const val EXTRA_TITLE = "title"
+        const val EXTRA_SUBTITLE = "subtitle"
         const val EXTRA_PROGRESS = "progress"
+        private const val EXTRA_GENERATION = "generation"
 
         fun actionUpdate(context: Context): String = "${context.packageName}.ACTION_TRANSFER_UPDATE"
         fun actionStop(context: Context): String = "${context.packageName}.ACTION_TRANSFER_STOP"
 
         private val stateLock = Any()
+        private val stateMachine = TransferServiceStateMachine()
+        private var activeInstanceRef: WeakReference<TransferForegroundService>? = null
 
-        @Volatile
-        private var serviceRunning: Boolean = false
-
-        @Volatile
-        private var startRequested: Boolean = false
-
-        @Volatile
-        private var pendingStop: Boolean = false
+        private fun clearActiveRefIfMatches(service: TransferForegroundService) {
+            if (activeInstanceRef?.get() === service) {
+                activeInstanceRef = null
+            }
+        }
 
         private fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -152,15 +171,12 @@ class TransferForegroundService : Service() {
 
         private fun buildNotification(
             context: Context,
-            title: String,
-            activeCount: Int,
-            progress: Int,
+            spec: TransferNotificationSpec,
         ): Notification {
             val launchIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
-            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             val contentIntent = PendingIntent.getActivity(context, 0, launchIntent, pendingFlags)
 
             val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -170,72 +186,77 @@ class TransferForegroundService : Service() {
                 Notification.Builder(context)
             }
 
-            val isZh = context.resources.configuration.locales.let { locales ->
-                !locales.isEmpty && locales[0].language.equals("zh", ignoreCase = true)
-            }
-            val subtitle = if (progress in 0..100) {
-                if (isZh) "正在传输 $activeCount 项 · $progress%" else "$activeCount active · $progress%"
-            } else {
-                if (isZh) "正在进行 $activeCount 项传输" else "$activeCount active transfer(s)"
-            }
+            val subtitle = spec.subtitle?.takeIf { it.isNotBlank() }
+                ?: TransferServiceStateMachine.formatFallbackSubtitle(spec.activeCount, spec.progress)
 
             builder
-                .setContentTitle(title)
+                .setContentTitle(spec.title)
                 .setContentText(subtitle)
                 .setSmallIcon(R.drawable.ic_stat_orbis_transfer)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(contentIntent)
 
-            if (progress in 0..100) {
-                builder.setProgress(100, progress, false)
+            if (spec.progress in 0..100) {
+                builder.setProgress(100, spec.progress, false)
             } else {
                 builder.setProgress(0, 0, true)
             }
             return builder.build()
         }
 
-        fun update(context: Context, title: String, activeCount: Int, progress: Int) {
-            val alreadyRunning = synchronized(stateLock) {
-                pendingStop = false
-                serviceRunning
-            }
-            // Once foreground service is active, update the notification in-place via
-            // NotificationManager.notify() instead of invoking startForegroundService()
-            // every 500ms (which risks ForegroundServiceStartNotAllowedException on Android 12+).
-            if (alreadyRunning) {
-                try {
-                    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
-                        as? NotificationManager
-                    if (manager != null) {
-                        ensureChannel(context)
-                        manager.notify(
-                            NOTIFICATION_ID,
-                            buildNotification(context, title, activeCount, progress),
-                        )
-                        return
+        fun update(
+            context: Context,
+            title: String,
+            subtitle: String?,
+            activeCount: Int,
+            progress: Int,
+        ) {
+            val spec = TransferNotificationSpec(
+                title = title.takeIf { it.isNotBlank() } ?: DEFAULT_TITLE,
+                subtitle = subtitle?.takeIf { it.isNotBlank() },
+                activeCount = activeCount,
+                progress = progress,
+            )
+            when (val action = synchronized(stateLock) { stateMachine.onUpdate(spec) }) {
+                is TransferUpdateAction.NotifyInPlace -> {
+                    val updated = try {
+                        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
+                            as? NotificationManager
+                        if (manager != null) {
+                            ensureChannel(context)
+                            manager.notify(NOTIFICATION_ID, buildNotification(context, action.spec))
+                            true
+                        } else {
+                            false
+                        }
+                    } catch (e: RuntimeException) {
+                        Log.w(TAG, "Failed to update transfer notification in place", e)
+                        false
                     }
-                } catch (_: Throwable) {
-                    // Fall through to service start below if notification update fails.
+                    if (!updated) {
+                        Log.w(TAG, "NotificationManager unavailable while updating active transfer service")
+                    }
                 }
+                is TransferUpdateAction.StartService -> startServiceInternal(context, action.spec, action.generation)
+                TransferUpdateAction.BufferedPendingStart -> Unit
             }
-            val shouldStart = synchronized(stateLock) {
-                if (startRequested) {
-                    false
-                } else {
-                    startRequested = true
-                    true
-                }
-            }
-            if (!shouldStart) {
-                // `startForegroundService()` is already queued; avoid stacking duplicate starts.
-                return
-            }
+        }
+
+        private fun startServiceInternal(
+            context: Context,
+            spec: TransferNotificationSpec,
+            generation: Long,
+        ) {
             val intent = Intent(context, TransferForegroundService::class.java).apply {
                 action = actionUpdate(context)
-                putExtra(EXTRA_TITLE, title)
-                putExtra(EXTRA_ACTIVE_COUNT, activeCount)
-                putExtra(EXTRA_PROGRESS, progress)
+                putExtra(EXTRA_TITLE, spec.title)
+                if (spec.subtitle != null) {
+                    putExtra(EXTRA_SUBTITLE, spec.subtitle)
+                }
+                putExtra(EXTRA_ACTIVE_COUNT, spec.activeCount)
+                putExtra(EXTRA_PROGRESS, spec.progress)
+                putExtra(EXTRA_GENERATION, generation)
             }
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -243,35 +264,30 @@ class TransferForegroundService : Service() {
                 } else {
                     context.startService(intent)
                 }
-            } catch (_: Throwable) {
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Failed to start TransferForegroundService (gen=$generation)", e)
                 synchronized(stateLock) {
-                    startRequested = false
+                    stateMachine.onStartServiceFailed(generation)
                 }
             }
         }
 
         fun stop(context: Context) {
-            val stopDirectly = synchronized(stateLock) {
-                if (serviceRunning) {
-                    serviceRunning = false
-                    pendingStop = false
-                    true
-                } else if (startRequested) {
-                    // `startForegroundService()` was called, but `onStartCommand()` has not run yet.
-                    // Defer stopping until `onStartCommand()` satisfies `startForeground()` first,
-                    // avoiding Android 8-12 `RemoteServiceException`.
-                    pendingStop = true
-                    false
-                } else {
-                    pendingStop = false
-                    false
-                }
+            val stopPair = synchronized(stateLock) {
+                val action = stateMachine.onStop()
+                val instance = activeInstanceRef?.get()
+                action to instance
             }
-            if (stopDirectly) {
-                try {
-                    context.stopService(Intent(context, TransferForegroundService::class.java))
-                } catch (_: Throwable) {
-                    // Non-fatal.
+            val action = stopPair.first
+            val instance = stopPair.second
+            if (action is TransferStopAction.StopRunning) {
+                val stoppedViaStartId = instance?.stopSelfForGeneration(action.generation) == true
+                if (!stoppedViaStartId) {
+                    try {
+                        context.stopService(Intent(context, TransferForegroundService::class.java))
+                    } catch (e: RuntimeException) {
+                        Log.w(TAG, "Failed to stop TransferForegroundService", e)
+                    }
                 }
             }
         }
