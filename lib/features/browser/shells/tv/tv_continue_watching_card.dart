@@ -96,6 +96,9 @@ class _TvContinueWatchingCardState
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<int>(tvPosterCacheEpochProvider, (_, _) {
+      unawaited(_resolvePoster());
+    });
     final title = p.posix.basename(widget.item.remotePath);
     final posMs = widget.item.positionMs.toInt();
     final durMs = widget.item.durationMs.toInt();
@@ -166,17 +169,34 @@ class _TvContinueWatchingCardState
               gradient: LinearGradient(
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
-                stops: const <double>[0.0, 0.56, 1.0],
+                stops: const <double>[0.0, 0.54, 0.80, 1.0],
                 colors: <Color>[
                   baseSurface,
-                  baseSurface.withValues(alpha: poster != null ? 0.90 : 0.96),
-                  poster != null
-                      ? TvPalette.canvas.withValues(alpha: 0.28)
-                      : TvPalette.canvas.withValues(alpha: 0.62),
+                  baseSurface.withValues(alpha: poster != null ? 0.94 : 0.96),
+                  TvPalette.canvas.withValues(
+                    alpha: poster != null ? 0.72 : 0.68,
+                  ),
+                  TvPalette.canvas.withValues(
+                    alpha: poster != null ? 0.58 : 0.62,
+                  ),
                 ],
               ),
             ),
           ),
+          if (poster != null)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const <double>[0.24, 1.0],
+                  colors: <Color>[
+                    TvPalette.canvas.withValues(alpha: 0.0),
+                    TvPalette.canvas.withValues(alpha: 0.78),
+                  ],
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Column(

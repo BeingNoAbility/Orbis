@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/core/media/tv_poster_cache.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -280,6 +281,7 @@ class _GranularCacheManagerDialogState
       PaintingBinding.instance.imageCache.clearLiveImages();
       ref.read(artworkCacheEpochProvider.notifier).invalidate();
       await ref.read(cacheDirectoryOpsProvider).clearThumbnails(customDir);
+      ref.read(tvPosterCacheEpochProvider.notifier).bump();
       clearedParts.add(strings.artworkCache);
     }
     if (clearArchive) {

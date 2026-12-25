@@ -105,8 +105,8 @@ class OnboardingDesktopSteps extends ConsumerWidget {
     List<(IconData, String)> steps,
   ) {
     return Container(
-      width: 236,
-      padding: const EdgeInsets.all(24),
+      width: 252,
+      padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
@@ -157,12 +157,18 @@ class OnboardingDesktopSteps extends ConsumerWidget {
             SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 12,
+                  ),
+                ),
                 onPressed: onStartLocalFiles,
                 icon: const Icon(Icons.folder_open_rounded, size: 17),
                 label: Text(
                   strings.startWithLocalFiles,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  softWrap: true,
+                  maxLines: 2,
                 ),
               ),
             ),

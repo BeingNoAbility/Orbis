@@ -50,7 +50,7 @@ internal class ExternalPlayerAndShareBridge(
 
     init {
         channel.setMethodCallHandler(this)
-        inboundShareBridge?.attachChannel(::pushSharedFilesToDart)
+        inboundShareBridge?.attachChannel(::pushSharedFilesToDart, ::pushShareNoticeToDart)
         val appCacheDir = activity.applicationContext.cacheDir
         executeIoSafely { SafUploadStager.pruneStaleStagedUploads(appCacheDir) }
     }
@@ -83,6 +83,9 @@ internal class ExternalPlayerAndShareBridge(
             }
             "takePendingSharedFiles" -> {
                 result.success(inboundShareBridge?.takePendingSharedFiles() ?: emptyList<String>())
+            }
+            "takePendingShareNotice" -> {
+                result.success(inboundShareBridge?.takePendingShareNotice())
             }
             else -> result.notImplemented()
         }
@@ -155,6 +158,41 @@ internal class ExternalPlayerAndShareBridge(
                 )
             } catch (e: IllegalStateException) {
                 Log.w(TAG, "Ignoring onSharedFilesReceived on detached engine; re-queueing", e)
+                onDeliveryFailed()
+            }
+        }
+    }
+
+    private fun pushShareNoticeToDart(code: String, onDeliveryFailed: () -> Unit) {
+        mainHandler.post {
+            if (cancelled.get()) {
+                onDeliveryFailed()
+                return@post
+            }
+            try {
+                channel.invokeMethod(
+                    "onInboundShareNotice",
+                    code,
+                    object : MethodChannel.Result {
+                        override fun success(result: Any?) = Unit
+
+                        override fun error(
+                            errorCode: String,
+                            errorMessage: String?,
+                            errorDetails: Any?,
+                        ) {
+                            Log.w(TAG, "Dart rejected onInboundShareNotice ($errorCode): $errorMessage")
+                            onDeliveryFailed()
+                        }
+
+                        override fun notImplemented() {
+                            Log.w(TAG, "Dart handler not registered for onInboundShareNotice; re-queueing")
+                            onDeliveryFailed()
+                        }
+                    },
+                )
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Ignoring onInboundShareNotice on detached engine; re-queueing", e)
                 onDeliveryFailed()
             }
         }

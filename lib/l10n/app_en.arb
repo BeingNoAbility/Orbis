@@ -2310,7 +2310,17 @@
     }
   },
   "dropExternalUnsupported": "Only local files and folders can be dropped into Orbis",
+  "dropExternalSkippedUnsupported": "{count, plural, =1{Skipped 1 unsupported item} other{Skipped {count} unsupported items}}",
+  "@dropExternalSkippedUnsupported": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "dropExternalReadOnly": "Cannot drop files into this read-only location",
+  "inboundShareInsufficientStorage": "Not enough free storage space to receive shared files",
+  "inboundShareTextNotSupported": "Orbis can only upload shared files, not plain text",
   "inboundShareLocalCopied": "{count, plural, =1{Saved 1 shared item to {target}} other{Saved {count} shared items to {target}}}",
   "@inboundShareLocalCopied": {
     "placeholders": {

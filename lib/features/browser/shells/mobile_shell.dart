@@ -16,7 +16,6 @@ import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/controllers/file_undo_controller.dart';
-import 'package:orbis/features/browser/controllers/inbound_share_coordinator.dart';
 import 'package:orbis/features/browser/shells/mobile/mobile_browser_body.dart';
 import 'package:orbis/features/browser/shells/mobile/mobile_entry_coordinator.dart';
 import 'package:orbis/features/browser/shells/mobile/mobile_sheets.dart';
@@ -80,7 +79,6 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   final Set<String> _selectedPaths = <String>{};
   final GlobalKey _sortBtnKey = GlobalKey();
   late final AppLifecycleListener _lifecycleListener;
-  late final InboundShareCoordinator _inboundShareCoordinator;
   ModalRoute<Object?>? _modalRoute;
   DateTime? _lastBackAttempt;
 
@@ -107,11 +105,6 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         unawaited(ref.read(allFilesPermissionProvider.notifier).refresh());
       },
     );
-    _inboundShareCoordinator = InboundShareCoordinator(
-      ref: ref,
-      contextProvider: () => context,
-      isMounted: () => mounted,
-    )..attach();
     _resolveInitialStartup();
   }
 
@@ -457,7 +450,6 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
   @override
   void dispose() {
-    _inboundShareCoordinator.dispose();
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     _lifecycleListener.dispose();
     _shellPageController.dispose();

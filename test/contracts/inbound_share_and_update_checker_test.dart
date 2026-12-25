@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/inbound_share_bridge.dart';
 import 'package:orbis/core/platform/update_checker_service.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
@@ -9,17 +10,24 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/security/secret_store.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/adaptive_browser_page.dart';
 import 'package:orbis/features/browser/controllers/inbound_share_coordinator.dart';
+import 'package:orbis/features/browser/shells/desktop_shell.dart';
 import 'package:orbis/features/settings/settings_update_tile.dart';
 
 import '../fakes/fake_core_repository.dart';
 
 class _FakeInboundShareBridge implements InboundShareBridge {
-  _FakeInboundShareBridge({this.initialPending = const <String>[]});
+  _FakeInboundShareBridge({
+    this.initialPending = const <String>[],
+    this.initialNotice,
+  });
 
   List<String> initialPending;
+  String? initialNotice;
   int takePendingCalls = 0;
   InboundShareBatchCallback? listener;
+  InboundShareNoticeCallback? noticeListener;
 
   @override
   Future<List<String>> takePendingSharedFiles() async {
@@ -30,8 +38,20 @@ class _FakeInboundShareBridge implements InboundShareBridge {
   }
 
   @override
+  Future<String?> takePendingShareNotice() async {
+    final out = initialNotice;
+    initialNotice = null;
+    return out;
+  }
+
+  @override
   void setSharedFilesListener(InboundShareBatchCallback? next) {
     listener = next;
+  }
+
+  @override
+  void setShareNoticeListener(InboundShareNoticeCallback? next) {
+    noticeListener = next;
   }
 }
 
@@ -392,6 +412,130 @@ void main() {
 
           coordinator?.dispose();
           expect(bridge.listener, isNull);
+          expect(bridge.noticeListener, isNull);
+        },
+      );
+
+      testWidgets(
+        'wide Android tablet/DeX (>= 1080dp) AdaptiveBrowserPage mounts DesktopShell and drains inbound shares',
+        (tester) async {
+          tester.view.physicalSize = const Size(1280, 800);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.reset);
+
+          final bridge = _FakeInboundShareBridge(
+            initialPending: const <String>[
+              '/cache/orbis_uploads/dex_1/tablet_note.pdf',
+            ],
+          );
+          final fake = FakeCoreRepository();
+          addTearDown(fake.dispose);
+
+          final container = ProviderContainer(
+            overrides: [
+              coreRepositoryProvider.overrideWithValue(fake),
+              secretStoreProvider.overrideWithValue(MemorySecretStore()),
+              settingsStorageProvider.overrideWithValue(
+                MemorySettingsStorage(),
+              ),
+              libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
+              isAndroidHostProvider.overrideWithValue(true),
+              nativeAndroidTvProvider.overrideWithValue(false),
+              formFactorOverrideProvider.overrideWithValue(
+                AppFormFactor.desktop,
+              ),
+              inboundShareBridgeProvider.overrideWithValue(bridge),
+              appLocalizationsProvider.overrideWithValue(
+                l10nForLocale(const Locale('en')),
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
+          container
+              .read(appSettingsProvider.notifier)
+              .setOnboardingCompleted(true);
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                theme: AppTheme.light().copyWith(
+                  platform: TargetPlatform.android,
+                ),
+                home: const AdaptiveBrowserPage(),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.byType(DesktopShell), findsOneWidget);
+          expect(bridge.takePendingCalls, 1);
+          expect(bridge.listener, isNotNull);
+          expect(find.byType(Dialog), findsOneWidget);
+
+          await tester.tap(find.text('Cancel'));
+          await tester.pumpAndSettle();
+        },
+      );
+
+      testWidgets(
+        'surfaces non-fatal INSUFFICIENT_STORAGE and UNSUPPORTED_TEXT_ONLY notices via SnackBar',
+        (tester) async {
+          final bridge = _FakeInboundShareBridge(
+            initialNotice: 'INSUFFICIENT_STORAGE',
+          );
+          final fake = FakeCoreRepository();
+          addTearDown(fake.dispose);
+
+          InboundShareCoordinator? coordinator;
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                coreRepositoryProvider.overrideWithValue(fake),
+                secretStoreProvider.overrideWithValue(MemorySecretStore()),
+                settingsStorageProvider.overrideWithValue(
+                  MemorySettingsStorage(),
+                ),
+                libraryStorageProvider.overrideWithValue(
+                  MemoryLibraryStorage(),
+                ),
+                nativeAndroidTvProvider.overrideWithValue(false),
+                inboundShareBridgeProvider.overrideWithValue(bridge),
+                appLocalizationsProvider.overrideWithValue(
+                  l10nForLocale(const Locale('en')),
+                ),
+              ],
+              child: MaterialApp(
+                theme: AppTheme.light(),
+                home: Consumer(
+                  builder: (context, ref, _) {
+                    coordinator ??= InboundShareCoordinator(
+                      ref: ref,
+                      contextProvider: () => context,
+                      isMounted: () => context.mounted,
+                    )..attach();
+                    return const Scaffold(body: SizedBox.shrink());
+                  },
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(
+            find.text('Not enough free storage space to receive shared files'),
+            findsOneWidget,
+          );
+
+          bridge.noticeListener?.call('UNSUPPORTED_TEXT_ONLY');
+          await tester.pumpAndSettle();
+          expect(
+            find.text('Orbis can only upload shared files, not plain text'),
+            findsOneWidget,
+          );
+
+          coordinator?.dispose();
+          expect(bridge.noticeListener, isNull);
         },
       );
     },

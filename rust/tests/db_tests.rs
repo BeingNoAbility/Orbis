@@ -1214,10 +1214,18 @@ fn save_playback_progress_rejects_urls_and_nul_in_cover_path() {
         .unwrap()
         .is_none());
 
-    // Whitespace-only cover_path normalizes cleanly to None.
+    // Whitespace-only cover_path normalizes cleanly to None; surrounding whitespace is trimmed.
     assert_eq!(
         normalize_playback_cover_path("s1", Some("   ")).unwrap(),
         None
+    );
+    assert_eq!(
+        normalize_playback_cover_path("s1", Some("  /Movies/poster.jpg  ")).unwrap(),
+        Some("/Movies/poster.jpg".to_string())
+    );
+    assert_eq!(
+        normalize_playback_cover_path(LOCAL_SERVER_ID, Some("  /home/user/poster.jpg  ")).unwrap(),
+        Some("/home/user/poster.jpg".to_string())
     );
     assert_eq!(
         normalize_playback_cover_path("s1", Some("/Movies//Dune/../Dune/poster.jpg")).unwrap(),

@@ -3757,8 +3757,27 @@ class AppLocalizationsEn extends AppLocalizations {
       'Only local files and folders can be dropped into Orbis';
 
   @override
+  String dropExternalSkippedUnsupported(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Skipped $count unsupported items',
+      one: 'Skipped 1 unsupported item',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get dropExternalReadOnly =>
       'Cannot drop files into this read-only location';
+
+  @override
+  String get inboundShareInsufficientStorage =>
+      'Not enough free storage space to receive shared files';
+
+  @override
+  String get inboundShareTextNotSupported =>
+      'Orbis can only upload shared files, not plain text';
 
   @override
   String inboundShareLocalCopied(int count, String target) {

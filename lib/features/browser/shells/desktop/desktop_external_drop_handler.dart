@@ -209,14 +209,26 @@ Future<void> handleExternalDropUris({
         isMove: false,
         openTransferDrawer: !target.isLocal,
       );
-  if (outcome.cancelled || outcome.hasError) return;
-  if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
-    if (context.mounted) {
+  if (outcome.cancelled || outcome.hasError) {
+    if (parsed.rejectedCount > 0 && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(strings.conflictAllSkipped(outcome.skippedCount)),
+          content: Text(
+            strings.dropExternalSkippedUnsupported(parsed.rejectedCount),
+          ),
         ),
       );
+    }
+    return;
+  }
+  if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
+    if (context.mounted) {
+      final skippedMsg = strings.conflictAllSkipped(outcome.skippedCount);
+      final combined = parsed.rejectedCount > 0
+          ? '$skippedMsg · ${strings.dropExternalSkippedUnsupported(parsed.rejectedCount)}'
+          : skippedMsg;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(combined)));
     }
     return;
   }
@@ -234,9 +246,12 @@ Future<void> handleExternalDropUris({
       : null;
 
   if (!context.mounted) return;
-  final message = target.isLocal
+  final baseMessage = target.isLocal
       ? strings.copiedItemSHere(outcome.executedCount)
       : strings.queuedItemSForTransfer(outcome.executedCount);
+  final message = parsed.rejectedCount > 0
+      ? '$baseMessage · ${strings.dropExternalSkippedUnsupported(parsed.rejectedCount)}'
+      : baseMessage;
   DesktopPaneActionCoordinator.showTransferOutcomeSnackBar(
     context,
     ref,
@@ -403,7 +418,7 @@ class _DesktopExternalDropHostState
               child: Align(
                 alignment: Alignment.topCenter,
                 child: Padding(
-                  padding: const EdgeInsets.only(top: 14),
+                  padding: const EdgeInsets.only(top: 64),
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       color: accent,

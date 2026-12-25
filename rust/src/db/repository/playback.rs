@@ -63,9 +63,9 @@ pub fn normalize_playback_cover_path(
         ));
     }
     let normalized = if server_id == LOCAL_SERVER_ID {
-        validate_local_virtual_path(candidate)?
+        validate_local_virtual_path(trimmed)?
     } else {
-        validate_virtual_path(candidate)?
+        validate_virtual_path(trimmed)?
     };
     if normalized == "/" {
         return Err(CoreError::InvalidArgument(

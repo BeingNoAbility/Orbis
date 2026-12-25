@@ -107,6 +107,9 @@ abstract final class CacheDirectoryService {
   static const String _kThumbnailsSubdir = 'thumbnails';
   static const String _kPreviewTempSubdir = 'preview_temp';
 
+  /// Subdirectory under the unified cache root storing bounded TV poster art.
+  static const String kTvPostersSubdir = 'tv_posters';
+
   static String _cacheRootPath([String? customCacheDir]) {
     final trimmed = (customCacheDir ?? '').trim();
     if (trimmed.isNotEmpty) {
@@ -191,6 +194,19 @@ abstract final class CacheDirectoryService {
     return dir;
   }
 
+  /// Ensures and returns the subdirectory for Android TV Continue Watching
+  /// poster artwork (`tv_posters/`).
+  static Future<Directory> ensureTvPostersCacheDir([
+    String? customCacheDir,
+  ]) async {
+    final root = await ensureCacheDir(customCacheDir);
+    final dir = Directory(p.join(root.path, kTvPostersSubdir));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
   /// Ensures and returns the subdirectory for preview scratch files.
   static Future<Directory> ensurePreviewTempCacheDir([
     String? customCacheDir,
@@ -265,7 +281,8 @@ abstract final class CacheDirectoryService {
     var thumbBytes = 0;
     await for (final entity in root.list(followLinks: false)) {
       final name = p.basename(entity.path);
-      if (entity is Directory && name == _kThumbnailsSubdir) {
+      if (entity is Directory &&
+          (name == _kThumbnailsSubdir || name == kTvPostersSubdir)) {
         final (c, b) = await _measureDirAsync(entity);
         thumbFiles += c;
         thumbBytes += b;
@@ -310,20 +327,25 @@ abstract final class CacheDirectoryService {
     return removed;
   }
 
-  /// Clears disk-cached thumbnails/covers inside `thumbnails/` asynchronously.
+  /// Clears disk-cached thumbnails/covers inside `thumbnails/` and `tv_posters/`
+  /// asynchronously.
   static Future<int> clearThumbnailDiskCache([String? customCacheDir]) async {
-    final dir = Directory(
-      p.join(_cacheRootPath(customCacheDir), _kThumbnailsSubdir),
-    );
-    if (!await dir.exists()) return 0;
+    final rootPath = _cacheRootPath(customCacheDir);
     var removed = 0;
-    await for (final entity in dir.list(followLinks: false)) {
-      try {
-        await entity.delete(recursive: true);
-        removed += 1;
-      } catch (error) {
-        if (kDebugMode) {
-          debugPrint('CacheDirectoryService.clearThumbnailDiskCache: $error');
+    for (final subdirName in const <String>[
+      _kThumbnailsSubdir,
+      kTvPostersSubdir,
+    ]) {
+      final dir = Directory(p.join(rootPath, subdirName));
+      if (!await dir.exists()) continue;
+      await for (final entity in dir.list(followLinks: false)) {
+        try {
+          await entity.delete(recursive: true);
+          removed += 1;
+        } catch (error) {
+          if (kDebugMode) {
+            debugPrint('CacheDirectoryService.clearThumbnailDiskCache: $error');
+          }
         }
       }
     }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -7,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/media/tv_poster_cache.dart';
+import 'package:orbis/core/platform/cache_directory_service.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
@@ -186,6 +188,83 @@ void main() {
       expect(lazy, isNotNull);
       expect(fetchedUrls.length, 2);
     });
+
+    test('coalesces concurrent downloads for the same key and notifies onCacheUpdated', () async {
+      final tmp = await Directory.systemTemp.createTemp(
+        'orbis_tv_poster_coalesce_',
+      );
+      addTearDown(() async {
+        if (await tmp.exists()) {
+          await tmp.delete(recursive: true);
+        }
+      });
+
+      var fetchCalls = 0;
+      var updateCalls = 0;
+      final gate = Completer<Uint8List?>();
+      final cache = TvPosterCache(
+        cacheDirOverride: tmp.path,
+        onCacheUpdated: () => updateCalls += 1,
+        urlFetcher: (_, _) {
+          fetchCalls += 1;
+          return gate.future;
+        },
+      );
+
+      final f1 = cache.snapshotFromUrl(
+        serverId: 's1',
+        keyPath: '/Movies/Race.mkv',
+        url: 'https://cdn.example/race.png',
+      );
+      final f2 = cache.snapshotFromUrl(
+        serverId: 's1',
+        keyPath: '/Movies/Race.mkv',
+        url: 'https://cdn.example/race.png',
+      );
+      gate.complete(_kTinyPng);
+      final results = await Future.wait<File?>(<Future<File?>>[f1, f2]);
+
+      expect(fetchCalls, 1);
+      expect(updateCalls, 1);
+      expect(results[0]?.path, isNotNull);
+      expect(results[0]?.path, results[1]?.path);
+    });
+
+    test('CacheDirectoryService measures and clears tv_posters/ under customCacheDir', () async {
+      final tmp = await Directory.systemTemp.createTemp(
+        'orbis_custom_cache_tv_posters_',
+      );
+      addTearDown(() async {
+        if (await tmp.exists()) {
+          await tmp.delete(recursive: true);
+        }
+      });
+
+      final cache = TvPosterCache(customCacheDirReader: () => tmp.path);
+      final saved = await cache.putBytes(
+        serverId: 's1',
+        keyPath: '/Movies/Bond.mkv',
+        bytes: _kTinyPng,
+      );
+      expect(saved, isNotNull);
+      expect(saved!.path.contains('orbis_cache'), isTrue);
+      expect(saved.path.contains('tv_posters'), isTrue);
+
+      final before = await CacheDirectoryService.measureCacheDiskUsage(
+        tmp.path,
+      );
+      expect(before.thumbnailFiles, 1);
+      expect(before.thumbnailBytes, _kTinyPng.length);
+
+      final cleared = await CacheDirectoryService.clearThumbnailDiskCache(
+        tmp.path,
+      );
+      expect(cleared, 1);
+
+      final after = await CacheDirectoryService.measureCacheDiskUsage(tmp.path);
+      expect(after.thumbnailFiles, 0);
+      expect(after.thumbnailBytes, 0);
+    });
   });
 
   group('TvContinueWatchingCard & TvHomeShelf visual gradient & fallback', () {
@@ -279,6 +358,98 @@ void main() {
         expect(find.text('Arrival.mkv'), findsOneWidget);
         expect(find.text('NoCover.mkv'), findsOneWidget);
         // Cached poster renders an Image widget; card without poster falls back cleanly.
+        expect(find.byType(Image), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'TvContinueWatchingCard reloads automatically when delayed snapshot bumps tvPosterCacheEpochProvider',
+      (tester) async {
+        late Directory tmp;
+        late ProviderContainer container;
+        late TvPosterCache cache;
+        await tester.runAsync(() async {
+          tmp = await Directory.systemTemp.createTemp('orbis_tv_epoch_ui_');
+        });
+        addTearDown(() async {
+          if (tmp.existsSync()) {
+            tmp.deleteSync(recursive: true);
+          }
+        });
+
+        final fake = FakeCoreRepository();
+        addTearDown(fake.dispose);
+
+        container = ProviderContainer(
+          overrides: [
+            coreRepositoryProvider.overrideWithValue(fake),
+            tvPosterCacheProvider.overrideWith(
+              (ref) => TvPosterCache(
+                cacheDirOverride: tmp.path,
+                onCacheUpdated: () {
+                  if (ref.mounted) {
+                    ref.read(tvPosterCacheEpochProvider.notifier).bump();
+                  }
+                },
+              ),
+            ),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        cache = container.read(tvPosterCacheProvider);
+
+        const delayedItem = PlaybackProgress(
+          serverId: 's1',
+          remotePath: '/Shows/DelayedThumb.mkv',
+          positionMs: 30000,
+          durationMs: 300000,
+          updatedAt: 2000,
+        );
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: Scaffold(
+                body: SizedBox(
+                  width: 300,
+                  height: 92,
+                  child: TvContinueWatchingCard(
+                    item: delayedItem,
+                    nodes: const <FocusNode>[],
+                    onMoveUp: () {},
+                    onMoveDown: () {},
+                    onPressed: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        // Initially no poster cached on disk -> graceful fallback (0 Image widgets).
+        expect(find.byType(Image), findsNothing);
+
+        // Delayed background snapshot finishes writing bytes -> bumps epoch!
+        await tester.runAsync(
+          () => cache.putBytes(
+            serverId: 's1',
+            keyPath: '/Shows/DelayedThumb.mkv',
+            bytes: _kTinyPng,
+          ),
+        );
+        for (var i = 0; i < 4; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+        }
+
+        // Card automatically resolved and rendered the newly written poster!
         expect(find.byType(Image), findsOneWidget);
       },
     );

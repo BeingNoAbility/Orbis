@@ -414,5 +414,138 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'Mixed external drop copies valid file:// URI and reports skipped unsupported URIs',
+      (tester) async {
+        final env = await mountDesktopLocal(tester, trashHandler: (_) async {});
+
+        DesktopExternalDropBridge.debugDispatch(
+          const ExternalDropEvent(
+            phase: ExternalDropPhase.drop,
+            position: Offset(600, 300),
+            rawUris: <String>[
+              'file:///tmp/incoming.txt',
+              'gvfs://sftp:host=nas/ignored.txt',
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final localPage = await env.fake.listDirectory(
+          serverId: kLocalServerId,
+          path: '/home/demo',
+          page: 1,
+          perPage: 50,
+          refresh: true,
+        );
+        expect(localPage.entries.any((e) => e.name == 'incoming.txt'), isTrue);
+        expect(
+          find.textContaining('Skipped 1 unsupported item'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'Trashing a local folder clamps opposite Split Pane browsing inside it to parent instead of NotFound',
+      (tester) async {
+        final env = await mountDesktopLocal(
+          tester,
+          trashHandler: (paths) async {},
+        );
+        env.fake.setDirectoryEntries('/home/demo', const <FileEntry>[
+          FileEntry(
+            name: 'SubDir',
+            path: '/home/demo/SubDir',
+            isDir: true,
+            size: 0,
+            modifiedAt: 0,
+            fileType: FileType.directory,
+          ),
+        ]);
+        env.fake.setDirectoryEntries('/home/demo/SubDir', const <FileEntry>[
+          FileEntry(
+            name: 'Deep',
+            path: '/home/demo/SubDir/Deep',
+            isDir: true,
+            size: 0,
+            modifiedAt: 0,
+            fileType: FileType.directory,
+          ),
+        ]);
+        env.fake.setDirectoryEntries(
+          '/home/demo/SubDir/Deep',
+          const <FileEntry>[],
+        );
+        await env.container.read(browserProvider.notifier).refresh();
+        await tester.pumpAndSettle();
+
+        // Open Split View and navigate Secondary pane INSIDE /home/demo/SubDir/Deep.
+        await tester.tap(find.byIcon(Icons.vertical_split_outlined));
+        await tester.pumpAndSettle();
+        await env.container
+            .read(directoryPaneProvider(BrowserPaneId.secondary).notifier)
+            .openLocation(kLocalServerId, '/home/demo/SubDir/Deep');
+        await tester.pumpAndSettle();
+        expect(
+          env.container
+              .read(directoryPaneProvider(BrowserPaneId.secondary))
+              .path,
+          '/home/demo/SubDir/Deep',
+        );
+
+        // Trash /home/demo/SubDir from Primary pane -> Secondary MUST clamp to /home/demo!
+        await tester.tap(find.text('SubDir').first);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+        await tester.pumpAndSettle();
+
+        expect(
+          env.container
+              .read(directoryPaneProvider(BrowserPaneId.secondary))
+              .path,
+          '/home/demo',
+        );
+      },
+    );
+
+    testWidgets(
+      'Partial batch TRASH_UNAVAILABLE -> Cancel still invalidates Undo and refreshes pane',
+      (tester) async {
+        final env = await mountDesktopLocal(
+          tester,
+          trashHandler: (_) async {
+            throw const TrashUnavailableException('second volume unsupported');
+          },
+        );
+        env.container
+            .read(desktopFileUndoProvider.notifier)
+            .recordRename(
+              serverId: kLocalServerId,
+              parentDir: '/home/demo',
+              oldName: 'old.txt',
+              newName: 'victim.txt',
+            );
+        expect(
+          env.container.read(desktopFileUndoProvider).undoStack,
+          isNotEmpty,
+        );
+        final callsBefore = env.fake.listDirectoryCalls;
+
+        await tester.tap(find.text('victim.txt'));
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Trash Unavailable'), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+
+        expect(env.fake.deleteCalls, isEmpty);
+        expect(env.container.read(desktopFileUndoProvider).undoStack, isEmpty);
+        expect(env.fake.listDirectoryCalls, greaterThan(callsBefore));
+      },
+    );
   });
 }

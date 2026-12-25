@@ -8,6 +8,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// Callback invoked when Android delivers a warm-start inbound share batch.
 typedef InboundShareBatchCallback = FutureOr<void> Function(List<String> paths);
 
+/// Callback invoked when Android reports a non-fatal inbound share notice
+/// (e.g. `INSUFFICIENT_STORAGE` or `UNSUPPORTED_TEXT_ONLY`).
+typedef InboundShareNoticeCallback = void Function(String code);
+
 /// Abstract bridge for Android inbound `ACTION_SEND` / `ACTION_SEND_MULTIPLE`
 /// shared-file staging so coordinators can be tested deterministically without
 /// live Android platform channels.
@@ -15,9 +19,16 @@ abstract interface class InboundShareBridge {
   /// Drains any cold-start shared file paths staged before Flutter hydrated.
   Future<List<String>> takePendingSharedFiles();
 
+  /// Drains any cold-start inbound share notice code (if any).
+  Future<String?> takePendingShareNotice();
+
   /// Registers (or clears when `null`) the callback for warm-start share
   /// deliveries pushed from `MainActivity.onNewIntent`.
   void setSharedFilesListener(InboundShareBatchCallback? listener);
+
+  /// Registers (or clears when `null`) the callback for non-fatal inbound
+  /// share notices pushed from Android.
+  void setShareNoticeListener(InboundShareNoticeCallback? listener);
 }
 
 /// Production Android [InboundShareBridge] wired to `com.orbis.orbis/native_file`.
@@ -32,6 +43,7 @@ class PlatformInboundShareBridge implements InboundShareBridge {
   /// Optional Android host override for deterministic unit tests.
   final bool? isAndroidOverride;
   InboundShareBatchCallback? _listener;
+  InboundShareNoticeCallback? _noticeListener;
 
   bool get _isAndroid => isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
 
@@ -54,31 +66,74 @@ class PlatformInboundShareBridge implements InboundShareBridge {
   }
 
   @override
+  Future<String?> takePendingShareNotice() async {
+    if (!_isAndroid) return null;
+    try {
+      final raw = await _channel.invokeMethod<String>('takePendingShareNotice');
+      final trimmed = raw?.trim();
+      return (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (error) {
+      if (kDebugMode) {
+        debugPrint('InboundShareBridge.takePendingShareNotice: $error');
+      }
+      return null;
+    }
+  }
+
+  @override
   void setSharedFilesListener(InboundShareBatchCallback? listener) {
     _listener = listener;
+    _syncMethodCallHandler();
+  }
+
+  @override
+  void setShareNoticeListener(InboundShareNoticeCallback? listener) {
+    _noticeListener = listener;
+    _syncMethodCallHandler();
+  }
+
+  void _syncMethodCallHandler() {
     if (!_isAndroid) return;
-    if (listener == null) {
+    if (_listener == null && _noticeListener == null) {
       _channel.setMethodCallHandler(null);
       return;
     }
     _channel.setMethodCallHandler((call) async {
-      if (call.method != 'onSharedFilesReceived') {
-        throw MissingPluginException(
-          'Unhandled native_file callback: ${call.method}',
-        );
+      if (call.method == 'onSharedFilesReceived') {
+        final activeListener = _listener;
+        if (activeListener == null) {
+          throw PlatformException(
+            code: 'NO_LISTENER',
+            message: 'No inbound share listener attached',
+          );
+        }
+        final paths = sanitizeInboundPaths(call.arguments);
+        if (paths.isNotEmpty) {
+          await activeListener(paths);
+        }
+        return null;
       }
-      final activeListener = _listener;
-      if (activeListener == null) {
-        throw PlatformException(
-          code: 'NO_LISTENER',
-          message: 'No inbound share listener attached',
-        );
+      if (call.method == 'onInboundShareNotice') {
+        final noticeListener = _noticeListener;
+        if (noticeListener == null) {
+          throw PlatformException(
+            code: 'NO_LISTENER',
+            message: 'No inbound share notice listener attached',
+          );
+        }
+        if (call.arguments is String) {
+          final code = (call.arguments as String).trim();
+          if (code.isNotEmpty) {
+            noticeListener(code);
+          }
+        }
+        return null;
       }
-      final paths = sanitizeInboundPaths(call.arguments);
-      if (paths.isNotEmpty) {
-        await activeListener(paths);
-      }
-      return null;
+      throw MissingPluginException(
+        'Unhandled native_file callback: ${call.method}',
+      );
     });
   }
 

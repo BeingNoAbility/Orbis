@@ -3453,7 +3453,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dropExternalUnsupported => '仅支持将本地文件或文件夹拖入 Orbis';
 
   @override
+  String dropExternalSkippedUnsupported(int count) {
+    return '已跳过 $count 个不支持的项目';
+  }
+
+  @override
   String get dropExternalReadOnly => '无法将文件拖入此只读位置';
+
+  @override
+  String get inboundShareInsufficientStorage => '可用存储空间不足，无法接收分享的文件';
+
+  @override
+  String get inboundShareTextNotSupported => 'Orbis 仅支持接收分享的文件，暂不支持纯文本';
 
   @override
   String inboundShareLocalCopied(int count, String target) {

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/inbound_share_bridge.dart';
 import 'package:orbis/core/platform/os_shell_integration.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
@@ -55,12 +56,14 @@ class InboundShareCoordinator {
     if (_attached || _disposed) return;
     final isTv =
         const bool.fromEnvironment('ORBIS_FORCE_TV') ||
-        ref.read(nativeAndroidTvProvider);
+        ref.read(nativeAndroidTvProvider) ||
+        ref.read(formFactorOverrideProvider) == AppFormFactor.tv;
     if (isTv) return;
     _attached = true;
     final bridge = ref.read(inboundShareBridgeProvider);
     _attachedBridge = bridge;
     bridge.setSharedFilesListener(_enqueueBatch);
+    bridge.setShareNoticeListener(_handleNotice);
     unawaited(_drainColdStartAfterHydration(bridge));
   }
 
@@ -70,6 +73,7 @@ class InboundShareCoordinator {
     if (_attached) {
       _attached = false;
       _attachedBridge?.setSharedFilesListener(null);
+      _attachedBridge?.setShareNoticeListener(null);
       _attachedBridge = null;
     }
     _pendingBatches.clear();
@@ -85,8 +89,31 @@ class InboundShareCoordinator {
     }
     if (_disposed || !isMounted()) return;
     final initial = await bridge.takePendingSharedFiles();
-    if (_disposed || !isMounted() || initial.isEmpty) return;
-    _enqueueBatch(initial);
+    if (_disposed || !isMounted()) return;
+    if (initial.isNotEmpty) {
+      _enqueueBatch(initial);
+    }
+    final notice = await bridge.takePendingShareNotice();
+    if (_disposed || !isMounted() || notice == null) return;
+    _handleNotice(notice);
+  }
+
+  void _handleNotice(String code) {
+    if (_disposed || !isMounted()) return;
+    final context = contextProvider();
+    if (!context.mounted) return;
+    final strings = ref.read(appLocalizationsProvider);
+    final message = switch (code) {
+      'INSUFFICIENT_STORAGE' => strings.inboundShareInsufficientStorage,
+      'UNSUPPORTED_TEXT_ONLY' => strings.inboundShareTextNotSupported,
+      _ => null,
+    };
+    if (message == null) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _enqueueBatch(List<String> paths) {

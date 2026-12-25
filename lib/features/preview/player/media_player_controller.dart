@@ -10,6 +10,7 @@ import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/media/tv_poster_cache.dart';
 import 'package:orbis/core/platform/android_platform_bridge.dart';
+import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/window_control_bridge.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
@@ -59,6 +60,8 @@ class MediaPlayerController extends ChangeNotifier {
   PlaybackProgressRevisionNotifier? _progressRevNotifier;
   TvPosterCache? _posterCache;
   String? _snapshottedCoverKey;
+  bool _tvPosterSnapshottingEnabled = false;
+  String? _allowInsecureTlsHost;
   PlayerBackend? backend;
   StreamSubscription<PlaybackStatus>? _statusSub;
   Timer? hudTimer;
@@ -715,6 +718,11 @@ class MediaPlayerController extends ChangeNotifier {
     _repository = repository;
     _progressRevNotifier = ref.read(playbackProgressRevisionProvider.notifier);
     _posterCache = ref.read(tvPosterCacheProvider);
+    _tvPosterSnapshottingEnabled =
+        const bool.fromEnvironment('ORBIS_FORCE_TV') ||
+        ref.read(nativeAndroidTvProvider) ||
+        ref.read(formFactorOverrideProvider) == AppFormFactor.tv;
+    _allowInsecureTlsHost = _resolveInsecureTlsHost(resolvedServerId);
 
     await _loadDirectoryContext(
       resolvedServerId,
@@ -1075,7 +1083,9 @@ class MediaPlayerController extends ChangeNotifier {
       mediaPath: currentPath,
     );
     final snapKey = '$activeServerId:$currentPath';
-    if (_snapshottedCoverKey != snapKey && _posterCache != null) {
+    if (_tvPosterSnapshottingEnabled &&
+        _snapshottedCoverKey != snapKey &&
+        _posterCache != null) {
       _snapshottedCoverKey = snapKey;
       unawaited(
         _posterCache!.snapshotForMedia(
@@ -1084,6 +1094,7 @@ class MediaPlayerController extends ChangeNotifier {
           mediaPath: currentPath,
           directoryEntries: directoryEntries,
           coverPath: coverPath,
+          allowInsecureTlsHost: _allowInsecureTlsHost,
         ),
       );
     }
@@ -1110,6 +1121,18 @@ class MediaPlayerController extends ChangeNotifier {
             _logNonFatal('savePlaybackProgress', err);
           }),
     );
+  }
+
+  String? _resolveInsecureTlsHost(String resolvedServerId) {
+    if (resolvedServerId == kLocalServerId) return null;
+    final servers =
+        ref.read(serverListProvider).value ?? const <ServerConfig>[];
+    for (final s in servers) {
+      if (s.id == resolvedServerId) {
+        return s.allowInsecureTls ? Uri.tryParse(s.baseUrl)?.host : null;
+      }
+    }
+    return null;
   }
 
   void _logNonFatal(String label, Object err) {

@@ -165,4 +165,50 @@ class InboundShareBridgeTest {
             ),
         )
     }
+
+    @Test
+    fun monotonicBatchIds_neverCollideWithinSameMillisecond() {
+        val counter = java.util.concurrent.atomic.AtomicLong(0L)
+        val b1 = InboundSharePolicy.nextMonotonicBatchId(counter, nowMs = 1700000000000L)
+        val b2 = InboundSharePolicy.nextMonotonicBatchId(counter, nowMs = 1700000000000L)
+        val b3 = InboundSharePolicy.nextMonotonicBatchId(counter, nowMs = 1699999999000L)
+        val b4 = InboundSharePolicy.nextMonotonicBatchId(counter, nowMs = 1700000000500L)
+        assertEquals(1700000000000L, b1)
+        assertEquals(1700000000001L, b2)
+        assertEquals(1700000000002L, b3)
+        assertEquals(1700000000500L, b4)
+    }
+
+    @Test
+    fun shareNotices_queueOnColdStartPushOnWarmStartAndNoOpOnTv() {
+        val queue = InboundShareQueue(isAndroidTv = false)
+        queue.attachChannel()
+
+        assertNull(queue.onNotice(InboundSharePolicy.NOTICE_INSUFFICIENT_STORAGE))
+        assertEquals(
+            InboundSharePolicy.NOTICE_INSUFFICIENT_STORAGE,
+            queue.takePendingShareNotice(),
+        )
+        assertNull(queue.takePendingShareNotice())
+
+        // After Dart drains shared files, notices push immediately.
+        assertTrue(queue.takePendingSharedFiles().isEmpty())
+        assertEquals(
+            InboundSharePolicy.NOTICE_UNSUPPORTED_TEXT_ONLY,
+            queue.onNotice(InboundSharePolicy.NOTICE_UNSUPPORTED_TEXT_ONLY),
+        )
+
+        // Failed notice push re-queues cleanly.
+        queue.requeueFailedNotice(InboundSharePolicy.NOTICE_INSUFFICIENT_STORAGE)
+        assertEquals(
+            InboundSharePolicy.NOTICE_INSUFFICIENT_STORAGE,
+            queue.takePendingShareNotice(),
+        )
+
+        // Android TV ignores notices completely.
+        val tvQueue = InboundShareQueue(isAndroidTv = true)
+        tvQueue.attachChannel()
+        assertNull(tvQueue.onNotice(InboundSharePolicy.NOTICE_UNSUPPORTED_TEXT_ONLY))
+        assertNull(tvQueue.takePendingShareNotice())
+    }
 }

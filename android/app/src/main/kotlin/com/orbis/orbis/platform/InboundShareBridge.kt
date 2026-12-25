@@ -9,12 +9,16 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Pure JVM policy helper deciding whether an incoming Android [Intent] should be
  * processed as an inbound file share (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`).
  */
 internal object InboundSharePolicy {
+    const val NOTICE_INSUFFICIENT_STORAGE = "INSUFFICIENT_STORAGE"
+    const val NOTICE_UNSUPPORTED_TEXT_ONLY = "UNSUPPORTED_TEXT_ONLY"
+
     fun shouldAcceptShareAction(
         action: String?,
         intentFlags: Int,
@@ -24,6 +28,15 @@ internal object InboundSharePolicy {
         if (isAndroidTv || isStateRestored) return false
         if ((intentFlags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return false
         return action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE
+    }
+
+    /**
+     * Generates strictly monotonic positive batch IDs anchored to [nowMs] so
+     * concurrent or same-millisecond shares never collide in `orbis_uploads/`.
+     */
+    fun nextMonotonicBatchId(counter: AtomicLong, nowMs: Long = System.currentTimeMillis()): Long {
+        val safeNow = nowMs.coerceAtLeast(1L)
+        return counter.updateAndGet { prev -> if (safeNow > prev) safeNow else prev + 1L }
     }
 }
 
@@ -42,6 +55,7 @@ internal class InboundShareQueue(
     private val isAndroidTv: Boolean = false,
 ) {
     private val pending = ArrayList<String>()
+    private var pendingNotice: String? = null
     private var channelAttached = false
     private var dartReady = false
 
@@ -66,6 +80,40 @@ internal class InboundShareQueue(
         val drained = pending.toList()
         pending.clear()
         return drained
+    }
+
+    @Synchronized
+    fun takePendingShareNotice(): String? {
+        if (isAndroidTv) {
+            pendingNotice = null
+            return null
+        }
+        val next = pendingNotice
+        pendingNotice = null
+        return next
+    }
+
+    @Synchronized
+    fun onNotice(rawCode: String): String? {
+        if (isAndroidTv) return null
+        val code = rawCode.trim()
+        if (code.isEmpty()) return null
+        if (channelAttached && dartReady) {
+            return code
+        }
+        pendingNotice = code
+        return null
+    }
+
+    @Synchronized
+    fun requeueFailedNotice(rawCode: String) {
+        if (isAndroidTv) return
+        val code = rawCode.trim()
+        if (code.isEmpty()) return
+        dartReady = false
+        if (pendingNotice == null) {
+            pendingNotice = code
+        }
     }
 
     /**
@@ -104,6 +152,7 @@ internal class InboundShareQueue(
     @Synchronized
     fun clear() {
         pending.clear()
+        pendingNotice = null
         dartReady = false
     }
 
@@ -145,21 +194,32 @@ internal class InboundShareBridge(
     private val queue: InboundShareQueue by lazy { InboundShareQueue(isAndroidTv = isTv) }
     private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val cancelled = AtomicBoolean(false)
+    private val batchIdCounter = AtomicLong(0L)
 
     @Volatile
     private var deliverToDart: ((List<String>, () -> Unit) -> Unit)? = null
 
-    fun attachChannel(deliver: (List<String>, () -> Unit) -> Unit) {
+    @Volatile
+    private var deliverNoticeToDart: ((String, () -> Unit) -> Unit)? = null
+
+    fun attachChannel(
+        deliver: (List<String>, () -> Unit) -> Unit,
+        deliverNotice: (String, () -> Unit) -> Unit = { _, _ -> },
+    ) {
         deliverToDart = deliver
+        deliverNoticeToDart = deliverNotice
         queue.attachChannel()
     }
 
     fun detachChannel() {
         deliverToDart = null
+        deliverNoticeToDart = null
         queue.detachChannel()
     }
 
     fun takePendingSharedFiles(): List<String> = queue.takePendingSharedFiles()
+
+    fun takePendingShareNotice(): String? = queue.takePendingShareNotice()
 
     fun handleIntent(intent: Intent?, isStateRestored: Boolean = false): Boolean {
         if (intent == null) return false
@@ -173,14 +233,20 @@ internal class InboundShareBridge(
             return false
         }
         val uris = extractStreamUris(intent)
-        if (uris.isEmpty()) return false
+        if (uris.isEmpty()) {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+            if (!sharedText.isNullOrBlank()) {
+                dispatchNotice(InboundSharePolicy.NOTICE_UNSUPPORTED_TEXT_ONLY)
+            }
+            return false
+        }
         val appCtx = activity.applicationContext
         val safeUris = uris.filter { uri -> SafUploadStager.isSafeInboundShareUri(appCtx, uri) }
         if (safeUris.isEmpty()) {
             Log.w(TAG, "Dropped inbound share batch after URI safety filtering")
             return false
         }
-        val batchId = System.currentTimeMillis()
+        val batchId = InboundSharePolicy.nextMonotonicBatchId(batchIdCounter)
         val cancelFlag = cancelled
         executeIoSafely {
             stageAndDispatchBatch(appCtx, safeUris, batchId, cancelFlag)
@@ -191,9 +257,20 @@ internal class InboundShareBridge(
     fun destroy() {
         cancelled.set(true)
         deliverToDart = null
+        deliverNoticeToDart = null
         queue.detachChannel()
         queue.clear()
         ioExecutor.shutdownNow()
+    }
+
+    private fun dispatchNotice(code: String) {
+        val pushNow = queue.onNotice(code) ?: return
+        val sender = deliverNoticeToDart
+        if (sender != null) {
+            sender(pushNow) { queue.requeueFailedNotice(pushNow) }
+        } else {
+            queue.requeueFailedNotice(pushNow)
+        }
     }
 
     private fun stageAndDispatchBatch(
@@ -219,6 +296,9 @@ internal class InboundShareBridge(
         if (hitSpaceLimit || cancelFlag.get()) {
             val cachedPaths = staged.filter { it.stagedInCache }.mapNotNull { it.path }
             SafUploadStager.deleteStagedUploads(appCtx.cacheDir, cachedPaths)
+            if (hitSpaceLimit && !cancelFlag.get()) {
+                dispatchNotice(InboundSharePolicy.NOTICE_INSUFFICIENT_STORAGE)
+            }
             return
         }
         val stagedPaths = staged.mapNotNull { it.path }

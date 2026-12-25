@@ -8,6 +8,7 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/orbis_palettes.dart';
+import 'package:orbis/features/browser/controllers/inbound_share_coordinator.dart';
 import 'package:orbis/features/browser/shells/desktop_shell.dart';
 import 'package:orbis/features/browser/shells/mobile_shell.dart';
 import 'package:orbis/features/browser/shells/tv_shell.dart';
@@ -26,6 +27,40 @@ class AdaptiveBrowserPage extends ConsumerStatefulWidget {
 
 class _AdaptiveBrowserPageState extends ConsumerState<AdaptiveBrowserPage> {
   bool _wizardActive = false;
+  InboundShareCoordinator? _inboundShareCoordinator;
+
+  @override
+  void dispose() {
+    _inboundShareCoordinator?.dispose();
+    _inboundShareCoordinator = null;
+    super.dispose();
+  }
+
+  void _syncInboundShareCoordinator({
+    required bool isAndroidHost,
+    required bool isTv,
+    required bool showingOnboarding,
+  }) {
+    final shouldBeActive = isAndroidHost && !isTv && !showingOnboarding;
+    if (shouldBeActive) {
+      if (_inboundShareCoordinator == null) {
+        final coordinator = InboundShareCoordinator(
+          ref: ref,
+          contextProvider: () => context,
+          isMounted: () => mounted,
+        );
+        _inboundShareCoordinator = coordinator;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && identical(_inboundShareCoordinator, coordinator)) {
+            coordinator.attach();
+          }
+        });
+      }
+    } else if (_inboundShareCoordinator != null) {
+      _inboundShareCoordinator!.dispose();
+      _inboundShareCoordinator = null;
+    }
+  }
 
   /// Opens the preview route matching [entry]'s [FileType] and records history
   /// when history recording is enabled.
@@ -81,6 +116,7 @@ class _AdaptiveBrowserPageState extends ConsumerState<AdaptiveBrowserPage> {
 
     final override = ref.watch(formFactorOverrideProvider);
     final nativeTv = ref.watch(nativeAndroidTvProvider);
+    final isAndroidHost = ref.watch(isAndroidHostProvider);
     final onboardingCompleted = ref.watch(
       appSettingsProvider.select((s) => s.onboardingCompleted),
     );
@@ -98,10 +134,20 @@ class _AdaptiveBrowserPageState extends ConsumerState<AdaptiveBrowserPage> {
 
     if (!onboardingCompleted) {
       if (_wizardActive) {
+        _syncInboundShareCoordinator(
+          isAndroidHost: isAndroidHost,
+          isTv: formFactor == AppFormFactor.tv,
+          showingOnboarding: true,
+        );
         return const OnboardingWizardPage();
       }
       final serversAsync = ref.watch(serverListProvider);
       if (serversAsync.isLoading && !serversAsync.hasValue) {
+        _syncInboundShareCoordinator(
+          isAndroidHost: isAndroidHost,
+          isTv: formFactor == AppFormFactor.tv,
+          showingOnboarding: true,
+        );
         return Scaffold(
           backgroundColor: formFactor == AppFormFactor.tv
               ? TvPalette.canvas
@@ -111,6 +157,11 @@ class _AdaptiveBrowserPageState extends ConsumerState<AdaptiveBrowserPage> {
       }
       final servers = serversAsync.value ?? const <ServerConfig>[];
       if (servers.isEmpty) {
+        _syncInboundShareCoordinator(
+          isAndroidHost: isAndroidHost,
+          isTv: formFactor == AppFormFactor.tv,
+          showingOnboarding: true,
+        );
         if (!_wizardActive) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted && !_wizardActive) {
@@ -127,6 +178,12 @@ class _AdaptiveBrowserPageState extends ConsumerState<AdaptiveBrowserPage> {
         }
       });
     }
+
+    _syncInboundShareCoordinator(
+      isAndroidHost: isAndroidHost,
+      isTv: formFactor == AppFormFactor.tv,
+      showingOnboarding: false,
+    );
 
     return switch (formFactor) {
       AppFormFactor.desktop => DesktopShell(

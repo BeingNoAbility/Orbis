@@ -6224,11 +6224,29 @@ abstract class AppLocalizations {
   /// **'Only local files and folders can be dropped into Orbis'**
   String get dropExternalUnsupported;
 
+  /// No description provided for @dropExternalSkippedUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Skipped 1 unsupported item} other{Skipped {count} unsupported items}}'**
+  String dropExternalSkippedUnsupported(int count);
+
   /// No description provided for @dropExternalReadOnly.
   ///
   /// In en, this message translates to:
   /// **'Cannot drop files into this read-only location'**
   String get dropExternalReadOnly;
+
+  /// No description provided for @inboundShareInsufficientStorage.
+  ///
+  /// In en, this message translates to:
+  /// **'Not enough free storage space to receive shared files'**
+  String get inboundShareInsufficientStorage;
+
+  /// No description provided for @inboundShareTextNotSupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Orbis can only upload shared files, not plain text'**
+  String get inboundShareTextNotSupported;
 
   /// No description provided for @inboundShareLocalCopied.
   ///

@@ -278,9 +278,9 @@ void main() {
 
   group('Desktop Local-First Onboarding CTA', () {
     testWidgets(
-      'Start with Local Files selects kLocalServerId and completes onboarding in 1 click',
+      'Start with Local Files selects kLocalServerId and completes onboarding in 1 click without ellipsis clipping',
       (tester) async {
-        tester.view.physicalSize = const Size(1280, 820);
+        tester.view.physicalSize = const Size(1280, 699);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.reset);
 
@@ -312,6 +312,8 @@ void main() {
 
         final localCta = find.text('Start with Local Files');
         expect(localCta, findsOneWidget);
+        final ctaText = tester.widget<Text>(localCta);
+        expect(ctaText.overflow, isNot(TextOverflow.ellipsis));
         expect(
           container.read(appSettingsProvider).onboardingCompleted,
           isFalse,

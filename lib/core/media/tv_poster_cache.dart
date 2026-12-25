@@ -7,9 +7,26 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/core/platform/cache_directory_service.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:path/path.dart' as p;
+
+/// Monotonic counter bumped whenever a TV Continue Watching poster is written
+/// or cleared on disk so mounted [TvContinueWatchingCard]s reload immediately.
+class TvPosterCacheEpochNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  /// Increments the poster cache epoch.
+  void bump() => state += 1;
+}
+
+/// Global TV poster cache update signal.
+final tvPosterCacheEpochProvider =
+    NotifierProvider<TvPosterCacheEpochNotifier, int>(
+      TvPosterCacheEpochNotifier.new,
+    );
 
 /// Bounded on-disk LRU poster cache (`<= 20 MiB`) for Android TV "Continue
 /// Watching" cards under `<cacheRoot>/tv_posters/`.
@@ -18,13 +35,15 @@ import 'package:path/path.dart' as p;
 /// `poster.jpg` still render artwork without keeping expiring signed URLs in
 /// SQLite) and resolves canonical `coverPath` lazily on cache eviction.
 class TvPosterCache {
-  /// Creates a poster cache rooted under [cacheDirOverride] or the unified
-  /// Orbis cache directory.
+  /// Creates a poster cache rooted under [cacheDirOverride], [customCacheDirReader],
+  /// or the unified Orbis cache directory.
   TvPosterCache({
     this.maxBytes = kDefaultMaxBytes,
     this.maxSinglePosterBytes = kDefaultMaxSinglePosterBytes,
     this.cacheDirOverride,
+    this.customCacheDirReader,
     this.urlFetcher,
+    this.onCacheUpdated,
   });
 
   /// Default total disk budget (20 MiB).
@@ -32,6 +51,8 @@ class TvPosterCache {
 
   /// Maximum accepted byte length for a single poster image (4 MiB).
   static const int kDefaultMaxSinglePosterBytes = 4 * 1024 * 1024;
+
+  static int _tmpCounter = 0;
 
   /// Total disk ceiling enforced via oldest-mtime LRU eviction.
   final int maxBytes;
@@ -42,15 +63,26 @@ class TvPosterCache {
   /// Optional override root directory (used in deterministic unit tests).
   final String? cacheDirOverride;
 
+  /// Optional reader returning the user's configured custom cache directory.
+  final String? Function()? customCacheDirReader;
+
   /// Optional custom URL fetcher override (used in deterministic unit tests).
   final Future<Uint8List?> Function(String url, Map<String, String> headers)?
   urlFetcher;
 
+  /// Optional callback invoked after a poster is written to disk.
+  final VoidCallback? onCacheUpdated;
+
+  final Map<String, Future<File?>> _inFlight = <String, Future<File?>>{};
+
   /// Resolves the `tv_posters` directory without creating it synchronously.
   Directory resolveDirectory() {
     final root =
-        cacheDirOverride ?? CacheDirectoryService.effectiveCacheDirPath();
-    return Directory(p.join(root, 'tv_posters'));
+        cacheDirOverride ??
+        CacheDirectoryService.effectiveCacheDirPath(
+          customCacheDirReader?.call(),
+        );
+    return Directory(p.join(root, CacheDirectoryService.kTvPostersSubdir));
   }
 
   /// Deterministic safe cache filename for `(serverId, keyPath)`.
@@ -103,11 +135,12 @@ class TvPosterCache {
       }
       final target = File(p.join(dir.path, cacheFileName(serverId, keyPath)));
       final tmp = File(
-        '${target.path}.${DateTime.now().microsecondsSinceEpoch}.tmp',
+        '${target.path}.${DateTime.now().microsecondsSinceEpoch}.${++_tmpCounter}.tmp',
       );
       await tmp.writeAsBytes(bytes, flush: true);
       await tmp.rename(target.path);
       await evictIfNeeded();
+      onCacheUpdated?.call();
       return target;
     } on FileSystemException catch (error) {
       if (kDebugMode) {
@@ -117,19 +150,42 @@ class TvPosterCache {
     }
   }
 
+  Future<File?> _coalesce(String key, Future<File?> Function() work) {
+    final existing = _inFlight[key];
+    if (existing != null) return existing;
+    final future = work();
+    _inFlight[key] = future;
+    return future.whenComplete(() {
+      if (identical(_inFlight[key], future)) {
+        _inFlight.remove(key);
+      }
+    });
+  }
+
   /// Downloads [url] with a strict byte ceiling and stores it under
-  /// `(serverId, keyPath)`.
+  /// `(serverId, keyPath)`, coalescing concurrent fetches for the same key.
   Future<File?> snapshotFromUrl({
     required String serverId,
     required String keyPath,
     required String url,
     Map<String, String> headers = const <String, String>{},
-  }) async {
-    if (url.trim().isEmpty) return null;
-    final fetcher = urlFetcher ?? _defaultFetchUrl;
-    final bytes = await fetcher(url, headers);
-    if (bytes == null || bytes.isEmpty) return null;
-    return putBytes(serverId: serverId, keyPath: keyPath, bytes: bytes);
+    String? allowInsecureTlsHost,
+  }) {
+    if (url.trim().isEmpty) return Future<File?>.value(null);
+    final key = cacheFileName(serverId, keyPath);
+    return _coalesce(key, () async {
+      final cached = await getCachedFile(serverId: serverId, keyPath: keyPath);
+      if (cached != null) return cached;
+      final bytes = urlFetcher != null
+          ? await urlFetcher!(url, headers)
+          : await _defaultFetchUrl(
+              url,
+              headers,
+              allowInsecureTlsHost: allowInsecureTlsHost,
+            );
+      if (bytes == null || bytes.isEmpty) return null;
+      return putBytes(serverId: serverId, keyPath: keyPath, bytes: bytes);
+    });
   }
 
   /// Resolves a local [File] for a Continue Watching item:
@@ -157,33 +213,45 @@ class TvPosterCache {
     );
     if (byCover != null) return byCover;
 
-    if (serverId == kLocalServerId) {
-      final osPath = _virtualLocalPathToOs(cleanCover);
-      if (osPath.isEmpty) return null;
-      final localFile = File(osPath);
-      if (!await localFile.exists()) return null;
-      final stat = await localFile.stat();
-      if (stat.size <= 0 || stat.size > maxSinglePosterBytes) return null;
-      final bytes = await localFile.readAsBytes();
-      return putBytes(serverId: serverId, keyPath: cleanCover, bytes: bytes);
-    }
-
-    try {
-      final url = await repository.resolvePassthroughUrl(
-        serverId: serverId,
-        path: cleanCover,
-      );
-      return await snapshotFromUrl(
+    final key = cacheFileName(serverId, cleanCover);
+    return _coalesce(key, () async {
+      final recheck = await getCachedFile(
         serverId: serverId,
         keyPath: cleanCover,
-        url: url,
       );
-    } catch (error) {
-      if (kDebugMode) {
-        debugPrint('TvPosterCache.resolveForPlayback($cleanCover): $error');
+      if (recheck != null) return recheck;
+      if (serverId == kLocalServerId) {
+        final osPath = _virtualLocalPathToOs(cleanCover);
+        if (osPath.isEmpty) return null;
+        final localFile = File(osPath);
+        if (!await localFile.exists()) return null;
+        final stat = await localFile.stat();
+        if (stat.size <= 0 || stat.size > maxSinglePosterBytes) return null;
+        final bytes = await localFile.readAsBytes();
+        return putBytes(serverId: serverId, keyPath: cleanCover, bytes: bytes);
       }
-      return null;
-    }
+
+      try {
+        final url = await repository.resolvePassthroughUrl(
+          serverId: serverId,
+          path: cleanCover,
+        );
+        final bytes = urlFetcher != null
+            ? await urlFetcher!(url, const <String, String>{})
+            : await _defaultFetchUrl(url, const <String, String>{});
+        if (bytes == null || bytes.isEmpty) return null;
+        return await putBytes(
+          serverId: serverId,
+          keyPath: cleanCover,
+          bytes: bytes,
+        );
+      } catch (error) {
+        if (kDebugMode) {
+          debugPrint('TvPosterCache.resolveForPlayback($cleanCover): $error');
+        }
+        return null;
+      }
+    });
   }
 
   /// Evicts oldest-modified cached posters until total disk usage is within
@@ -279,6 +347,7 @@ class TvPosterCache {
     required String mediaPath,
     required List<FileEntry> directoryEntries,
     String? coverPath,
+    String? allowInsecureTlsHost,
   }) async {
     final existing = await getCachedFile(
       serverId: serverId,
@@ -296,6 +365,7 @@ class TvPosterCache {
         serverId: serverId,
         keyPath: mediaPath,
         url: rawThumb,
+        allowInsecureTlsHost: allowInsecureTlsHost,
       );
       if (saved != null) return;
     }
@@ -334,13 +404,20 @@ class TvPosterCache {
 
   Future<Uint8List?> _defaultFetchUrl(
     String rawUrl,
-    Map<String, String> headers,
-  ) async {
+    Map<String, String> headers, {
+    String? allowInsecureTlsHost,
+  }) async {
     final uri = Uri.tryParse(rawUrl);
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
       return null;
     }
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+    final allowedHost = allowInsecureTlsHost?.trim().toLowerCase();
+    if (allowedHost != null && allowedHost.isNotEmpty) {
+      // Strictly scope self-signed TLS acceptance to the configured NAS host.
+      client.badCertificateCallback = (cert, host, port) =>
+          host.toLowerCase() == allowedHost;
+    }
     try {
       final req = await client.getUrl(uri).timeout(const Duration(seconds: 8));
       headers.forEach(req.headers.set);
@@ -400,5 +477,16 @@ class TvPosterCache {
   }
 }
 
-/// Shared [TvPosterCache] provider (overridable in widget/unit tests).
-final tvPosterCacheProvider = Provider<TvPosterCache>((ref) => TvPosterCache());
+/// Shared [TvPosterCache] provider honoring the user's custom cache directory
+/// and bumping [tvPosterCacheEpochProvider] whenever poster art is updated.
+final tvPosterCacheProvider = Provider<TvPosterCache>(
+  (ref) => TvPosterCache(
+    customCacheDirReader: () =>
+        ref.mounted ? ref.read(appSettingsProvider).tempCacheDir : null,
+    onCacheUpdated: () {
+      if (ref.mounted) {
+        ref.read(tvPosterCacheEpochProvider.notifier).bump();
+      }
+    },
+  ),
+);

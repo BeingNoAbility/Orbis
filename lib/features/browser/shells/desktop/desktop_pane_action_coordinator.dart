@@ -16,6 +16,7 @@ import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_drag_drop.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_file_undo.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_file_viewport.dart';
+import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/features/browser/widgets/orbis_share_dialog.dart';
@@ -506,6 +507,57 @@ abstract final class DesktopPaneActionCoordinator {
     );
   }
 
+  static Future<void> _refreshLocalPanesAfterTrash({
+    required DirectoryPaneNotifier primaryNotifier,
+    required String? otherPaneServerId,
+    required DirectoryPaneNotifier otherPaneNotifier,
+    required String otherPanePath,
+    required List<FileEntry> entries,
+    required List<LocalRootEntry> localRoots,
+    required bool isAndroid,
+    required ArtworkCacheEpochNotifier artworkEpoch,
+    required StorageSpaceEpochNotifier storageSpaceEpoch,
+  }) async {
+    final removedDirs = entries
+        .where((e) => e.isDir)
+        .map((e) => normalizeBoundaryPath(e.path))
+        .toSet();
+    final caseInsensitive = FileUndoNotifier.isCaseInsensitiveLocalForServer(
+      kLocalServerId,
+    );
+    for (final dir in removedDirs) {
+      artworkEpoch.invalidate(serverId: kLocalServerId, dirPrefix: dir);
+    }
+    storageSpaceEpoch.bump(kLocalServerId);
+    await primaryNotifier.refresh();
+    if (otherPaneServerId != kLocalServerId) return;
+    final normOtherPath = normalizeBoundaryPath(otherPanePath);
+    String? matchingRemoved;
+    for (final removed in removedDirs) {
+      if (isSameOrInsideStrictDir(
+        normOtherPath,
+        removed,
+        caseInsensitive: caseInsensitive,
+      )) {
+        if (matchingRemoved == null ||
+            removed.length < matchingRemoved.length) {
+          matchingRemoved = removed;
+        }
+      }
+    }
+    if (matchingRemoved != null) {
+      final parent = FileUndoNotifier.clampParentForRemovedDir(
+        serverId: kLocalServerId,
+        removedDir: matchingRemoved,
+        localRoots: localRoots,
+        isAndroid: isAndroid,
+      );
+      await otherPaneNotifier.load(path: parent, refresh: true);
+    } else {
+      await otherPaneNotifier.refresh();
+    }
+  }
+
   static Future<void> _trashLocalEntries(
     BuildContext context,
     WidgetRef ref, {
@@ -522,6 +574,11 @@ abstract final class DesktopPaneActionCoordinator {
     final otherPaneNotifier = ref.read(
       directoryPaneProvider(otherPane).notifier,
     );
+    final initialOtherPath = ref.read(directoryPaneProvider(otherPane)).path;
+    final localRoots = ref.read(localRootsProvider);
+    final isAndroid = ref.read(isAndroidHostProvider);
+    final artworkEpoch = ref.read(artworkCacheEpochProvider.notifier);
+    final storageSpaceEpoch = ref.read(storageSpaceEpochProvider.notifier);
     final trashHandler = ref.read(osTrashHandlerProvider);
     final messenger = ScaffoldMessenger.maybeOf(context);
     final strings = ref.read(appLocalizationsProvider);
@@ -532,13 +589,27 @@ abstract final class DesktopPaneActionCoordinator {
         .toList(growable: false);
     if (osPaths.isEmpty) return;
 
+    Future<void> refreshPanes() {
+      final currentOtherPath = context.mounted
+          ? ref.read(directoryPaneProvider(otherPane)).path
+          : initialOtherPath;
+      return _refreshLocalPanesAfterTrash(
+        primaryNotifier: paneNotifier,
+        otherPaneServerId: otherPaneServerId,
+        otherPaneNotifier: otherPaneNotifier,
+        otherPanePath: currentOtherPath,
+        entries: entries,
+        localRoots: localRoots,
+        isAndroid: isAndroid,
+        artworkEpoch: artworkEpoch,
+        storageSpaceEpoch: storageSpaceEpoch,
+      );
+    }
+
     try {
       await trashHandler(osPaths);
       undoNotifier.invalidateDeletedPaths(kLocalServerId, deletedPaths);
-      await paneNotifier.refresh();
-      if (otherPaneServerId == kLocalServerId) {
-        await otherPaneNotifier.refresh();
-      }
+      await refreshPanes();
       if (context.mounted) {
         onDeleted?.call();
       }
@@ -549,14 +620,24 @@ abstract final class DesktopPaneActionCoordinator {
         );
       }
     } on TrashUnavailableException {
-      if (!context.mounted) return;
+      if (!context.mounted) {
+        undoNotifier.invalidateDeletedPaths(kLocalServerId, deletedPaths);
+        await refreshPanes();
+        return;
+      }
       final confirmedPermanent =
           await confirmPermanentDeleteAfterTrashUnavailable(
             context: context,
             strings: strings,
             count: entries.length,
           );
-      if (!confirmedPermanent || !context.mounted) return;
+      if (!confirmedPermanent || !context.mounted) {
+        // Earlier items in a multi-item batch may already have been trashed
+        // before the failing volume item threw TRASH_UNAVAILABLE.
+        undoNotifier.invalidateDeletedPaths(kLocalServerId, deletedPaths);
+        await refreshPanes();
+        return;
+      }
       await _permanentlyDeleteEntries(
         context,
         ref,
@@ -568,10 +649,7 @@ abstract final class DesktopPaneActionCoordinator {
       );
     } on TrashOperationException catch (error) {
       undoNotifier.invalidateDeletedPaths(kLocalServerId, deletedPaths);
-      await paneNotifier.refresh();
-      if (otherPaneServerId == kLocalServerId) {
-        await otherPaneNotifier.refresh();
-      }
+      await refreshPanes();
       if (messenger != null && messenger.mounted) {
         messenger.showSnackBar(
           SnackBar(content: Text(strings.trashFailedMessage(error.message))),
@@ -579,10 +657,7 @@ abstract final class DesktopPaneActionCoordinator {
       }
     } catch (error) {
       undoNotifier.invalidateDeletedPaths(kLocalServerId, deletedPaths);
-      await paneNotifier.refresh();
-      if (otherPaneServerId == kLocalServerId) {
-        await otherPaneNotifier.refresh();
-      }
+      await refreshPanes();
       if (messenger != null && messenger.mounted) {
         messenger.showSnackBar(
           SnackBar(
