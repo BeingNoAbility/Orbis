@@ -1,10 +1,10 @@
+import 'dart:async';
 import 'dart:ui';
-
-import 'package:orbis/core/l10n/l10n_provider.dart';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 
@@ -171,10 +171,12 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
       _pendingScrollToEnd = false;
       _pendingAnimateScroll = false;
       if (animate) {
-        _scrollController.animateTo(
-          max,
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
+        unawaited(
+          _scrollController.animateTo(
+            max,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+          ),
         );
       } else {
         _scrollController.jumpTo(max);
@@ -272,43 +274,84 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final l10n = context.l10n;
     final useTouchTargets =
         widget.touchTargets ??
         (!widget.compact &&
             (theme.platform == TargetPlatform.android ||
                 theme.platform == TargetPlatform.iOS));
     if (_editing && widget.allowEdit) {
-      return KeyboardListener(
-        focusNode: _escapeKeyNode,
-        onKeyEvent: (event) {
-          if (event is KeyDownEvent &&
-              event.logicalKey == LogicalKeyboardKey.escape) {
-            setState(() => _editing = false);
-          }
-        },
-        child: SizedBox(
-          height: useTouchTargets ? 48 : (widget.compact ? 30 : 34),
-          child: TextField(
-            controller: _controller,
-            focusNode: _focusNode,
-            style: theme.textTheme.bodySmall,
-            decoration: InputDecoration(
-              prefixIcon: const Icon(Icons.folder_open, size: 16),
-              contentPadding: const EdgeInsets.symmetric(vertical: 4),
-              suffixIcon: IconButton(
-                tooltip: l10n.cancel,
-                iconSize: 16,
-                onPressed: () => setState(() => _editing = false),
-                icon: const Icon(Icons.close),
-              ),
-            ),
-            onSubmitted: _submit,
-          ),
-        ),
-      );
+      return _buildEditingField(context, theme, useTouchTargets);
     }
 
+    final scrollStrip = _buildScrollStrip(
+      _buildCrumbChildren(context, theme, useTouchTargets),
+    );
+    final barContent = _buildBarContent(
+      context,
+      scrollStrip: scrollStrip,
+      useTouchTargets: useTouchTargets,
+    );
+
+    if (widget.compact && !useTouchTargets) {
+      return SizedBox(height: 30, child: barContent);
+    }
+
+    return Container(
+      constraints: BoxConstraints(minHeight: useTouchTargets ? 50 : 34),
+      height: useTouchTargets ? null : 34,
+      padding: EdgeInsets.symmetric(horizontal: useTouchTargets ? 4 : 6),
+      decoration: widget.compact
+          ? null
+          : BoxDecoration(
+              color: AppTheme.panelSurface(context).withValues(alpha: 0.72),
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              border: Border.all(color: AppTheme.hairline(context)),
+            ),
+      child: barContent,
+    );
+  }
+
+  Widget _buildEditingField(
+    BuildContext context,
+    ThemeData theme,
+    bool useTouchTargets,
+  ) {
+    final l10n = context.l10n;
+    return KeyboardListener(
+      focusNode: _escapeKeyNode,
+      onKeyEvent: (event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.escape) {
+          setState(() => _editing = false);
+        }
+      },
+      child: SizedBox(
+        height: useTouchTargets ? 48 : (widget.compact ? 30 : 34),
+        child: TextField(
+          controller: _controller,
+          focusNode: _focusNode,
+          style: theme.textTheme.bodySmall,
+          decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.folder_open, size: 16),
+            contentPadding: const EdgeInsets.symmetric(vertical: 4),
+            suffixIcon: IconButton(
+              tooltip: l10n.cancel,
+              iconSize: 16,
+              onPressed: () => setState(() => _editing = false),
+              icon: const Icon(Icons.close),
+            ),
+          ),
+          onSubmitted: _submit,
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildCrumbChildren(
+    BuildContext context,
+    ThemeData theme,
+    bool useTouchTargets,
+  ) {
     final root = _normalizedRootPath;
     final relPath =
         (root != '/' &&
@@ -374,8 +417,11 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
           ),
         );
     }
+    return children;
+  }
 
-    final Widget scrollStrip = ShaderMask(
+  Widget _buildScrollStrip(List<Widget> children) {
+    return ShaderMask(
       shaderCallback: (bounds) => LinearGradient(
         colors: [
           _showLeftFade ? Colors.transparent : Colors.white,
@@ -411,8 +457,16 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
         ),
       ),
     );
+  }
 
-    final barContent = LayoutBuilder(
+  Widget _buildBarContent(
+    BuildContext context, {
+    required Widget scrollStrip,
+    required bool useTouchTargets,
+  }) {
+    final l10n = context.l10n;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return LayoutBuilder(
       builder: (context, constraints) {
         final showFavBtn =
             widget.onToggleFavorite != null && constraints.maxWidth >= 200;
@@ -444,9 +498,9 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
                   starred ? Icons.star_rounded : Icons.star_border_rounded,
                   size: useTouchTargets ? 20 : 16,
                   color: starred
-                      ? (Theme.of(context).brightness == Brightness.dark
-                            ? const Color(0xFFFBBF24)
-                            : const Color(0xFFB45309))
+                      ? (isDark
+                            ? OrbisPalettes.warningDark
+                            : OrbisPalettes.warningLight)
                       : null,
                 ),
                 tooltip:
@@ -480,24 +534,6 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
           ],
         );
       },
-    );
-
-    if (widget.compact && !useTouchTargets) {
-      return SizedBox(height: 30, child: barContent);
-    }
-
-    return Container(
-      constraints: BoxConstraints(minHeight: useTouchTargets ? 50 : 34),
-      height: useTouchTargets ? null : 34,
-      padding: EdgeInsets.symmetric(horizontal: useTouchTargets ? 4 : 6),
-      decoration: widget.compact
-          ? null
-          : BoxDecoration(
-              color: AppTheme.panelSurface(context).withValues(alpha: 0.72),
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-              border: Border.all(color: AppTheme.hairline(context)),
-            ),
-      child: barContent,
     );
   }
 }

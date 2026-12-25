@@ -66,7 +66,7 @@ class OrbisSegmentedPill<T> extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
     final trackColor = isDark
         ? Colors.white.withValues(alpha: 0.06)
-        : const Color(0xFF0F172A).withValues(alpha: 0.06);
+        : MicaPalette.lightInkDark.withValues(alpha: 0.06);
     final activeFill = isDark
         ? scheme.primary.withValues(alpha: 0.24)
         : Colors.white.withValues(alpha: 0.94);
@@ -113,8 +113,9 @@ class OrbisSegmentedPill<T> extends StatelessWidget {
                 boxShadow: isSelected && !isDark
                     ? <BoxShadow>[
                         BoxShadow(
-                          color: const Color(0xFF0F172A)
-                              .withValues(alpha: 0.06),
+                          color: MicaPalette.lightInkDark.withValues(
+                            alpha: 0.06,
+                          ),
                           blurRadius: 6,
                           offset: const Offset(0, 2),
                         ),
@@ -238,7 +239,8 @@ class OrbisFrostedDropdown<T> extends StatelessWidget {
           child: InkWell(
             borderRadius: BorderRadius.circular(AppTheme.radiusMd),
             onTap: () async {
-              final box = btnCtx.findRenderObject() as RenderBox?;
+              final renderObject = btnCtx.findRenderObject();
+              final box = renderObject is RenderBox ? renderObject : null;
               final anchor = box != null
                   ? box.localToGlobal(
                       Offset(
@@ -503,7 +505,8 @@ class OrbisStorageSelector extends ConsumerWidget {
     required List<ServerConfig> servers,
   }) async {
     final strings = ref.read(appLocalizationsProvider);
-    final box = buttonContext.findRenderObject() as RenderBox?;
+    final renderObject = buttonContext.findRenderObject();
+    final box = renderObject is RenderBox ? renderObject : null;
     final anchor = box != null
         ? box.localToGlobal(Offset(0, box.size.height + 6))
         : const Offset(14, 62);

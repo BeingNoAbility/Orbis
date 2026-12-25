@@ -159,65 +159,19 @@ Future<void> showMobileEntryActionSheet({
   final anchor = anchorPosition ?? Offset(size.width - 18, size.height * 0.45);
 
   final isLocal = serverId == kLocalServerId;
-  final primaryTiles = <OrbisQuickTile>[
-    OrbisQuickTile(
-      id: 'open',
-      icon: entry.isDir
-          ? Icons.folder_open_rounded
-          : Icons.play_circle_outline_rounded,
-      label: entry.isDir ? strings.open : strings.preview,
-    ),
-    if (serverId != null && !isLocal)
-      OrbisQuickTile(
-        id: 'download',
-        icon: Icons.download_outlined,
-        label: strings.download,
-      ),
-    if (!entry.isDir) ...[
-      if (onShare != null)
-        OrbisQuickTile(
-          id: 'share',
-          icon: Icons.share_outlined,
-          label: strings.share,
-        ),
-      OrbisQuickTile(
-        id: 'external',
-        icon: Icons.open_in_new_rounded,
-        label: strings.l10nExternal,
-      ),
-    ],
-  ];
-
-  final secondaryItems = <OrbisMenuItem>[
-    if (serverId != null) ...[
-      OrbisMenuItem(id: 'copy', label: strings.copy, icon: Icons.copy_rounded),
-      if (perms.canMove)
-        OrbisMenuItem(
-          id: 'cut',
-          label: strings.cut,
-          icon: Icons.content_cut_rounded,
-        ),
-      if (onCopyTo != null)
-        OrbisMenuItem(
-          id: 'copy_to',
-          label: strings.copyTo,
-          icon: Icons.file_copy_outlined,
-        ),
-      if (perms.canMove)
-        OrbisMenuItem(
-          id: 'move',
-          label: strings.moveTo,
-          icon: Icons.drive_file_move_outlined,
-        ),
-      if (perms.canRename)
-        OrbisMenuItem(
-          id: 'rename',
-          label: strings.rename,
-          icon: Icons.drive_file_rename_outline,
-        ),
-    ],
-  ];
-
+  final primaryTiles = _buildEntryPrimaryTiles(
+    strings: strings,
+    entry: entry,
+    serverId: serverId,
+    isLocal: isLocal,
+    hasShare: onShare != null,
+  );
+  final secondaryItems = _buildEntrySecondaryItems(
+    strings: strings,
+    serverId: serverId,
+    perms: perms,
+    hasCopyTo: onCopyTo != null,
+  );
   final dangerItem = perms.canDelete
       ? OrbisMenuItem(
           id: 'delete',
@@ -245,6 +199,113 @@ Future<void> showMobileEntryActionSheet({
   );
   if (picked == null || !context.mounted) return;
 
+  await _dispatchMobileEntryAction(
+    context: context,
+    ref: ref,
+    strings: strings,
+    picked: picked,
+    entry: entry,
+    serverId: serverId,
+    isLocal: isLocal,
+    onOpen: onOpen,
+    onMove: onMove,
+    onRename: onRename,
+    onOpenExternally: onOpenExternally,
+    onDownload: onDownload,
+    onCopyTo: onCopyTo,
+    onShare: onShare,
+  );
+}
+
+List<OrbisQuickTile> _buildEntryPrimaryTiles({
+  required AppLocalizations strings,
+  required FileEntry entry,
+  required String? serverId,
+  required bool isLocal,
+  required bool hasShare,
+}) {
+  return <OrbisQuickTile>[
+    OrbisQuickTile(
+      id: 'open',
+      icon: entry.isDir
+          ? Icons.folder_open_rounded
+          : Icons.play_circle_outline_rounded,
+      label: entry.isDir ? strings.open : strings.preview,
+    ),
+    if (serverId != null && !isLocal)
+      OrbisQuickTile(
+        id: 'download',
+        icon: Icons.download_outlined,
+        label: strings.download,
+      ),
+    if (!entry.isDir) ...[
+      if (hasShare)
+        OrbisQuickTile(
+          id: 'share',
+          icon: Icons.share_outlined,
+          label: strings.share,
+        ),
+      OrbisQuickTile(
+        id: 'external',
+        icon: Icons.open_in_new_rounded,
+        label: strings.l10nExternal,
+      ),
+    ],
+  ];
+}
+
+List<OrbisMenuItem> _buildEntrySecondaryItems({
+  required AppLocalizations strings,
+  required String? serverId,
+  required AccountPermissions perms,
+  required bool hasCopyTo,
+}) {
+  if (serverId == null) return const <OrbisMenuItem>[];
+  return <OrbisMenuItem>[
+    OrbisMenuItem(id: 'copy', label: strings.copy, icon: Icons.copy_rounded),
+    if (perms.canMove)
+      OrbisMenuItem(
+        id: 'cut',
+        label: strings.cut,
+        icon: Icons.content_cut_rounded,
+      ),
+    if (hasCopyTo)
+      OrbisMenuItem(
+        id: 'copy_to',
+        label: strings.copyTo,
+        icon: Icons.file_copy_outlined,
+      ),
+    if (perms.canMove)
+      OrbisMenuItem(
+        id: 'move',
+        label: strings.moveTo,
+        icon: Icons.drive_file_move_outlined,
+      ),
+    if (perms.canRename)
+      OrbisMenuItem(
+        id: 'rename',
+        label: strings.rename,
+        icon: Icons.drive_file_rename_outline,
+      ),
+  ];
+}
+
+Future<void> _dispatchMobileEntryAction({
+  required BuildContext context,
+  required WidgetRef ref,
+  required AppLocalizations strings,
+  required String picked,
+  required FileEntry entry,
+  required String? serverId,
+  required bool isLocal,
+  required VoidCallback onOpen,
+  required VoidCallback onMove,
+  required VoidCallback onRename,
+  required VoidCallback onOpenExternally,
+  required VoidCallback onDownload,
+  VoidCallback? onCopyTo,
+  VoidCallback? onShare,
+}) async {
   switch (picked) {
     case 'open':
       onOpen();
@@ -341,46 +402,18 @@ class MobileSelectionBar extends ConsumerWidget {
             children: [
               IconButton(
                 tooltip: strings.copy,
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-                onPressed: () {
-                  final sid = ref.read(activeServerIdProvider);
-                  if (sid != null && selected.isNotEmpty) {
-                    ref
-                        .read(remoteClipboardProvider.notifier)
-                        .setEntries(
-                          serverId: sid,
-                          fallbackDir: state.path,
-                          entries: selected,
-                          isCut: false,
-                        );
-                    onClearSelection();
-                  }
-                },
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                onPressed: () => _copyOrCutSelected(ref, isCut: false),
                 icon: const Icon(Icons.copy_rounded, size: 20),
               ),
               if (perms.canMove)
                 IconButton(
                   tooltip: strings.cut,
-                  visualDensity: VisualDensity.compact,
                   constraints: const BoxConstraints(
-                    minWidth: 40,
-                    minHeight: 40,
+                    minWidth: 48,
+                    minHeight: 48,
                   ),
-                  onPressed: () {
-                    final sid = ref.read(activeServerIdProvider);
-                    if (sid != null && selected.isNotEmpty) {
-                      ref
-                          .read(remoteClipboardProvider.notifier)
-                          .setEntries(
-                            serverId: sid,
-                            fallbackDir: state.path,
-                            entries: selected,
-                            isCut: true,
-                          );
-                      onClearSelection();
-                    }
-                  },
+                  onPressed: () => _copyOrCutSelected(ref, isCut: true),
                   icon: const Icon(Icons.content_cut_rounded, size: 20),
                 ),
               const SizedBox(width: 4),
@@ -391,14 +424,11 @@ class MobileSelectionBar extends ConsumerWidget {
                       horizontal: 10,
                       vertical: 10,
                     ),
-                    minimumSize: const Size(0, 40),
+                    minimumSize: const Size(0, 48),
                   ),
                   onPressed: !canDownload
                       ? null
-                      : () async {
-                          await onDownloadSelected(selected);
-                          onClearSelection();
-                        },
+                      : () => unawaited(_downloadAndClear()),
                   icon: const Icon(Icons.download_outlined, size: 17),
                   label: Text(
                     strings.download,
@@ -418,39 +448,10 @@ class MobileSelectionBar extends ConsumerWidget {
                         horizontal: 10,
                         vertical: 10,
                       ),
-                      minimumSize: const Size(0, 40),
+                      minimumSize: const Size(0, 48),
                     ),
-                    onPressed: () async {
-                      final serverId = ref.read(activeServerIdProvider);
-                      final undoNotifier = ref.read(fileUndoProvider.notifier);
-                      final browserNotifier = ref.read(
-                        browserProvider.notifier,
-                      );
-                      final messenger = ScaffoldMessenger.maybeOf(context);
-                      final deletedPaths = selected
-                          .map((e) => e.path)
-                          .toList(growable: false);
-                      final confirmed = await confirmDeleteEntries(
-                        context: context,
-                        strings: strings,
-                        entries: selected,
-                        isLocal: isLocal,
-                      );
-                      if (!confirmed) return;
-                      final ok = await browserNotifier.delete(selected);
-                      if (ok) {
-                        if (serverId != null) {
-                          undoNotifier.invalidateDeletedPaths(
-                            serverId,
-                            deletedPaths,
-                          );
-                        }
-                        if (messenger != null && messenger.mounted) {
-                          messenger.hideCurrentSnackBar();
-                        }
-                      }
-                      onClearSelection();
-                    },
+                    onPressed: () =>
+                        unawaited(_deleteSelected(context, ref, isLocal)),
                     icon: const Icon(Icons.delete_outline, size: 17),
                     label: Text(
                       strings.delete,
@@ -466,6 +467,54 @@ class MobileSelectionBar extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  void _copyOrCutSelected(WidgetRef ref, {required bool isCut}) {
+    final sid = ref.read(activeServerIdProvider);
+    if (sid == null || selected.isEmpty) return;
+    ref
+        .read(remoteClipboardProvider.notifier)
+        .setEntries(
+          serverId: sid,
+          fallbackDir: state.path,
+          entries: selected,
+          isCut: isCut,
+        );
+    onClearSelection();
+  }
+
+  Future<void> _downloadAndClear() async {
+    await onDownloadSelected(selected);
+    onClearSelection();
+  }
+
+  Future<void> _deleteSelected(
+    BuildContext context,
+    WidgetRef ref,
+    bool isLocal,
+  ) async {
+    final serverId = ref.read(activeServerIdProvider);
+    final undoNotifier = ref.read(fileUndoProvider.notifier);
+    final browserNotifier = ref.read(browserProvider.notifier);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final deletedPaths = selected.map((e) => e.path).toList(growable: false);
+    final confirmed = await confirmDeleteEntries(
+      context: context,
+      strings: strings,
+      entries: selected,
+      isLocal: isLocal,
+    );
+    if (!confirmed) return;
+    final ok = await browserNotifier.delete(selected);
+    if (ok) {
+      if (serverId != null) {
+        undoNotifier.invalidateDeletedPaths(serverId, deletedPaths);
+      }
+      if (messenger != null && messenger.mounted) {
+        messenger.hideCurrentSnackBar();
+      }
+    }
+    onClearSelection();
   }
 }
 

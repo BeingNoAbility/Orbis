@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/core/theme/orbis_palettes.dart';
 import 'package:qr/qr.dart';
 
 /// Renders a real ISO 18004 scannable QR code using `package:qr` with proper
@@ -9,7 +10,7 @@ class ScannableQrCode extends StatelessWidget {
   const ScannableQrCode({
     required this.data,
     this.size = 168,
-    this.foregroundColor = const Color(0xFF0C0F13),
+    this.foregroundColor = TvPalette.canvas,
     this.backgroundColor = Colors.white,
     this.semanticLabel,
     super.key,

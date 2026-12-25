@@ -75,6 +75,59 @@ class MobileFilesHomeView extends ConsumerWidget {
     final isAndroid = ref.watch(isAndroidHostProvider);
     final settings = ref.watch(appSettingsProvider);
 
+    return RefreshIndicator(
+      onRefresh: onRefreshCapacities,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: <Widget>[
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildLocalSection(
+                    context,
+                    ref,
+                    theme: theme,
+                    scheme: scheme,
+                    hasAllFiles: hasAllFiles,
+                    roots: roots,
+                    isAndroid: isAndroid,
+                    settings: settings,
+                  ),
+                  const SizedBox(height: 18),
+                  _buildCloudSitesHeader(theme, scheme),
+                  if (reordering && servers.length > 1)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                      child: Text(
+                        strings.dragToReorderSites,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          _buildSitesSliver(ref, settings),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLocalSection(
+    BuildContext context,
+    WidgetRef ref, {
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required bool hasAllFiles,
+    required List<LocalRootEntry> roots,
+    required bool isAndroid,
+    required AppSettingsState settings,
+  }) {
     final primaryLocalPath = defaultRootPathForServer(
       serverId: kLocalServerId,
       localRoots: roots,
@@ -86,7 +139,6 @@ class MobileFilesHomeView extends ConsumerWidget {
     final primaryTitle = primaryRoot != null
         ? localRootLabel(primaryRoot, strings)
         : strings.localStorage;
-
     final quickLocalDirs = <LocalRootEntry>[
       if (isAndroid)
         for (final r in roots)
@@ -102,255 +154,217 @@ class MobileFilesHomeView extends ConsumerWidget {
             normalizeBoundaryPath(r.path) != primaryLocalPath)
           r,
     ];
-
     final isLocalStartup =
         settings.startupLocationMode == StartupLocationMode.specific &&
         settings.startupServerId == kLocalServerId;
 
-    return RefreshIndicator(
-      onRefresh: onRefreshCapacities,
-      child: CustomScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: <Widget>[
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-            sliver: SliverToBoxAdapter(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // 1. Local Storage Section
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
-                    child: Text(
-                      strings.thisDevice,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: scheme.primary,
-                      ),
-                    ),
-                  ),
-                  _LocalStorageHomeCard(
-                    title: primaryTitle,
-                    path: primaryLocalPath,
-                    icon: Icons.smartphone_rounded,
-                    strings: strings,
-                    hasAllFiles: hasAllFiles,
-                    isStartup:
-                        isLocalStartup &&
-                        normalizeBoundaryPath(settings.startupPath) ==
-                            primaryLocalPath,
-                    quickDirs: hasAllFiles
-                        ? quickLocalDirs
-                        : const <LocalRootEntry>[],
-                    onOpenPath: onOpenLocal,
-                    onSetStartup: () => _setStartupLocation(
-                      context,
-                      ref,
-                      serverId: kLocalServerId,
-                      path: primaryLocalPath,
-                      displayName: primaryTitle,
-                    ),
-                  ),
-                  for (final vol in externalVolumes) ...[
-                    const SizedBox(height: 10),
-                    _LocalStorageHomeCard(
-                      title: localRootLabel(vol, strings),
-                      path: normalizeBoundaryPath(vol.path),
-                      subtitleOverride: strings.externalVolume,
-                      icon: Icons.sd_storage_rounded,
-                      strings: strings,
-                      hasAllFiles: hasAllFiles,
-                      isStartup:
-                          isLocalStartup &&
-                          normalizeBoundaryPath(settings.startupPath) ==
-                              normalizeBoundaryPath(vol.path),
-                      quickDirs: const <LocalRootEntry>[],
-                      onOpenPath: onOpenLocal,
-                      onSetStartup: () => _setStartupLocation(
-                        context,
-                        ref,
-                        serverId: kLocalServerId,
-                        path: normalizeBoundaryPath(vol.path),
-                        displayName: localRootLabel(vol, strings),
-                      ),
-                    ),
-                  ],
-
-                  // 2. Cloud Sites Section Header
-                  const SizedBox(height: 18),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 2, 0, 8),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  strings.cloudSites,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                    color: scheme.primary,
-                                  ),
-                                ),
-                              ),
-                              if (servers.isNotEmpty) ...[
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 1.5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: theme.brightness == Brightness.dark
-                                        ? scheme.primary.withValues(alpha: 0.16)
-                                        : const Color(0xFFDBEAFE),
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Text(
-                                    '${servers.length}',
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: theme.brightness == Brightness.dark
-                                          ? scheme.primary
-                                          : const Color(0xFF1D4ED8),
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        if (servers.length > 1)
-                          reordering
-                              ? FilledButton.tonalIcon(
-                                  style: FilledButton.styleFrom(
-                                    visualDensity: VisualDensity.compact,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 6,
-                                    ),
-                                  ),
-                                  onPressed: () => onToggleReordering(false),
-                                  icon: const Icon(
-                                    Icons.check_rounded,
-                                    size: 16,
-                                  ),
-                                  label: Text(strings.doneReordering),
-                                )
-                              : TextButton.icon(
-                                  style: TextButton.styleFrom(
-                                    visualDensity: VisualDensity.compact,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 6,
-                                    ),
-                                  ),
-                                  onPressed: () => onToggleReordering(true),
-                                  icon: const Icon(
-                                    Icons.swap_vert_rounded,
-                                    size: 17,
-                                  ),
-                                  label: Text(strings.reorderSites),
-                                ),
-                      ],
-                    ),
-                  ),
-                  if (reordering && servers.length > 1)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-                      child: Text(
-                        strings.dragToReorderSites,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
+          child: Text(
+            strings.thisDevice,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: scheme.primary,
             ),
           ),
-          if (servers.isEmpty)
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 96),
-              sliver: SliverToBoxAdapter(
-                child: _EmptySitesHomeCard(
-                  strings: strings,
-                  onAddSite: onAddSite,
+        ),
+        _LocalStorageHomeCard(
+          title: primaryTitle,
+          path: primaryLocalPath,
+          icon: Icons.smartphone_rounded,
+          strings: strings,
+          hasAllFiles: hasAllFiles,
+          isStartup:
+              isLocalStartup &&
+              normalizeBoundaryPath(settings.startupPath) == primaryLocalPath,
+          quickDirs: hasAllFiles ? quickLocalDirs : const <LocalRootEntry>[],
+          onOpenPath: onOpenLocal,
+          onSetStartup: () => _setStartupLocation(
+            context,
+            ref,
+            serverId: kLocalServerId,
+            path: primaryLocalPath,
+            displayName: primaryTitle,
+          ),
+        ),
+        for (final vol in externalVolumes) ...[
+          const SizedBox(height: 10),
+          _LocalStorageHomeCard(
+            title: localRootLabel(vol, strings),
+            path: normalizeBoundaryPath(vol.path),
+            subtitleOverride: strings.externalVolume,
+            icon: Icons.sd_storage_rounded,
+            strings: strings,
+            hasAllFiles: hasAllFiles,
+            isStartup:
+                isLocalStartup &&
+                normalizeBoundaryPath(settings.startupPath) ==
+                    normalizeBoundaryPath(vol.path),
+            quickDirs: const <LocalRootEntry>[],
+            onOpenPath: onOpenLocal,
+            onSetStartup: () => _setStartupLocation(
+              context,
+              ref,
+              serverId: kLocalServerId,
+              path: normalizeBoundaryPath(vol.path),
+              displayName: localRootLabel(vol, strings),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildCloudSitesHeader(ThemeData theme, ColorScheme scheme) {
+    final isDark = theme.brightness == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 2, 0, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    strings.cloudSites,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: scheme.primary,
+                    ),
+                  ),
                 ),
-              ),
-            )
-          else
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 96),
-              sliver: SliverReorderableList(
-                itemCount: servers.length,
-                onReorderItem: (fromIndex, toIndex) {
-                  unawaited(
-                    ref
-                        .read(serverListProvider.notifier)
-                        .reorder(fromIndex, toIndex),
-                  );
-                },
-                itemBuilder: (context, index) {
-                  final srv = servers[index];
-                  final isStartup =
-                      settings.startupLocationMode ==
-                          StartupLocationMode.specific &&
-                      settings.startupServerId == srv.id;
-                  return Material(
-                    key: ValueKey<String>(srv.id),
-                    type: MaterialType.transparency,
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: _SiteHomeCard(
-                        server: srv,
-                        index: index,
-                        totalCount: servers.length,
-                        strings: strings,
-                        reordering: reordering,
-                        isStartup: isStartup,
-                        hostSummary: _displayHost(srv.baseUrl),
-                        onOpen: () => onOpenServer(srv),
-                        onEdit: () => unawaited(
-                          ServerFormDialog.show(context, existing: srv),
-                        ),
-                        onSetStartup: () => _setStartupLocation(
-                          context,
-                          ref,
-                          serverId: srv.id,
-                          path: '/',
-                          displayName: srv.name,
-                        ),
-                        onStartReorder: servers.length > 1
-                            ? () => onToggleReordering(true)
-                            : null,
-                        onMoveUp: index > 0
-                            ? () => unawaited(
-                                ref
-                                    .read(serverListProvider.notifier)
-                                    .reorder(index, index - 1),
-                              )
-                            : null,
-                        onMoveDown: index < servers.length - 1
-                            ? () => unawaited(
-                                ref
-                                    .read(serverListProvider.notifier)
-                                    .reorder(index, index + 1),
-                              )
-                            : null,
-                        onDelete: () => unawaited(
-                          _confirmDeleteSite(context, ref, srv, strings),
-                        ),
+                if (servers.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? scheme.primary.withValues(alpha: 0.16)
+                          : scheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${servers.length}',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: isDark
+                            ? scheme.primary
+                            : scheme.onPrimaryContainer,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  );
-                },
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (servers.length > 1)
+            reordering
+                ? FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                    ),
+                    onPressed: () => onToggleReordering(false),
+                    icon: const Icon(Icons.check_rounded, size: 16),
+                    label: Text(strings.doneReordering),
+                  )
+                : TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                    ),
+                    onPressed: () => onToggleReordering(true),
+                    icon: const Icon(Icons.swap_vert_rounded, size: 17),
+                    label: Text(strings.reorderSites),
+                  ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSitesSliver(WidgetRef ref, AppSettingsState settings) {
+    if (servers.isEmpty) {
+      return SliverPadding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 96),
+        sliver: SliverToBoxAdapter(
+          child: _EmptySitesHomeCard(strings: strings, onAddSite: onAddSite),
+        ),
+      );
+    }
+    return SliverPadding(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 96),
+      sliver: SliverReorderableList(
+        itemCount: servers.length,
+        onReorderItem: (fromIndex, toIndex) {
+          unawaited(
+            ref.read(serverListProvider.notifier).reorder(fromIndex, toIndex),
+          );
+        },
+        itemBuilder: (context, index) {
+          final srv = servers[index];
+          final isStartup =
+              settings.startupLocationMode == StartupLocationMode.specific &&
+              settings.startupServerId == srv.id;
+          return Material(
+            key: ValueKey<String>(srv.id),
+            type: MaterialType.transparency,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _SiteHomeCard(
+                server: srv,
+                index: index,
+                totalCount: servers.length,
+                strings: strings,
+                reordering: reordering,
+                isStartup: isStartup,
+                hostSummary: _displayHost(srv.baseUrl),
+                onOpen: () => onOpenServer(srv),
+                onEdit: () =>
+                    unawaited(ServerFormDialog.show(context, existing: srv)),
+                onSetStartup: () => _setStartupLocation(
+                  context,
+                  ref,
+                  serverId: srv.id,
+                  path: '/',
+                  displayName: srv.name,
+                ),
+                onStartReorder: servers.length > 1
+                    ? () => onToggleReordering(true)
+                    : null,
+                onMoveUp: index > 0
+                    ? () => unawaited(
+                        ref
+                            .read(serverListProvider.notifier)
+                            .reorder(index, index - 1),
+                      )
+                    : null,
+                onMoveDown: index < servers.length - 1
+                    ? () => unawaited(
+                        ref
+                            .read(serverListProvider.notifier)
+                            .reorder(index, index + 1),
+                      )
+                    : null,
+                onDelete: () =>
+                    unawaited(_confirmDeleteSite(context, ref, srv, strings)),
               ),
             ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -533,37 +547,16 @@ class _LocalStorageHomeCard extends ConsumerWidget {
                         builder: (btnCtx) => IconButton(
                           tooltip: strings.more,
                           constraints: const BoxConstraints(
-                            minWidth: 44,
-                            minHeight: 44,
+                            minWidth: 48,
+                            minHeight: 48,
                           ),
                           icon: Icon(
                             Icons.more_vert_rounded,
                             size: 20,
                             color: scheme.onSurfaceVariant,
                           ),
-                          onPressed: () async {
-                            final box = btnCtx.findRenderObject() as RenderBox?;
-                            final anchor = box != null
-                                ? box.localToGlobal(
-                                    Offset(box.size.width, box.size.height),
-                                  )
-                                : const Offset(300, 160);
-                            final picked = await showOrbisFrostedMenu(
-                              context: context,
-                              anchorPosition: anchor,
-                              entries: <OrbisMenuEntry>[
-                                OrbisMenuAction(
-                                  OrbisMenuItem(
-                                    id: 'startup',
-                                    label: strings.setAsStartupLocation,
-                                    icon: Icons.home_outlined,
-                                    checked: isStartup,
-                                  ),
-                                ),
-                              ],
-                            );
-                            if (picked == 'startup') onSetStartup();
-                          },
+                          onPressed: () =>
+                              unawaited(_openLocalMenu(context, btnCtx)),
                         ),
                       ),
                     ],
@@ -612,6 +605,29 @@ class _LocalStorageHomeCard extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _openLocalMenu(BuildContext context, BuildContext btnCtx) async {
+    final renderObject = btnCtx.findRenderObject();
+    final box = renderObject is RenderBox ? renderObject : null;
+    final anchor = box != null
+        ? box.localToGlobal(Offset(box.size.width, box.size.height))
+        : const Offset(300, 160);
+    final picked = await showOrbisFrostedMenu(
+      context: context,
+      anchorPosition: anchor,
+      entries: <OrbisMenuEntry>[
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'startup',
+            label: strings.setAsStartupLocation,
+            icon: Icons.home_outlined,
+            checked: isStartup,
+          ),
+        ),
+      ],
+    );
+    if (picked == 'startup') onSetStartup();
   }
 }
 
@@ -677,160 +693,17 @@ class _SiteHomeCard extends ConsumerWidget {
             children: [
               Row(
                 children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainerHighest.withValues(
-                        alpha: 0.45,
-                      ),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(
-                      server.serverType == ServerType.openList
-                          ? Icons.cloud_outlined
-                          : Icons.dns_outlined,
-                      color: scheme.primary,
-                    ),
-                  ),
+                  _buildLeadingIcon(scheme),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              server.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 15,
-                              ),
-                            ),
-                            if (isStartup)
-                              _HomeMetaBadge(
-                                label: strings.startupLocationBadge,
-                                color: scheme.primary,
-                              ),
-                            if (isReadOnly)
-                              _HomeMetaBadge(
-                                label: strings.readOnly,
-                                color: scheme.secondary,
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '$proto · $hostSummary',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
+                    child: _buildTitleAndHost(
+                      theme,
+                      scheme,
+                      proto: proto,
+                      isReadOnly: isReadOnly,
                     ),
                   ),
-                  if (reordering) ...[
-                    IconButton(
-                      tooltip: strings.moveUp,
-                      visualDensity: VisualDensity.compact,
-                      onPressed: onMoveUp,
-                      icon: const Icon(Icons.keyboard_arrow_up_rounded),
-                    ),
-                    IconButton(
-                      tooltip: strings.moveDown,
-                      visualDensity: VisualDensity.compact,
-                      onPressed: onMoveDown,
-                      icon: const Icon(Icons.keyboard_arrow_down_rounded),
-                    ),
-                    ReorderableDragStartListener(
-                      index: index,
-                      child: SizedBox(
-                        width: 44,
-                        height: 44,
-                        child: Icon(
-                          Icons.drag_handle_rounded,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ] else
-                    Builder(
-                      builder: (btnCtx) => IconButton(
-                        tooltip: strings.more,
-                        constraints: const BoxConstraints(
-                          minWidth: 48,
-                          minHeight: 48,
-                        ),
-                        icon: Icon(
-                          Icons.more_vert_rounded,
-                          size: 20,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                        onPressed: () async {
-                          final box = btnCtx.findRenderObject() as RenderBox?;
-                          final anchor = box != null
-                              ? box.localToGlobal(
-                                  Offset(box.size.width, box.size.height),
-                                )
-                              : const Offset(300, 260);
-                          final picked = await showOrbisFrostedMenu(
-                            context: context,
-                            anchorPosition: anchor,
-                            entries: <OrbisMenuEntry>[
-                              OrbisMenuAction(
-                                OrbisMenuItem(
-                                  id: 'edit',
-                                  label: strings.editSite,
-                                  icon: Icons.edit_outlined,
-                                ),
-                              ),
-                              OrbisMenuAction(
-                                OrbisMenuItem(
-                                  id: 'startup',
-                                  label: strings.setAsStartupLocation,
-                                  icon: Icons.home_outlined,
-                                  checked: isStartup,
-                                ),
-                              ),
-                              if (onStartReorder != null)
-                                OrbisMenuAction(
-                                  OrbisMenuItem(
-                                    id: 'reorder',
-                                    label: strings.reorderSites,
-                                    icon: Icons.swap_vert_rounded,
-                                  ),
-                                ),
-                              const OrbisMenuDivider(),
-                              OrbisMenuAction(
-                                OrbisMenuItem(
-                                  id: 'delete',
-                                  label: strings.delete,
-                                  icon: Icons.delete_outline_rounded,
-                                  destructive: true,
-                                ),
-                              ),
-                            ],
-                          );
-                          switch (picked) {
-                            case 'edit':
-                              onEdit();
-                            case 'startup':
-                              onSetStartup();
-                            case 'reorder':
-                              onStartReorder?.call();
-                            case 'delete':
-                              onDelete();
-                          }
-                        },
-                      ),
-                    ),
+                  ..._buildTrailingControls(context, scheme),
                 ],
               ),
               if (!reordering && space != null && space.totalBytes > 0) ...[
@@ -845,6 +718,171 @@ class _SiteHomeCard extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  Widget _buildLeadingIcon(ColorScheme scheme) {
+    return Container(
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Icon(
+        server.serverType == ServerType.openList
+            ? Icons.cloud_outlined
+            : Icons.dns_outlined,
+        color: scheme.primary,
+      ),
+    );
+  }
+
+  Widget _buildTitleAndHost(
+    ThemeData theme,
+    ColorScheme scheme, {
+    required String proto,
+    required bool isReadOnly,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              server.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+            ),
+            if (isStartup)
+              _HomeMetaBadge(
+                label: strings.startupLocationBadge,
+                color: scheme.primary,
+              ),
+            if (isReadOnly)
+              _HomeMetaBadge(label: strings.readOnly, color: scheme.secondary),
+          ],
+        ),
+        const SizedBox(height: 2),
+        Text(
+          '$proto · $hostSummary',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildTrailingControls(
+    BuildContext context,
+    ColorScheme scheme,
+  ) {
+    if (reordering) {
+      return <Widget>[
+        IconButton(
+          tooltip: strings.moveUp,
+          visualDensity: VisualDensity.compact,
+          onPressed: onMoveUp,
+          icon: const Icon(Icons.keyboard_arrow_up_rounded),
+        ),
+        IconButton(
+          tooltip: strings.moveDown,
+          visualDensity: VisualDensity.compact,
+          onPressed: onMoveDown,
+          icon: const Icon(Icons.keyboard_arrow_down_rounded),
+        ),
+        ReorderableDragStartListener(
+          index: index,
+          child: SizedBox(
+            width: 48,
+            height: 48,
+            child: Icon(
+              Icons.drag_handle_rounded,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ];
+    }
+    return <Widget>[
+      Builder(
+        builder: (btnCtx) => IconButton(
+          tooltip: strings.more,
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          icon: Icon(
+            Icons.more_vert_rounded,
+            size: 20,
+            color: scheme.onSurfaceVariant,
+          ),
+          onPressed: () => unawaited(_openSiteActionsMenu(context, btnCtx)),
+        ),
+      ),
+    ];
+  }
+
+  Future<void> _openSiteActionsMenu(
+    BuildContext context,
+    BuildContext btnCtx,
+  ) async {
+    final renderObject = btnCtx.findRenderObject();
+    final box = renderObject is RenderBox ? renderObject : null;
+    final anchor = box != null
+        ? box.localToGlobal(Offset(box.size.width, box.size.height))
+        : const Offset(300, 260);
+    final picked = await showOrbisFrostedMenu(
+      context: context,
+      anchorPosition: anchor,
+      entries: <OrbisMenuEntry>[
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'edit',
+            label: strings.editSite,
+            icon: Icons.edit_outlined,
+          ),
+        ),
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'startup',
+            label: strings.setAsStartupLocation,
+            icon: Icons.home_outlined,
+            checked: isStartup,
+          ),
+        ),
+        if (onStartReorder != null)
+          OrbisMenuAction(
+            OrbisMenuItem(
+              id: 'reorder',
+              label: strings.reorderSites,
+              icon: Icons.swap_vert_rounded,
+            ),
+          ),
+        const OrbisMenuDivider(),
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'delete',
+            label: strings.delete,
+            icon: Icons.delete_outline_rounded,
+            destructive: true,
+          ),
+        ),
+      ],
+    );
+    switch (picked) {
+      case 'edit':
+        onEdit();
+      case 'startup':
+        onSetStartup();
+      case 'reorder':
+        onStartReorder?.call();
+      case 'delete':
+        onDelete();
+    }
   }
 }
 
@@ -917,11 +955,8 @@ class _HomeMetaBadge extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: color,
-          fontWeight: FontWeight.w700,
-          fontSize: 10.5,
-        ),
+        style: Theme.of(context).textTheme.labelSmall
+            ?.copyWith(color: color, fontWeight: FontWeight.w700, fontSize: 11),
       ),
     );
   }

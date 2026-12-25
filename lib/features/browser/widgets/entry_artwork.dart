@@ -6,6 +6,7 @@ import 'package:orbis/core/cache/thumbnail_memory_cache.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/theme/orbis_palettes.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -348,7 +349,7 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
             colors: widget.darkFallback
                 ? <Color>[
                     tint.withValues(alpha: widget.focused ? 0.42 : 0.28),
-                    const Color(0xFF0E1525),
+                    TvPalette.canvasMid,
                   ]
                 : <Color>[
                     tint.withValues(alpha: isDark ? 0.24 : 0.16),
@@ -362,7 +363,7 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
             iconForFileType(widget.entry.fileType),
             size: widget.iconSize,
             color: widget.darkFallback && widget.focused
-                ? const Color(0xFF60A5FA)
+                ? TvPalette.focusHighlight
                 : tint,
           ),
         ),

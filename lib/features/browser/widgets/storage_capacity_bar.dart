@@ -1,8 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/core/theme/orbis_palettes.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
-import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Compact storage capacity indicator (rounded progress bar + localized byte summary)
 /// shared by Mobile Files Home (Local Storage + Sites) and Desktop All Locations Hub.
@@ -37,8 +38,8 @@ class StorageCapacityBar extends ConsumerWidget {
         ? scheme.error
         : ratio >= 0.85
         ? (theme.brightness == Brightness.dark
-              ? const Color(0xFFF59E0B)
-              : const Color(0xFFD97706))
+              ? OrbisPalettes.warningAccent
+              : OrbisPalettes.warningLight)
         : scheme.primary;
     final usedText = formatFileSize(info.usedBytes);
     final totalText = formatFileSize(info.totalBytes);
@@ -58,7 +59,7 @@ class StorageCapacityBar extends ConsumerWidget {
             minHeight: compact ? 3.5 : 4.5,
             backgroundColor: theme.brightness == Brightness.dark
                 ? scheme.outlineVariant.withValues(alpha: 0.45)
-                : const Color(0xFF7B8794),
+                : MicaPalette.lightOutline,
             valueColor: AlwaysStoppedAnimation<Color>(barColor),
           ),
         ),

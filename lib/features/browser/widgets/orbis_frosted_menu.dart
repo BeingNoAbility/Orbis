@@ -416,11 +416,11 @@ Future<String?> showOrbisEntryPopover({
         ? Duration.zero
         : const Duration(milliseconds: 170),
     pageBuilder: (dialogCtx, _, _) {
-      final theme = Theme.of(dialogCtx);
-      final scheme = theme.colorScheme;
-      final isDark = theme.brightness == Brightness.dark;
-      final screenW = MediaQuery.sizeOf(dialogCtx).width;
-      final cardWidth = math.min(312.0, math.max(256.0, screenW - 28.0));
+      final screenSize = MediaQuery.sizeOf(dialogCtx);
+      final cardWidth = math.min(
+        312.0,
+        math.max(256.0, screenSize.width - 28.0),
+      );
 
       return Stack(
         fit: StackFit.expand,
@@ -436,188 +436,25 @@ Future<String?> showOrbisEntryPopover({
           ),
           _AnchoredOverlayShell(
             anchor: anchorPosition,
-            preferAbove:
-                anchorPosition.dy > MediaQuery.sizeOf(dialogCtx).height * 0.56,
+            preferAbove: anchorPosition.dy > screenSize.height * 0.56,
             alignRight: true,
-            child: SizedBox(
-              width: cardWidth,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(dialogCtx).height * 0.78,
-                ),
-                child: AppTheme.frostedPanel(
-                  dialogCtx,
-                  borderRadius: AppTheme.radiusXl,
-                  blurSigma: 22,
-                  elevated: true,
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(10),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // 1. Compact file header with inline Favorite toggle
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(4, 2, 2, 8),
-                          child: Row(
-                            children: [
-                              FileTypeBadge(fileType: entry.fileType, size: 32),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      entry.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.bodyMedium
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                    ),
-                                    const SizedBox(height: 1),
-                                    Text(
-                                      entry.isDir
-                                          ? strings.folder
-                                          : formatFileSize(entry.size),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.labelSmall
-                                          ?.copyWith(
-                                            color: scheme.onSurfaceVariant,
-                                          ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (showFavoriteToggle &&
-                                  onToggleFavorite != null)
-                                IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  tooltip: isFavorite
-                                      ? strings.unpinFromSidebar
-                                      : strings.pinToQuickAccess,
-                                  onPressed: () {
-                                    Navigator.of(dialogCtx).pop();
-                                    onToggleFavorite();
-                                  },
-                                  icon: Icon(
-                                    isFavorite
-                                        ? Icons.star_rounded
-                                        : Icons.star_outline_rounded,
-                                    size: 20,
-                                    color: isFavorite
-                                        ? (Theme.of(context).brightness ==
-                                                  Brightness.dark
-                                              ? const Color(0xFFFBBF24)
-                                              : const Color(0xFFB45309))
-                                        : scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-
-                        // 2. Top quick-action tile strip (max 4 per row)
-                        if (primaryTiles.isNotEmpty) ...[
-                          Row(
-                            children: [
-                              for (var i = 0; i < primaryTiles.length; i++) ...[
-                                if (i > 0) const SizedBox(width: 6),
-                                Expanded(
-                                  child: _QuickActionTileButton(
-                                    tile: primaryTiles[i],
-                                    onTap: () =>
-                                        Navigator.of(dialogCtx)
-                                            .pop(primaryTiles[i].id),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-
-                        // 3. Grouped secondary actions capsule
-                        if (secondaryItems.isNotEmpty)
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: (isDark ? Colors.white : Colors.black)
-                                  .withValues(alpha: isDark ? 0.05 : 0.035),
-                              borderRadius: BorderRadius.circular(
-                                AppTheme.radiusMd + 2,
-                              ),
-                              border: Border.all(
-                                color: scheme.outlineVariant.withValues(
-                                  alpha: 0.28,
-                                ),
-                              ),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 3,
-                                horizontal: 3,
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  for (
-                                    var i = 0;
-                                    i < secondaryItems.length;
-                                    i++
-                                  ) ...[
-                                    if (i > 0)
-                                      Divider(
-                                        height: 1,
-                                        indent: 36,
-                                        endIndent: 8,
-                                        color: scheme.outlineVariant.withValues(
-                                          alpha: 0.26,
-                                        ),
-                                      ),
-                                    _FrostedMenuRow(
-                                      item: secondaryItems[i],
-                                      onTap: () =>
-                                          Navigator.of(dialogCtx)
-                                              .pop(secondaryItems[i].id),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ),
-
-                        // 4. Physically isolated destructive action capsule
-                        if (dangerItem != null) ...[
-                          const SizedBox(height: 8),
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: scheme.error.withValues(
-                                alpha: isDark ? 0.14 : 0.08,
-                              ),
-                              borderRadius: BorderRadius.circular(
-                                AppTheme.radiusMd + 2,
-                              ),
-                              border: Border.all(
-                                color: scheme.error.withValues(alpha: 0.24),
-                              ),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.all(2),
-                              child: _FrostedMenuRow(
-                                item: dangerItem,
-                                onTap: () =>
-                                    Navigator.of(dialogCtx).pop(dangerItem.id),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+            child: _OrbisEntryPopoverCard(
+              cardWidth: cardWidth,
+              maxHeight: screenSize.height * 0.78,
+              entry: entry,
+              strings: strings,
+              primaryTiles: primaryTiles,
+              secondaryItems: secondaryItems,
+              dangerItem: dangerItem,
+              showFavoriteToggle: showFavoriteToggle,
+              isFavorite: isFavorite,
+              onToggleFavorite: onToggleFavorite == null
+                  ? null
+                  : () {
+                      Navigator.of(dialogCtx).pop();
+                      onToggleFavorite();
+                    },
+              onSelect: (id) => Navigator.of(dialogCtx).pop(id),
             ),
           ),
         ],
@@ -640,6 +477,195 @@ Future<String?> showOrbisEntryPopover({
   );
 }
 
+class _OrbisEntryPopoverCard extends StatelessWidget {
+  const _OrbisEntryPopoverCard({
+    required this.cardWidth,
+    required this.maxHeight,
+    required this.entry,
+    required this.strings,
+    required this.primaryTiles,
+    required this.secondaryItems,
+    required this.showFavoriteToggle,
+    required this.isFavorite,
+    required this.onSelect,
+    this.dangerItem,
+    this.onToggleFavorite,
+  });
+
+  final double cardWidth;
+  final double maxHeight;
+  final FileEntry entry;
+  final AppLocalizations strings;
+  final List<OrbisQuickTile> primaryTiles;
+  final List<OrbisMenuItem> secondaryItems;
+  final OrbisMenuItem? dangerItem;
+  final bool showFavoriteToggle;
+  final bool isFavorite;
+  final VoidCallback? onToggleFavorite;
+  final ValueChanged<String> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    return SizedBox(
+      width: cardWidth,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: AppTheme.frostedPanel(
+          context,
+          borderRadius: AppTheme.radiusXl,
+          blurSigma: 22,
+          elevated: true,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildHeader(theme, scheme, isDark),
+                if (primaryTiles.isNotEmpty) ...[
+                  _buildQuickTileStrip(),
+                  const SizedBox(height: 8),
+                ],
+                if (secondaryItems.isNotEmpty)
+                  _buildSecondaryCapsule(scheme, isDark),
+                if (dangerItem != null) ...[
+                  const SizedBox(height: 8),
+                  _buildDangerCapsule(scheme, isDark, dangerItem!),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeader(ThemeData theme, ColorScheme scheme, bool isDark) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 2, 2, 8),
+      child: Row(
+        children: [
+          FileTypeBadge(fileType: entry.fileType, size: 32),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  entry.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  entry.isDir ? strings.folder : formatFileSize(entry.size),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (showFavoriteToggle && onToggleFavorite != null)
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: isFavorite
+                  ? strings.unpinFromSidebar
+                  : strings.pinToQuickAccess,
+              onPressed: onToggleFavorite,
+              icon: Icon(
+                isFavorite ? Icons.star_rounded : Icons.star_outline_rounded,
+                size: 20,
+                color: isFavorite
+                    ? (isDark
+                          ? OrbisPalettes.warningDark
+                          : OrbisPalettes.warningLight)
+                    : scheme.onSurfaceVariant,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuickTileStrip() {
+    return Row(
+      children: [
+        for (var i = 0; i < primaryTiles.length; i++) ...[
+          if (i > 0) const SizedBox(width: 6),
+          Expanded(
+            child: _QuickActionTileButton(
+              tile: primaryTiles[i],
+              onTap: () => onSelect(primaryTiles[i].id),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildSecondaryCapsule(ColorScheme scheme, bool isDark) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: (isDark ? Colors.white : Colors.black).withValues(
+          alpha: isDark ? 0.05 : 0.035,
+        ),
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd + 2),
+        border: Border.all(
+          color: scheme.outlineVariant.withValues(alpha: 0.28),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 3),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < secondaryItems.length; i++) ...[
+              if (i > 0)
+                Divider(
+                  height: 1,
+                  indent: 36,
+                  endIndent: 8,
+                  color: scheme.outlineVariant.withValues(alpha: 0.26),
+                ),
+              _FrostedMenuRow(
+                item: secondaryItems[i],
+                onTap: () => onSelect(secondaryItems[i].id),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDangerCapsule(
+    ColorScheme scheme,
+    bool isDark,
+    OrbisMenuItem item,
+  ) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.error.withValues(alpha: isDark ? 0.14 : 0.08),
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd + 2),
+        border: Border.all(color: scheme.error.withValues(alpha: 0.24)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(2),
+        child: _FrostedMenuRow(item: item, onTap: () => onSelect(item.id)),
+      ),
+    );
+  }
+}
+
 class _QuickActionTileButton extends StatelessWidget {
   const _QuickActionTileButton({required this.tile, required this.onTap});
 
@@ -653,37 +679,39 @@ class _QuickActionTileButton extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
     final fg = tile.enabled
         ? scheme.onSurface
-        : scheme.onSurface.withValues(alpha: 0.36);
+        : scheme.onSurface.withValues(alpha: 0.42);
 
-    return Material(
-      color: (isDark ? Colors.white : scheme.primary).withValues(
-        alpha: isDark ? 0.07 : 0.07,
-      ),
-      borderRadius: BorderRadius.circular(AppTheme.radiusMd + 2),
-      child: InkWell(
+    return Semantics(
+      button: true,
+      enabled: tile.enabled,
+      child: Material(
+        color: (isDark ? Colors.white : scheme.primary).withValues(alpha: 0.07),
         borderRadius: BorderRadius.circular(AppTheme.radiusMd + 2),
-        onTap: tile.enabled ? onTap : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                tile.icon,
-                size: 20,
-                color: tile.enabled ? scheme.primary : fg,
-              ),
-              const SizedBox(height: 5),
-              Text(
-                tile.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: fg,
-                  fontWeight: FontWeight.w600,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd + 2),
+          onTap: tile.enabled ? onTap : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  tile.icon,
+                  size: 20,
+                  color: tile.enabled ? scheme.primary : fg,
                 ),
-              ),
-            ],
+                const SizedBox(height: 5),
+                Text(
+                  tile.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: fg,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

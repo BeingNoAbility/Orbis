@@ -23,13 +23,13 @@ IconData iconForFileType(FileType type) {
 /// Colour tint applied to the icon of a given [FileType].
 Color colorForFileType(FileType type, ColorScheme scheme) {
   return switch (type) {
-    FileType.directory => const Color(0xFFE5A42B),
-    FileType.video => const Color(0xFF4F7DF3),
-    FileType.audio => const Color(0xFF9366E8),
-    FileType.image => const Color(0xFF14B8A6),
-    FileType.pdf => const Color(0xFFE05D52),
-    FileType.epub => const Color(0xFFB56BD6),
-    FileType.archive => const Color(0xFF64748B),
+    FileType.directory => OrbisPalettes.warningAccent,
+    FileType.video => OrbisPalettes.brandSeed,
+    FileType.audio => OrbisPalettes.violetAccent,
+    FileType.image => OrbisPalettes.tealAccent,
+    FileType.pdf => scheme.error,
+    FileType.epub => scheme.tertiary,
+    FileType.archive => MicaPalette.lightOutline,
     FileType.text => scheme.primary,
     FileType.other => scheme.onSurfaceVariant,
   };
@@ -161,146 +161,163 @@ class FileListTile extends StatelessWidget {
     final scheme = theme.colorScheme;
     final effectiveStrings = strings ?? l10nForLocale(const Locale('en'));
     final menu = _buildTrailing(context, effectiveStrings);
-
     if (tabular) {
-      final rowBody = InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-        hoverColor: scheme.primary.withValues(alpha: 0.06),
-        child: Padding(
-          padding: const EdgeInsets.only(left: 10),
-          child: Row(
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    FileTypeBadge(fileType: entry.fileType, size: 30),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        entry.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: entry.isDir
-                              ? FontWeight.w600
-                              : FontWeight.w400,
+      return _buildTabularRow(context, theme, scheme, menu);
+    }
+    return _buildMobileTile(context, theme, scheme, effectiveStrings, menu);
+  }
+
+  Widget _buildTabularRow(
+    BuildContext context,
+    ThemeData theme,
+    ColorScheme scheme,
+    Widget? menu,
+  ) {
+    final rowBody = _buildTabularRowBody(theme, scheme);
+    final trailingMenu = SizedBox(
+      width: 40,
+      child: Align(
+        alignment: Alignment.centerRight,
+        child: menu == null
+            ? const SizedBox.shrink()
+            : canRequestFocus
+            ? menu
+            : FocusTraversalGroup(
+                descendantsAreTraversable: false,
+                child: menu,
+              ),
+      ),
+    );
+    final activatable = onActivate == null
+        ? rowBody
+        : CallbackShortcuts(
+            bindings: <ShortcutActivator, VoidCallback>{
+              const SingleActivator(LogicalKeyboardKey.enter): onActivate!,
+              const SingleActivator(LogicalKeyboardKey.numpadEnter):
+                  onActivate!,
+            },
+            child: rowBody,
+          );
+    return Semantics(
+      selected: selected,
+      focused: focused ? true : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        child: Material(
+          color: selected
+              ? scheme.primary.withValues(alpha: 0.14)
+              : focused
+              ? theme.focusColor
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          child: Container(
+            height: touchFriendly ? 50 : AppTheme.desktopRowHeight,
+            padding: const EdgeInsets.only(right: 10),
+            decoration: focused
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                    border: Border.all(
+                      color: AppTheme.focusBorder(context),
+                      width: 2,
+                    ),
+                  )
+                : selected
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                    border: Border.all(
+                      color: scheme.primary.withValues(alpha: 0.32),
+                    ),
+                  )
+                : null,
+            child: Row(
+              children: [
+                Expanded(
+                  child: canRequestFocus
+                      ? activatable
+                      : FocusTraversalGroup(
+                          descendantsAreTraversable: false,
+                          child: activatable,
                         ),
-                      ),
-                    ),
-                  ],
                 ),
-              ),
-              SizedBox(
-                width: sizeColumnWidth,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Text(
-                    entry.isDir ? '—' : formatFileSize(entry.size),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: modifiedColumnWidth,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Text(
-                    formatModifiedAt(entry.modifiedAt),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-      final trailingMenu = SizedBox(
-        width: 40,
-        child: Align(
-          alignment: Alignment.centerRight,
-          child: menu == null
-              ? const SizedBox.shrink()
-              : canRequestFocus
-              ? menu
-              : FocusTraversalGroup(
-                  descendantsAreTraversable: false,
-                  child: menu,
-                ),
-        ),
-      );
-      return Semantics(
-        selected: selected,
-        focused: focused ? true : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          child: Material(
-            color: selected
-                ? scheme.primary.withValues(alpha: 0.14)
-                : focused
-                ? theme.focusColor
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            child: Container(
-              height: touchFriendly ? 50 : AppTheme.desktopRowHeight,
-              padding: const EdgeInsets.only(right: 10),
-              decoration: focused
-                  ? BoxDecoration(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                      border: Border.all(
-                        color: AppTheme.focusBorder(context),
-                        width: 2,
-                      ),
-                    )
-                  : selected
-                  ? BoxDecoration(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                      border: Border.all(
-                        color: scheme.primary.withValues(alpha: 0.32),
-                      ),
-                    )
-                  : null,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: () {
-                      final activatable = onActivate == null
-                          ? rowBody
-                          : CallbackShortcuts(
-                              bindings: <ShortcutActivator, VoidCallback>{
-                                const SingleActivator(LogicalKeyboardKey.enter):
-                                    onActivate!,
-                                const SingleActivator(
-                                  LogicalKeyboardKey.numpadEnter,
-                                ): onActivate!,
-                              },
-                              child: rowBody,
-                            );
-                      return canRequestFocus
-                          ? activatable
-                          : FocusTraversalGroup(
-                              descendantsAreTraversable: false,
-                              child: activatable,
-                            );
-                    }(),
-                  ),
-                  trailingMenu,
-                ],
-              ),
+                trailingMenu,
+              ],
             ),
           ),
         ),
-      );
-    }
+      ),
+    );
+  }
 
+  Widget _buildTabularRowBody(ThemeData theme, ColorScheme scheme) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+      hoverColor: scheme.primary.withValues(alpha: 0.06),
+      child: Padding(
+        padding: const EdgeInsets.only(left: 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  FileTypeBadge(fileType: entry.fileType, size: 30),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      entry.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: entry.isDir
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(
+              width: sizeColumnWidth,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text(
+                  entry.isDir ? '—' : formatFileSize(entry.size),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+            SizedBox(
+              width: modifiedColumnWidth,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text(
+                  formatModifiedAt(entry.modifiedAt),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileTile(
+    BuildContext context,
+    ThemeData theme,
+    ColorScheme scheme,
+    AppLocalizations effectiveStrings,
+    Widget? menu,
+  ) {
     return Semantics(
       selected: selected,
       child: Padding(
@@ -365,7 +382,8 @@ class FileListTile extends StatelessWidget {
           visualDensity: VisualDensity.compact,
           iconSize: 18,
           onPressed: () {
-            final box = btnCtx.findRenderObject() as RenderBox?;
+            final renderObject = btnCtx.findRenderObject();
+            final box = renderObject is RenderBox ? renderObject : null;
             final anchor = box != null
                 ? box.localToGlobal(Offset(box.size.width, box.size.height))
                 : Offset.zero;

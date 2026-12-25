@@ -16,19 +16,17 @@ import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/controllers/file_undo_controller.dart';
-import 'package:orbis/features/browser/shells/mobile/mobile_files_home.dart';
+import 'package:orbis/features/browser/shells/mobile/mobile_browser_body.dart';
+import 'package:orbis/features/browser/shells/mobile/mobile_entry_coordinator.dart';
 import 'package:orbis/features/browser/shells/mobile/mobile_sheets.dart';
-import 'package:orbis/features/browser/widgets/entry_artwork.dart';
-import 'package:orbis/features/browser/widgets/file_list_tile.dart';
+import 'package:orbis/features/browser/shells/mobile/mobile_shell_app_bar.dart';
 import 'package:orbis/features/browser/widgets/library_lists.dart';
-import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
-import 'package:orbis/features/browser/widgets/orbis_share_dialog.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/features/settings/settings_page.dart';
 import 'package:orbis/features/transfers/offline_download_dialog.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
-import 'package:orbis/src/rust/models.dart';
 import 'package:orbis/l10n/app_localizations.dart';
+import 'package:orbis/src/rust/models.dart';
 
 /// Native Mobile shell (`< 1080dp` on Android / iOS / compact tablets):
 /// - True **Files Home** root inside the Files tab (Local Storage + Cloud Sites
@@ -76,14 +74,20 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     _pageLocalTransfers || _pageCloudOffline => 2,
     _ => 3,
   };
+
   final TextEditingController _searchController = TextEditingController();
-  final ScrollController _breadcrumbScrollController = ScrollController();
-  String _lastBreadcrumbPath = '/';
   final Set<String> _selectedPaths = <String>{};
   final GlobalKey _sortBtnKey = GlobalKey();
   late final AppLifecycleListener _lifecycleListener;
-  ModalRoute<dynamic>? _modalRoute;
+  ModalRoute<Object?>? _modalRoute;
   DateTime? _lastBackAttempt;
+
+  MobileEntryCoordinator get _coordinator => MobileEntryCoordinator(
+    ref: ref,
+    onOpenEntryOverride: widget.onOpenEntry,
+    onEnteredDir: () => _exitSearchIfActive(reload: false),
+    isMounted: () => mounted,
+  );
 
   @override
   void didChangeDependencies() {
@@ -101,32 +105,32 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         unawaited(ref.read(allFilesPermissionProvider.notifier).refresh());
       },
     );
+    _resolveInitialStartup();
+  }
+
+  void _resolveInitialStartup() {
     final settings = ref.read(appSettingsProvider);
     if (settings.startupLocationMode == StartupLocationMode.home) {
       _inFilesHome = true;
       _startupResolved = true;
-    } else {
-      final serversAsync = ref.read(serverListProvider);
-      if (serversAsync.hasValue) {
-        _applyStartupTarget(
-          settings,
-          serversAsync.value!,
-          deferNavigation: true,
-        );
-      } else {
-        // Stay gracefully on Files Home until site list hydrates (or enter immediately if local).
-        final targetId =
-            settings.startupLocationMode == StartupLocationMode.specific
-            ? settings.startupServerId
-            : settings.lastActiveServerId;
-        if (targetId == kLocalServerId) {
-          _applyStartupTarget(
-            settings,
-            const <ServerConfig>[],
-            deferNavigation: true,
-          );
-        }
-      }
+      return;
+    }
+    final serversAsync = ref.read(serverListProvider);
+    if (serversAsync.hasValue) {
+      _applyStartupTarget(settings, serversAsync.value!, deferNavigation: true);
+      return;
+    }
+    // Stay gracefully on Files Home until site list hydrates (or enter immediately if local).
+    final targetId =
+        settings.startupLocationMode == StartupLocationMode.specific
+        ? settings.startupServerId
+        : settings.lastActiveServerId;
+    if (targetId == kLocalServerId) {
+      _applyStartupTarget(
+        settings,
+        const <ServerConfig>[],
+        deferNavigation: true,
+      );
     }
   }
 
@@ -214,7 +218,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     if (!wasSearching && !providerSearching) return;
     _searchController.clear();
     if (reload && providerSearching) {
-      ref.read(browserProvider.notifier).clearSearch();
+      unawaited(ref.read(browserProvider.notifier).clearSearch());
     }
     if (wasSearching && mounted) {
       setState(() => _searching = false);
@@ -301,7 +305,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   void _returnToFilesHome() {
     if (_searching) {
       _searchController.clear();
-      ref.read(browserProvider.notifier).clearSearch();
+      unawaited(ref.read(browserProvider.notifier).clearSearch());
     }
     setState(() {
       _searching = false;
@@ -382,7 +386,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             storageSpaceProvider((serverId: kLocalServerId, path: primaryPath))
                 .future,
           )
-          .catchError((_) => null),
+          .catchError((Object _) => null),
     ];
     for (final r in roots) {
       if (r.kind == 'volume') {
@@ -394,7 +398,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                   path: normalizeBoundaryPath(r.path),
                 )).future,
               )
-              .catchError((_) => null),
+              .catchError((Object _) => null),
         );
       }
     }
@@ -405,13 +409,15 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       futures.add(
         ref
             .read(storageSpaceProvider((serverId: s.id, path: '/')).future)
-            .catchError((_) => null),
+            .catchError((Object _) => null),
       );
     }
     try {
       await Future.wait(futures).timeout(const Duration(seconds: 6));
-    } catch (_) {
-      // Non-fatal timeout while refreshing offline/unreachable sites.
+    } on TimeoutException catch (err) {
+      debugPrint('Mobile home capacity refresh timed out: $err');
+    } catch (err) {
+      debugPrint('Mobile home capacity refresh skipped: $err');
     }
   }
 
@@ -447,7 +453,6 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     _lifecycleListener.dispose();
     _shellPageController.dispose();
-    _breadcrumbScrollController.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -530,8 +535,6 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         unawaited(notifier.goUp());
         return;
       }
-      // At the logical root of ANY site or local storage (even with zero remote sites),
-      // swiping back returns directly to the unified Files Home.
       _returnToFilesHome();
       return;
     }
@@ -547,7 +550,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     final now = DateTime.now();
     if (_lastBackAttempt != null &&
         now.difference(_lastBackAttempt!) < const Duration(seconds: 2)) {
-      SystemNavigator.pop();
+      unawaited(SystemNavigator.pop());
       return;
     }
     _lastBackAttempt = now;
@@ -562,8 +565,19 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       );
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Future<void> _pasteRemoteClipboardMobile() async {
+    if (_isPasting) return;
+    setState(() => _isPasting = true);
+    try {
+      await _coordinator.pasteRemoteClipboard(context);
+    } finally {
+      if (mounted) {
+        setState(() => _isPasting = false);
+      }
+    }
+  }
+
+  void _registerListeners() {
     ref.listen<bool>(browserProvider.select((s) => s.requiresPassword), (
       prev,
       next,
@@ -644,6 +658,11 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         _goToShellPage(targetPage);
       }
     });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _registerListeners();
     final strings = ref.watch(appLocalizationsProvider);
     final state = ref.watch(browserProvider);
     final activeServerId = ref.watch(activeServerIdProvider);
@@ -651,7 +670,8 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     final activeServer = ref.watch(activeServerProvider);
     final perms = ref.watch(activeDirectoryPermissionsProvider);
     final offlineTools = ref.watch(activeOfflineToolsProvider);
-    final servers = ref.watch(serverListProvider).value ?? const [];
+    final servers =
+        ref.watch(serverListProvider).value ?? const <ServerConfig>[];
     final runningTransferCount = ref.watch(runningTransferCountProvider);
     final clip = ref.watch(remoteClipboardProvider);
     final selected = state.entries
@@ -675,448 +695,235 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       onPopInvokedWithResult: (didPop, _) => _handleSystemBack(didPop),
       child: Scaffold(
         extendBodyBehindAppBar: false,
-        appBar: _buildAppBar(
-          context,
-          strings,
-          state,
-          activeServer,
-          servers,
+        appBar: MobileShellAppBar(
+          strings: strings,
+          state: state,
+          activeServer: activeServer,
+          tabIndex: _tabIndex,
+          isCloudOfflinePage: _shellPage == _pageCloudOffline,
           effectiveInHome: effectiveInHome,
+          searching: _searching,
+          selectedCount: _selectedPaths.length,
+          searchController: _searchController,
+          sortBtnKey: _sortBtnKey,
+          onClearSelection: () => setState(_selectedPaths.clear),
+          onSelectAll: () => setState(() {
+            _selectedPaths.addAll(state.entries.map((e) => e.path));
+          }),
+          onStartSearch: () => setState(() => _searching = true),
+          onExitSearch: () => _exitSearchIfActive(reload: true),
+          onSelectServer: (_) {
+            _exitSearchIfActive(reload: false);
+            setState(() {
+              _selectedPaths.clear();
+              _inFilesHome = false;
+            });
+          },
+          onAddSite: () => unawaited(_openAddSiteDialog()),
+          resolveSortAnchor: () => _anchorOf(_sortBtnKey, bottomRight: true),
         ),
-        floatingActionButton:
-            _tabIndex == 0 &&
-                hasActiveTarget &&
-                !effectiveInHome &&
-                _selectedPaths.isEmpty &&
-                !showPasteBar &&
-                (perms.canWrite ||
-                    (perms.canOfflineDl && offlineTools.isNotEmpty))
-            ? Builder(
-                builder: (fabCtx) => DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(18),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppTheme.seed.withValues(alpha: 0.34),
-                        blurRadius: 16,
-                        offset: const Offset(0, 6),
-                      ),
-                    ],
-                  ),
-                  child: FloatingActionButton(
-                    elevation: 0,
-                    highlightElevation: 0,
-                    backgroundColor: AppTheme.seed,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    tooltip: strings.createOrUpload,
-                    onPressed: () => unawaited(
-                      showMobileQuickCreateSheet(
-                        context: context,
-                        strings: strings,
-                        canWrite: perms.canWrite,
-                        canOfflineDownload:
-                            perms.canOfflineDl && offlineTools.isNotEmpty,
-                        anchorPosition: _anchorOfContext(
-                          fabCtx,
-                          topRight: true,
-                        ),
-                        onUpload: isLocal
-                            ? null
-                            : () => unawaited(_promptUploadMobile(context)),
-                        onOfflineDownload: () => unawaited(
-                          showOfflineDownloadDialog(
-                            context: context,
-                            ref: ref,
-                            targetPath: state.path,
-                            serverId: activeServerId,
-                          ),
-                        ),
-                        onNewFolder: () =>
-                            unawaited(_promptNewFolder(context, strings)),
-                      ),
-                    ),
-                    child: const Icon(Icons.add_rounded, size: 26),
-                  ),
-                ),
-              )
-            : null,
+        floatingActionButton: _buildFab(
+          context,
+          strings: strings,
+          state: state,
+          activeServerId: activeServerId,
+          isLocal: isLocal,
+          hasActiveTarget: hasActiveTarget,
+          effectiveInHome: effectiveInHome,
+          showPasteBar: showPasteBar,
+          perms: perms,
+          offlineTools: offlineTools,
+        ),
         body: AppTheme.micaBackdrop(
           context,
           child: _buildUnifiedShellPager(
             context,
             strings,
             state,
-            activeServer,
             servers,
             effectiveInHome: effectiveInHome,
           ),
         ),
-        bottomNavigationBar: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (_selectedPaths.isNotEmpty && _tabIndex == 0)
-              MobileSelectionBar(
-                strings: strings,
-                state: state,
-                selected: selected,
-                onDownloadSelected: _downloadEntries,
-                onClearSelection: () {
-                  if (mounted) setState(_selectedPaths.clear);
-                },
-              ),
-            if (showPasteBar && clip != null)
-              MobileRemotePasteBar(
-                strings: strings,
-                clip: clip,
-                isPasting: _isPasting,
-                onPaste: _pasteRemoteClipboardMobile,
-              ),
-            if (_tabIndex == 0 &&
-                runningTransferCount > 0 &&
-                _selectedPaths.isEmpty)
-              Consumer(
-                builder: (context, pillRef, _) {
-                  final running =
-                      (pillRef.watch(transferListProvider).value ??
-                              const <TransferTask>[])
-                          .where((t) => t.status == TransferStatus.running)
-                          .toList(growable: false);
-                  if (running.isEmpty) return const SizedBox.shrink();
-                  return MobileMiniTransferPill(
-                    tasks: running,
-                    onTap: () => _goToShellPage(
-                      _pageLocalTransfers,
-                      animateIfAdjacent: false,
-                    ),
-                  );
-                },
-              ),
-            NavigationBar(
-              selectedIndex: _tabIndex,
-              height: 64,
-              labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-              onDestinationSelected: (index) {
-                if (index == 0) {
-                  if (_tabIndex == 0 && !effectiveInHome) {
-                    _returnToFilesHome();
-                  } else {
-                    _goToShellPage(_pageFiles, animateIfAdjacent: false);
-                  }
-                } else if (index == 1) {
-                  _goToShellPage(_lastLibraryPage, animateIfAdjacent: false);
-                } else if (index == 2) {
-                  _goToShellPage(_lastTransfersPage, animateIfAdjacent: false);
-                } else {
-                  _goToShellPage(_pageSettings, animateIfAdjacent: false);
-                }
-              },
-              destinations: <NavigationDestination>[
-                NavigationDestination(
-                  icon: const Icon(Icons.folder_outlined),
-                  selectedIcon: const Icon(Icons.folder_rounded),
-                  label: strings.files,
-                ),
-                NavigationDestination(
-                  icon: const Icon(Icons.star_outline_rounded),
-                  selectedIcon: const Icon(Icons.star_rounded),
-                  label: strings.l10nLibrary,
-                ),
-                NavigationDestination(
-                  icon: Badge(
-                    isLabelVisible: runningTransferCount > 0,
-                    label: Text('$runningTransferCount'),
-                    child: const Icon(Icons.swap_vert_rounded),
-                  ),
-                  selectedIcon: const Icon(Icons.swap_vert_circle_rounded),
-                  label: strings.transfers,
-                ),
-                NavigationDestination(
-                  icon: const Icon(Icons.settings_outlined),
-                  selectedIcon: const Icon(Icons.settings_rounded),
-                  label: strings.settings,
-                ),
-              ],
-            ),
-          ],
+        bottomNavigationBar: _buildBottomBar(
+          strings: strings,
+          state: state,
+          selected: selected,
+          clip: clip,
+          showPasteBar: showPasteBar,
+          effectiveInHome: effectiveInHome,
+          runningTransferCount: runningTransferCount,
         ),
       ),
     );
   }
 
-  PreferredSizeWidget _buildAppBar(
-    BuildContext context,
-    AppLocalizations strings,
-    BrowserState state,
-    ServerConfig? activeServer,
-    List<ServerConfig> servers, {
+  Widget? _buildFab(
+    BuildContext context, {
+    required AppLocalizations strings,
+    required BrowserState state,
+    required String? activeServerId,
+    required bool isLocal,
+    required bool hasActiveTarget,
     required bool effectiveInHome,
+    required bool showPasteBar,
+    required AccountPermissions perms,
+    required List<String> offlineTools,
   }) {
-    if (_tabIndex == 0 && _selectedPaths.isNotEmpty) {
-      return AppBar(
-        leading: IconButton(
-          tooltip: strings.cancel,
-          onPressed: () => setState(_selectedPaths.clear),
-          icon: const Icon(Icons.close_rounded),
-        ),
-        title: Text(
-          strings.selected(_selectedPaths.length),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => setState(() {
-              _selectedPaths.addAll(state.entries.map((e) => e.path));
-            }),
-            child: Text(strings.selectAll),
-          ),
-        ],
-      );
-    }
+    final visible =
+        _tabIndex == 0 &&
+        hasActiveTarget &&
+        !effectiveInHome &&
+        _selectedPaths.isEmpty &&
+        !showPasteBar &&
+        (perms.canWrite || (perms.canOfflineDl && offlineTools.isNotEmpty));
+    if (!visible) return null;
 
-    if (_tabIndex == 0 && _searching) {
-      return AppBar(
-        leading: IconButton(
-          tooltip: strings.back,
-          onPressed: () {
-            _searchController.clear();
-            ref.read(browserProvider.notifier).clearSearch();
-            setState(() => _searching = false);
-          },
-          icon: const Icon(Icons.arrow_back_rounded),
-        ),
-        title: TextField(
-          controller: _searchController,
-          autofocus: true,
-          textInputAction: TextInputAction.search,
-          decoration: InputDecoration(
-            hintText: strings.searchThisFolder,
-            border: InputBorder.none,
-            enabledBorder: InputBorder.none,
-            focusedBorder: InputBorder.none,
-            filled: false,
-          ),
-          onSubmitted: (q) => ref.read(browserProvider.notifier).search(q),
-        ),
-        actions: [
-          IconButton(
-            tooltip: strings.clearSearch,
-            onPressed: () {
-              _searchController.clear();
-              ref.read(browserProvider.notifier).clearSearch();
-            },
-            icon: const Icon(Icons.close_rounded),
-          ),
-        ],
-      );
-    }
-
-    if (_tabIndex != 0) {
-      final theme = Theme.of(context);
-      final title = switch (_tabIndex) {
-        1 => strings.libraryLabel,
-        2 => strings.transfersTitle,
-        _ => strings.settings,
-      };
-      final List<Widget> tabActions;
-      if (_tabIndex == 1) {
-        final library = ref.watch(libraryProvider);
-        tabActions = <Widget>[
-          IconButton(
-            tooltip: library.historyEnabled
-                ? (strings.pauseHistory)
-                : (strings.resumeHistory),
-            onPressed: () => ref
-                .read(libraryProvider.notifier)
-                .setHistoryEnabled(!library.historyEnabled),
-            icon: Icon(
-              library.historyEnabled
-                  ? Icons.visibility_outlined
-                  : Icons.visibility_off_outlined,
-              size: 20,
+    return Builder(
+      builder: (fabCtx) => DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          boxShadow: [
+            BoxShadow(
+              color: AppTheme.seed.withValues(alpha: 0.34),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
             ),
-          ),
-          if (library.history.isNotEmpty)
-            IconButton(
-              tooltip: strings.clearHistoryTitle,
-              onPressed: () =>
-                  ref.read(libraryProvider.notifier).clearHistory(),
-              icon: const Icon(Icons.delete_sweep_outlined, size: 20),
-            ),
-        ];
-      } else if (_tabIndex == 2) {
-        final isCloudOffline = _shellPage == _pageCloudOffline;
-        final offlineServer = ref.watch(effectiveOfflineServerProvider);
-        final perms = ref.watch(effectiveOfflinePermissionsProvider);
-        final offlineTools = ref.watch(effectiveOfflineToolsProvider);
-        final hasClearableLocal = ref.watch(
-          transferListProvider.select(
-            (v) => v.value?.any((t) => t.status.isTerminal) ?? false,
-          ),
-        );
-        final hasClearableOffline = ref.watch(
-          offlineTasksProvider.select(
-            (v) => v.value?.any((t) => !isOfflineTaskActive(t.state)) ?? false,
-          ),
-        );
-        final targetPath =
-            offlineServer != null && activeServer?.id == offlineServer.id
-            ? state.path
-            : '/';
-        tabActions = <Widget>[
-          if (isCloudOffline &&
-              offlineServer != null &&
-              offlineTools.isNotEmpty &&
-              perms.canOfflineDl)
-            IconButton(
-              tooltip: strings.addCloudOfflineDownload,
-              onPressed: () => showOfflineDownloadDialog(
-                context: context,
-                ref: ref,
-                targetPath: targetPath,
-                serverId: offlineServer.id,
-              ),
-              icon: const Icon(Icons.add_link_rounded, size: 21),
-            ),
-          IconButton(
-            tooltip: strings.clearFinishedTasks,
-            onPressed: !isCloudOffline
-                ? (hasClearableLocal
-                      ? () => ref
-                            .read(transferListProvider.notifier)
-                            .clearCompleted()
-                      : null)
-                : (hasClearableOffline
-                      ? () =>
-                            ref.read(offlineTasksProvider.notifier).clearDone()
-                      : null),
-            icon: const Icon(Icons.delete_sweep_outlined, size: 20),
-          ),
-          IconButton(
-            tooltip: strings.refresh,
-            onPressed: () {
-              if (!isCloudOffline) {
-                ref.read(transferListProvider.notifier).reload();
-              } else {
-                ref.read(offlineTasksProvider.notifier).reload();
-              }
-            },
-            icon: const Icon(Icons.refresh_rounded, size: 20),
-          ),
-        ];
-      } else {
-        tabActions = const <Widget>[];
-      }
-      return AppBar(
-        titleSpacing: 16,
-        title: Text(
-          title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w800,
-          ),
+          ],
         ),
-        actions: tabActions,
-      );
-    }
-
-    final activeServerId = ref.watch(activeServerIdProvider);
-    final isLocal = ref.watch(isLocalStorageActiveProvider);
-    final perms = ref.watch(activeDirectoryPermissionsProvider);
-    final roots = ref.watch(localRootsProvider);
-    final isAndroid = ref.watch(isAndroidHostProvider);
-    final hasTarget = isLocal || activeServer != null;
-    if (effectiveInHome) {
-      final theme = Theme.of(context);
-      return AppBar(
-        titleSpacing: 16,
-        title: Text(
-          strings.files,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w800,
+        child: FloatingActionButton(
+          elevation: 0,
+          highlightElevation: 0,
+          backgroundColor: AppTheme.seed,
+          foregroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
           ),
-        ),
-        actions: [
-          IconButton(
-            tooltip: strings.addSite,
-            onPressed: () => unawaited(_openAddSiteDialog()),
-            icon: const Icon(Icons.add_rounded, size: 24),
-          ),
-        ],
-      );
-    }
-    return AppBar(
-      titleSpacing: 12,
-      title: OrbisStorageSelector(
-        activeServerId: activeServerId,
-        isReadOnly: hasTarget && perms.isReadOnly,
-        pillStyle: true,
-        onSelectServer: (selectedId) {
-          _exitSearchIfActive(reload: false);
-          if (_selectedPaths.isNotEmpty) {
-            setState(_selectedPaths.clear);
-          }
-          final nextPath = defaultRootPathForServer(
-            serverId: selectedId,
-            localRoots: roots,
-            isAndroid: isAndroid,
-          );
-          unawaited(
-            ref
-                .read(browserProvider.notifier)
-                .openLocation(
-                  selectedId,
-                  nextPath,
-                  replaceCurrentListing: true,
+          tooltip: strings.createOrUpload,
+          onPressed: () => unawaited(
+            showMobileQuickCreateSheet(
+              context: context,
+              strings: strings,
+              canWrite: perms.canWrite,
+              canOfflineDownload: perms.canOfflineDl && offlineTools.isNotEmpty,
+              anchorPosition: _anchorOfContext(fabCtx, topRight: true),
+              onUpload: isLocal
+                  ? null
+                  : () => unawaited(_coordinator.promptUpload(context)),
+              onOfflineDownload: () => unawaited(
+                showOfflineDownloadDialog(
+                  context: context,
+                  ref: ref,
+                  targetPath: state.path,
+                  serverId: activeServerId,
                 ),
-          );
-          if (_inFilesHome) {
-            setState(() => _inFilesHome = false);
-          }
-        },
-        onAddSite: () => unawaited(_openAddSiteDialog()),
-      ),
-      actions: [
-        if (hasTarget) ...[
-          IconButton(
-            tooltip: strings.searchThisFolder,
-            onPressed: () => setState(() => _searching = true),
-            icon: const Icon(Icons.search_rounded),
-          ),
-          IconButton(
-            tooltip: ref.watch(browserGridViewProvider)
-                ? strings.switchToList
-                : strings.switchToGrid,
-            onPressed: () =>
-                ref.read(browserGridViewProvider.notifier).toggle(),
-            icon: Icon(
-              ref.watch(browserGridViewProvider)
-                  ? Icons.view_list_rounded
-                  : Icons.grid_view_rounded,
-            ),
-          ),
-          IconButton(
-            key: _sortBtnKey,
-            tooltip: strings.sort,
-            onPressed: () => unawaited(
-              showMobileSortSheet(
-                context: context,
-                ref: ref,
-                strings: strings,
-                state: state,
-                anchorPosition: _anchorOf(_sortBtnKey, bottomRight: true),
               ),
+              onNewFolder: () =>
+                  unawaited(_coordinator.promptNewFolder(context, strings)),
             ),
-            icon: const Icon(Icons.sort_rounded),
           ),
-        ],
+          child: const Icon(Icons.add_rounded, size: 26),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBottomBar({
+    required AppLocalizations strings,
+    required BrowserState state,
+    required List<FileEntry> selected,
+    required RemoteClipboardState? clip,
+    required bool showPasteBar,
+    required bool effectiveInHome,
+    required int runningTransferCount,
+  }) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_selectedPaths.isNotEmpty && _tabIndex == 0)
+          MobileSelectionBar(
+            strings: strings,
+            state: state,
+            selected: selected,
+            onDownloadSelected: (files) =>
+                _coordinator.downloadEntries(context, files),
+            onClearSelection: () {
+              if (mounted) setState(_selectedPaths.clear);
+            },
+          ),
+        if (showPasteBar && clip != null)
+          MobileRemotePasteBar(
+            strings: strings,
+            clip: clip,
+            isPasting: _isPasting,
+            onPaste: _pasteRemoteClipboardMobile,
+          ),
+        if (_tabIndex == 0 &&
+            runningTransferCount > 0 &&
+            _selectedPaths.isEmpty)
+          Consumer(
+            builder: (context, pillRef, _) {
+              final running =
+                  (pillRef.watch(transferListProvider).value ??
+                          const <TransferTask>[])
+                      .where((t) => t.status == TransferStatus.running)
+                      .toList(growable: false);
+              if (running.isEmpty) return const SizedBox.shrink();
+              return MobileMiniTransferPill(
+                tasks: running,
+                onTap: () => _goToShellPage(
+                  _pageLocalTransfers,
+                  animateIfAdjacent: false,
+                ),
+              );
+            },
+          ),
+        NavigationBar(
+          selectedIndex: _tabIndex,
+          height: 64,
+          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+          onDestinationSelected: (index) {
+            if (index == 0) {
+              if (_tabIndex == 0 && !effectiveInHome) {
+                _returnToFilesHome();
+              } else {
+                _goToShellPage(_pageFiles, animateIfAdjacent: false);
+              }
+            } else if (index == 1) {
+              _goToShellPage(_lastLibraryPage, animateIfAdjacent: false);
+            } else if (index == 2) {
+              _goToShellPage(_lastTransfersPage, animateIfAdjacent: false);
+            } else {
+              _goToShellPage(_pageSettings, animateIfAdjacent: false);
+            }
+          },
+          destinations: <NavigationDestination>[
+            NavigationDestination(
+              icon: const Icon(Icons.folder_outlined),
+              selectedIcon: const Icon(Icons.folder_rounded),
+              label: strings.files,
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.star_outline_rounded),
+              selectedIcon: const Icon(Icons.star_rounded),
+              label: strings.l10nLibrary,
+            ),
+            NavigationDestination(
+              icon: Badge(
+                isLabelVisible: runningTransferCount > 0,
+                label: Text('$runningTransferCount'),
+                child: const Icon(Icons.swap_vert_rounded),
+              ),
+              selectedIcon: const Icon(Icons.swap_vert_circle_rounded),
+              label: strings.transfers,
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.settings_outlined),
+              selectedIcon: const Icon(Icons.settings_rounded),
+              label: strings.settings,
+            ),
+          ],
+        ),
       ],
     );
   }
@@ -1125,7 +932,6 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     BuildContext context,
     AppLocalizations strings,
     BrowserState state,
-    ServerConfig? activeServer,
     List<ServerConfig> servers, {
     required bool effectiveInHome,
   }) {
@@ -1148,13 +954,36 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 : const PageScrollPhysics(),
             onPageChanged: _onShellPageChanged,
             children: <Widget>[
-              _buildFilesTab(
-                context,
-                strings,
-                state,
-                activeServer,
-                servers,
+              MobileBrowserBody(
+                strings: strings,
+                state: state,
+                servers: servers,
                 effectiveInHome: effectiveInHome,
+                reorderingSites: _reorderingSites,
+                selectedPaths: _selectedPaths,
+                onToggleReordering: (next) =>
+                    setState(() => _reorderingSites = next),
+                onOpenLocal: _openLocalPath,
+                onOpenServer: _openServer,
+                onAddSite: () => unawaited(_openAddSiteDialog()),
+                onRefreshCapacities: _refreshHomeCapacities,
+                onToggleSelection: (path) => setState(() {
+                  if (!_selectedPaths.remove(path)) {
+                    _selectedPaths.add(path);
+                  }
+                }),
+                onSelectPath: (path) =>
+                    setState(() => _selectedPaths.add(path)),
+                onOpenEntry: _coordinator.openEntry,
+                onOpenEntrySheet: (ctx, entry, {anchorPosition}) =>
+                    _coordinator.openEntrySheet(
+                      ctx,
+                      strings,
+                      entry,
+                      anchorPosition: anchorPosition,
+                    ),
+                onExitSearchWithoutReload: () =>
+                    _exitSearchIfActive(reload: false),
               ),
               _buildFavoritesPage(strings, servers, subTabHeaderHeight),
               _buildHistoryPage(strings, servers, subTabHeaderHeight),
@@ -1176,180 +1005,17 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             ],
           ),
         ),
-        Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
+        MobileSubTabHeaderOverlay(
+          strings: strings,
+          pageController: _shellPageController,
+          currentContinuousPage: _currentContinuousPage,
           height: subTabHeaderHeight,
-          child: Semantics(
-            sortKey: const OrdinalSortKey(0.0),
-            child: AnimatedBuilder(
-              animation: _shellPageController,
-              builder: (context, _) {
-                final page = _currentContinuousPage();
-                final showLibrary = page > 0.001 && page < 2.999;
-                final showTransfers = page > 2.001 && page < 4.999;
-                if (!showLibrary && !showTransfers) {
-                  return const SizedBox.shrink();
-                }
-                return LayoutBuilder(
-                  builder: (context, constraints) {
-                    final w = constraints.maxWidth;
-                    return ClipRect(
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (showLibrary)
-                            Transform.translate(
-                              key: const ValueKey<String>(
-                                'mobile-subtab-library',
-                              ),
-                              offset: Offset(
-                                page < 1.0
-                                    ? (1.0 - page) * w
-                                    : page <= 2.0
-                                    ? 0.0
-                                    : (2.0 - page) * w,
-                                0,
-                              ),
-                              child: _buildLibrarySubTabHeader(
-                                strings,
-                                selectedSegment: page >= 1.5 ? 1 : 0,
-                              ),
-                            ),
-                          if (showTransfers)
-                            Transform.translate(
-                              key: const ValueKey<String>(
-                                'mobile-subtab-transfers',
-                              ),
-                              offset: Offset(
-                                page < 3.0
-                                    ? (3.0 - page) * w
-                                    : page <= 4.0
-                                    ? 0.0
-                                    : (4.0 - page) * w,
-                                0,
-                              ),
-                              child: _buildTransfersSubTabHeader(
-                                strings,
-                                selectedSegment: page >= 3.5 ? 1 : 0,
-                              ),
-                            ),
-                        ],
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
+          onSelectLibrarySegment: (seg) =>
+              _goToShellPage(seg == 0 ? _pageFavorites : _pageHistory),
+          onSelectTransfersSegment: (seg) => _goToShellPage(
+            seg == 0 ? _pageLocalTransfers : _pageCloudOffline,
           ),
         ),
-      ],
-    );
-  }
-
-  Widget _buildLibrarySubTabHeader(
-    AppLocalizations strings, {
-    required int selectedSegment,
-  }) {
-    return Column(
-      mainAxisSize: MainAxisSize.max,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: Align(
-            alignment: Alignment.center,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: Consumer(
-                builder: (context, subRef, _) {
-                  final favCount = subRef.watch(
-                    libraryProvider.select((l) => l.favorites.length),
-                  );
-                  final historyCount = subRef.watch(
-                    libraryProvider.select((l) => l.history.length),
-                  );
-                  return OrbisSegmentedPill<int>(
-                    selected: selectedSegment,
-                    options: <OrbisSegmentOption<int>>[
-                      OrbisSegmentOption<int>(
-                        value: 0,
-                        icon: Icons.star_rounded,
-                        label: favCount == 0
-                            ? strings.favoritesTitle
-                            : '${strings.favoritesTitle} ($favCount)',
-                      ),
-                      OrbisSegmentOption<int>(
-                        value: 1,
-                        icon: Icons.history_rounded,
-                        label: historyCount == 0
-                            ? strings.recentHistoryTitle
-                            : '${strings.recentHistoryTitle} ($historyCount)',
-                      ),
-                    ],
-                    onChanged: (seg) => _goToShellPage(
-                      seg == 0 ? _pageFavorites : _pageHistory,
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-        ),
-        const Divider(height: 1),
-      ],
-    );
-  }
-
-  Widget _buildTransfersSubTabHeader(
-    AppLocalizations strings, {
-    required int selectedSegment,
-  }) {
-    return Column(
-      mainAxisSize: MainAxisSize.max,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: Align(
-            alignment: Alignment.center,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Consumer(
-                builder: (context, subRef, _) {
-                  final localCount = subRef.watch(
-                    transferListProvider.select((v) => v.value?.length ?? 0),
-                  );
-                  final offlineCount = subRef.watch(
-                    offlineTasksProvider.select((v) => v.value?.length ?? 0),
-                  );
-                  return OrbisSegmentedPill<int>(
-                    selected: selectedSegment,
-                    options: <OrbisSegmentOption<int>>[
-                      OrbisSegmentOption<int>(
-                        value: 0,
-                        icon: Icons.swap_vert_rounded,
-                        label: localCount > 0
-                            ? '${strings.localTransfersTab} ($localCount)'
-                            : strings.localTransfersTab,
-                      ),
-                      OrbisSegmentOption<int>(
-                        value: 1,
-                        icon: Icons.cloud_download_outlined,
-                        label: offlineCount > 0
-                            ? '${strings.offline} ($offlineCount)'
-                            : strings.cloudOffline,
-                      ),
-                    ],
-                    onChanged: (seg) => _goToShellPage(
-                      seg == 0 ? _pageLocalTransfers : _pageCloudOffline,
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-        ),
-        const Divider(height: 1),
       ],
     );
   }
@@ -1393,7 +1059,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 subRef
                     .read(activeServerIdProvider.notifier)
                     .select(fav.serverId);
-                _openEntry(context, fav.toFileEntry());
+                _coordinator.openEntry(context, fav.toFileEntry());
               }
             },
           );
@@ -1424,982 +1090,11 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               subRef
                   .read(activeServerIdProvider.notifier)
                   .select(item.serverId);
-              _openEntry(context, item.toFileEntry());
+              _coordinator.openEntry(context, item.toFileEntry());
             },
           );
         },
       ),
     );
   }
-
-  Widget _buildFilesTab(
-    BuildContext context,
-    AppLocalizations strings,
-    BrowserState state,
-    ServerConfig? activeServer,
-    List<ServerConfig> servers, {
-    required bool effectiveInHome,
-  }) {
-    final notifier = ref.read(browserProvider.notifier);
-    final activeServerId = ref.watch(activeServerIdProvider);
-    final isLocal = ref.watch(isLocalStorageActiveProvider);
-    final hasAllFiles = ref.watch(allFilesPermissionProvider).value ?? true;
-    final roots = ref.watch(localRootsProvider);
-    final isAndroid = ref.watch(isAndroidHostProvider);
-
-    if (effectiveInHome) {
-      return MobileFilesHomeView(
-        strings: strings,
-        servers: servers,
-        reordering: _reorderingSites && servers.length > 1,
-        onToggleReordering: (next) => setState(() => _reorderingSites = next),
-        onOpenLocal: _openLocalPath,
-        onOpenServer: _openServer,
-        onAddSite: () => unawaited(_openAddSiteDialog()),
-        onRefreshCapacities: _refreshHomeCapacities,
-      );
-    }
-    if (isLocal && !hasAllFiles) {
-      return _buildAllFilesPermissionCard(context, strings, roots);
-    }
-    final atEffectiveRoot = isAtEffectiveRootPath(
-      serverId: activeServerId,
-      currentPath: state.path,
-      localRoots: roots,
-      isAndroid: isAndroid,
-    );
-
-    return Column(
-      children: [
-        if (!atEffectiveRoot) _buildBreadcrumbStrip(context, strings, state),
-        if (state.errorMessage != null)
-          BrowserErrorBanner(
-            paneId: BrowserPaneId.primary,
-            error: state.error,
-            rawError: state.errorMessage!,
-            requiresPassword: state.requiresPassword,
-            requires2fa: state.requires2fa,
-            currentPath: state.path,
-            failedTargetPath: state.pendingTargetPath,
-            rounded: true,
-          ),
-        Expanded(
-          child: state.isLoading && state.entries.isEmpty
-              ? const Center(child: CircularProgressIndicator())
-              : Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    RefreshIndicator(
-                      onRefresh: notifier.refresh,
-                      child: state.entries.isEmpty
-                          ? ListView(
-                              physics: const AlwaysScrollableScrollPhysics(),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 24,
-                                vertical: 48,
-                              ),
-                              children: [
-                                Center(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.folder_open_rounded,
-                                        size: 48,
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .onSurfaceVariant,
-                                      ),
-                                      const SizedBox(height: 10),
-                                      Text(strings.emptyFolder),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            )
-                          : ref.watch(browserGridViewProvider)
-                          ? _buildPosterGrid(context, strings, state)
-                          : _buildFileList(context, strings, state),
-                    ),
-                    if (state.isLoading && state.entries.isNotEmpty)
-                      const Positioned(
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        child: IgnorePointer(
-                          child: LinearProgressIndicator(minHeight: 2),
-                        ),
-                      ),
-                  ],
-                ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildBreadcrumbStrip(
-    BuildContext context,
-    AppLocalizations strings,
-    BrowserState state,
-  ) {
-    final notifier = ref.read(browserProvider.notifier);
-    final serverId = ref.watch(activeServerIdProvider);
-    final roots = ref.watch(localRootsProvider);
-    final isAndroid = ref.watch(isAndroidHostProvider);
-    final crumbParts = resolveBreadcrumbParts(
-      serverId: serverId,
-      currentPath: state.path,
-      localRoots: roots,
-      isAndroid: isAndroid,
-      l10n: strings,
-    );
-    final segments = crumbParts.relativeSegments;
-    final scheme = Theme.of(context).colorScheme;
-    if (_lastBreadcrumbPath != state.path) {
-      _lastBreadcrumbPath = state.path;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_breadcrumbScrollController.hasClients) return;
-        final max = _breadcrumbScrollController.position.maxScrollExtent;
-        if (max > 0) {
-          if (MediaQuery.disableAnimationsOf(context)) {
-            _breadcrumbScrollController.jumpTo(max);
-          } else {
-            _breadcrumbScrollController.animateTo(
-              max,
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOutCubic,
-            );
-          }
-        }
-      });
-    }
-    final canFavCurrentDir = serverId != null && segments.isNotEmpty;
-    final isCurrentDirFav =
-        canFavCurrentDir &&
-        ref.watch(libraryProvider).isFavorite(serverId, state.path);
-
-    return SizedBox(
-      height: 48,
-      child: Row(
-        children: [
-          Expanded(
-            child: ListView(
-              controller: _breadcrumbScrollController,
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
-              children: [
-                ActionChip(
-                  materialTapTargetSize: MaterialTapTargetSize.padded,
-                  avatar: Icon(
-                    serverId == kLocalServerId
-                        ? Icons.smartphone_rounded
-                        : Icons.home_outlined,
-                    size: 16,
-                    color: scheme.primary,
-                  ),
-                  label: Text(crumbParts.rootLabel ?? strings.home),
-                  onPressed: () {
-                    unawaited(
-                      notifier.navigateTo(crumbParts.rootPath).then((ok) {
-                        if (ok && mounted) {
-                          _exitSearchIfActive(reload: false);
-                        }
-                      }),
-                    );
-                  },
-                ),
-                for (var i = 0; i < segments.length; i++) ...[
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 2),
-                    child: Icon(Icons.chevron_right_rounded, size: 16),
-                  ),
-                  ActionChip(
-                    materialTapTargetSize: MaterialTapTargetSize.padded,
-                    label: Text(
-                      segments[i],
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    onPressed: () {
-                      final target = joinBreadcrumbTarget(
-                        crumbParts.rootPath,
-                        segments.sublist(0, i + 1),
-                      );
-                      unawaited(
-                        notifier.navigateTo(target).then((ok) {
-                          if (ok && mounted) {
-                            _exitSearchIfActive(reload: false);
-                          }
-                        }),
-                      );
-                    },
-                  ),
-                ],
-              ],
-            ),
-          ),
-          if (canFavCurrentDir)
-            Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: IconButton(
-                tooltip: isCurrentDirFav
-                    ? (strings.removeFolderFromFavorites)
-                    : (strings.addFolderToFavorites),
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                icon: Icon(
-                  isCurrentDirFav
-                      ? Icons.star_rounded
-                      : Icons.star_border_rounded,
-                  size: 20,
-                  color: isCurrentDirFav
-                      ? (Theme.of(context).brightness == Brightness.dark
-                            ? const Color(0xFFFBBF24)
-                            : const Color(0xFFB45309))
-                      : scheme.onSurfaceVariant,
-                ),
-                onPressed: () {
-                  final entry = FileEntry(
-                    name: segments.last,
-                    path: state.path,
-                    isDir: true,
-                    size: 0,
-                    modifiedAt: DateTime.now().millisecondsSinceEpoch ~/ 1000,
-                    fileType: FileType.directory,
-                  );
-                  ref
-                      .read(libraryProvider.notifier)
-                      .toggleFavorite(serverId: serverId, entry: entry);
-                },
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFileList(
-    BuildContext context,
-    AppLocalizations strings,
-    BrowserState state,
-  ) {
-    final activeServerId = ref.watch(activeServerIdProvider);
-    return NotificationListener<ScrollNotification>(
-      onNotification: (notification) {
-        if (state.hasMore &&
-            !state.isLoadingMore &&
-            notification.metrics.extentAfter < 500) {
-          unawaited(ref.read(browserProvider.notifier).loadMore());
-        }
-        return false;
-      },
-      child: ListView.builder(
-        key: ValueKey<String>(
-          'mobile-list-${activeServerId ?? ''}-${state.path}-${state.isSearching}',
-        ),
-        padding: const EdgeInsets.fromLTRB(8, 6, 8, 84),
-        prototypeItem: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 3),
-          child: FileListTile(
-            entry: const FileEntry(
-              name: 'Sample',
-              path: '/Sample',
-              isDir: false,
-              size: 1024,
-              modifiedAt: 0,
-              fileType: FileType.other,
-            ),
-            strings: strings,
-            trailing: const SizedBox(width: 48, height: 48),
-          ),
-        ),
-        itemCount: state.entries.length + (state.hasMore ? 1 : 0),
-        itemBuilder: (itemContext, index) {
-          if (index >= state.entries.length) {
-            return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Center(
-                child: state.isLoadingMore
-                    ? const CircularProgressIndicator(strokeWidth: 2)
-                    : TextButton(
-                        onPressed: () =>
-                            ref.read(browserProvider.notifier).loadMore(),
-                        child: Text(strings.loadMore),
-                      ),
-              ),
-            );
-          }
-          final entry = state.entries[index];
-          final isSelected = _selectedPaths.contains(entry.path);
-          return GestureDetector(
-            onLongPress: () => setState(() {
-              if (isSelected) {
-                _selectedPaths.remove(entry.path);
-              } else {
-                _selectedPaths.add(entry.path);
-              }
-            }),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 3),
-              child: FileListTile(
-                entry: entry,
-                strings: strings,
-                selected: isSelected,
-                onTap: () {
-                  if (_selectedPaths.isNotEmpty) {
-                    setState(() {
-                      if (isSelected) {
-                        _selectedPaths.remove(entry.path);
-                      } else {
-                        _selectedPaths.add(entry.path);
-                      }
-                    });
-                  } else {
-                    _openEntry(this.context, entry);
-                  }
-                },
-                trailing: _selectedPaths.isNotEmpty
-                    ? SizedBox(
-                        width: 48,
-                        height: 48,
-                        child: Center(
-                          child: Icon(
-                            isSelected
-                                ? Icons.check_circle_rounded
-                                : Icons.radio_button_unchecked_rounded,
-                            size: 20,
-                            color: isSelected
-                                ? Theme.of(itemContext).colorScheme.primary
-                                : Theme.of(itemContext)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                          ),
-                        ),
-                      )
-                    : Builder(
-                        builder: (btnCtx) => IconButton(
-                          tooltip: strings.more,
-                          constraints: const BoxConstraints(
-                            minWidth: 48,
-                            minHeight: 48,
-                          ),
-                          icon: const Icon(Icons.more_vert_rounded, size: 20),
-                          onPressed: () {
-                            Offset? anchor;
-                            final box = btnCtx.findRenderObject();
-                            if (box is RenderBox) {
-                              anchor = box.localToGlobal(
-                                Offset(box.size.width, box.size.height),
-                              );
-                            }
-                            _openEntrySheet(
-                              this.context,
-                              strings,
-                              entry,
-                              anchorPosition: anchor,
-                            );
-                          },
-                        ),
-                      ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildPosterGrid(
-    BuildContext context,
-    AppLocalizations strings,
-    BrowserState state,
-  ) {
-    final activeServerId = ref.watch(activeServerIdProvider);
-    return NotificationListener<ScrollNotification>(
-      onNotification: (notification) {
-        if (state.hasMore &&
-            !state.isLoadingMore &&
-            notification.metrics.extentAfter < 600) {
-          unawaited(ref.read(browserProvider.notifier).loadMore());
-        }
-        return false;
-      },
-      child: LayoutBuilder(
-        builder: (layoutContext, constraints) {
-          // Adaptive column count across portrait phones (2), landscape phones (4),
-          // and tablets (3-5), with 2:3-friendly poster card aspect ratio (0.72).
-          final cols = ((constraints.maxWidth - 24 + 10) / (172 + 10))
-              .floor()
-              .clamp(2, 5);
-          return GridView.builder(
-            key: ValueKey<String>(
-              'mobile-grid-${activeServerId ?? ''}-${state.path}-${state.isSearching}',
-            ),
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 88),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: cols,
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 0.72,
-            ),
-            itemCount: state.entries.length + (state.hasMore ? 1 : 0),
-            itemBuilder: (itemContext, index) {
-              if (index >= state.entries.length) {
-                return Center(
-                  child: state.isLoadingMore
-                      ? const CircularProgressIndicator(strokeWidth: 2)
-                      : TextButton(
-                          onPressed: () =>
-                              ref.read(browserProvider.notifier).loadMore(),
-                          child: Text(strings.loadMore),
-                        ),
-                );
-              }
-              final entry = state.entries[index];
-              final isSelected = _selectedPaths.contains(entry.path);
-              final scheme = Theme.of(itemContext).colorScheme;
-              return Semantics(
-                selected: isSelected,
-                child: Material(
-                  color: isSelected
-                      ? scheme.primary.withValues(alpha: 0.14)
-                      : AppTheme.panelSurface(itemContext),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    onTap: () {
-                      if (_selectedPaths.isNotEmpty) {
-                        setState(() {
-                          if (isSelected) {
-                            _selectedPaths.remove(entry.path);
-                          } else {
-                            _selectedPaths.add(entry.path);
-                          }
-                        });
-                      } else {
-                        _openEntry(this.context, entry);
-                      }
-                    },
-                    onLongPress: () =>
-                        setState(() => _selectedPaths.add(entry.path)),
-                    child: Container(
-                      padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                        border: Border.all(
-                          color: isSelected
-                              ? scheme.primary
-                              : Theme.of(itemContext).colorScheme.outlineVariant
-                                    .withValues(alpha: 0.4),
-                          width: isSelected ? 1.5 : 1,
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(
-                                AppTheme.radiusSm,
-                              ),
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  EntryArtwork(entry: entry),
-                                  if (isSelected)
-                                    Positioned(
-                                      top: 4,
-                                      right: 4,
-                                      child: Container(
-                                        width: 22,
-                                        height: 22,
-                                        decoration: BoxDecoration(
-                                          color: scheme.primary,
-                                          shape: BoxShape.circle,
-                                          border: Border.all(
-                                            color: scheme.onPrimary,
-                                            width: 1.5,
-                                          ),
-                                        ),
-                                        child: Icon(
-                                          Icons.check_rounded,
-                                          size: 14,
-                                          color: scheme.onPrimary,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      entry.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(itemContext)
-                                          .textTheme
-                                          .bodySmall
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                    ),
-                                    Text(
-                                      entry.isDir
-                                          ? strings.folder
-                                          : formatFileSize(entry.size),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(itemContext)
-                                          .textTheme
-                                          .labelSmall
-                                          ?.copyWith(
-                                            color: scheme.onSurfaceVariant,
-                                          ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (_selectedPaths.isEmpty)
-                                Builder(
-                                  builder: (btnCtx) => IconButton(
-                                    tooltip: strings.actions,
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(
-                                      minWidth: 44,
-                                      minHeight: 44,
-                                    ),
-                                    style: IconButton.styleFrom(
-                                      tapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                    ),
-                                    visualDensity: VisualDensity.standard,
-                                    iconSize: 18,
-                                    onPressed: () {
-                                      final box =
-                                          btnCtx.findRenderObject()
-                                              as RenderBox?;
-                                      final anchor = box?.localToGlobal(
-                                        Offset(box.size.width, box.size.height),
-                                      );
-                                      _openEntrySheet(
-                                        this.context,
-                                        strings,
-                                        entry,
-                                        anchorPosition: anchor,
-                                      );
-                                    },
-                                    icon: Icon(
-                                      Icons.more_vert_rounded,
-                                      color: scheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            },
-          );
-        },
-      ),
-    );
-  }
-
-  void _openEntrySheet(
-    BuildContext context,
-    AppLocalizations strings,
-    FileEntry entry, {
-    Offset? anchorPosition,
-  }) {
-    unawaited(
-      showMobileEntryActionSheet(
-        context: context,
-        ref: ref,
-        strings: strings,
-        entry: entry,
-        anchorPosition: anchorPosition,
-        onOpen: () => _openEntry(context, entry),
-        onMove: () => unawaited(_promptMoveMobile(context, strings, entry)),
-        onCopyTo: () =>
-            unawaited(_promptMoveMobile(context, strings, entry, isCopy: true)),
-        onShare: entry.isDir
-            ? null
-            : () {
-                final sid = ref.read(activeServerIdProvider);
-                if (sid == null) return;
-                unawaited(
-                  showOrbisShareDialog(
-                    context: context,
-                    ref: ref,
-                    serverId: sid,
-                    entry: entry,
-                  ),
-                );
-              },
-        onRename: () => unawaited(_promptRenameMobile(context, strings, entry)),
-        onOpenExternally: () =>
-            unawaited(_openExternallyMobile(context, strings, entry)),
-        onDownload: () => unawaited(_enqueueDownload(entry)),
-      ),
-    );
-  }
-
-  void _openEntry(BuildContext context, FileEntry entry) {
-    if (!entry.isDir) {
-      ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
-    }
-    BrowserEntryActions.openEntry(
-      context,
-      ref,
-      entry,
-      onOpenEntry: widget.onOpenEntry,
-      onEnteredDir: () {
-        if (mounted) {
-          _exitSearchIfActive(reload: false);
-        }
-      },
-    );
-  }
-
-  void _showMobileActionSnackBar({
-    required ScaffoldMessengerState messenger,
-    required ProviderContainer container,
-    required String message,
-    UndoableFileAction? undoAction,
-  }) {
-    if (!messenger.mounted) return;
-    if (undoAction != null) {
-      showUndoableActionSnackBarWithMessenger(
-        messenger: messenger,
-        container: container,
-        message: message,
-        action: undoAction,
-        duration: kMobileUndoSnackBarDuration,
-        allowRedoOnUndo: true,
-      );
-      return;
-    }
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  Future<void> _pasteRemoteClipboardMobile() async {
-    if (_isPasting) return;
-    setState(() => _isPasting = true);
-    final undoNotifier = ref.read(fileUndoProvider.notifier);
-    final repo = ref.read(coreRepositoryProvider);
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final container = messenger != null
-        ? ProviderScope.containerOf(messenger.context, listen: false)
-        : null;
-    try {
-      await BrowserEntryActions.pasteClipboardWithConflictResolution(
-        context,
-        ref,
-        openTransferDrawer: false,
-        suppressSuccessToast: true,
-        onTransferSucceeded:
-            ({
-              required srcServerId,
-              required dstServerId,
-              required dstDir,
-              required isMove,
-              required outcome,
-            }) async {
-              final undoAction = await recordUndoableFileTransferWith(
-                undoNotifier: undoNotifier,
-                repo: repo,
-                srcServerId: srcServerId,
-                dstServerId: dstServerId,
-                dstDir: dstDir,
-                isMove: isMove,
-                outcome: outcome,
-              );
-              if (outcome.hasError ||
-                  messenger == null ||
-                  !messenger.mounted ||
-                  container == null) {
-                return;
-              }
-              final liveStrings = container.read(appLocalizationsProvider);
-              final crossSite = srcServerId != dstServerId;
-              final message = crossSite || outcome.queuedTasks > 0
-                  ? liveStrings.queuedItemSForTransfer(outcome.executedCount)
-                  : isMove
-                  ? liveStrings.movedItemSHere(outcome.executedCount)
-                  : liveStrings.copiedItemSHere(outcome.executedCount);
-              _showMobileActionSnackBar(
-                messenger: messenger,
-                container: container,
-                message: message,
-                undoAction: undoAction,
-              );
-            },
-      );
-    } finally {
-      if (mounted) {
-        setState(() => _isPasting = false);
-      }
-    }
-  }
-
-  Future<void> _enqueueDownload(FileEntry entry) =>
-      _downloadEntries(<FileEntry>[entry]);
-
-  Future<void> _downloadEntries(List<FileEntry> entries) =>
-      BrowserEntryActions.downloadEntries(
-        context,
-        ref,
-        entries: entries,
-        fallbackSrcDir: ref.read(browserProvider).path,
-        isMobileOverride: true,
-      );
-
-  Future<void> _promptUploadMobile(BuildContext context) =>
-      BrowserEntryActions.promptUpload(
-        context,
-        ref,
-        currentDir: ref.read(browserProvider).path,
-      );
-
-  Future<void> _promptNewFolder(
-    BuildContext context,
-    AppLocalizations strings,
-  ) async {
-    final undoNotifier = ref.read(fileUndoProvider.notifier);
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final container = messenger != null
-        ? ProviderScope.containerOf(messenger.context, listen: false)
-        : null;
-    final created = await BrowserEntryActions.promptNewFolder(
-      context,
-      ref,
-      checkExistenceBeforeCreate: true,
-    );
-    if (created == null) return;
-    if (!created.existedBefore &&
-        BrowserEntryActions.isSingleSegmentFolderName(created.folderName)) {
-      final action = undoNotifier.recordCreateFolder(
-        serverId: created.serverId,
-        parentDir: created.parentDir,
-        folderName: created.folderName,
-      );
-      if (messenger == null || !messenger.mounted || container == null) return;
-      final liveStrings = container.read(appLocalizationsProvider);
-      _showMobileActionSnackBar(
-        messenger: messenger,
-        container: container,
-        message: liveStrings.createdFolderToast(created.folderName),
-        undoAction: action,
-      );
-    } else {
-      undoNotifier.notifyDirectoryMutation(
-        serverId: created.serverId,
-        affectedDirs: <String>[created.parentDir],
-      );
-    }
-  }
-
-  Future<void> _promptRenameMobile(
-    BuildContext context,
-    AppLocalizations strings,
-    FileEntry entry,
-  ) async {
-    final undoNotifier = ref.read(fileUndoProvider.notifier);
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final container = messenger != null
-        ? ProviderScope.containerOf(messenger.context, listen: false)
-        : null;
-    final renamed = await BrowserEntryActions.promptRename(context, ref, entry);
-    if (renamed == null) return;
-    final action = undoNotifier.recordRename(
-      serverId: renamed.serverId,
-      parentDir: renamed.parentDir,
-      oldName: renamed.oldName,
-      newName: renamed.newName,
-    );
-    if (messenger == null || !messenger.mounted || container == null) return;
-    final liveStrings = container.read(appLocalizationsProvider);
-    _showMobileActionSnackBar(
-      messenger: messenger,
-      container: container,
-      message: liveStrings.renamedItemToast(renamed.newName),
-      undoAction: action,
-    );
-  }
-
-  Widget _buildAllFilesPermissionCard(
-    BuildContext context,
-    AppLocalizations strings,
-    List<LocalRootEntry> roots,
-  ) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: (constraints.maxHeight - 48).clamp(
-                0.0,
-                double.infinity,
-              ),
-            ),
-            child: Center(
-              child: AppTheme.frostedPanel(
-                context,
-                borderRadius: AppTheme.radiusXl,
-                elevated: true,
-                child: Padding(
-                  padding: const EdgeInsets.all(22),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.folder_special_rounded,
-                        size: 48,
-                        color: scheme.primary,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        strings.allFilesAccessRequired,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        strings.grantFullLocalStorageAccess,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      FilledButton.icon(
-                        onPressed: () async {
-                          final granted = await ref
-                              .read(allFilesPermissionProvider.notifier)
-                              .request();
-                          if (granted && mounted) {
-                            final freshRoots = ref.read(localRootsProvider);
-                            final target = freshRoots.isNotEmpty
-                                ? freshRoots.first.path
-                                : (roots.isNotEmpty ? roots.first.path : '/');
-                            unawaited(
-                              ref
-                                  .read(browserProvider.notifier)
-                                  .navigateTo(
-                                    target,
-                                    replaceCurrentListing: true,
-                                  ),
-                            );
-                          }
-                        },
-                        icon: const Icon(
-                          Icons.verified_user_outlined,
-                          size: 18,
-                        ),
-                        label: Text(strings.grantAllFilesAccess),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Future<void> _promptMoveMobile(
-    BuildContext context,
-    AppLocalizations strings,
-    FileEntry entry, {
-    bool isCopy = false,
-  }) {
-    final undoNotifier = ref.read(fileUndoProvider.notifier);
-    final repo = ref.read(coreRepositoryProvider);
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final container = messenger != null
-        ? ProviderScope.containerOf(messenger.context, listen: false)
-        : null;
-    return BrowserEntryActions.promptMoveOrCopy(
-      context,
-      ref,
-      targets: <FileEntry>[entry],
-      isCopy: isCopy,
-      suppressSuccessToast: true,
-      onTransferSucceeded:
-          ({
-            required srcServerId,
-            required dstServerId,
-            required dstServerName,
-            required dstDir,
-            required isMove,
-            required outcome,
-          }) async {
-            final undoAction = await recordUndoableFileTransferWith(
-              undoNotifier: undoNotifier,
-              repo: repo,
-              srcServerId: srcServerId,
-              dstServerId: dstServerId,
-              dstDir: dstDir,
-              isMove: isMove,
-              outcome: outcome,
-            );
-            if (outcome.hasError ||
-                messenger == null ||
-                !messenger.mounted ||
-                container == null) {
-              return;
-            }
-            final liveStrings = container.read(appLocalizationsProvider);
-            final message = outcome.queuedTasks > 0
-                ? liveStrings.queuedTransferS(
-                    outcome.queuedTasks,
-                    dstServerName,
-                  )
-                : isMove
-                ? liveStrings.movedItemSTo(
-                    outcome.executedCount,
-                    dstServerName,
-                    dstDir,
-                  )
-                : liveStrings.copiedItemSTo(
-                    outcome.executedCount,
-                    dstServerName,
-                    dstDir,
-                  );
-            _showMobileActionSnackBar(
-              messenger: messenger,
-              container: container,
-              message: message,
-              undoAction: undoAction,
-            );
-          },
-    );
-  }
-
-  Future<void> _openExternallyMobile(
-    BuildContext context,
-    AppLocalizations strings,
-    FileEntry entry,
-  ) => BrowserEntryActions.openExternally(context, ref, entry);
 }

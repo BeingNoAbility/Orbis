@@ -150,10 +150,12 @@ class SharedFavoritesList extends ConsumerWidget {
           },
           trailing: IconButton(
             tooltip: strings.removeFavorite,
-            icon: const Icon(
+            icon: Icon(
               Icons.star_rounded,
               size: 20,
-              color: Color(0xFFE5A42B),
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? OrbisPalettes.warningDark
+                  : OrbisPalettes.warningLight,
             ),
             onPressed: () => ref
                 .read(libraryProvider.notifier)

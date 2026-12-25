@@ -1,10 +1,23 @@
-part of '../tv_shell.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/providers/library_provider.dart';
+import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/core/tv/tv_focus_kit.dart';
+import 'package:orbis/features/browser/shells/tv_directory_helpers.dart';
+import 'package:orbis/features/browser/widgets/entry_artwork.dart';
+import 'package:orbis/features/browser/widgets/file_list_tile.dart';
+import 'package:orbis/features/browser/widgets/library_lists.dart';
+import 'package:orbis/l10n/app_localizations.dart';
+import 'package:orbis/src/rust/models.dart';
+import 'package:path/path.dart' as p;
 
-class _TvHeroBanner extends StatelessWidget {
-  const _TvHeroBanner({
+/// Focused item spotlight banner displayed above the 10-foot TV poster grid.
+class TvHeroBanner extends StatelessWidget {
+  /// Creates the TV hero banner.
+  const TvHeroBanner({
     required this.entry,
     required this.l10n,
     this.fallbackCoverPath,
+    super.key,
   });
 
   final FileEntry entry;
@@ -27,8 +40,8 @@ class _TvHeroBanner extends StatelessWidget {
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
           colors: <Color>[
-            const Color(0xFF17253F).withValues(alpha: 0.92),
-            const Color(0xFF101829).withValues(alpha: 0.88),
+            TvPalette.cardFocused.withValues(alpha: 0.92),
+            TvPalette.surface.withValues(alpha: 0.88),
           ],
         ),
         borderRadius: BorderRadius.circular(20),
@@ -82,7 +95,7 @@ class _TvHeroBanner extends StatelessWidget {
                       child: Text(
                         typeBadge,
                         style: const TextStyle(
-                          color: Colors.white70,
+                          color: TvPalette.textSecondary,
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
                           letterSpacing: 0.6,
@@ -98,7 +111,7 @@ class _TvHeroBanner extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: Colors.white60,
+                          color: TvPalette.textMuted,
                           fontSize: 14,
                         ),
                       ),
@@ -123,13 +136,13 @@ class _TvHeroBanner extends StatelessWidget {
                       ? Icons.folder_open_rounded
                       : Icons.play_arrow_rounded,
                   size: 18,
-                  color: const Color(0xFF07111F),
+                  color: TvPalette.canvas,
                 ),
                 const SizedBox(width: 6),
                 Text(
                   actionText,
                   style: const TextStyle(
-                    color: Color(0xFF07111F),
+                    color: TvPalette.canvas,
                     fontSize: 14,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.4,
@@ -144,8 +157,10 @@ class _TvHeroBanner extends StatelessWidget {
   }
 }
 
-class _TvHeaderPill extends StatelessWidget {
-  const _TvHeaderPill({
+/// D-pad focusable pill button used in the 10-foot TV header and empty/error states.
+class TvHeaderPill extends StatelessWidget {
+  /// Creates a TV header pill.
+  const TvHeaderPill({
     required this.icon,
     required this.label,
     required this.onPressed,
@@ -156,6 +171,7 @@ class _TvHeaderPill extends StatelessWidget {
     this.compact = false,
     this.autofocus = false,
     this.maxLabelWidth = 120,
+    super.key,
   });
 
   final IconData icon;
@@ -200,7 +216,7 @@ class _TvHeaderPill extends StatelessWidget {
           Icon(
             icon,
             size: 18,
-            color: focused ? AppTheme.focusRing : Colors.white70,
+            color: focused ? AppTheme.focusRing : TvPalette.textSecondary,
           ),
           if (label.isNotEmpty) ...[
             const SizedBox(width: 7),
@@ -215,7 +231,7 @@ class _TvHeaderPill extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
-                    color: focused ? Colors.white : Colors.white70,
+                    color: focused ? Colors.white : TvPalette.textSecondary,
                   ),
                 ),
               ),
@@ -227,8 +243,10 @@ class _TvHeaderPill extends StatelessWidget {
   }
 }
 
-class _TvCard extends StatelessWidget {
-  const _TvCard({
+/// 10-foot TV poster card for files and directories.
+class TvCard extends StatelessWidget {
+  /// Creates a TV poster card.
+  const TvCard({
     required this.entry,
     required this.l10n,
     required this.onSelect,
@@ -238,6 +256,7 @@ class _TvCard extends StatelessWidget {
     this.focusNode,
     this.fallbackCoverPath,
     this.onDirectionalKey,
+    super.key,
   });
 
   final FileEntry entry;
@@ -258,8 +277,8 @@ class _TvCard extends StatelessWidget {
       borderRadius: 18,
       borderWidth: 2.2,
       padding: const EdgeInsets.all(10),
-      backgroundColor: const Color(0xFF111827).withValues(alpha: 0.9),
-      focusedBackgroundColor: const Color(0xFF1A2842),
+      backgroundColor: CinemaPalette.overlaySurface.withValues(alpha: 0.9),
+      focusedBackgroundColor: TvPalette.cardFocused,
       borderColor: Colors.white.withValues(alpha: 0.09),
       focusedBorderColor: AppTheme.focusRing,
       onFocusChange: (focused) {
@@ -290,16 +309,18 @@ class _TvCard extends StatelessWidget {
                     child: Container(
                       padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF0A101D).withValues(alpha: 0.82),
+                        color: TvPalette.canvasDeep.withValues(alpha: 0.82),
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(
-                          color: const Color(0xFFF5B731).withValues(alpha: 0.6),
+                          color: OrbisPalettes.warningDark.withValues(
+                            alpha: 0.6,
+                          ),
                         ),
                       ),
                       child: const Icon(
                         Icons.star_rounded,
                         size: 14,
-                        color: Color(0xFFF5B731),
+                        color: OrbisPalettes.warningDark,
                       ),
                     ),
                   ),
@@ -307,7 +328,7 @@ class _TvCard extends StatelessWidget {
                   Positioned(
                     right: 6,
                     bottom: 6,
-                    child: _TvExtensionBadge(name: entry.name),
+                    child: TvExtensionBadge(name: entry.name),
                   ),
               ],
             ),
@@ -337,7 +358,7 @@ class _TvCard extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.labelSmall?.copyWith(
-                color: focused ? Colors.white70 : Colors.white54,
+                color: focused ? TvPalette.textSecondary : TvPalette.textMuted,
                 fontSize: 12,
               ),
             ),
@@ -348,8 +369,10 @@ class _TvCard extends StatelessWidget {
   }
 }
 
-class _TvAlphabetStrip extends StatelessWidget {
-  const _TvAlphabetStrip({
+/// Natural Pinyin/Romaji `ALL`, `#`, `A`..`Z` quick-filter chip strip.
+class TvAlphabetStrip extends StatelessWidget {
+  /// Creates the alphabet quick-filter strip.
+  const TvAlphabetStrip({
     required this.selectedBucket,
     required this.populatedBuckets,
     required this.hasMore,
@@ -358,6 +381,7 @@ class _TvAlphabetStrip extends StatelessWidget {
     required this.onSelect,
     required this.onMoveUp,
     required this.onMoveDown,
+    super.key,
   });
 
   final String selectedBucket;
@@ -385,71 +409,70 @@ class _TvAlphabetStrip extends StatelessWidget {
             children: <Widget>[
               for (var index = 0; index < kTvJumpBuckets.length; index++) ...[
                 if (index > 0) const SizedBox(width: 6),
-                Builder(
-                  builder: (context) {
-                    final bucket = kTvJumpBuckets[index];
-                    final selected = selectedBucket == bucket;
-                    final isEmptyBucket =
-                        bucket != 'ALL' &&
-                        !selected &&
-                        !hasMore &&
-                        populatedBuckets.isNotEmpty &&
-                        !populatedBuckets.contains(bucket);
-                    return TvFocusableSurface(
-                      focusNode: nodes[index],
-                      enabled: !isEmptyBucket,
-                      height: 36,
-                      borderRadius: 10,
-                      borderWidth: 2,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      backgroundColor: selected
-                          ? AppTheme.focusRing
-                          : isEmptyBucket
-                          ? Colors.white.withValues(alpha: 0.025)
-                          : Colors.white.withValues(alpha: 0.06),
-                      focusedBackgroundColor: selected
-                          ? AppTheme.focusRing
-                          : AppTheme.focusRing.withValues(alpha: 0.24),
-                      borderColor: selected
-                          ? AppTheme.focusRing
-                          : isEmptyBucket
-                          ? Colors.white.withValues(alpha: 0.05)
-                          : Colors.white.withValues(alpha: 0.12),
-                      focusedBorderColor: Colors.white,
-                      onPressed: isEmptyBucket ? null : () => onSelect(bucket),
-                      onDirectionalKey: (event) =>
-                          TvLinearFocusHelper.handleRowKey(
-                            event,
-                            current: nodes[index],
-                            nodes: nodes,
-                            onMoveUp: onMoveUp,
-                            onMoveDown: onMoveDown,
-                            clampHorizontal: true,
-                            clampUp: true,
-                            clampDown: true,
-                          ),
-                      builder: (context, focused) => Center(
-                        child: Text(
-                          _labelFor(bucket),
-                          style: TextStyle(
-                            color: selected
-                                ? const Color(0xFF07111F)
-                                : focused
-                                ? Colors.white
-                                : isEmptyBucket
-                                ? Colors.white30
-                                : Colors.white70,
-                            fontSize: 13,
-                            // Constant font weight prevents horizontal reflow across A-Z chips on focus.
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
+                _buildBucketChip(index),
               ],
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBucketChip(int index) {
+    final bucket = kTvJumpBuckets[index];
+    final selected = selectedBucket == bucket;
+    final isEmptyBucket =
+        bucket != 'ALL' &&
+        !selected &&
+        !hasMore &&
+        populatedBuckets.isNotEmpty &&
+        !populatedBuckets.contains(bucket);
+    return TvFocusableSurface(
+      focusNode: nodes[index],
+      enabled: !isEmptyBucket,
+      height: 36,
+      borderRadius: 10,
+      borderWidth: 2,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      backgroundColor: selected
+          ? AppTheme.focusRing
+          : isEmptyBucket
+          ? Colors.white.withValues(alpha: 0.025)
+          : Colors.white.withValues(alpha: 0.06),
+      focusedBackgroundColor: selected
+          ? AppTheme.focusRing
+          : AppTheme.focusRing.withValues(alpha: 0.24),
+      borderColor: selected
+          ? AppTheme.focusRing
+          : isEmptyBucket
+          ? Colors.white.withValues(alpha: 0.05)
+          : Colors.white.withValues(alpha: 0.12),
+      focusedBorderColor: Colors.white,
+      onPressed: isEmptyBucket ? null : () => onSelect(bucket),
+      onDirectionalKey: (event) => TvLinearFocusHelper.handleRowKey(
+        event,
+        current: nodes[index],
+        nodes: nodes,
+        onMoveUp: onMoveUp,
+        onMoveDown: onMoveDown,
+        clampHorizontal: true,
+        clampUp: true,
+        clampDown: true,
+      ),
+      builder: (context, focused) => Center(
+        child: Text(
+          _labelFor(bucket),
+          style: TextStyle(
+            color: selected
+                ? TvPalette.canvas
+                : focused
+                ? Colors.white
+                : isEmptyBucket
+                ? TvPalette.textMuted.withValues(alpha: 0.48)
+                : TvPalette.textSecondary,
+            fontSize: 13,
+            // Constant font weight prevents horizontal reflow across A-Z chips on focus.
+            fontWeight: FontWeight.w700,
           ),
         ),
       ),
@@ -460,8 +483,9 @@ class _TvAlphabetStrip extends StatelessWidget {
 /// Unified compact horizontal Home shelf displayed on TV root combining
 /// "Continue Watching" and "Favorites" into a single height-safe row so 540dp
 /// TVs preserve full poster grid space.
-class _TvHomeShelf extends StatelessWidget {
-  const _TvHomeShelf({
+class TvHomeShelf extends StatelessWidget {
+  /// Creates the TV home shelf.
+  const TvHomeShelf({
     required this.continueItems,
     required this.favoriteItems,
     required this.servers,
@@ -471,6 +495,7 @@ class _TvHomeShelf extends StatelessWidget {
     required this.onMoveDown,
     required this.onSelectContinue,
     required this.onSelectFavorite,
+    super.key,
   });
 
   final List<PlaybackProgress> continueItems;
@@ -503,7 +528,7 @@ class _TvHomeShelf extends StatelessWidget {
     final headerIcon = hasContinue ? Icons.history_rounded : Icons.star_rounded;
     final headerIconColor = hasContinue
         ? AppTheme.focusRing
-        : const Color(0xFFF5B731);
+        : OrbisPalettes.warningDark;
     final totalCount = continueItems.length + favoriteItems.length;
 
     return Column(
@@ -537,196 +562,10 @@ class _TvHomeShelf extends StatelessWidget {
               itemBuilder: (context, index) {
                 final node = index < nodes.length ? nodes[index] : null;
                 if (index < continueItems.length) {
-                  final item = continueItems[index];
-                  final title = p.posix.basename(item.remotePath);
-                  final posMs = item.positionMs.toInt();
-                  final durMs = item.durationMs.toInt();
-                  final ratio = durMs > 0
-                      ? (posMs / durMs).clamp(0.0, 1.0)
-                      : 0.0;
-                  return SizedBox(
-                    width: 248,
-                    child: TvFocusableSurface(
-                      focusNode: node,
-                      borderRadius: 14,
-                      borderWidth: 2,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      backgroundColor: const Color(0xFF131D30),
-                      focusedBackgroundColor: const Color(0xFF1C2D4A),
-                      borderColor: Colors.white.withValues(alpha: 0.12),
-                      focusedBorderColor: Colors.white,
-                      onDirectionalKey: node == null
-                          ? null
-                          : (event) => TvLinearFocusHelper.handleRowKey(
-                              event,
-                              current: node,
-                              nodes: nodes,
-                              onMoveUp: onMoveUp,
-                              onMoveDown: onMoveDown,
-                              clampHorizontal: true,
-                              clampUp: true,
-                              clampDown: true,
-                            ),
-                      onPressed: () => onSelectContinue(item),
-                      builder: (context, focused) => Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.play_circle_fill_rounded,
-                                size: 16,
-                                color: focused
-                                    ? Colors.white
-                                    : AppTheme.focusRing,
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(999),
-                                  child: LinearProgressIndicator(
-                                    value: ratio,
-                                    minHeight: 4,
-                                    backgroundColor: Colors.white.withValues(
-                                      alpha: 0.14,
-                                    ),
-                                    color: AppTheme.focusRing,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                durMs > 0
-                                    ? '${_formatPos(posMs)} / ${_formatPos(durMs)}'
-                                    : _formatPos(posMs),
-                                style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
+                  return _buildContinueCard(continueItems[index], node);
                 }
-
                 final fav = favoriteItems[index - continueItems.length];
-                final siteName = resolveLibrarySiteLabel(
-                  servers,
-                  fav.serverId,
-                  l10n: l10n,
-                  compactLocal: true,
-                );
-                return SizedBox(
-                  width: 232,
-                  child: TvFocusableSurface(
-                    focusNode: node,
-                    borderRadius: 14,
-                    borderWidth: 2,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    backgroundColor: const Color(0xFF151E30),
-                    focusedBackgroundColor: const Color(0xFF1F2F4C),
-                    borderColor: const Color(0xFFF5B731)
-                        .withValues(alpha: 0.24),
-                    focusedBorderColor: Colors.white,
-                    onDirectionalKey: node == null
-                        ? null
-                        : (event) => TvLinearFocusHelper.handleRowKey(
-                            event,
-                            current: node,
-                            nodes: nodes,
-                            onMoveUp: onMoveUp,
-                            onMoveDown: onMoveDown,
-                            clampHorizontal: true,
-                            clampUp: true,
-                            clampDown: true,
-                          ),
-                    onPressed: () => onSelectFavorite(fav),
-                    builder: (context, focused) => Row(
-                      children: [
-                        SizedBox(
-                          width: 34,
-                          height: 46,
-                          child: EntryArtwork(
-                            entry: fav.toFileEntry(),
-                            serverId: fav.serverId,
-                            borderRadius: 8,
-                            iconSize: 20,
-                            darkFallback: true,
-                            focused: focused,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Row(
-                                children: [
-                                  const Icon(
-                                    Icons.star_rounded,
-                                    size: 14,
-                                    color: Color(0xFFF5B731),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Expanded(
-                                    child: Text(
-                                      fav.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                servers.length > 1 ? siteName : fav.path,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white60,
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
+                return _buildFavoriteCard(fav, node);
               },
             ),
           ),
@@ -734,12 +573,192 @@ class _TvHomeShelf extends StatelessWidget {
       ],
     );
   }
+
+  Widget _buildContinueCard(PlaybackProgress item, FocusNode? node) {
+    final title = p.posix.basename(item.remotePath);
+    final posMs = item.positionMs.toInt();
+    final durMs = item.durationMs.toInt();
+    final ratio = durMs > 0 ? (posMs / durMs).clamp(0.0, 1.0) : 0.0;
+    return SizedBox(
+      width: 248,
+      child: TvFocusableSurface(
+        focusNode: node,
+        borderRadius: 14,
+        borderWidth: 2,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        backgroundColor: TvPalette.cardElevated,
+        focusedBackgroundColor: TvPalette.fieldFocusedSurface,
+        borderColor: Colors.white.withValues(alpha: 0.12),
+        focusedBorderColor: Colors.white,
+        onDirectionalKey: node == null
+            ? null
+            : (event) => TvLinearFocusHelper.handleRowKey(
+                event,
+                current: node,
+                nodes: nodes,
+                onMoveUp: onMoveUp,
+                onMoveDown: onMoveDown,
+                clampHorizontal: true,
+                clampUp: true,
+                clampDown: true,
+              ),
+        onPressed: () => onSelectContinue(item),
+        builder: (context, focused) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.play_circle_fill_rounded,
+                  size: 16,
+                  color: focused ? Colors.white : AppTheme.focusRing,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: LinearProgressIndicator(
+                      value: ratio,
+                      minHeight: 4,
+                      backgroundColor: Colors.white.withValues(alpha: 0.14),
+                      color: AppTheme.focusRing,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  durMs > 0
+                      ? '${_formatPos(posMs)} / ${_formatPos(durMs)}'
+                      : _formatPos(posMs),
+                  style: const TextStyle(
+                    color: TvPalette.textSecondary,
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFavoriteCard(FavoriteItem fav, FocusNode? node) {
+    final siteName = resolveLibrarySiteLabel(
+      servers,
+      fav.serverId,
+      l10n: l10n,
+      compactLocal: true,
+    );
+    return SizedBox(
+      width: 232,
+      child: TvFocusableSurface(
+        focusNode: node,
+        borderRadius: 14,
+        borderWidth: 2,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        backgroundColor: TvPalette.cardElevated,
+        focusedBackgroundColor: TvPalette.fieldFocusedSurface,
+        borderColor: OrbisPalettes.warningDark.withValues(alpha: 0.24),
+        focusedBorderColor: Colors.white,
+        onDirectionalKey: node == null
+            ? null
+            : (event) => TvLinearFocusHelper.handleRowKey(
+                event,
+                current: node,
+                nodes: nodes,
+                onMoveUp: onMoveUp,
+                onMoveDown: onMoveDown,
+                clampHorizontal: true,
+                clampUp: true,
+                clampDown: true,
+              ),
+        onPressed: () => onSelectFavorite(fav),
+        builder: (context, focused) => Row(
+          children: [
+            SizedBox(
+              width: 34,
+              height: 46,
+              child: EntryArtwork(
+                entry: fav.toFileEntry(),
+                serverId: fav.serverId,
+                borderRadius: 8,
+                iconSize: 20,
+                darkFallback: true,
+                focused: focused,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.star_rounded,
+                        size: 14,
+                        color: OrbisPalettes.warningDark,
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          fav.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    servers.length > 1 ? siteName : fav.path,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: TvPalette.textMuted,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// Compact uppercase extension badge overlaid on TV file cards so long
 /// identical filenames (e.g. `.mkv` vs `.ass`) are unmistakable from 10 feet.
-class _TvExtensionBadge extends StatelessWidget {
-  const _TvExtensionBadge({required this.name});
+class TvExtensionBadge extends StatelessWidget {
+  /// Creates an extension badge.
+  const TvExtensionBadge({required this.name, super.key});
 
   final String name;
 
@@ -752,7 +771,7 @@ class _TvExtensionBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: const Color(0xCC070C16),
+        color: TvPalette.canvas.withValues(alpha: 0.8),
         borderRadius: BorderRadius.circular(6),
         border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
       ),

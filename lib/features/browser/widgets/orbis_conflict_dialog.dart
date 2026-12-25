@@ -94,57 +94,6 @@ class _OrbisConflictDialogState extends State<_OrbisConflictDialog> {
     final remaining = widget.totalConflicts - widget.currentIndex;
     final canOverwrite = !c.isSameLocation;
 
-    Widget buildMetaCard({
-      required String heading,
-      required bool isDir,
-      required int size,
-      required int modifiedAt,
-      required IconData icon,
-      required Color accent,
-    }) {
-      return Expanded(
-        child: Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: AppTheme.panelSurface(context).withValues(alpha: 0.78),
-            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            border: Border.all(color: AppTheme.hairline(context)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(icon, size: 15, color: accent),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      heading,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: accent,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                _formatMeta(isDir, size, modifiedAt),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurface,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
     return OrbisFrostedDialog(
       maxWidth: 540,
       maxHeight: 520,
@@ -153,280 +102,336 @@ class _OrbisConflictDialogState extends State<_OrbisConflictDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Header
-          Container(
-            padding: const EdgeInsets.fromLTRB(20, 16, 12, 14),
-            decoration: BoxDecoration(
-              color: AppTheme.chromeSurface(
-                context,
-                lightAlpha: 0.62,
-                darkAlpha: 0.58,
-              ),
-              border: Border(
-                bottom: BorderSide(color: AppTheme.hairline(context)),
-              ),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: scheme.errorContainer.withValues(alpha: 0.65),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(
-                    Icons.file_copy_rounded,
-                    size: 19,
-                    color: scheme.onErrorContainer,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        l10n.conflictDialogTitle(
-                          widget.currentIndex,
-                          widget.totalConflicts,
-                        ),
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      Text(
-                        l10n.conflictExistsSubtitle(c.name),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: widget.strings.cancel,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.close_rounded, size: 19),
-                ),
-              ],
-            ),
-          ),
-
-          // Body
+          _buildHeader(context, theme, scheme, l10n, c),
           Flexible(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      buildMetaCard(
-                        heading: l10n.conflictSourceLabel,
-                        isDir: c.srcIsDir,
-                        size: c.srcSize,
-                        modifiedAt: c.srcModifiedAt,
-                        icon: c.srcIsDir
-                            ? Icons.folder_rounded
-                            : Icons.insert_drive_file_outlined,
-                        accent: scheme.primary,
-                      ),
-                      const SizedBox(width: 10),
-                      buildMetaCard(
-                        heading: l10n.conflictExistingLabel,
-                        isDir: c.dstIsDir,
-                        size: c.dstSize,
-                        modifiedAt: c.dstModifiedAt,
-                        icon: c.dstIsDir
-                            ? Icons.folder_rounded
-                            : Icons.insert_drive_file_outlined,
-                        accent: scheme.secondary,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 9,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.primary.withValues(alpha: 0.10),
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                      border: Border.all(
-                        color: scheme.primary.withValues(alpha: 0.25),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.drive_file_rename_outline_rounded,
-                          size: 16,
-                          color: scheme.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            l10n.conflictKeepBothPreview(c.suggestedRename),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: scheme.onSurface,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (c.isSameLocation) ...[
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHighest.withValues(
-                          alpha: 0.55,
-                        ),
-                        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.info_outline_rounded,
-                            size: 16,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              l10n.conflictSameLocationHint,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ] else if (c.dstIsDir) ...[
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: scheme.errorContainer.withValues(alpha: 0.65),
-                        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.warning_amber_rounded,
-                            size: 16,
-                            color: scheme.onErrorContainer,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              l10n.conflictFolderOverwriteWarn,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onErrorContainer,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  if (remaining > 0) ...[
-                    const SizedBox(height: 10),
-                    MergeSemantics(
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-                        onTap: () => setState(() => _applyToAll = !_applyToAll),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Row(
-                            children: [
-                              ExcludeFocus(
-                                child: Checkbox(
-                                  value: _applyToAll,
-                                  onChanged: (v) =>
-                                      setState(() => _applyToAll = v ?? false),
-                                ),
-                              ),
-                              Expanded(
-                                child: Text(
-                                  l10n.conflictApplyToRemaining(remaining),
-                                  style: theme.textTheme.bodySmall,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+            child: _buildBody(context, theme, scheme, l10n, c, remaining),
+          ),
+          _buildFooter(context, scheme, l10n, c, canOverwrite),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeader(
+    BuildContext context,
+    ThemeData theme,
+    ColorScheme scheme,
+    AppLocalizations l10n,
+    TransferConflictInfo c,
+  ) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 16, 12, 14),
+      decoration: BoxDecoration(
+        color: AppTheme.chromeSurface(
+          context,
+          lightAlpha: 0.62,
+          darkAlpha: 0.58,
+        ),
+        border: Border(bottom: BorderSide(color: AppTheme.hairline(context))),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: scheme.errorContainer.withValues(alpha: 0.65),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              Icons.file_copy_rounded,
+              size: 19,
+              color: scheme.onErrorContainer,
             ),
           ),
-
-          // Footer actions
-          Container(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-            decoration: BoxDecoration(
-              color: AppTheme.chromeSurface(
-                context,
-                lightAlpha: 0.54,
-                darkAlpha: 0.54,
-              ),
-              border: Border(
-                top: BorderSide(color: AppTheme.hairline(context)),
-              ),
-            ),
-            child: Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 8,
-              runSpacing: 8,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: Text(widget.strings.cancel),
+                Text(
+                  l10n.conflictDialogTitle(
+                    widget.currentIndex,
+                    widget.totalConflicts,
+                  ),
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-                OutlinedButton(
-                  onPressed: () => _choose(ConflictAction.skip),
-                  child: Text(l10n.skip),
-                ),
-                FilledButton.tonal(
-                  onPressed: () => _choose(ConflictAction.keepBoth),
-                  child: Text(l10n.conflictKeepBoth),
-                ),
-                FilledButton(
-                  style: c.dstIsDir && canOverwrite
-                      ? FilledButton.styleFrom(
-                          backgroundColor: scheme.error,
-                          foregroundColor: scheme.onError,
-                        )
-                      : null,
-                  onPressed: canOverwrite
-                      ? () => _choose(ConflictAction.overwrite)
-                      : null,
-                  child: Text(
-                    c.dstIsDir
-                        ? l10n.conflictReplaceFolder
-                        : l10n.conflictOverwrite,
+                Text(
+                  l10n.conflictExistsSubtitle(c.name),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
               ],
+            ),
+          ),
+          IconButton(
+            tooltip: widget.strings.cancel,
+            visualDensity: VisualDensity.compact,
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.close_rounded, size: 19),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMetaCard(
+    BuildContext context, {
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required String heading,
+    required bool isDir,
+    required int size,
+    required int modifiedAt,
+    required IconData icon,
+    required Color accent,
+  }) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppTheme.panelSurface(context).withValues(alpha: 0.78),
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          border: Border.all(color: AppTheme.hairline(context)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 15, color: accent),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    heading,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: accent,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _formatMeta(isDir, size, modifiedAt),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurface,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody(
+    BuildContext context,
+    ThemeData theme,
+    ColorScheme scheme,
+    AppLocalizations l10n,
+    TransferConflictInfo c,
+    int remaining,
+  ) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              _buildMetaCard(
+                context,
+                theme: theme,
+                scheme: scheme,
+                heading: l10n.conflictSourceLabel,
+                isDir: c.srcIsDir,
+                size: c.srcSize,
+                modifiedAt: c.srcModifiedAt,
+                icon: c.srcIsDir
+                    ? Icons.folder_rounded
+                    : Icons.insert_drive_file_outlined,
+                accent: scheme.primary,
+              ),
+              const SizedBox(width: 10),
+              _buildMetaCard(
+                context,
+                theme: theme,
+                scheme: scheme,
+                heading: l10n.conflictExistingLabel,
+                isDir: c.dstIsDir,
+                size: c.dstSize,
+                modifiedAt: c.dstModifiedAt,
+                icon: c.dstIsDir
+                    ? Icons.folder_rounded
+                    : Icons.insert_drive_file_outlined,
+                accent: scheme.secondary,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _buildNoticeCard(
+            backgroundColor: scheme.primary.withValues(alpha: 0.10),
+            borderColor: scheme.primary.withValues(alpha: 0.25),
+            icon: Icons.drive_file_rename_outline_rounded,
+            iconColor: scheme.primary,
+            text: l10n.conflictKeepBothPreview(c.suggestedRename),
+            textStyle: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurface,
+              fontWeight: FontWeight.w500,
+            ),
+            maxLines: 2,
+          ),
+          if (c.isSameLocation) ...[
+            const SizedBox(height: 10),
+            _buildNoticeCard(
+              backgroundColor: scheme.surfaceContainerHighest.withValues(
+                alpha: 0.55,
+              ),
+              icon: Icons.info_outline_rounded,
+              iconColor: scheme.onSurfaceVariant,
+              text: l10n.conflictSameLocationHint,
+              textStyle: theme.textTheme.labelSmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ] else if (c.dstIsDir) ...[
+            const SizedBox(height: 10),
+            _buildNoticeCard(
+              backgroundColor: scheme.errorContainer.withValues(alpha: 0.65),
+              icon: Icons.warning_amber_rounded,
+              iconColor: scheme.onErrorContainer,
+              text: l10n.conflictFolderOverwriteWarn,
+              textStyle: theme.textTheme.labelSmall?.copyWith(
+                color: scheme.onErrorContainer,
+              ),
+            ),
+          ],
+          if (remaining > 0) ...[
+            const SizedBox(height: 10),
+            MergeSemantics(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                onTap: () => setState(() => _applyToAll = !_applyToAll),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      ExcludeFocus(
+                        child: Checkbox(
+                          value: _applyToAll,
+                          onChanged: (v) =>
+                              setState(() => _applyToAll = v ?? false),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          l10n.conflictApplyToRemaining(remaining),
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNoticeCard({
+    required Color backgroundColor,
+    required IconData icon,
+    required Color iconColor,
+    required String text,
+    TextStyle? textStyle,
+    Color? borderColor,
+    int? maxLines,
+  }) {
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: 12,
+        vertical: borderColor != null ? 9 : 8,
+      ),
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        border: borderColor != null ? Border.all(color: borderColor) : null,
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 16, color: iconColor),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              maxLines: maxLines,
+              overflow: maxLines != null ? TextOverflow.ellipsis : null,
+              style: textStyle,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFooter(
+    BuildContext context,
+    ColorScheme scheme,
+    AppLocalizations l10n,
+    TransferConflictInfo c,
+    bool canOverwrite,
+  ) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      decoration: BoxDecoration(
+        color: AppTheme.chromeSurface(
+          context,
+          lightAlpha: 0.54,
+          darkAlpha: 0.54,
+        ),
+        border: Border(top: BorderSide(color: AppTheme.hairline(context))),
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(widget.strings.cancel),
+          ),
+          OutlinedButton(
+            onPressed: () => _choose(ConflictAction.skip),
+            child: Text(l10n.skip),
+          ),
+          FilledButton.tonal(
+            onPressed: () => _choose(ConflictAction.keepBoth),
+            child: Text(l10n.conflictKeepBoth),
+          ),
+          FilledButton(
+            style: c.dstIsDir && canOverwrite
+                ? FilledButton.styleFrom(
+                    backgroundColor: scheme.error,
+                    foregroundColor: scheme.onError,
+                  )
+                : null,
+            onPressed: canOverwrite
+                ? () => _choose(ConflictAction.overwrite)
+                : null,
+            child: Text(
+              c.dstIsDir ? l10n.conflictReplaceFolder : l10n.conflictOverwrite,
             ),
           ),
         ],

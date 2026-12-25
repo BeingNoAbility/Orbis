@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -5,14 +6,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/scannable_qr_code.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 import 'package:orbis/src/rust/models.dart';
-import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Displays a real cross-device Share dialog:
 /// - Resolves OpenList signed direct link (`raw_url`) with scannable QR code.
@@ -50,7 +52,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
   @override
   void initState() {
     super.initState();
-    _resolve();
+    unawaited(_resolve());
   }
 
   Future<void> _resolve() async {
@@ -163,143 +165,13 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
               )
             : _error != null
             ? Text(_error!, style: TextStyle(color: scheme.error))
-            : SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (!isLocal &&
-                        _info!.isDirect &&
-                        _info!.url.length <= 1200)
-                      Center(
-                        child: Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: ScannableQrCode(data: _info!.url, size: 168),
-                        ),
-                      ),
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHighest.withValues(
-                          alpha: 0.45,
-                        ),
-                        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                        border: Border.all(
-                          color: scheme.outlineVariant.withValues(alpha: 0.4),
-                        ),
-                      ),
-                      child: SelectableText(
-                        _info!.url,
-                        maxLines: 3,
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Builder(
-                      builder: (context) {
-                        final hasHeaderWarning =
-                            !isLocal &&
-                            !_info!.requiresAuth &&
-                            !_info!.isDirect &&
-                            (_info!.warning?.isNotEmpty ?? false);
-                        final isAlert = _info!.requiresAuth || hasHeaderWarning;
-                        final bg =
-                            (isAlert
-                                    ? scheme.errorContainer
-                                    : scheme.primaryContainer)
-                                .withValues(alpha: 0.55);
-                        final fg = isAlert
-                            ? scheme.onErrorContainer
-                            : scheme.onPrimaryContainer;
-                        return Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: bg,
-                            borderRadius: BorderRadius.circular(
-                              AppTheme.radiusSm,
-                            ),
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Icon(
-                                isLocal
-                                    ? Icons.folder_outlined
-                                    : _info!.requiresAuth
-                                    ? Icons.lock_outline_rounded
-                                    : hasHeaderWarning
-                                    ? Icons.warning_amber_rounded
-                                    : Icons.verified_outlined,
-                                size: 16,
-                                color: fg,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  isLocal
-                                      ? strings.localFilePathLabel
-                                      : _info!.requiresAuth
-                                      ? (strings
-                                            .webdavLinksRequireServerCredentials)
-                                      : hasHeaderWarning
-                                      ? _info!.warning!
-                                      : (strings.openlistSignedDirectLinkWorks),
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: fg,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        FilledButton.icon(
-                          onPressed: () => _copy(
-                            _info!.url,
-                            strings.copiedShareableDirectLink,
-                          ),
-                          icon: const Icon(Icons.copy_rounded, size: 16),
-                          label: Text(strings.copyDirectLink),
-                        ),
-                        if (isAndroid)
-                          OutlinedButton.icon(
-                            onPressed: () => NativeFileBridge.shareText(
-                              text: _info!.url,
-                              subject: widget.entry.name,
-                            ),
-                            icon: const Icon(Icons.share_rounded, size: 16),
-                            label: Text(strings.shareLink),
-                          ),
-                        if (isAndroid)
-                          OutlinedButton.icon(
-                            onPressed: _sharingFile ? null : _shareFileNative,
-                            icon: _sharingFile
-                                ? const SizedBox(
-                                    width: 14,
-                                    height: 14,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : const Icon(
-                                    Icons.attach_file_rounded,
-                                    size: 16,
-                                  ),
-                            label: Text(strings.downloadAndShareFile),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
+            : _buildResolvedContent(
+                theme: theme,
+                scheme: scheme,
+                strings: strings,
+                info: _info!,
+                isAndroid: isAndroid,
+                isLocal: isLocal,
               ),
       ),
       actions: [
@@ -307,6 +179,154 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: Text(strings.close),
         ),
+      ],
+    );
+  }
+
+  Widget _buildResolvedContent({
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required AppLocalizations strings,
+    required ShareLinkInfo info,
+    required bool isAndroid,
+    required bool isLocal,
+  }) {
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!isLocal && info.isDirect && info.url.length <= 1200)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: ScannableQrCode(data: info.url, size: 168),
+              ),
+            ),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.4),
+              ),
+            ),
+            child: SelectableText(
+              info.url,
+              maxLines: 3,
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+          const SizedBox(height: 10),
+          _buildNoticeBanner(
+            theme: theme,
+            scheme: scheme,
+            strings: strings,
+            info: info,
+            isLocal: isLocal,
+          ),
+          const SizedBox(height: 14),
+          _buildShareActions(strings, info, isAndroid: isAndroid),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNoticeBanner({
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required AppLocalizations strings,
+    required ShareLinkInfo info,
+    required bool isLocal,
+  }) {
+    final hasHeaderWarning =
+        !isLocal &&
+        !info.requiresAuth &&
+        !info.isDirect &&
+        (info.warning?.isNotEmpty ?? false);
+    final isAlert = info.requiresAuth || hasHeaderWarning;
+    final bg = (isAlert ? scheme.errorContainer : scheme.primaryContainer)
+        .withValues(alpha: 0.55);
+    final fg = isAlert ? scheme.onErrorContainer : scheme.onPrimaryContainer;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isLocal
+                ? Icons.folder_outlined
+                : info.requiresAuth
+                ? Icons.lock_outline_rounded
+                : hasHeaderWarning
+                ? Icons.warning_amber_rounded
+                : Icons.verified_outlined,
+            size: 16,
+            color: fg,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              isLocal
+                  ? strings.localFilePathLabel
+                  : info.requiresAuth
+                  ? strings.webdavLinksRequireServerCredentials
+                  : hasHeaderWarning
+                  ? info.warning!
+                  : strings.openlistSignedDirectLinkWorks,
+              style: theme.textTheme.labelSmall?.copyWith(color: fg),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildShareActions(
+    AppLocalizations strings,
+    ShareLinkInfo info, {
+    required bool isAndroid,
+  }) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        FilledButton.icon(
+          onPressed: () =>
+              unawaited(_copy(info.url, strings.copiedShareableDirectLink)),
+          icon: const Icon(Icons.copy_rounded, size: 16),
+          label: Text(strings.copyDirectLink),
+        ),
+        if (isAndroid)
+          OutlinedButton.icon(
+            onPressed: () => unawaited(
+              NativeFileBridge.shareText(
+                text: info.url,
+                subject: widget.entry.name,
+              ),
+            ),
+            icon: const Icon(Icons.share_rounded, size: 16),
+            label: Text(strings.shareLink),
+          ),
+        if (isAndroid)
+          OutlinedButton.icon(
+            onPressed: _sharingFile
+                ? null
+                : () => unawaited(_shareFileNative()),
+            icon: _sharingFile
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.attach_file_rounded, size: 16),
+            label: Text(strings.downloadAndShareFile),
+          ),
       ],
     );
   }
