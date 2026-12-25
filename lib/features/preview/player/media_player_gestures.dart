@@ -1,48 +1,135 @@
-part of '../media_player_page.dart';
+import 'dart:async';
+import 'dart:io';
 
-/// Gesture HUD, swipe controls, playback rate/subtitle cycling, and debounced seeking.
-extension _MediaPlayerGestures on _MediaPlayerPageState {
-  void _showHud(
-    String message, {
-    bool sticky = false,
-    IconData? icon,
-    double? progress,
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/core/platform/android_platform_bridge.dart';
+import 'package:orbis/core/platform/shortcut_matcher.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
+import 'package:orbis/features/browser/controllers/smart_external_opener.dart';
+import 'package:orbis/features/preview/player/media_player_controller.dart';
+import 'package:orbis/features/preview/player/player_chrome.dart';
+import 'package:orbis/features/preview/player/player_sheets.dart';
+import 'package:orbis/features/preview/player_backend.dart';
+import 'package:orbis/src/rust/models.dart';
+
+/// Handles touch/pointer gestures, keyboard shortcuts, volume/brightness drags,
+/// speed/subtitle/fit-mode cycling, and debounced seeking for the media player.
+class MediaPlayerGestureController {
+  /// Creates a gesture & shortcut controller for [controller].
+  MediaPlayerGestureController({required this.controller, required this.ref});
+
+  final MediaPlayerController controller;
+  final WidgetRef ref;
+
+  double _dragSeekDeltaSec = 0;
+  double _rateBeforeLongPress = 1.0;
+  double _volumeBeforeMute = 100.0;
+  double? _lastDoubleTapDx;
+  PlayerVerticalSwipeAction? _activeVerticalAction;
+  double _currentBrightness = 0.5;
+  double _currentVolume = 0.6;
+  int _verticalDragSeq = 0;
+  bool _verticalDragMoved = false;
+  bool _longPressActive = false;
+
+  /// Builds keyboard shortcut bindings for the active player overlay state.
+  Map<ShortcutActivator, VoidCallback> buildShortcutBindings(
+    BuildContext context, {
+    required Map<String, String> shortcuts,
+    required int seekStep,
+    required bool isTv,
+    required bool tvHudVisible,
+    required bool tvOverlayFocused,
+    required bool hasAnomalyBanner,
   }) {
-    _hudTimer?.cancel();
-    if (!mounted) return;
-    _gestureHudNotifier.value = _GestureHudState(
-      label: message,
-      icon: icon,
-      progress: progress,
-    );
-    if (!sticky) {
-      _hudTimer = Timer(const Duration(milliseconds: 1400), () {
-        if (mounted) {
-          _gestureHudNotifier.value = null;
+    if (controller.sheetOpen) return const <ShortcutActivator, VoidCallback>{};
+    SingleActivator bind(String id, LogicalKeyboardKey fallback) =>
+        ShortcutMatcher.parseActivator(shortcuts[id]) ??
+        SingleActivator(fallback);
+
+    return <ShortcutActivator, VoidCallback>{
+      bind('playPause', LogicalKeyboardKey.space): togglePlayPause,
+      const SingleActivator(LogicalKeyboardKey.mediaPlayPause): togglePlayPause,
+      bind('fullscreen', LogicalKeyboardKey.keyF): () =>
+          unawaited(controller.toggleFullscreen()),
+      bind('mute', LogicalKeyboardKey.keyM): toggleMute,
+      bind('prevEpisode', LogicalKeyboardKey.keyP): () {
+        if (controller.hasPrevEpisode) {
+          unawaited(controller.switchToEpisode(controller.playlistIndex - 1));
         }
-      });
-    }
+      },
+      bind('nextEpisode', LogicalKeyboardKey.keyN): () {
+        if (controller.hasNextEpisode) {
+          unawaited(controller.switchToEpisode(controller.playlistIndex + 1));
+        }
+      },
+      bind('speedDown', LogicalKeyboardKey.bracketLeft): () => stepSpeed(-1),
+      bind('speedUp', LogicalKeyboardKey.bracketRight): () => stepSpeed(1),
+      bind('speedReset', LogicalKeyboardKey.backslash): resetSpeed,
+      bind('cycleSubtitle', LogicalKeyboardKey.keyS): cycleSubtitleTrack,
+      bind('cycleFitMode', LogicalKeyboardKey.keyA): cycleFitMode,
+      const SingleActivator(LogicalKeyboardKey.escape): () {
+        if (controller.isFullscreen) {
+          unawaited(controller.toggleFullscreen());
+        } else if (hasAnomalyBanner) {
+          controller.dismissAnomalyBanner();
+        } else if (tvHudVisible) {
+          controller.autoHideTimer?.cancel();
+          controller.setControlsVisible(visible: false);
+          controller.focusNodes.keyboardFocus.requestFocus();
+        } else {
+          Navigator.of(context).maybePop();
+        }
+      },
+      if (!tvOverlayFocused) ...<ShortcutActivator, VoidCallback>{
+        bind('seekBack', LogicalKeyboardKey.arrowLeft): () =>
+            seekRelativeDebounced(-seekStep),
+        bind('seekForward', LogicalKeyboardKey.arrowRight): () =>
+            seekRelativeDebounced(seekStep),
+        if (isTv) ...<ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+              controller.revealControls(focusDock: true),
+          const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+              controller.revealControls(focusDock: true),
+          const SingleActivator(LogicalKeyboardKey.select): () {
+            togglePlayPause();
+            controller.revealControls(focusDock: true);
+          },
+          const SingleActivator(LogicalKeyboardKey.enter): () {
+            togglePlayPause();
+            controller.revealControls(focusDock: true);
+          },
+        } else ...<ShortcutActivator, VoidCallback>{
+          bind('volumeUp', LogicalKeyboardKey.arrowUp): () => adjustVolume(5),
+          bind('volumeDown', LogicalKeyboardKey.arrowDown): () =>
+              adjustVolume(-5),
+        },
+      },
+    };
   }
 
-  void _clearGestureHud() {
-    _hudTimer?.cancel();
-    if (!mounted) return;
-    _gestureHudNotifier.value = null;
-  }
-
-  void _toggleMute() {
-    final backend = _backend;
+  /// Toggles mute while remembering the previous audible volume.
+  void toggleMute() {
+    final backend = controller.backend;
     if (backend == null) return;
     final current = backend.status.volume;
     final l10n = ref.read(appLocalizationsProvider);
     if (current > 0.5) {
       _volumeBeforeMute = current;
       unawaited(backend.setVolume(0));
-      _showHud(l10n.muted, icon: Icons.volume_off_rounded, progress: 0);
+      controller.showHud(
+        l10n.muted,
+        icon: Icons.volume_off_rounded,
+        progress: 0,
+      );
     } else {
       final restored = _volumeBeforeMute > 1 ? _volumeBeforeMute : 100.0;
       unawaited(backend.setVolume(restored));
-      _showHud(
+      controller.showHud(
         '${l10n.volume} ${restored.round()}%',
         icon: Icons.volume_up_rounded,
         progress: (restored / 100.0).clamp(0.0, 1.0),
@@ -50,8 +137,9 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
     }
   }
 
-  void _stepSpeed(int direction) {
-    final backend = _backend;
+  /// Steps playback rate to the previous or next preset.
+  void stepSpeed(int direction) {
+    final backend = controller.backend;
     if (backend == null) return;
     final current = backend.status.rate;
     var bestIdx = 0;
@@ -69,22 +157,27 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
     );
     final nextRate = kPlayerSpeedPresets[nextIdx];
     unawaited(backend.setRate(nextRate));
-    _showHud('${formatPlayerRate(nextRate)}x', icon: Icons.speed_rounded);
+    controller.showHud(
+      '${formatPlayerRate(nextRate)}x',
+      icon: Icons.speed_rounded,
+    );
   }
 
-  void _resetSpeed() {
-    final backend = _backend;
+  /// Resets playback speed to 1.0x.
+  void resetSpeed() {
+    final backend = controller.backend;
     if (backend == null) return;
     unawaited(backend.setRate(1.0));
-    _showHud('1.0x', icon: Icons.speed_rounded);
+    controller.showHud('1.0x', icon: Icons.speed_rounded);
   }
 
-  void _cycleSubtitleTrack() {
-    final backend = _backend;
-    if (backend == null || _isAudio) return;
+  /// Cycles through embedded and sidecar subtitle tracks and off.
+  void cycleSubtitleTrack() {
+    final backend = controller.backend;
+    if (backend == null || controller.isAudio) return;
     final status = backend.status;
     final strings = ref.read(appLocalizationsProvider);
-    final sidecarNames = _sidecarSubtitles
+    final sidecarNames = controller.sidecarSubtitles
         .map((c) => c.entry.name.trim().toLowerCase())
         .toSet();
     final embedded = status.subtitleTracks
@@ -95,16 +188,19 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
           return true;
         })
         .toList(growable: false);
-    final totalChoices = embedded.length + _sidecarSubtitles.length;
+    final totalChoices = embedded.length + controller.sidecarSubtitles.length;
     if (totalChoices == 0) {
-      _showHud(strings.noSubtitleTracks, icon: Icons.subtitles_off_outlined);
+      controller.showHud(
+        strings.noSubtitleTracks,
+        icon: Icons.subtitles_off_outlined,
+      );
       return;
     }
 
-    var currentIndex = -1; // -1 = off
-    if (_activeSidecarPath != null) {
-      final sidecarIdx = _sidecarSubtitles.indexWhere(
-        (c) => c.entry.path == _activeSidecarPath,
+    var currentIndex = -1;
+    if (controller.activeSidecarPath != null) {
+      final sidecarIdx = controller.sidecarSubtitles.indexWhere(
+        (c) => c.entry.path == controller.activeSidecarPath,
       );
       if (sidecarIdx >= 0) {
         currentIndex = embedded.length + sidecarIdx;
@@ -119,25 +215,82 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
     final nextIndex = currentIndex + 1;
     if (nextIndex >= totalChoices) {
       unawaited(backend.setSubtitleTrack(null));
-      _updateState(() => _activeSidecarPath = null);
-      _showHud(strings.subtitlesOff, icon: Icons.subtitles_off_outlined);
+      controller.clearActiveSidecar();
+      controller.showHud(
+        strings.subtitlesOff,
+        icon: Icons.subtitles_off_outlined,
+      );
       return;
     }
     if (nextIndex < embedded.length) {
       final track = embedded[nextIndex];
       unawaited(backend.setSubtitleTrack(track.id));
-      _updateState(() => _activeSidecarPath = null);
-      _showHud(
+      controller.clearActiveSidecar();
+      controller.showHud(
         '${strings.subtitles}: ${friendlyTrackLabel(track, strings)}',
         icon: Icons.subtitles_outlined,
       );
     } else {
-      final candidate = _sidecarSubtitles[nextIndex - embedded.length];
-      unawaited(_attachSidecarSubtitle(candidate));
+      final candidate =
+          controller.sidecarSubtitles[nextIndex - embedded.length];
+      unawaited(controller.attachSidecarSubtitle(candidate));
     }
   }
 
-  void _onVerticalDragStart(DragStartDetails details, double stageWidth) {
+  /// Records the x-coordinate of a double-tap for left/right side seeking.
+  void onDoubleTapDown(TapDownDetails details) {
+    _lastDoubleTapDx = details.localPosition.dx;
+  }
+
+  /// Handles double-tap play/pause or left/right third relative seek.
+  void onDoubleTap({required double stageWidth, required int seekStep}) {
+    final dx = _lastDoubleTapDx;
+    if (ref.read(appSettingsProvider).playerDoubleTapSidesSeek &&
+        dx != null &&
+        stageWidth > 0) {
+      if (dx < stageWidth / 3) {
+        seekRelativeDebounced(-seekStep);
+        return;
+      }
+      if (dx > stageWidth * 2 / 3) {
+        seekRelativeDebounced(seekStep);
+        return;
+      }
+    }
+    togglePlayPause();
+  }
+
+  /// Begins horizontal scrub seek gesture.
+  void onHorizontalDragStart(DragStartDetails _) {
+    _dragSeekDeltaSec = 0;
+  }
+
+  /// Updates horizontal scrub seek HUD preview.
+  void onHorizontalDragUpdate(DragUpdateDetails details) {
+    _dragSeekDeltaSec += details.delta.dx * 0.25;
+    final sec = _dragSeekDeltaSec.round();
+    controller.showHud(
+      sec >= 0 ? '+${sec}s' : '${sec}s',
+      sticky: true,
+      icon: sec >= 0 ? Icons.fast_forward_rounded : Icons.fast_rewind_rounded,
+    );
+  }
+
+  /// Commits horizontal scrub seek gesture.
+  void onHorizontalDragEnd(DragEndDetails _, PlayerBackend backend) {
+    final status = backend.status;
+    final deltaMs = (_dragSeekDeltaSec * 1000).round();
+    final totalMs = status.duration.inMilliseconds;
+    final targetMs = (status.position.inMilliseconds + deltaMs).clamp(
+      0,
+      totalMs > 0 ? totalMs : 3600000,
+    );
+    controller.seekToTarget(Duration(milliseconds: targetMs));
+    controller.clearGestureHud();
+  }
+
+  /// Begins vertical swipe for brightness or media volume.
+  void onVerticalDragStart(DragStartDetails details, double stageWidth) {
     final settings = ref.read(appSettingsProvider);
     final isLeftHalf = details.localPosition.dx < stageWidth / 2;
     final action = isLeftHalf
@@ -154,7 +307,7 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
       if (!kIsWeb && Platform.isAndroid) {
         unawaited(
           AndroidPlatformBridge.getScreenBrightness().then((v) {
-            if (mounted &&
+            if (controller.isMounted() &&
                 seq == _verticalDragSeq &&
                 !_verticalDragMoved &&
                 _activeVerticalAction == PlayerVerticalSwipeAction.brightness &&
@@ -167,15 +320,13 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
         );
       }
     } else if (action == PlayerVerticalSwipeAction.volume) {
-      final backendVol = ((_backend?.status.volume ?? 60.0) / 100.0).clamp(
-        0.0,
-        1.0,
-      );
+      final backendVol = ((controller.backend?.status.volume ?? 60.0) / 100.0)
+          .clamp(0.0, 1.0);
       _currentVolume = backendVol;
       if (!kIsWeb && Platform.isAndroid) {
         unawaited(
           AndroidPlatformBridge.getMediaVolume().then((v) {
-            if (mounted &&
+            if (controller.isMounted() &&
                 seq == _verticalDragSeq &&
                 !_verticalDragMoved &&
                 _activeVerticalAction == PlayerVerticalSwipeAction.volume &&
@@ -190,7 +341,8 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
     }
   }
 
-  void _onVerticalDragUpdate(
+  /// Updates brightness or volume during a vertical swipe gesture.
+  void onVerticalDragUpdate(
     DragUpdateDetails details,
     double stageHeight,
     PlayerBackend backend,
@@ -204,13 +356,13 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
 
     if (action == PlayerVerticalSwipeAction.brightness) {
       _currentBrightness = (_currentBrightness + delta).clamp(0.02, 1.0);
-      _modifiedWindowBrightness = true;
+      controller.modifiedWindowBrightness = true;
       if (!kIsWeb && Platform.isAndroid) {
         unawaited(
           AndroidPlatformBridge.setScreenBrightness(_currentBrightness),
         );
       }
-      _showHud(
+      controller.showHud(
         '${l10n.brightness} ${(_currentBrightness * 100).round()}%',
         sticky: true,
         icon: Icons.brightness_6_rounded,
@@ -223,7 +375,7 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
       } else {
         unawaited(backend.setVolume(_currentVolume * 100.0));
       }
-      _showHud(
+      controller.showHud(
         '${l10n.volume} ${(_currentVolume * 100).round()}%',
         sticky: true,
         icon: _currentVolume <= 0.01
@@ -234,90 +386,113 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
     }
   }
 
-  void _onVerticalDragEnd(DragEndDetails details) {
+  /// Ends the active vertical brightness/volume drag gesture.
+  void onVerticalDragEnd(DragEndDetails _) {
     if (_activeVerticalAction == null) return;
     _activeVerticalAction = null;
     _verticalDragMoved = false;
-    _hudTimer?.cancel();
-    _hudTimer = Timer(const Duration(milliseconds: 700), () {
-      if (mounted) _clearGestureHud();
+    controller.hudTimer?.cancel();
+    controller.hudTimer = Timer(const Duration(milliseconds: 700), () {
+      if (controller.isMounted()) controller.clearGestureHud();
     });
   }
 
-  void _endLongPressBoost(PlayerBackend backend) {
+  /// Activates long-press temporary speed boost.
+  void onLongPressStart(PlayerBackend backend) {
+    final boostRate = ref.read(appSettingsProvider).playerLongPressRate;
+    if (boostRate <= 0.0) return;
+    _rateBeforeLongPress = backend.status.rate;
+    _longPressActive = true;
+    unawaited(backend.setRate(boostRate));
+    controller.showHud(
+      '${formatPlayerRate(boostRate)}x',
+      sticky: true,
+      icon: Icons.speed_rounded,
+    );
+  }
+
+  /// Restores normal playback speed after long-press ends or cancels.
+  void endLongPressBoost(PlayerBackend backend) {
     if (!_longPressActive) return;
     _longPressActive = false;
     unawaited(backend.setRate(_rateBeforeLongPress));
-    _clearGestureHud();
+    controller.clearGestureHud();
   }
 
-  void _togglePlayPause() {
-    final backend = _backend;
+  /// Cleans up active gestures when a pointer sequence is cancelled.
+  void onPointerCancel(PlayerBackend backend) {
+    endLongPressBoost(backend);
+    if (_activeVerticalAction != null) {
+      onVerticalDragEnd(DragEndDetails());
+    }
+  }
+
+  /// Toggles play/pause or replays from zero after completion.
+  void togglePlayPause() {
+    final backend = controller.backend;
     if (backend == null) return;
     final l10n = ref.read(appLocalizationsProvider);
     if (backend.status.state == PlaybackState.playing) {
       unawaited(backend.pause());
-      _showHud(l10n.paused);
+      controller.showHud(l10n.paused);
     } else {
       if (backend.status.state == PlaybackState.completed) {
-        _awaitingExternalSeek = false;
+        controller.awaitingExternalSeek = false;
         unawaited(backend.seek(Duration.zero).then((_) => backend.play()));
       } else {
         unawaited(backend.play());
       }
-      _showHud(l10n.playing);
-      _scheduleAutoHide();
+      controller.showHud(l10n.playing);
+      controller.scheduleAutoHide();
     }
   }
 
-  void _seekRelativeDebounced(int deltaSeconds) {
-    final backend = _backend;
+  /// Accumulates relative seek steps and commits after 450 ms of inactivity.
+  void seekRelativeDebounced(int deltaSeconds) {
+    final backend = controller.backend;
     if (backend == null) return;
     final status = backend.status;
     final totalMs = status.duration.inMilliseconds;
     final maxMs = totalMs > 0 ? totalMs : 3600000;
-    final currentPending = _pendingSeekNotifier.value;
+    final currentPending = controller.pendingSeekNotifier.value;
     final baseMs = (currentPending?.target ?? status.position).inMilliseconds;
     final targetMs = (baseMs + deltaSeconds * 1000).clamp(0, maxMs);
     final target = Duration(milliseconds: targetMs);
 
-    _seekCommitTimer?.cancel();
-    _pendingSeekNotifier.value = _PendingSeekState(
+    controller.seekCommitTimer?.cancel();
+    controller.pendingSeekNotifier.value = PendingSeekState(
       target: target,
       deltaSeconds: (currentPending?.deltaSeconds ?? 0) + deltaSeconds,
     );
 
-    _seekCommitTimer = Timer(const Duration(milliseconds: 450), () {
-      final commitTarget = _pendingSeekNotifier.value?.target;
-      final activeBackend = _backend;
-      if (commitTarget != null && activeBackend != null) {
-        _awaitingExternalSeek = false;
-        _pendingEngineResumePos = null;
-        _engineResumeSeekIssued = false;
-        _lastKnownGoodPosition = commitTarget;
-        unawaited(activeBackend.seek(commitTarget));
+    controller.seekCommitTimer = Timer(const Duration(milliseconds: 450), () {
+      final commitTarget = controller.pendingSeekNotifier.value?.target;
+      if (commitTarget != null) {
+        controller.seekToTarget(commitTarget);
       }
-      if (mounted) {
-        _pendingSeekNotifier.value = null;
+      if (controller.isMounted()) {
+        controller.pendingSeekNotifier.value = null;
       }
     });
   }
 
-  void _adjustVolume(double delta) {
-    final backend = _backend;
+  /// Adjusts playback volume by [delta] percentage points.
+  void adjustVolume(double delta) {
+    final backend = controller.backend;
     if (backend == null) return;
     final next = (backend.status.volume + delta).clamp(0.0, 100.0);
     unawaited(backend.setVolume(next));
     final l10n = ref.read(appLocalizationsProvider);
-    _showHud(
+    controller.showHud(
       '${l10n.volume} ${next.round()}%',
       icon: next <= 0.5 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
       progress: (next / 100.0).clamp(0.0, 1.0),
     );
   }
 
-  void _cycleFitMode() {
-    final backend = _backend;
+  /// Cycles video aspect fit mode (`contain` -> `cover` -> `fill`).
+  void cycleFitMode() {
+    final backend = controller.backend;
     if (backend == null) return;
     final next = switch (backend.status.fitMode) {
       VideoFitMode.contain => VideoFitMode.cover,
@@ -331,43 +506,44 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
       VideoFitMode.cover => strings.fitCover,
       VideoFitMode.fill => strings.fitStretch,
     };
-    _showHud(label);
+    controller.showHud(label);
   }
 
-  Future<void> _openExternally() async {
-    final serverId = _serverId;
-    if (serverId == null || !mounted) return;
-    final backend = _backend;
-    final status = backend?.status;
+  /// Launches the current media item in an external player and syncs return position.
+  Future<void> openExternally(BuildContext context) async {
+    final activeServerId = controller.serverId;
+    if (activeServerId == null || !controller.isMounted()) return;
+    final activeBackend = controller.backend;
+    final status = activeBackend?.status;
     final resumePos = (status != null && status.position > Duration.zero)
         ? status.position
-        : _lastKnownGoodPosition;
+        : controller.lastKnownGoodPosition;
     final knownDur = (status != null && status.duration > Duration.zero)
         ? status.duration
         : null;
-    if (backend != null &&
+    if (activeBackend != null &&
         status != null &&
         status.state == PlaybackState.playing) {
-      _persistProgress(status, force: true);
-      unawaited(backend.pause());
+      controller.persistProgress(status, force: true);
+      unawaited(activeBackend.pause());
     }
     final result = await SmartExternalOpener.open(
       context: context,
       ref: ref,
-      serverId: serverId,
+      serverId: activeServerId,
       entry: FileEntry(
-        name: _currentName,
-        path: _currentPath,
+        name: controller.currentName,
+        path: controller.currentPath,
         isDir: false,
         size: 0,
         modifiedAt: 0,
-        fileType: _isAudio ? FileType.audio : FileType.video,
+        fileType: controller.isAudio ? FileType.audio : FileType.video,
       ),
       initialPosition: resumePos > Duration.zero ? resumePos : null,
       knownDuration: knownDur,
-      onStatusMessage: _showHud,
+      onStatusMessage: controller.showHud,
     );
-    if (!mounted) return;
+    if (!controller.isMounted()) return;
     final syncEnabled = ref
         .read(appSettingsProvider)
         .externalPlayerSyncProgress;
@@ -376,22 +552,22 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
       final syncedPos = Duration(milliseconds: syncedPosMs);
       final syncedDurMs = (result.durationMs != null && result.durationMs! > 0)
           ? result.durationMs!
-          : (_lastKnownDurationMs > 0
-                ? _lastKnownDurationMs
+          : (controller.lastKnownDurationMs > 0
+                ? controller.lastKnownDurationMs
                 : (knownDur?.inMilliseconds ?? 0));
-      _lastSavedPositionMs = syncedPosMs;
-      _lastKnownGoodPosition = syncedPos;
-      _externalSyncedPositionMs = syncedPosMs;
-      _externalSyncedDurationMs = syncedDurMs;
+      controller.lastSavedPositionMs = syncedPosMs;
+      controller.lastKnownGoodPosition = syncedPos;
+      controller.externalSyncedPositionMs = syncedPosMs;
+      controller.externalSyncedDurationMs = syncedDurMs;
       if (syncedDurMs > 0) {
-        _lastKnownDurationMs = syncedDurMs;
+        controller.lastKnownDurationMs = syncedDurMs;
       }
-      _awaitingExternalSeek = true;
-      final activeBackend = _backend;
-      if (activeBackend != null &&
-          activeBackend.status.state != PlaybackState.error &&
-          activeBackend.status.state != PlaybackState.idle) {
-        unawaited(activeBackend.seek(syncedPos));
+      controller.awaitingExternalSeek = true;
+      final currentBackend = controller.backend;
+      if (currentBackend != null &&
+          currentBackend.status.state != PlaybackState.error &&
+          currentBackend.status.state != PlaybackState.idle) {
+        unawaited(currentBackend.seek(syncedPos));
       }
     }
   }

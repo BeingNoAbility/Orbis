@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
@@ -13,7 +15,6 @@ import 'package:orbis/features/preview/http_reader.dart';
 import 'package:orbis/features/preview/markdown_document.dart';
 import 'package:orbis/features/preview/markdown_preview_view.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Maximum number of bytes read for a text preview (keeps huge logs off the heap).
 const int maxTextPreviewBytes = 256 * 1024;
@@ -81,7 +82,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
     _isMarkdown =
         isMarkdownPath(widget.remotePath) || isMarkdownPath(widget.displayName);
     _renderMarkdown = _isMarkdown;
-    _load();
+    unawaited(_load(fromInitState: true));
     _scheduleTvSync();
   }
 
@@ -104,7 +105,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
           isMarkdownPath(widget.displayName);
       _renderMarkdown = _isMarkdown;
       _scheduleTvSync();
-      _load();
+      unawaited(_load());
     }
   }
 
@@ -515,13 +516,16 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
     );
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool fromInitState = false}) async {
     final gen = ++_loadGeneration;
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
-      setState(
-        () => _error = ref.read(appLocalizationsProvider).noServerSelectedError,
-      );
+      final err = ref.read(appLocalizationsProvider).noServerSelectedError;
+      if (fromInitState) {
+        _error = err;
+      } else if (mounted) {
+        setState(() => _error = err);
+      }
       _scheduleTvSync();
       return;
     }
@@ -587,7 +591,8 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
       _scheduleTvSync();
     } catch (error) {
       if (!mounted || gen != _loadGeneration) return;
-      setState(() => _error = error.toString());
+      final l10n = ref.read(appLocalizationsProvider);
+      setState(() => _error = formatCoreError(error, l10n));
       _scheduleTvSync();
     }
   }

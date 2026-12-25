@@ -40,6 +40,16 @@ bool resolveSmartUseMedia3({
 final smartPlayerBackendFactoryProvider =
     Provider<PlayerBackend Function(bool useMedia3)?>((ref) => null);
 
+/// Handoff delay between disposing the previous backend and opening the new one
+/// during Android engine hot-switching so MediaCodec/OMX HAL releases cleanly.
+///
+/// Tests may override this provider to [Duration.zero].
+final engineHotSwitchDelayProvider = Provider<Duration>(
+  (ref) => (!kIsWeb && Platform.isAndroid)
+      ? const Duration(milliseconds: 200)
+      : Duration.zero,
+);
+
 /// Internal default factory provider used to detect whether a test overrode
 /// [playerBackendFactoryProvider].
 final defaultPlayerBackendFactoryProvider = Provider<PlayerBackendFactory>((

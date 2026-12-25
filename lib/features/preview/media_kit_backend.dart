@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ffi' show Abi;
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -48,177 +49,7 @@ class MediaKitBackend implements PlayerBackend {
       config: engineConfig,
     );
     unawaited(_configReady);
-    _subscriptions.addAll(<StreamSubscription<dynamic>>[
-      _player.stream.playing.listen((playing) {
-        _emit(
-          _status.copyWith(
-            state: playing ? PlaybackState.playing : PlaybackState.paused,
-          ),
-        );
-      }),
-      _player.stream.position.listen((position) {
-        // Double-lock start-position guard: while libmpv is opening with a
-        // target startPosition, never let early 00:00 ticks clobber the locked
-        // resume anchor. Once duration is known, verify convergence, retry up
-        // to twice, and release via a post-duration convergence timer (~2.5s)
-        // so neither slow remote opens nor large-GOP files break resume/clock.
-        final pendingStart = _pendingStartPosition;
-        if (_awaitingStartPosition && pendingStart != null) {
-          final timedOut =
-              _startPositionReadyAt != null &&
-              DateTime.now().difference(_startPositionReadyAt!) >=
-                  const Duration(milliseconds: 2500);
-          final closeEnough =
-              _status.duration > Duration.zero &&
-              (position - pendingStart).abs() <= const Duration(seconds: 5);
-          if (closeEnough || timedOut) {
-            _clearStartPositionGuard();
-          } else {
-            if (_status.duration > Duration.zero &&
-                position < const Duration(seconds: 3) &&
-                _startSeekRetries < 2) {
-              _startSeekRetries += 1;
-              unawaited(_player.seek(pendingStart));
-            }
-            return;
-          }
-        }
-        final now = DateTime.now();
-        final jumped =
-            (position.inMilliseconds - _status.position.inMilliseconds).abs() >=
-            900;
-        if (jumped ||
-            now.difference(_lastPositionEmitAt).inMilliseconds >= 250) {
-          _lastPositionEmitAt = now;
-          _emit(_status.copyWith(position: position));
-        }
-      }),
-      _player.stream.duration.listen((duration) {
-        _emit(_status.copyWith(duration: duration));
-        final pendingStart = _pendingStartPosition;
-        if (_awaitingStartPosition &&
-            pendingStart != null &&
-            duration > Duration.zero) {
-          final clampedStart =
-              (duration > const Duration(seconds: 2) &&
-                  pendingStart >= duration)
-              ? duration - const Duration(seconds: 2)
-              : pendingStart;
-          if (clampedStart != pendingStart) {
-            _pendingStartPosition = clampedStart;
-          }
-          // Start the 2.5s convergence timeout ONLY once media headers & duration
-          // are known, so slow remote network opens (>2.5s) never drop resume.
-          if (_startPositionReadyAt == null) {
-            _startPositionReadyAt = DateTime.now();
-            _startPositionGuardTimer?.cancel();
-            _startPositionGuardTimer = Timer(
-              const Duration(milliseconds: 2500),
-              _clearStartPositionGuard,
-            );
-          }
-          final currentPos = _player.state.position;
-          if ((currentPos - clampedStart).abs() <= const Duration(seconds: 5)) {
-            _clearStartPositionGuard();
-          } else if (_startSeekRetries < 2) {
-            _startSeekRetries += 1;
-            unawaited(_player.seek(clampedStart));
-          }
-        }
-      }),
-      _player.stream.rate.listen((rate) {
-        _emit(_status.copyWith(rate: rate));
-      }),
-      _player.stream.volume.listen((volume) {
-        _emit(_status.copyWith(volume: volume));
-      }),
-      _player.stream.tracks.listen((tracks) {
-        final audio = tracks.audio
-            .where((t) => t.id != 'auto' && t.id != 'no')
-            .map(
-              (t) => MediaTrackInfo(
-                id: t.id,
-                title: t.title,
-                language: t.language,
-                codec: t.codec,
-              ),
-            )
-            .toList(growable: false);
-        final subs = tracks.subtitle
-            .where((t) => t.id != 'auto' && t.id != 'no')
-            .map(
-              (t) => MediaTrackInfo(
-                id: t.id,
-                title: t.title,
-                language: t.language,
-                codec: t.codec,
-                isExternal: t.uri,
-                uri: t.uri ? t.id : null,
-              ),
-            )
-            .toList(growable: false);
-        _emit(_status.copyWith(audioTracks: audio, subtitleTracks: subs));
-        _tryAudioErrorFallback();
-      }),
-      _player.stream.track.listen((track) {
-        final activeAudio = (track.audio.id == 'no' || track.audio.id == 'auto')
-            ? null
-            : track.audio.id;
-        final activeSub =
-            (track.subtitle.id == 'no' || track.subtitle.id == 'auto')
-            ? null
-            : track.subtitle.id;
-        _emit(
-          _status.copyWith(
-            activeAudioTrackId: activeAudio,
-            clearAudioTrack: activeAudio == null,
-            activeSubtitleTrackId: activeSub,
-            clearSubtitleTrack: activeSub == null,
-          ),
-        );
-        _tryAudioErrorFallback();
-      }),
-      _player.stream.completed.listen((completed) {
-        if (completed) {
-          _emit(_status.copyWith(state: PlaybackState.completed));
-        }
-      }),
-      _player.stream.error.listen((message) {
-        if (PlayerErrorClassifier.isNonFatalWarning(message)) {
-          final failedCodec = PlayerErrorClassifier.extractFailedCodec(message);
-          if (failedCodec != null) {
-            _pendingFailedAudioCodec = failedCodec;
-            if (_tryAudioErrorFallback()) {
-              return;
-            }
-          }
-          final cleanedCodec = PlayerErrorClassifier.formatCodecDisplayName(
-            failedCodec,
-          );
-          _emit(
-            _status.copyWith(
-              warningMessage: message,
-              warning: PlaybackWarning(
-                code: failedCodec != null
-                    ? PlaybackWarningCode.audioUnsupported
-                    : PlaybackWarningCode.generic,
-                codec: cleanedCodec,
-                message: message,
-                suggestExternal: true,
-              ),
-            ),
-          );
-          return;
-        }
-        _emit(
-          _status.copyWith(
-            state: PlaybackState.error,
-            errorMessage: message,
-            errorCategory: PlayerErrorClassifier.classifyError(message),
-          ),
-        );
-      }),
-    ]);
+    _attachStreamListeners();
   }
 
   late final Player _player;
@@ -226,8 +57,8 @@ class MediaKitBackend implements PlayerBackend {
   late final Future<void> _configReady;
   PlayerEngineConfig _engineConfig;
   DateTime _lastPositionEmitAt = DateTime.fromMillisecondsSinceEpoch(0);
-  final List<StreamSubscription<dynamic>> _subscriptions =
-      <StreamSubscription<dynamic>>[];
+  final List<StreamSubscription<Object?>> _subscriptions =
+      <StreamSubscription<Object?>>[];
   final StreamController<PlaybackStatus> _controllerStream =
       StreamController<PlaybackStatus>.broadcast();
 
@@ -239,6 +70,186 @@ class MediaKitBackend implements PlayerBackend {
   int _startSeekRetries = 0;
   DateTime? _startPositionReadyAt;
   Timer? _startPositionGuardTimer;
+
+  void _attachStreamListeners() {
+    _subscriptions.addAll(<StreamSubscription<Object?>>[
+      _player.stream.playing.listen((playing) {
+        _emit(
+          _status.copyWith(
+            state: playing ? PlaybackState.playing : PlaybackState.paused,
+          ),
+        );
+      }),
+      _player.stream.position.listen(_handlePositionTick),
+      _player.stream.duration.listen(_handleDurationUpdate),
+      _player.stream.rate.listen((rate) {
+        _emit(_status.copyWith(rate: rate));
+      }),
+      _player.stream.volume.listen((volume) {
+        _emit(_status.copyWith(volume: volume));
+      }),
+      _player.stream.tracks.listen(_handleTracksUpdate),
+      _player.stream.track.listen(_handleActiveTrackUpdate),
+      _player.stream.completed.listen((completed) {
+        if (completed) {
+          _emit(_status.copyWith(state: PlaybackState.completed));
+        }
+      }),
+      _player.stream.error.listen(_handleErrorMessage),
+    ]);
+  }
+
+  void _handlePositionTick(Duration position) {
+    // Double-lock start-position guard: while libmpv is opening with a target
+    // startPosition, never let early 00:00 ticks clobber the locked resume
+    // anchor. Once duration is known, verify convergence, retry up to twice,
+    // and release via a post-duration convergence timer (~2.5s).
+    final pendingStart = _pendingStartPosition;
+    if (_awaitingStartPosition && pendingStart != null) {
+      final timedOut =
+          _startPositionReadyAt != null &&
+          DateTime.now().difference(_startPositionReadyAt!) >=
+              const Duration(milliseconds: 2500);
+      final closeEnough =
+          _status.duration > Duration.zero &&
+          (position - pendingStart).abs() <= const Duration(seconds: 5);
+      if (closeEnough || timedOut) {
+        _clearStartPositionGuard();
+      } else {
+        if (_status.duration > Duration.zero &&
+            position < const Duration(seconds: 3) &&
+            _startSeekRetries < 2) {
+          _startSeekRetries += 1;
+          unawaited(_player.seek(pendingStart));
+        }
+        return;
+      }
+    }
+    final now = DateTime.now();
+    final jumped =
+        (position.inMilliseconds - _status.position.inMilliseconds).abs() >=
+        900;
+    if (jumped || now.difference(_lastPositionEmitAt).inMilliseconds >= 250) {
+      _lastPositionEmitAt = now;
+      _emit(_status.copyWith(position: position));
+    }
+  }
+
+  void _handleDurationUpdate(Duration duration) {
+    _emit(_status.copyWith(duration: duration));
+    final pendingStart = _pendingStartPosition;
+    if (_awaitingStartPosition &&
+        pendingStart != null &&
+        duration > Duration.zero) {
+      final clampedStart =
+          (duration > const Duration(seconds: 2) && pendingStart >= duration)
+          ? duration - const Duration(seconds: 2)
+          : pendingStart;
+      if (clampedStart != pendingStart) {
+        _pendingStartPosition = clampedStart;
+      }
+      // Start the 2.5s convergence timeout ONLY once media headers & duration
+      // are known, so slow remote network opens (>2.5s) never drop resume.
+      if (_startPositionReadyAt == null) {
+        _startPositionReadyAt = DateTime.now();
+        _startPositionGuardTimer?.cancel();
+        _startPositionGuardTimer = Timer(
+          const Duration(milliseconds: 2500),
+          _clearStartPositionGuard,
+        );
+      }
+      final currentPos = _player.state.position;
+      if ((currentPos - clampedStart).abs() <= const Duration(seconds: 5)) {
+        _clearStartPositionGuard();
+      } else if (_startSeekRetries < 2) {
+        _startSeekRetries += 1;
+        unawaited(_player.seek(clampedStart));
+      }
+    }
+  }
+
+  void _handleTracksUpdate(Tracks tracks) {
+    final audio = tracks.audio
+        .where((t) => t.id != 'auto' && t.id != 'no')
+        .map(
+          (t) => MediaTrackInfo(
+            id: t.id,
+            title: t.title,
+            language: t.language,
+            codec: t.codec,
+          ),
+        )
+        .toList(growable: false);
+    final subs = tracks.subtitle
+        .where((t) => t.id != 'auto' && t.id != 'no')
+        .map(
+          (t) => MediaTrackInfo(
+            id: t.id,
+            title: t.title,
+            language: t.language,
+            codec: t.codec,
+            isExternal: t.uri,
+            uri: t.uri ? t.id : null,
+          ),
+        )
+        .toList(growable: false);
+    _emit(_status.copyWith(audioTracks: audio, subtitleTracks: subs));
+    _tryAudioErrorFallback();
+  }
+
+  void _handleActiveTrackUpdate(Track track) {
+    final activeAudio = (track.audio.id == 'no' || track.audio.id == 'auto')
+        ? null
+        : track.audio.id;
+    final activeSub = (track.subtitle.id == 'no' || track.subtitle.id == 'auto')
+        ? null
+        : track.subtitle.id;
+    _emit(
+      _status.copyWith(
+        activeAudioTrackId: activeAudio,
+        clearAudioTrack: activeAudio == null,
+        activeSubtitleTrackId: activeSub,
+        clearSubtitleTrack: activeSub == null,
+      ),
+    );
+    _tryAudioErrorFallback();
+  }
+
+  void _handleErrorMessage(String message) {
+    if (PlayerErrorClassifier.isNonFatalWarning(message)) {
+      final failedCodec = PlayerErrorClassifier.extractFailedCodec(message);
+      if (failedCodec != null) {
+        _pendingFailedAudioCodec = failedCodec;
+        if (_tryAudioErrorFallback()) {
+          return;
+        }
+      }
+      final cleanedCodec = PlayerErrorClassifier.formatCodecDisplayName(
+        failedCodec,
+      );
+      _emit(
+        _status.copyWith(
+          warningMessage: message,
+          warning: PlaybackWarning(
+            code: failedCodec != null
+                ? PlaybackWarningCode.audioUnsupported
+                : PlaybackWarningCode.generic,
+            codec: cleanedCodec,
+            message: message,
+            suggestExternal: true,
+          ),
+        ),
+      );
+      return;
+    }
+    _emit(
+      _status.copyWith(
+        state: PlaybackState.error,
+        errorMessage: message,
+        errorCategory: PlayerErrorClassifier.classifyError(message),
+      ),
+    );
+  }
 
   void _clearStartPositionGuard() {
     _startPositionGuardTimer?.cancel();
@@ -336,7 +347,9 @@ class MediaKitBackend implements PlayerBackend {
       if (platform is NativePlayer) {
         try {
           await platform.setProperty('sub-delay', '0');
-        } catch (_) {}
+        } catch (error) {
+          _logNonFatal('reset sub-delay', error);
+        }
       }
       await _player.open(Media(url, start: effectiveStart), play: autoPlay);
       // Do NOT prematurely synthesize PlaybackState.playing here: libmpv opens
@@ -348,10 +361,7 @@ class MediaKitBackend implements PlayerBackend {
     } catch (error) {
       _clearStartPositionGuard();
       _emit(
-        _status.copyWith(
-          state: PlaybackState.error,
-          errorMessage: error.toString(),
-        ),
+        _status.copyWith(state: PlaybackState.error, errorMessage: '$error'),
       );
     }
   }
@@ -393,7 +403,7 @@ class MediaKitBackend implements PlayerBackend {
           }
         }
       } catch (error) {
-        _emit(_status.copyWith(errorMessage: error.toString()));
+        _emit(_status.copyWith(errorMessage: '$error'));
       }
     }
   }
@@ -464,8 +474,8 @@ class MediaKitBackend implements PlayerBackend {
       try {
         final seconds = (delay.inMilliseconds / 1000.0).toStringAsFixed(2);
         await platform.setProperty('sub-delay', seconds);
-      } catch (_) {
-        // Non-fatal on unsupported platforms.
+      } catch (error) {
+        _logNonFatal('set sub-delay', error);
       }
     }
   }
@@ -499,14 +509,14 @@ class MediaKitBackend implements PlayerBackend {
         await platform
             .setProperty('hwdec', 'no')
             .timeout(const Duration(milliseconds: 500));
-      } catch (_) {
-        // Best-effort teardown guard.
+      } catch (error) {
+        _logNonFatal('detach video decode on dispose', error);
       }
     }
     try {
       await _player.stop().timeout(const Duration(seconds: 2));
-    } catch (_) {
-      // Best-effort stop before destroy.
+    } catch (error) {
+      _logNonFatal('stop player on dispose', error);
     }
     await _player.dispose();
   }
@@ -525,20 +535,25 @@ class MediaKitBackend implements PlayerBackend {
     Future<void> safeSet(String key, String value) async {
       try {
         await platform.setProperty(key, value);
-      } catch (_) {
-        // Ignore unsupported property on specific platform builds.
+      } catch (error) {
+        _logNonFatal('setProperty($key)', error);
       }
     }
 
-    // 1. Hardware decode mode (`auto-safe` / `auto-copy` / `no`).
-    // On Android `vo=gpu`, `auto-safe` resolves to `mediacodec-copy` CPU readback.
-    // On 32-bit Android TVs (e.g. MStar/MediaTek `armeabi-v7a`), `OMX.MS.HEVC.Decoder`
-    // rejects 10-bit HEVC in `mediacodec-copy` byte-buffer mode (`Error Code: 0 0 2 0`),
-    // producing a green/corrupted frame and spinning `MS_OMX_OutputBu` at 92% CPU until
-    // UI-thread ANR on engine teardown. Exclude `hevc` from `hwdec-codecs` on 32-bit
-    // Android under `autoSafe` so H.264/VP9 stay hardware-accelerated while 10-bit HEVC
-    // decodes cleanly via multi-threaded FFmpeg software decode with zero green screen
-    // and instant engine-switch teardown.
+    await _applyHardwareAndQualityTuning(safeSet, config);
+    await _applyAudioAndCacheTuning(safeSet, config);
+    await _applySubtitleAndCustomTuning(
+      safeSet,
+      codepage: codepage,
+      fontFamily: fontFamily,
+      config: config,
+    );
+  }
+
+  Future<void> _applyHardwareAndQualityTuning(
+    Future<void> Function(String key, String value) safeSet,
+    PlayerEngineConfig config,
+  ) async {
     await safeSet('hwdec', config.hwdecMode.mpvValue);
     if (Platform.isAndroid) {
       await safeSet('framedrop', 'vo');
@@ -549,8 +564,6 @@ class MediaKitBackend implements PlayerBackend {
         await safeSet('vd-lavc-skiploopfilter', 'nonref');
       }
     }
-
-    // 2. Scaling & debanding preset (100% compatible with `vo=libmpv`).
     switch (config.videoQualityProfile) {
       case VideoQualityProfile.fast:
         await safeSet('scale', 'bilinear');
@@ -568,12 +581,13 @@ class MediaKitBackend implements PlayerBackend {
         await safeSet('cscale', 'spline36');
         await safeSet('deband', 'yes');
     }
-
-    // 3. HDR-to-SDR tone mapping.
     await safeSet('tone-mapping', config.hdrToneMapping.mpvValue);
+  }
 
-    // 4. Audio resilience, enhancements & passthrough.
-    // Ensure unsupported audio codecs (e.g. TrueHD on LGPL builds) never abort video playback.
+  Future<void> _applyAudioAndCacheTuning(
+    Future<void> Function(String key, String value) safeSet,
+    PlayerEngineConfig config,
+  ) async {
     await safeSet('audio-fallback-to-null', 'yes');
     if (config.audioPassthrough) {
       await safeSet('audio-spdif', 'ac3,eac3,dts,dts-hd,truehd');
@@ -590,14 +604,18 @@ class MediaKitBackend implements PlayerBackend {
             : '',
       );
     }
-
-    // 5. Demuxer cache budget.
     final forwardBytes = config.bufferMb * 1024 * 1024;
     final backBytes = (config.bufferMb ~/ 4).clamp(8, 64) * 1024 * 1024;
     await safeSet('demuxer-max-bytes', '$forwardBytes');
     await safeSet('demuxer-max-back-bytes', '$backBytes');
+  }
 
-    // 6. Subtitle anti-garble + visual tuning.
+  Future<void> _applySubtitleAndCustomTuning(
+    Future<void> Function(String key, String value) safeSet, {
+    required String codepage,
+    required String fontFamily,
+    required PlayerEngineConfig config,
+  }) async {
     await safeSet('sub-codepage', codepage);
     await safeSet('embeddedfonts', 'yes');
     await safeSet('sub-scale', config.subtitleScale.toStringAsFixed(2));
@@ -616,16 +634,20 @@ class MediaKitBackend implements PlayerBackend {
         await fontsDir.create(recursive: true);
       }
       await safeSet('sub-fonts-dir', fontsDir.path);
-    } catch (_) {
-      // Non-fatal in headless test environments.
+    } catch (error) {
+      _logNonFatal('resolve sub-fonts-dir', error);
     }
-
-    // 7. Sanitized advanced custom `mpv` options (blocks `vo=gpu-next` etc.).
     final custom = PlayerEngineConfig.sanitizeCustomMpvOptions(
       config.customMpvOptions,
     );
     for (final entry in custom.applied.entries) {
       await safeSet(entry.key, entry.value);
+    }
+  }
+
+  void _logNonFatal(String context, Object error) {
+    if (kDebugMode) {
+      debugPrint('MediaKitBackend [$context]: $error');
     }
   }
 
@@ -656,7 +678,7 @@ class MediaKitVideoSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     return Video(
       controller: backend.videoController,
-      controls: NoVideoControls,
+      controls: null,
       fit: boxFitForVideoMode(fitMode),
     );
   }

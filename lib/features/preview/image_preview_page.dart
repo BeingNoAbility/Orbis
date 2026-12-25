@@ -3,14 +3,15 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/features/browser/controllers/smart_external_opener.dart';
+import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
+import 'package:orbis/features/browser/controllers/smart_external_opener.dart';
 import 'package:orbis/src/rust/models.dart';
-import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Swipeable, zoomable image gallery preview served through the loopback proxy.
 ///
@@ -48,8 +49,8 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
   static const double _doubleTapScale = 2.5;
   static const double _zoomThreshold = 1.02;
 
-  late final List<FileEntry> _images;
-  late final PageController _pageController;
+  List<FileEntry> _images = const <FileEntry>[];
+  late PageController _pageController;
   final FocusNode _galleryFocusNode = FocusNode(debugLabel: 'image-gallery');
   final Map<int, String> _resolvedUrls = <int, String>{};
   final Map<int, String> _errors = <int, String>{};
@@ -57,6 +58,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
   final Map<int, TransformationController> _transformControllers =
       <int, TransformationController>{};
   int _currentIndex = 0;
+  int _loadGeneration = 0;
   bool _isZoomed = false;
   Offset? _lastDoubleTapLocalPos;
 
@@ -66,6 +68,35 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
   @override
   void initState() {
     super.initState();
+    _initGalleryItems();
+    _pageController = PageController(initialPage: _currentIndex);
+    _prefetchWindow(_currentIndex);
+  }
+
+  @override
+  void didUpdateWidget(covariant ImagePreviewPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.remotePath != widget.remotePath ||
+        oldWidget.serverId != widget.serverId ||
+        oldWidget.displayName != widget.displayName) {
+      _loadGeneration += 1;
+      _resolvedUrls.clear();
+      _errors.clear();
+      _inFlight.clear();
+      for (final ctrl in _transformControllers.values) {
+        ctrl.dispose();
+      }
+      _transformControllers.clear();
+      _isZoomed = false;
+      _lastDoubleTapLocalPos = null;
+      _initGalleryItems();
+      _pageController.dispose();
+      _pageController = PageController(initialPage: _currentIndex);
+      _prefetchWindow(_currentIndex);
+    }
+  }
+
+  void _initGalleryItems() {
     final sameServer =
         widget.serverId == null ||
         widget.serverId == ref.read(activeServerIdProvider);
@@ -97,8 +128,6 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
       ];
       _currentIndex = 0;
     }
-    _pageController = PageController(initialPage: _currentIndex);
-    _prefetchWindow(_currentIndex);
   }
 
   TransformationController _controllerFor(int index) {
@@ -136,6 +165,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
   Future<void> _resolveIndex(int index) async {
     if (index < 0 || index >= _images.length) return;
     if (_resolvedUrls.containsKey(index) || _inFlight.contains(index)) return;
+    final generation = _loadGeneration;
     final serverId = _effectiveServerId;
     if (serverId == null) {
       if (mounted) {
@@ -152,16 +182,19 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
       final url = await ref
           .read(coreRepositoryProvider)
           .resolvePassthroughUrl(serverId: serverId, path: _images[index].path);
-      if (!mounted) return;
+      if (generation != _loadGeneration || !mounted) return;
       setState(() {
         _resolvedUrls[index] = url;
         _errors.remove(index);
       });
     } catch (error) {
-      if (!mounted) return;
-      setState(() => _errors[index] = error.toString());
+      if (generation != _loadGeneration || !mounted) return;
+      final l10n = ref.read(appLocalizationsProvider);
+      setState(() => _errors[index] = formatCoreError(error, l10n));
     } finally {
-      _inFlight.remove(index);
+      if (generation == _loadGeneration) {
+        _inFlight.remove(index);
+      }
     }
   }
 
@@ -245,6 +278,62 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
     );
   }
 
+  KeyEventResult _handleKeyEvent(
+    BuildContext context,
+    KeyEvent event, {
+    required bool isTv,
+  }) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape) {
+      Navigator.of(context).maybePop();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      if (!_isZoomed && _currentIndex > 0) {
+        _goTo(_currentIndex - 1);
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      if (!_isZoomed && _currentIndex < _images.length - 1) {
+        _goTo(_currentIndex + 1);
+      }
+      return KeyEventResult.handled;
+    }
+    if (isTv && key == LogicalKeyboardKey.arrowUp) {
+      _stepZoom(1.35);
+      return KeyEventResult.handled;
+    }
+    if (isTv && key == LogicalKeyboardKey.arrowDown) {
+      _stepZoom(0.74);
+      return KeyEventResult.handled;
+    }
+    if (isTv && isTvSelectKey(key) && event is KeyDownEvent) {
+      if (_isZoomed) {
+        _resetZoom();
+      } else {
+        _stepZoom(2.0);
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.equal) {
+      _stepZoom(1.35);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.minus) {
+      _stepZoom(0.74);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.digit0) {
+      _resetZoom();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(appLocalizationsProvider);
@@ -255,62 +344,10 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
         const bool.fromEnvironment('ORBIS_FORCE_TV') ||
         ref.watch(nativeAndroidTvProvider);
 
-    KeyEventResult handleKeyEvent(FocusNode _, KeyEvent event) {
-      if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-        return KeyEventResult.ignored;
-      }
-      final key = event.logicalKey;
-      if (key == LogicalKeyboardKey.escape) {
-        Navigator.of(context).maybePop();
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowLeft) {
-        if (!_isZoomed && _currentIndex > 0) {
-          _goTo(_currentIndex - 1);
-        }
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowRight) {
-        if (!_isZoomed && _currentIndex < _images.length - 1) {
-          _goTo(_currentIndex + 1);
-        }
-        return KeyEventResult.handled;
-      }
-      if (isTv && key == LogicalKeyboardKey.arrowUp) {
-        _stepZoom(1.35);
-        return KeyEventResult.handled;
-      }
-      if (isTv && key == LogicalKeyboardKey.arrowDown) {
-        _stepZoom(0.74);
-        return KeyEventResult.handled;
-      }
-      if (isTv && isTvSelectKey(key) && event is KeyDownEvent) {
-        if (_isZoomed) {
-          _resetZoom();
-        } else {
-          _stepZoom(2.0);
-        }
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.equal) {
-        _stepZoom(1.35);
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.minus) {
-        _stepZoom(0.74);
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.digit0) {
-        _resetZoom();
-        return KeyEventResult.handled;
-      }
-      return KeyEventResult.ignored;
-    }
-
     return Focus(
       focusNode: _galleryFocusNode,
       autofocus: true,
-      onKeyEvent: handleKeyEvent,
+      onKeyEvent: (_, event) => _handleKeyEvent(context, event, isTv: isTv),
       child: Scaffold(
         appBar: AppBar(
           leading: isTv
@@ -395,7 +432,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
                 });
                 _prefetchWindow(index);
               },
-              itemBuilder: (context, index) => _buildPage(context, index),
+              itemBuilder: _buildPage,
             ),
             if (hasMultiple && _currentIndex > 0 && !_isZoomed)
               Positioned(
@@ -484,13 +521,16 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
               if (wasSynchronouslyLoaded || frame != null) return child;
               return const Center(child: CircularProgressIndicator());
             },
-            errorBuilder: (context, err, stack) => Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(
-                ref.watch(appLocalizationsProvider).failedToLoadImage('$err'),
-                textAlign: TextAlign.center,
-              ),
-            ),
+            errorBuilder: (context, err, stack) {
+              final l10n = ref.watch(appLocalizationsProvider);
+              return Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  l10n.failedToLoadImage(formatCoreError(err, l10n)),
+                  textAlign: TextAlign.center,
+                ),
+              );
+            },
           ),
         ),
       ),

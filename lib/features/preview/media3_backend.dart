@@ -5,7 +5,269 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/theme/orbis_palettes.dart';
 import 'package:orbis/features/preview/player_backend.dart';
+
+/// Shared method/event names, payload keys, and error/warning discriminants
+/// matching Android `Media3ChannelContract` in `Media3PlaybackStateMachine.kt`.
+abstract final class Media3ChannelContract {
+  static const String methodChannel = 'com.orbis.orbis/media3_player';
+  static const String eventChannel = 'com.orbis.orbis/media3_events';
+  static const String surfaceViewType = 'com.orbis.orbis/media3_surface';
+
+  static const String methodOpen = 'open';
+  static const String methodPlay = 'play';
+  static const String methodPause = 'pause';
+  static const String methodSeek = 'seek';
+  static const String methodSetRate = 'setRate';
+  static const String methodSetVolume = 'setVolume';
+  static const String methodSetFitMode = 'setFitMode';
+  static const String methodSetHardwareDecode = 'setHardwareDecode';
+  static const String methodSetAudioTrack = 'setAudioTrack';
+  static const String methodSetSubtitleTrack = 'setSubtitleTrack';
+  static const String methodLoadExternalSubtitle = 'loadExternalSubtitle';
+  static const String methodSetSubtitleDelay = 'setSubtitleDelay';
+  static const String methodDispose = 'dispose';
+
+  static const String eventPosition = 'position';
+  static const String eventVideoSize = 'videoSize';
+  static const String eventState = 'state';
+  static const String eventTracks = 'tracks';
+  static const String eventSubtitleCue = 'subtitleCue';
+  static const String eventWarning = 'warning';
+  static const String eventClearWarning = 'clearWarning';
+  static const String eventError = 'error';
+
+  static const String stateIdle = 'idle';
+  static const String stateOpening = 'opening';
+  static const String statePlaying = 'playing';
+  static const String statePaused = 'paused';
+  static const String stateCompleted = 'completed';
+
+  static const String warningVideoUnsupported = 'video_unsupported';
+  static const String warningAudioUnsupported = 'audio_unsupported';
+  static const String warningVideoNoFirstFrame = 'video_no_first_frame';
+  static const String warningDecoderFallback = 'decoder_fallback';
+
+  static const String errorCategoryFormatUnsupported = 'format_unsupported';
+  static const String errorCategoryNetworkOrIo = 'network_or_io';
+  static const String errorCategoryUnknown = 'unknown';
+}
+
+/// Typed representation of every event emitted over `com.orbis.orbis/media3_events`.
+@immutable
+sealed class Media3NativeEvent {
+  const Media3NativeEvent();
+
+  /// Decodes a raw platform channel payload into a strongly-typed event, or
+  /// returns `null` if the payload is malformed or unrecognized.
+  static Media3NativeEvent? tryParse(Object? raw) {
+    if (raw is! Map<Object?, Object?>) return null;
+    final type = raw['type'] as String?;
+    return switch (type) {
+      Media3ChannelContract.eventPosition => Media3PositionEvent(
+        positionMs: ((raw['positionMs'] as num?)?.toInt() ?? 0).clamp(
+          0,
+          1 << 62,
+        ),
+        durationMs: (raw['durationMs'] as num?)?.toInt() ?? 0,
+        bufferedMs: ((raw['bufferedMs'] as num?)?.toInt() ?? 0).clamp(
+          0,
+          1 << 62,
+        ),
+      ),
+      Media3ChannelContract.eventVideoSize => Media3VideoSizeEvent(
+        width: (raw['width'] as num?)?.toDouble() ?? 0,
+        height: (raw['height'] as num?)?.toDouble() ?? 0,
+      ),
+      Media3ChannelContract.eventState => _parseStateEvent(raw),
+      Media3ChannelContract.eventTracks => Media3TracksEvent(
+        audioTracks: _parseTracks(raw['audioTracks']),
+        subtitleTracks: _parseTracks(raw['subtitleTracks']),
+        activeAudioTrackId: raw['activeAudioTrackId'] as String?,
+        activeSubtitleTrackId: raw['activeSubtitleTrackId'] as String?,
+      ),
+      Media3ChannelContract.eventSubtitleCue => Media3SubtitleCueEvent(
+        text: (raw['text'] as String?) ?? '',
+      ),
+      Media3ChannelContract.eventWarning => _parseWarningEvent(raw),
+      Media3ChannelContract.eventClearWarning => Media3ClearWarningEvent(
+        code: raw['code'] as String?,
+      ),
+      Media3ChannelContract.eventError => _parseErrorEvent(raw),
+      _ => null,
+    };
+  }
+
+  static Media3StateEvent? _parseStateEvent(Map<Object?, Object?> raw) {
+    final stateName = raw['state'] as String?;
+    final nextState = switch (stateName) {
+      Media3ChannelContract.stateOpening => PlaybackState.opening,
+      Media3ChannelContract.statePlaying => PlaybackState.playing,
+      Media3ChannelContract.statePaused => PlaybackState.paused,
+      Media3ChannelContract.stateCompleted => PlaybackState.completed,
+      Media3ChannelContract.stateIdle => PlaybackState.idle,
+      _ => null,
+    };
+    if (nextState == null) return null;
+    return Media3StateEvent(state: nextState);
+  }
+
+  static Media3WarningEvent _parseWarningEvent(Map<Object?, Object?> raw) {
+    final rawCode = (raw['code'] as String?) ?? '';
+    final code = switch (rawCode) {
+      Media3ChannelContract.warningVideoUnsupported =>
+        PlaybackWarningCode.videoUnsupported,
+      Media3ChannelContract.warningAudioUnsupported =>
+        PlaybackWarningCode.audioUnsupported,
+      Media3ChannelContract.warningVideoNoFirstFrame =>
+        PlaybackWarningCode.videoNoFirstFrame,
+      Media3ChannelContract.warningDecoderFallback =>
+        PlaybackWarningCode.decoderFallback,
+      _ => PlaybackWarningCode.generic,
+    };
+    return Media3WarningEvent(
+      code: code,
+      codec: PlayerErrorClassifier.formatCodecDisplayName(
+        raw['codec'] as String?,
+      ),
+      message: (raw['message'] as String?) ?? '',
+    );
+  }
+
+  static Media3ErrorEvent _parseErrorEvent(Map<Object?, Object?> raw) {
+    final rawCategory = raw['errorCategory'] as String?;
+    final category = switch (rawCategory) {
+      Media3ChannelContract.errorCategoryFormatUnsupported =>
+        PlaybackErrorCategory.formatUnsupported,
+      Media3ChannelContract.errorCategoryNetworkOrIo =>
+        PlaybackErrorCategory.networkOrIo,
+      Media3ChannelContract.errorCategoryUnknown =>
+        PlaybackErrorCategory.unknown,
+      _ => null,
+    };
+    return Media3ErrorEvent(
+      errorCode: raw['errorCode'] as String?,
+      errorCategory: category,
+      suggestExternal: raw['suggestExternal'] as bool?,
+      message: (raw['message'] as String?) ?? 'Media3 playback error',
+    );
+  }
+
+  static List<MediaTrackInfo> _parseTracks(Object? rawList) {
+    if (rawList is! List<Object?>) return const <MediaTrackInfo>[];
+    final parsed = <MediaTrackInfo>[];
+    for (final item in rawList) {
+      if (item is! Map<Object?, Object?>) continue;
+      final id = item['id']?.toString();
+      if (id == null || id.isEmpty) continue;
+      parsed.add(
+        MediaTrackInfo(
+          id: id,
+          title: item['title'] as String?,
+          language: item['language'] as String?,
+          codec: item['codec'] as String?,
+          isExternal: item['isExternal'] as bool? ?? false,
+          uri: item['uri'] as String?,
+        ),
+      );
+    }
+    return List<MediaTrackInfo>.unmodifiable(parsed);
+  }
+}
+
+/// Playback position, duration, and buffered progress tick.
+final class Media3PositionEvent extends Media3NativeEvent {
+  /// Creates a position event.
+  const Media3PositionEvent({
+    required this.positionMs,
+    required this.durationMs,
+    required this.bufferedMs,
+  });
+
+  final int positionMs;
+  final int durationMs;
+  final int bufferedMs;
+}
+
+/// Native decoded video frame dimensions.
+final class Media3VideoSizeEvent extends Media3NativeEvent {
+  /// Creates a video size event.
+  const Media3VideoSizeEvent({required this.width, required this.height});
+
+  final double width;
+  final double height;
+}
+
+/// Native ExoPlayer lifecycle state transition.
+final class Media3StateEvent extends Media3NativeEvent {
+  /// Creates a state event.
+  const Media3StateEvent({required this.state});
+
+  final PlaybackState state;
+}
+
+/// Audio/subtitle track inventory and currently selected track IDs.
+final class Media3TracksEvent extends Media3NativeEvent {
+  /// Creates a tracks event.
+  const Media3TracksEvent({
+    required this.audioTracks,
+    required this.subtitleTracks,
+    this.activeAudioTrackId,
+    this.activeSubtitleTrackId,
+  });
+
+  final List<MediaTrackInfo> audioTracks;
+  final List<MediaTrackInfo> subtitleTracks;
+  final String? activeAudioTrackId;
+  final String? activeSubtitleTrackId;
+}
+
+/// Rendered text subtitle cue event.
+final class Media3SubtitleCueEvent extends Media3NativeEvent {
+  /// Creates a subtitle cue event.
+  const Media3SubtitleCueEvent({required this.text});
+
+  final String text;
+}
+
+/// Non-fatal playback anomaly warning event.
+final class Media3WarningEvent extends Media3NativeEvent {
+  /// Creates a warning event.
+  const Media3WarningEvent({
+    required this.code,
+    required this.message,
+    this.codec,
+  });
+
+  final PlaybackWarningCode code;
+  final String? codec;
+  final String message;
+}
+
+/// Clears a previously emitted non-fatal warning.
+final class Media3ClearWarningEvent extends Media3NativeEvent {
+  /// Creates a clear-warning event.
+  const Media3ClearWarningEvent({this.code});
+
+  final String? code;
+}
+
+/// Fatal Media3 playback error with typed code, category, and external-open hint.
+final class Media3ErrorEvent extends Media3NativeEvent {
+  /// Creates an error event.
+  const Media3ErrorEvent({
+    required this.message,
+    this.errorCode,
+    this.errorCategory,
+    this.suggestExternal,
+  });
+
+  final String? errorCode;
+  final PlaybackErrorCategory? errorCategory;
+  final bool? suggestExternal;
+  final String message;
+}
 
 /// Production AndroidX Media3 (ExoPlayer) playback backend bridged to Flutter's
 /// GPU `TextureRegistry.SurfaceProducer`.
@@ -17,10 +279,10 @@ class Media3Backend implements PlayerBackend {
   /// Creates the Media3 backend.
   Media3Backend({
     MethodChannel channel = const MethodChannel(
-      'com.orbis.orbis/media3_player',
+      Media3ChannelContract.methodChannel,
     ),
     EventChannel eventChannel = const EventChannel(
-      'com.orbis.orbis/media3_events',
+      Media3ChannelContract.eventChannel,
     ),
     PlayerEngineConfig engineConfig = const PlayerEngineConfig(),
   }) : this._(channel, eventChannel, engineConfig);
@@ -43,7 +305,7 @@ class Media3Backend implements PlayerBackend {
   );
   final ValueNotifier<String> _subtitleCue = ValueNotifier<String>('');
 
-  StreamSubscription<dynamic>? _eventSub;
+  StreamSubscription<Object?>? _eventSub;
   PlaybackStatus _status;
   bool _disposed = false;
   ({String uri, String? title, String? language})? _queuedInitialSubtitle;
@@ -98,155 +360,114 @@ class Media3Backend implements PlayerBackend {
           _emit(
             _status.copyWith(
               state: PlaybackState.error,
-              errorMessage: error.toString(),
+              errorMessage: error is PlatformException
+                  ? (error.message ?? error.code)
+                  : '$error',
             ),
           );
         },
       );
     } on MissingPluginException {
-      // Non-Android host or unit test without an EventChannel mock.
-    } catch (_) {
-      // Ignore if ServicesBinding is not initialized in pure Dart unit tests.
+      return;
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('Media3Backend event subscription unavailable: $error');
+      }
     }
   }
 
-  /// Processes a single event map emitted by `Media3PlayerController.kt`.
+  /// Processes a single event payload emitted by `Media3PlayerController.kt`.
   @visibleForTesting
-  void handleNativeEvent(dynamic raw) {
-    if (_disposed || raw is! Map<Object?, Object?>) return;
-    final type = raw['type'] as String?;
-    switch (type) {
-      case 'position':
-        final posMs = (raw['positionMs'] as num?)?.toInt() ?? 0;
-        final durMs = (raw['durationMs'] as num?)?.toInt() ?? 0;
+  void handleNativeEvent(Object? raw) {
+    if (_disposed) return;
+    final event = Media3NativeEvent.tryParse(raw);
+    if (event == null) return;
+    switch (event) {
+      case Media3PositionEvent():
         _emit(
           _status.copyWith(
-            position: Duration(milliseconds: posMs < 0 ? 0 : posMs),
-            duration: durMs > 0
-                ? Duration(milliseconds: durMs)
+            position: Duration(milliseconds: event.positionMs),
+            duration: event.durationMs > 0
+                ? Duration(milliseconds: event.durationMs)
                 : _status.duration,
           ),
         );
-      case 'videoSize':
-        final width = (raw['width'] as num?)?.toDouble() ?? 0;
-        final height = (raw['height'] as num?)?.toDouble() ?? 0;
-        if (width > 0 && height > 0) {
-          _videoSize.value = Size(width, height);
+      case Media3VideoSizeEvent():
+        if (event.width > 0 && event.height > 0) {
+          _videoSize.value = Size(event.width, event.height);
         }
-      case 'state':
-        final stateName = raw['state'] as String?;
-        final nextState = switch (stateName) {
-          'opening' => PlaybackState.opening,
-          'playing' => PlaybackState.playing,
-          'paused' => PlaybackState.paused,
-          'completed' => PlaybackState.completed,
-          'idle' => PlaybackState.idle,
-          _ => null,
-        };
-        if (nextState != null) {
-          // ExoPlayer emits STATE_IDLE immediately after a fatal PlaybackException;
-          // never let a trailing idle transition erase an active error screen.
-          if (nextState == PlaybackState.idle &&
-              _status.state == PlaybackState.error) {
-            break;
-          }
-          _emit(_status.copyWith(state: nextState, clearError: true));
+      case Media3StateEvent():
+        // ExoPlayer emits STATE_IDLE immediately after a fatal PlaybackException;
+        // never let a trailing idle transition erase an active error screen.
+        if (event.state == PlaybackState.idle &&
+            _status.state == PlaybackState.error) {
+          return;
         }
-      case 'tracks':
-        final audio = _parseTracks(raw['audioTracks']);
-        final subs = _parseTracks(raw['subtitleTracks']);
-        final activeAudio = raw['activeAudioTrackId'] as String?;
-        final activeSub = raw['activeSubtitleTrackId'] as String?;
+        _emit(_status.copyWith(state: event.state, clearError: true));
+      case Media3TracksEvent():
         _emit(
           _status.copyWith(
-            audioTracks: audio,
-            subtitleTracks: subs,
-            activeAudioTrackId: activeAudio,
-            clearAudioTrack: activeAudio == null,
-            activeSubtitleTrackId: activeSub,
-            clearSubtitleTrack: activeSub == null,
+            audioTracks: event.audioTracks,
+            subtitleTracks: event.subtitleTracks,
+            activeAudioTrackId: event.activeAudioTrackId,
+            clearAudioTrack: event.activeAudioTrackId == null,
+            activeSubtitleTrackId: event.activeSubtitleTrackId,
+            clearSubtitleTrack: event.activeSubtitleTrackId == null,
           ),
         );
-      case 'subtitleCue':
-        _subtitleCue.value = (raw['text'] as String?) ?? '';
-      case 'warning':
-        final rawCode = (raw['code'] as String?) ?? '';
-        final code = switch (rawCode) {
-          'video_unsupported' => PlaybackWarningCode.videoUnsupported,
-          'audio_unsupported' => PlaybackWarningCode.audioUnsupported,
-          'video_no_first_frame' => PlaybackWarningCode.videoNoFirstFrame,
-          'decoder_fallback' => PlaybackWarningCode.decoderFallback,
-          _ => PlaybackWarningCode.generic,
-        };
-        final codec = PlayerErrorClassifier.formatCodecDisplayName(
-          raw['codec'] as String?,
-        );
-        final message = (raw['message'] as String?) ?? '';
+      case Media3SubtitleCueEvent():
+        _subtitleCue.value = event.text;
+      case Media3WarningEvent():
         _emit(
           _status.copyWith(
-            warningMessage: message,
+            warningMessage: event.message,
             warning: PlaybackWarning(
-              code: code,
-              codec: codec,
-              message: message,
-              suggestExternal: code != PlaybackWarningCode.decoderFallback,
+              code: event.code,
+              codec: event.codec,
+              message: event.message,
+              suggestExternal:
+                  event.code != PlaybackWarningCode.decoderFallback,
             ),
           ),
         );
-      case 'clearWarning':
-        final rawCode = raw['code'] as String?;
-        final current = _status.warning;
-        if (current != null) {
-          final matches =
-              rawCode == null ||
-              (rawCode == 'video_unsupported' &&
-                  current.code == PlaybackWarningCode.videoUnsupported) ||
-              (rawCode == 'audio_unsupported' &&
-                  current.code == PlaybackWarningCode.audioUnsupported) ||
-              (rawCode == 'video_no_first_frame' &&
-                  current.code == PlaybackWarningCode.videoNoFirstFrame);
-          if (matches) {
-            _emit(_status.copyWith(clearWarning: true));
-          }
-        }
-      case 'error':
-        final message = (raw['message'] as String?) ?? 'Media3 playback error';
-        final errorCode = raw['errorCode'] as String?;
-        final suggestExternal = raw['suggestExternal'] as bool?;
-        final category = PlayerErrorClassifier.classifyError(
-          message,
-          errorCode: errorCode,
-          suggestExternal: suggestExternal,
-        );
+      case Media3ClearWarningEvent():
+        _handleClearWarning(event.code);
+      case Media3ErrorEvent():
+        final category = switch (event.errorCategory) {
+          PlaybackErrorCategory.formatUnsupported =>
+            PlaybackErrorCategory.formatUnsupported,
+          PlaybackErrorCategory.networkOrIo =>
+            PlaybackErrorCategory.networkOrIo,
+          _ => PlayerErrorClassifier.classifyError(
+            event.message,
+            errorCode: event.errorCode,
+            suggestExternal: event.suggestExternal,
+          ),
+        };
         _emit(
           _status.copyWith(
             state: PlaybackState.error,
-            errorMessage: message,
+            errorMessage: event.message,
             errorCategory: category,
           ),
         );
     }
   }
 
-  static List<MediaTrackInfo> _parseTracks(Object? rawList) {
-    if (rawList is! List<Object?>) return const <MediaTrackInfo>[];
-    final parsed = <MediaTrackInfo>[];
-    for (final item in rawList) {
-      if (item is! Map<Object?, Object?>) continue;
-      final id = item['id']?.toString();
-      if (id == null || id.isEmpty) continue;
-      parsed.add(
-        MediaTrackInfo(
-          id: id,
-          title: item['title'] as String?,
-          language: item['language'] as String?,
-          codec: item['codec'] as String?,
-          isExternal: item['isExternal'] as bool? ?? false,
-          uri: item['uri'] as String?,
-        ),
-      );
+  void _handleClearWarning(String? rawCode) {
+    final current = _status.warning;
+    if (current == null) return;
+    final matches =
+        rawCode == null ||
+        (rawCode == Media3ChannelContract.warningVideoUnsupported &&
+            current.code == PlaybackWarningCode.videoUnsupported) ||
+        (rawCode == Media3ChannelContract.warningAudioUnsupported &&
+            current.code == PlaybackWarningCode.audioUnsupported) ||
+        (rawCode == Media3ChannelContract.warningVideoNoFirstFrame &&
+            current.code == PlaybackWarningCode.videoNoFirstFrame);
+    if (matches) {
+      _emit(_status.copyWith(clearWarning: true));
     }
-    return List<MediaTrackInfo>.unmodifiable(parsed);
   }
 
   @override
@@ -277,28 +498,29 @@ class Media3Backend implements PlayerBackend {
     try {
       final initialSub = _queuedInitialSubtitle;
       _queuedInitialSubtitle = null;
-      final res = await _channel.invokeMethod<dynamic>('open', <String, Object>{
-        'url': url,
-        'autoPlay': autoPlay,
-        'hardwareDecode': _status.hardwareDecode,
-        'bufferMb': _engineConfig.bufferMb,
-        'startPositionMs': initialPos.inMilliseconds,
-        'hdrToneMapping': _engineConfig.hdrToneMapping == HdrToneMapping.auto
-            ? 'auto'
-            : 'force',
-        if (initialSub != null) 'initialSubUri': initialSub.uri,
-        if (initialSub?.title != null) 'initialSubTitle': initialSub!.title!,
-        if (initialSub?.language != null)
-          'initialSubLanguage': initialSub!.language!,
-      });
-      if (res is Map<Object?, Object?>) {
+      final res = await _channel.invokeMapMethod<String, Object?>(
+        Media3ChannelContract.methodOpen,
+        <String, Object>{
+          'url': url,
+          'autoPlay': autoPlay,
+          'hardwareDecode': _status.hardwareDecode,
+          'bufferMb': _engineConfig.bufferMb,
+          'startPositionMs': initialPos.inMilliseconds,
+          'hdrToneMapping': _engineConfig.hdrToneMapping == HdrToneMapping.auto
+              ? 'auto'
+              : 'force',
+          if (initialSub != null) 'initialSubUri': initialSub.uri,
+          if (initialSub?.title != null) 'initialSubTitle': initialSub!.title!,
+          if (initialSub?.language != null)
+            'initialSubLanguage': initialSub!.language!,
+        },
+      );
+      if (res != null && !_disposed) {
         final texId = (res['textureId'] as num?)?.toInt();
         final sv = res['useSurfaceView'] as bool? ?? false;
-        if (!_disposed) {
-          _useSurfaceView.value = sv;
-          if (texId != null) {
-            _textureId.value = texId;
-          }
+        _useSurfaceView.value = sv;
+        if (texId != null) {
+          _textureId.value = texId;
         }
       }
       // Keep PlaybackState.opening until native STATE_READY arrives when resuming
@@ -333,7 +555,7 @@ class Media3Backend implements PlayerBackend {
   @override
   Future<void> play() async {
     try {
-      await _channel.invokeMethod<void>('play');
+      await _channel.invokeMethod<void>(Media3ChannelContract.methodPlay);
     } on MissingPluginException {
       return;
     }
@@ -343,7 +565,7 @@ class Media3Backend implements PlayerBackend {
   @override
   Future<void> pause() async {
     try {
-      await _channel.invokeMethod<void>('pause');
+      await _channel.invokeMethod<void>(Media3ChannelContract.methodPause);
     } on MissingPluginException {
       return;
     }
@@ -353,9 +575,10 @@ class Media3Backend implements PlayerBackend {
   @override
   Future<void> seek(Duration position) async {
     try {
-      await _channel.invokeMethod<void>('seek', <String, Object>{
-        'positionMs': position.inMilliseconds,
-      });
+      await _channel.invokeMethod<void>(
+        Media3ChannelContract.methodSeek,
+        <String, Object>{'positionMs': position.inMilliseconds},
+      );
     } on MissingPluginException {
       return;
     }
@@ -366,11 +589,11 @@ class Media3Backend implements PlayerBackend {
   Future<void> setHardwareDecode({required bool enabled}) async {
     _emit(_status.copyWith(hardwareDecode: enabled));
     try {
-      final res = await _channel.invokeMethod<dynamic>(
-        'setHardwareDecode',
+      final res = await _channel.invokeMapMethod<String, Object?>(
+        Media3ChannelContract.methodSetHardwareDecode,
         <String, Object>{'enabled': enabled},
       );
-      if (res is Map<Object?, Object?> && !_disposed) {
+      if (res != null && !_disposed) {
         final texId = (res['textureId'] as num?)?.toInt();
         final sv = res['useSurfaceView'] as bool?;
         if (sv != null) {
@@ -381,7 +604,7 @@ class Media3Backend implements PlayerBackend {
         }
       }
     } on MissingPluginException {
-      // Ignored on non-Android hosts.
+      return;
     }
   }
 
@@ -390,11 +613,12 @@ class Media3Backend implements PlayerBackend {
     final clamped = rate.clamp(0.25, 4.0);
     _emit(_status.copyWith(rate: clamped));
     try {
-      await _channel.invokeMethod<void>('setRate', <String, Object>{
-        'rate': clamped,
-      });
+      await _channel.invokeMethod<void>(
+        Media3ChannelContract.methodSetRate,
+        <String, Object>{'rate': clamped},
+      );
     } on MissingPluginException {
-      // Ignored on non-Android hosts.
+      return;
     }
   }
 
@@ -403,11 +627,12 @@ class Media3Backend implements PlayerBackend {
     final clamped = volume.clamp(0.0, 100.0);
     _emit(_status.copyWith(volume: clamped));
     try {
-      await _channel.invokeMethod<void>('setVolume', <String, Object>{
-        'volume': clamped / 100.0,
-      });
+      await _channel.invokeMethod<void>(
+        Media3ChannelContract.methodSetVolume,
+        <String, Object>{'volume': clamped / 100.0},
+      );
     } on MissingPluginException {
-      // Ignored on non-Android hosts.
+      return;
     }
   }
 
@@ -415,11 +640,12 @@ class Media3Backend implements PlayerBackend {
   Future<void> setAudioTrack(String trackId) async {
     _emit(_status.copyWith(activeAudioTrackId: trackId));
     try {
-      await _channel.invokeMethod<void>('setAudioTrack', <String, Object>{
-        'trackId': trackId,
-      });
+      await _channel.invokeMethod<void>(
+        Media3ChannelContract.methodSetAudioTrack,
+        <String, Object>{'trackId': trackId},
+      );
     } on MissingPluginException {
-      // Ignored on non-Android hosts.
+      return;
     }
   }
 
@@ -436,11 +662,12 @@ class Media3Backend implements PlayerBackend {
       ),
     );
     try {
-      await _channel.invokeMethod<void>('setSubtitleTrack', <String, Object?>{
-        'trackId': trackId,
-      });
+      await _channel.invokeMethod<void>(
+        Media3ChannelContract.methodSetSubtitleTrack,
+        <String, Object?>{'trackId': trackId},
+      );
     } on MissingPluginException {
-      // Ignored on non-Android hosts.
+      return;
     }
   }
 
@@ -465,11 +692,11 @@ class Media3Backend implements PlayerBackend {
     );
     try {
       await _channel.invokeMethod<void>(
-        'loadExternalSubtitle',
+        Media3ChannelContract.methodLoadExternalSubtitle,
         <String, Object?>{'uri': uri, 'title': title, 'language': language},
       );
     } on MissingPluginException {
-      // Ignored on non-Android hosts.
+      return;
     }
   }
 
@@ -477,11 +704,12 @@ class Media3Backend implements PlayerBackend {
   Future<void> setSubtitleDelay(Duration delay) async {
     _emit(_status.copyWith(subtitleDelay: delay));
     try {
-      await _channel.invokeMethod<bool>('setSubtitleDelay', <String, Object>{
-        'delayMs': delay.inMilliseconds,
-      });
+      await _channel.invokeMethod<bool>(
+        Media3ChannelContract.methodSetSubtitleDelay,
+        <String, Object>{'delayMs': delay.inMilliseconds},
+      );
     } on MissingPluginException {
-      // Ignored on non-Android hosts.
+      return;
     }
   }
 
@@ -489,11 +717,12 @@ class Media3Backend implements PlayerBackend {
   Future<void> setFitMode(VideoFitMode mode) async {
     _emit(_status.copyWith(fitMode: mode));
     try {
-      await _channel.invokeMethod<void>('setFitMode', <String, Object>{
-        'mode': mode.name,
-      });
+      await _channel.invokeMethod<void>(
+        Media3ChannelContract.methodSetFitMode,
+        <String, Object>{'mode': mode.name},
+      );
     } on MissingPluginException {
-      // Ignored on non-Android hosts.
+      return;
     }
   }
 
@@ -501,17 +730,26 @@ class Media3Backend implements PlayerBackend {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
-    final sub = _eventSub;
-    _eventSub = null;
-    if (sub != null) {
-      unawaited(sub.cancel().catchError((_) {}));
+    if (_eventSub != null) {
+      unawaited(
+        _eventSub!.cancel().catchError((Object error) {
+          if (kDebugMode) {
+            debugPrint('Media3Backend cancel eventSub: $error');
+          }
+        }),
+      );
+      _eventSub = null;
     }
     try {
-      await _channel.invokeMethod<void>('dispose');
-    } on MissingPluginException {
-      // Ignored on non-Android hosts.
-    } catch (_) {
-      // Ignore shutdown races when binding is torn down.
+      await _channel.invokeMethod<void>(Media3ChannelContract.methodDispose);
+    } on MissingPluginException catch (error) {
+      if (kDebugMode) {
+        debugPrint('Media3Backend dispose skipped on non-Android host: $error');
+      }
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('Media3Backend dispose channel error: $error');
+      }
     }
     _textureId.value = null;
     _textureId.dispose();
@@ -565,123 +803,127 @@ class Media3VideoSurface extends StatelessWidget {
               if (useSurfaceView &&
                   !kIsWeb &&
                   defaultTargetPlatform == TargetPlatform.android) {
-                // Native Android SurfaceView rendered via Hybrid Composition so
-                // 10-bit HDR10 / HLG / Dolby Vision passes directly to HWC
-                // without 8-bit SDR GPU texture washout.
-                return IgnorePointer(
-                  child: PlatformViewLink(
-                    viewType: 'com.orbis.orbis/media3_surface',
-                    surfaceFactory: (context, controller) {
-                      return AndroidViewSurface(
-                        controller: controller as AndroidViewController,
-                        gestureRecognizers:
-                            const <Factory<OneSequenceGestureRecognizer>>{},
-                        hitTestBehavior:
-                            PlatformViewHitTestBehavior.transparent,
-                      );
-                    },
-                    onCreatePlatformView: (params) {
-                      return PlatformViewsService.initExpensiveAndroidView(
-                          id: params.id,
-                          viewType: 'com.orbis.orbis/media3_surface',
-                          layoutDirection: TextDirection.ltr,
-                          creationParamsCodec: const StandardMessageCodec(),
-                          onFocus: () => params.onFocusChanged(true),
-                        )
-                        ..addOnPlatformViewCreatedListener(
-                          params.onPlatformViewCreated,
-                        )
-                        ..create();
-                    },
-                  ),
-                );
+                return _buildNativeSurfaceView();
               }
-              return ValueListenableBuilder<int?>(
-                valueListenable: backend.textureIdListenable,
-                builder: (context, textureId, _) {
-                  if (textureId == null) {
-                    return const Center(
-                      child: CircularProgressIndicator(color: Colors.white54),
-                    );
-                  }
-                  return ValueListenableBuilder<Size>(
-                    valueListenable: backend.videoSizeListenable,
-                    builder: (context, size, _) {
-                      final safeWidth = size.width > 0 ? size.width : 1280.0;
-                      final safeHeight = size.height > 0 ? size.height : 720.0;
-                      return FittedBox(
-                        fit: boxFit,
-                        clipBehavior: Clip.hardEdge,
-                        child: SizedBox(
-                          width: safeWidth,
-                          height: safeHeight,
-                          child: Texture(
-                            textureId: textureId,
-                            filterQuality: FilterQuality.medium,
-                          ),
-                        ),
-                      );
-                    },
-                  );
-                },
-              );
+              return _buildGpuTextureSurface(boxFit);
             },
           ),
-          ValueListenableBuilder<String>(
-            valueListenable: backend.subtitleCueListenable,
-            builder: (context, cue, _) {
-              if (cue.trim().isEmpty) return const SizedBox.shrink();
-              return IgnorePointer(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final bottomPadding =
-                        24.0 + constraints.maxHeight * bottomFraction;
-                    return Align(
-                      alignment: Alignment.bottomCenter,
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(24, 0, 24, bottomPadding),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 6,
+          _buildSubtitleOverlay(bottomFraction),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNativeSurfaceView() {
+    // Native Android SurfaceView rendered via Hybrid Composition so 10-bit
+    // HDR10 / HLG / Dolby Vision passes directly to HWC without 8-bit SDR washout.
+    return IgnorePointer(
+      child: PlatformViewLink(
+        viewType: Media3ChannelContract.surfaceViewType,
+        surfaceFactory: (context, controller) {
+          return AndroidViewSurface(
+            controller: controller as AndroidViewController,
+            gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
+            hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+          );
+        },
+        onCreatePlatformView: (params) {
+          return PlatformViewsService.initExpensiveAndroidView(
+              id: params.id,
+              viewType: Media3ChannelContract.surfaceViewType,
+              layoutDirection: TextDirection.ltr,
+              creationParamsCodec: const StandardMessageCodec(),
+              onFocus: () => params.onFocusChanged(true),
+            )
+            ..addOnPlatformViewCreatedListener(params.onPlatformViewCreated)
+            ..create();
+        },
+      ),
+    );
+  }
+
+  Widget _buildGpuTextureSurface(BoxFit boxFit) {
+    return ValueListenableBuilder<int?>(
+      valueListenable: backend.textureIdListenable,
+      builder: (context, textureId, _) {
+        if (textureId == null) {
+          return const Center(
+            child: CircularProgressIndicator(color: CinemaPalette.textMuted),
+          );
+        }
+        return ValueListenableBuilder<Size>(
+          valueListenable: backend.videoSizeListenable,
+          builder: (context, size, _) {
+            final safeWidth = size.width > 0 ? size.width : 1280.0;
+            final safeHeight = size.height > 0 ? size.height : 720.0;
+            return FittedBox(
+              fit: boxFit,
+              clipBehavior: Clip.hardEdge,
+              child: SizedBox(
+                width: safeWidth,
+                height: safeHeight,
+                child: Texture(
+                  textureId: textureId,
+                  filterQuality: FilterQuality.medium,
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildSubtitleOverlay(double bottomFraction) {
+    return ValueListenableBuilder<String>(
+      valueListenable: backend.subtitleCueListenable,
+      builder: (context, cue, _) {
+        if (cue.trim().isEmpty) return const SizedBox.shrink();
+        return IgnorePointer(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final bottomPadding =
+                  24.0 + constraints.maxHeight * bottomFraction;
+              return Align(
+                alignment: Alignment.bottomCenter,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(24, 0, 24, bottomPadding),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.62),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      cue,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: (18.0 * subtitleScale).clamp(12.0, 36.0),
+                        fontFamily: subtitleFont.trim().isEmpty
+                            ? null
+                            : subtitleFont.trim(),
+                        fontWeight: FontWeight.w500,
+                        height: 1.35,
+                        shadows: const <Shadow>[
+                          Shadow(
+                            color: Colors.black,
+                            blurRadius: 4,
+                            offset: Offset(0, 1),
                           ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.62),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            cue,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: (18.0 * subtitleScale).clamp(
-                                12.0,
-                                36.0,
-                              ),
-                              fontFamily: subtitleFont.trim().isEmpty
-                                  ? null
-                                  : subtitleFont.trim(),
-                              fontWeight: FontWeight.w500,
-                              height: 1.35,
-                              shadows: const <Shadow>[
-                                Shadow(
-                                  color: Colors.black,
-                                  blurRadius: 4,
-                                  offset: Offset(0, 1),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                        ],
                       ),
-                    );
-                  },
+                    ),
+                  ),
                 ),
               );
             },
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

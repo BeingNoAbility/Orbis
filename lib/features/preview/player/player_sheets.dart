@@ -7,8 +7,8 @@ import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/preview/player/player_chrome.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/preview/sidecar_subtitle_matcher.dart';
-import 'package:orbis/src/rust/models.dart';
 import 'package:orbis/l10n/app_localizations.dart';
+import 'package:orbis/src/rust/models.dart';
 
 /// Standard playback speed presets shown in the player speed sheet.
 const List<double> kPlayerSpeedPresets = <double>[
@@ -80,7 +80,7 @@ Future<void> _showCinemaModal({
   if (isTv) {
     return showDialog<void>(
       context: context,
-      barrierColor: Colors.black54,
+      barrierColor: Colors.black.withValues(alpha: 0.54),
       builder: (dialogCtx) => Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560, maxHeight: 500),
@@ -145,7 +145,9 @@ class _CinemaOptionTile extends StatelessWidget {
                 color: focused
                     ? Colors.white
                     : (iconColor ??
-                          (selected ? AppTheme.focusRing : Colors.white70)),
+                          (selected
+                              ? AppTheme.focusRing
+                              : CinemaPalette.textSecondary)),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -282,7 +284,7 @@ Future<void> showPlayerSubtitleSheet({
                   icon: Icons.description_outlined,
                   iconColor: candidate.isDirectMatch
                       ? AppTheme.accent
-                      : Colors.white60,
+                      : CinemaPalette.textMuted,
                   title: candidate.entry.name,
                   selected: activeSidecarPath == candidate.entry.path,
                   onTap: () {
@@ -515,7 +517,7 @@ Future<void> showPlayerPlaylistSheet({
                       Text(
                         strings.autoNext,
                         style: const TextStyle(
-                          color: Colors.white70,
+                          color: CinemaPalette.textSecondary,
                           fontSize: 12,
                         ),
                       ),
@@ -874,12 +876,10 @@ class _CinemaOptionChip extends StatelessWidget {
       selected: selected,
       borderRadius: AppTheme.radiusMd,
       borderWidth: 2.0,
-      backgroundColor: selected
-          ? const Color(0xFF0B5ED7)
-          : const Color(0xFF1A2538),
+      backgroundColor: selected ? OrbisPalettes.brandSeed : TvPalette.card,
       focusedBackgroundColor: selected
-          ? const Color(0xFF0B5ED7)
-          : const Color(0xFF233856),
+          ? OrbisPalettes.brandSeed
+          : TvPalette.cardFocused,
       borderColor: selected
           ? AppTheme.focusRing.withValues(alpha: 0.75)
           : Colors.white.withValues(alpha: 0.16),
@@ -935,8 +935,8 @@ class _CinemaSheetActionTile extends StatelessWidget {
       enabled: onPressed != null,
       borderRadius: AppTheme.radiusMd,
       borderWidth: 2.0,
-      backgroundColor: const Color(0xFF131D2E),
-      focusedBackgroundColor: const Color(0xFF1D2E49),
+      backgroundColor: TvPalette.surface,
+      focusedBackgroundColor: TvPalette.cardElevated,
       borderColor: Colors.white.withValues(alpha: 0.08),
       focusedBorderColor: AppTheme.focusRing,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
@@ -947,7 +947,7 @@ class _CinemaSheetActionTile extends StatelessWidget {
           Icon(
             icon,
             size: 20,
-            color: focused ? AppTheme.focusRing : Colors.white70,
+            color: focused ? AppTheme.focusRing : CinemaPalette.textSecondary,
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -1027,18 +1027,21 @@ class PlayerDelayStepper extends StatelessWidget {
         IconButton(
           tooltip: '-0.5s',
           visualDensity: VisualDensity.compact,
-          color: Colors.white70,
+          color: CinemaPalette.textSecondary,
           icon: const Icon(Icons.remove_circle_outline, size: 18),
           onPressed: () => onChanged(delay - const Duration(milliseconds: 500)),
         ),
         Text(
           '${delay.inMilliseconds >= 0 ? '+' : ''}${sec}s',
-          style: const TextStyle(color: Colors.white70, fontSize: 12),
+          style: const TextStyle(
+            color: CinemaPalette.textSecondary,
+            fontSize: 12,
+          ),
         ),
         IconButton(
           tooltip: '+0.5s',
           visualDensity: VisualDensity.compact,
-          color: Colors.white70,
+          color: CinemaPalette.textSecondary,
           icon: const Icon(Icons.add_circle_outline, size: 18),
           onPressed: () => onChanged(delay + const Duration(milliseconds: 500)),
         ),

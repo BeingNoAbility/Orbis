@@ -1,20 +1,21 @@
 import 'dart:async';
-
-import 'package:orbis/core/l10n/l10n_provider.dart';
-
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
+import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/theme/orbis_palettes.dart';
 import 'package:orbis/features/preview/epub_parser.dart';
-import 'package:orbis/src/rust/models.dart';
 import 'package:orbis/l10n/app_localizations.dart';
+import 'package:orbis/src/rust/models.dart';
 
 /// Maximum number of parsed EPUB chapters retained in RAM at once.
 const int kEpubChapterCacheLimit = 8;
@@ -23,34 +24,34 @@ const int kEpubChapterCacheLimit = 8;
 enum EpubReaderTheme {
   /// Clean daylight paper.
   light(
-    bg: Color(0xFFFAFAFC),
-    panel: Color(0xFFFFFFFF),
-    text: Color(0xFF1A1D24),
-    muted: Color(0xFF64748B),
-    quoteBg: Color(0xFFF1F5F9),
-    accent: Color(0xFF0B5ED7),
+    bg: EpubReaderPalettes.dayBg,
+    panel: EpubReaderPalettes.dayPanel,
+    text: EpubReaderPalettes.dayText,
+    muted: EpubReaderPalettes.dayMuted,
+    quoteBg: EpubReaderPalettes.dayQuoteBg,
+    accent: EpubReaderPalettes.dayAccent,
     isDark: false,
   ),
 
-  /// Warm sepia paper (`#F6EFE2`).
+  /// Warm sepia paper.
   sepia(
-    bg: Color(0xFFF6EFE2),
-    panel: Color(0xFFEDE2CE),
-    text: Color(0xFF3A2E20),
-    muted: Color(0xFF63513D),
-    quoteBg: Color(0xFFEBE0CB),
-    accent: Color(0xFF8A4311),
+    bg: EpubReaderPalettes.sepiaBg,
+    panel: EpubReaderPalettes.sepiaPanel,
+    text: EpubReaderPalettes.sepiaText,
+    muted: EpubReaderPalettes.sepiaMuted,
+    quoteBg: EpubReaderPalettes.sepiaQuoteBg,
+    accent: EpubReaderPalettes.sepiaAccent,
     isDark: false,
   ),
 
-  /// Low-glare obsidian night mode (`#121620`).
+  /// Low-glare obsidian night mode.
   dark(
-    bg: Color(0xFF121620),
-    panel: Color(0xFF1A2232),
-    text: Color(0xFFE2E8F0),
-    muted: Color(0xFF94A3B8),
-    quoteBg: Color(0xFF1E293B),
-    accent: Color(0xFF38BDF8),
+    bg: EpubReaderPalettes.nightBg,
+    panel: EpubReaderPalettes.nightPanel,
+    text: EpubReaderPalettes.nightText,
+    muted: EpubReaderPalettes.nightMuted,
+    quoteBg: EpubReaderPalettes.nightQuoteBg,
+    accent: EpubReaderPalettes.nightAccent,
     isDark: true,
   );
 
@@ -112,6 +113,8 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
   String? _serverId;
   EpubBookMetadata? _book;
   int _chapterIndex = 0;
+  int _bookGeneration = 0;
+  int _chapterSeq = 0;
   List<EpubTextBlock>? _activeBlocks;
   bool _loadingBook = true;
   bool _loadingChapter = false;
@@ -123,7 +126,30 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
   @override
   void initState() {
     super.initState();
-    unawaited(_loadBook());
+    unawaited(_loadBook(fromInitState: true));
+  }
+
+  @override
+  void didUpdateWidget(covariant EpubPreviewPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.remotePath != widget.remotePath ||
+        oldWidget.serverId != widget.serverId ||
+        oldWidget.displayName != widget.displayName) {
+      _persistChapterProgress(remotePathOverride: oldWidget.remotePath);
+      _bookGeneration += 1;
+      _chapterSeq += 1;
+      _archiveEntryNames.clear();
+      _chapterCache.clear();
+      setState(() {
+        _book = null;
+        _activeBlocks = null;
+        _chapterIndex = 0;
+        _loadingBook = true;
+        _loadingChapter = false;
+        _error = null;
+      });
+      unawaited(_loadBook());
+    }
   }
 
   @override
@@ -175,13 +201,20 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
     return utf8.decode(bytes, allowMalformed: true);
   }
 
-  Future<void> _loadBook() async {
+  Future<void> _loadBook({bool fromInitState = false}) async {
+    final generation = ++_bookGeneration;
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
-      setState(() {
-        _error = ref.read(appLocalizationsProvider).noServerSelectedError;
+      final err = ref.read(appLocalizationsProvider).noServerSelectedError;
+      if (fromInitState) {
+        _error = err;
         _loadingBook = false;
-      });
+      } else if (mounted) {
+        setState(() {
+          _error = err;
+          _loadingBook = false;
+        });
+      }
       return;
     }
 
@@ -193,7 +226,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
         serverId: serverId,
         remotePath: widget.remotePath,
       );
-      if (!mounted) return;
+      if (generation != _bookGeneration || !mounted) return;
 
       _archiveEntryNames.clear();
       String? fallbackOpf;
@@ -222,68 +255,21 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
       }
 
       final opfXml = await _extractUtf8(serverId, opfEntry);
-      if (!mounted) return;
+      if (generation != _bookGeneration || !mounted) return;
       var metadata = parseOpfPackage(opfXml, opfEntry);
-
-      // Best-effort TOC title enrichment (EPUB 3 NAV preferred, else EPUB 2 NCX).
-      Map<String, String> tocTitles = const <String, String>{};
-      final navEntry = metadata.navZipPath != null
-          ? _resolveExactEntry(metadata.navZipPath!)
-          : null;
-      final ncxEntry = metadata.tocZipPath != null
-          ? _resolveExactEntry(metadata.tocZipPath!)
-          : null;
-      if (navEntry != null) {
-        try {
-          final navXml = await _extractUtf8(serverId, navEntry);
-          tocTitles = parseTocTitles(navXml, metadata.navZipPath!);
-        } catch (_) {}
-      }
-      if (tocTitles.isEmpty && ncxEntry != null) {
-        try {
-          final ncxXml = await _extractUtf8(serverId, ncxEntry);
-          tocTitles = parseTocTitles(ncxXml, metadata.tocZipPath!);
-        } catch (_) {}
-      }
-      if (tocTitles.isNotEmpty) {
-        final enrichedChapters = List<EpubChapterRef>.unmodifiable([
-          for (final ch in metadata.chapters)
-            if ((tocTitles[ch.zipPath] ?? tocTitles[ch.href])
-                case final nextTitle?)
-              ch.withTitle(nextTitle)
-            else
-              ch,
-        ]);
-        metadata = EpubBookMetadata(
-          title: metadata.title,
-          author: metadata.author,
-          opfPath: metadata.opfPath,
-          chapters: enrichedChapters,
-          tocZipPath: metadata.tocZipPath,
-          navZipPath: metadata.navZipPath,
-        );
-      }
+      metadata = await _enrichTocTitles(serverId, metadata);
+      if (generation != _bookGeneration || !mounted) return;
 
       if (metadata.chapters.isEmpty) {
         throw StateError('No readable XHTML chapters found in EPUB spine.');
       }
 
-      // Restore saved chapter index if available.
-      var initialChapter = 0;
-      try {
-        final saved = await repo.getPlaybackProgress(
-          serverId: serverId,
-          remotePath: widget.remotePath,
-        );
-        if (saved != null && saved.positionMs >= 0) {
-          initialChapter = saved.positionMs.clamp(
-            0,
-            metadata.chapters.length - 1,
-          );
-        }
-      } catch (_) {}
-
-      if (!mounted) return;
+      final initialChapter = await _restoreSavedChapter(
+        repo,
+        serverId: serverId,
+        chapterCount: metadata.chapters.length,
+      );
+      if (generation != _bookGeneration || !mounted) return;
       setState(() {
         _book = metadata;
         _chapterIndex = initialChapter;
@@ -291,12 +277,77 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
       });
       await _openChapter(initialChapter);
     } catch (error) {
-      if (!mounted) return;
+      if (generation != _bookGeneration || !mounted) return;
+      final l10n = ref.read(appLocalizationsProvider);
       setState(() {
-        _error = error.toString();
+        _error = formatCoreError(error, l10n);
         _loadingBook = false;
       });
     }
+  }
+
+  Future<EpubBookMetadata> _enrichTocTitles(
+    String serverId,
+    EpubBookMetadata metadata,
+  ) async {
+    Map<String, String> tocTitles = const <String, String>{};
+    final navEntry = metadata.navZipPath != null
+        ? _resolveExactEntry(metadata.navZipPath!)
+        : null;
+    final ncxEntry = metadata.tocZipPath != null
+        ? _resolveExactEntry(metadata.tocZipPath!)
+        : null;
+    if (navEntry != null) {
+      try {
+        final navXml = await _extractUtf8(serverId, navEntry);
+        tocTitles = parseTocTitles(navXml, metadata.navZipPath!);
+      } catch (error) {
+        _logNonFatal('parse EPUB3 NAV TOC', error);
+      }
+    }
+    if (tocTitles.isEmpty && ncxEntry != null) {
+      try {
+        final ncxXml = await _extractUtf8(serverId, ncxEntry);
+        tocTitles = parseTocTitles(ncxXml, metadata.tocZipPath!);
+      } catch (error) {
+        _logNonFatal('parse EPUB2 NCX TOC', error);
+      }
+    }
+    if (tocTitles.isEmpty) return metadata;
+    final enrichedChapters = List<EpubChapterRef>.unmodifiable(<EpubChapterRef>[
+      for (final ch in metadata.chapters)
+        if ((tocTitles[ch.zipPath] ?? tocTitles[ch.href]) case final nextTitle?)
+          ch.withTitle(nextTitle)
+        else
+          ch,
+    ]);
+    return EpubBookMetadata(
+      title: metadata.title,
+      author: metadata.author,
+      opfPath: metadata.opfPath,
+      chapters: enrichedChapters,
+      tocZipPath: metadata.tocZipPath,
+      navZipPath: metadata.navZipPath,
+    );
+  }
+
+  Future<int> _restoreSavedChapter(
+    CoreRepository repo, {
+    required String serverId,
+    required int chapterCount,
+  }) async {
+    try {
+      final saved = await repo.getPlaybackProgress(
+        serverId: serverId,
+        remotePath: widget.remotePath,
+      );
+      if (saved != null && saved.positionMs >= 0) {
+        return saved.positionMs.clamp(0, chapterCount - 1);
+      }
+    } catch (error) {
+      _logNonFatal('restore saved EPUB chapter', error);
+    }
+    return 0;
   }
 
   Future<List<EpubTextBlock>> _parseChapterBlocks(String xhtml) {
@@ -306,12 +357,11 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
     return Isolate.run(() => parseXhtmlToBlocks(xhtml));
   }
 
-  int _chapterSeq = 0;
-
   Future<void> _openChapter(int index) async {
     final book = _book;
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (book == null || serverId == null) return;
+    final generation = _bookGeneration;
     final seq = ++_chapterSeq;
     final safeIdx = index.clamp(0, book.chapters.length - 1);
     final chapter = book.chapters[safeIdx];
@@ -326,7 +376,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
       });
       _scrollToTop();
       _persistChapterProgress();
-      unawaited(_prefetchNext(serverId, book, safeIdx + 1));
+      unawaited(_prefetchNext(serverId, book, safeIdx + 1, generation));
       return;
     }
 
@@ -340,7 +390,9 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
       final exactName = _resolveExactEntry(chapter.zipPath) ?? chapter.zipPath;
       final xhtml = await _extractUtf8(serverId, exactName);
       final blocks = await _parseChapterBlocks(xhtml);
-      if (!mounted || seq != _chapterSeq) return;
+      if (generation != _bookGeneration || !mounted || seq != _chapterSeq) {
+        return;
+      }
       _cachePut(chapter.zipPath, blocks);
       setState(() {
         _activeBlocks = blocks;
@@ -348,11 +400,14 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
       });
       _scrollToTop();
       _persistChapterProgress();
-      unawaited(_prefetchNext(serverId, book, safeIdx + 1));
+      unawaited(_prefetchNext(serverId, book, safeIdx + 1, generation));
     } catch (error) {
-      if (!mounted || seq != _chapterSeq) return;
+      if (generation != _bookGeneration || !mounted || seq != _chapterSeq) {
+        return;
+      }
+      final l10n = ref.read(appLocalizationsProvider);
       setState(() {
-        _error = error.toString();
+        _error = formatCoreError(error, l10n);
         _loadingChapter = false;
       });
     }
@@ -362,6 +417,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
     String serverId,
     EpubBookMetadata book,
     int nextIndex,
+    int generation,
   ) async {
     if (nextIndex < 0 || nextIndex >= book.chapters.length) return;
     final next = book.chapters[nextIndex];
@@ -370,9 +426,17 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
       final exactName = _resolveExactEntry(next.zipPath) ?? next.zipPath;
       final xhtml = await _extractUtf8(serverId, exactName);
       final blocks = await _parseChapterBlocks(xhtml);
-      if (!mounted) return;
+      if (generation != _bookGeneration || !mounted) return;
       _cachePut(next.zipPath, blocks);
-    } catch (_) {}
+    } catch (error) {
+      _logNonFatal('prefetch next chapter', error);
+    }
+  }
+
+  void _logNonFatal(String label, Object error) {
+    if (kDebugMode) {
+      debugPrint('EpubPreviewPage [$label]: $error');
+    }
   }
 
   void _scrollToTop() {
@@ -388,7 +452,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
     _scrollController.jumpTo(target);
   }
 
-  void _persistChapterProgress() {
+  void _persistChapterProgress({String? remotePathOverride}) {
     final book = _book;
     final serverId = _serverId;
     final repo = _repository;
@@ -403,13 +467,15 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
           .savePlaybackProgress(
             PlaybackProgress(
               serverId: serverId,
-              remotePath: widget.remotePath,
+              remotePath: remotePathOverride ?? widget.remotePath,
               positionMs: _chapterIndex,
               durationMs: book.chapters.length,
               updatedAt: DateTime.now().millisecondsSinceEpoch,
             ),
           )
-          .catchError((_) {}),
+          .catchError((Object error) {
+            _logNonFatal('save EPUB progress', error);
+          }),
     );
   }
 
@@ -495,7 +561,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                       ),
                     ),
                     IconButton(
-                      tooltip: ref.read(appLocalizationsProvider).close,
+                      tooltip: l10n.close,
                       onPressed: () => Navigator.of(sheetCtx).pop(),
                       icon: Icon(Icons.close_rounded, color: palette.muted),
                     ),
@@ -743,70 +809,70 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
             controller: _scrollController,
             padding: const EdgeInsets.fromLTRB(24, 24, 24, 48),
             itemCount: blocks.length,
-            itemBuilder: (_, index) {
-              final block = blocks[index];
-              return switch (block.kind) {
-                EpubBlockKind.heading1 => Padding(
-                  padding: const EdgeInsets.only(top: 8, bottom: 20),
-                  child: Text(
-                    block.text,
-                    style: TextStyle(
-                      color: palette.text,
-                      fontSize: _fontSize + 7,
-                      fontWeight: FontWeight.w800,
-                      height: 1.35,
-                    ),
-                  ),
-                ),
-                EpubBlockKind.heading2 => Padding(
-                  padding: const EdgeInsets.only(top: 16, bottom: 12),
-                  child: Text(
-                    block.text,
-                    style: TextStyle(
-                      color: palette.text,
-                      fontSize: _fontSize + 3,
-                      fontWeight: FontWeight.w700,
-                      height: 1.4,
-                    ),
-                  ),
-                ),
-                EpubBlockKind.quote => Container(
-                  margin: const EdgeInsets.symmetric(vertical: 10),
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-                  decoration: BoxDecoration(
-                    color: palette.quoteBg,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border(
-                      left: BorderSide(color: palette.accent, width: 3.5),
-                    ),
-                  ),
-                  child: Text(
-                    block.text,
-                    style: TextStyle(
-                      color: palette.muted,
-                      fontSize: _fontSize - 0.5,
-                      fontStyle: FontStyle.italic,
-                      height: 1.7,
-                    ),
-                  ),
-                ),
-                EpubBlockKind.paragraph => Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
-                  child: Text(
-                    block.text,
-                    style: TextStyle(
-                      color: palette.text,
-                      fontSize: _fontSize,
-                      height: 1.78,
-                    ),
-                  ),
-                ),
-              };
-            },
+            itemBuilder: (_, index) =>
+                _buildBlockWidget(blocks[index], palette),
           ),
         ),
       ),
     );
+  }
+
+  Widget _buildBlockWidget(EpubTextBlock block, EpubReaderTheme palette) {
+    return switch (block.kind) {
+      EpubBlockKind.heading1 => Padding(
+        padding: const EdgeInsets.only(top: 8, bottom: 20),
+        child: Text(
+          block.text,
+          style: TextStyle(
+            color: palette.text,
+            fontSize: _fontSize + 7,
+            fontWeight: FontWeight.w800,
+            height: 1.35,
+          ),
+        ),
+      ),
+      EpubBlockKind.heading2 => Padding(
+        padding: const EdgeInsets.only(top: 16, bottom: 12),
+        child: Text(
+          block.text,
+          style: TextStyle(
+            color: palette.text,
+            fontSize: _fontSize + 3,
+            fontWeight: FontWeight.w700,
+            height: 1.4,
+          ),
+        ),
+      ),
+      EpubBlockKind.quote => Container(
+        margin: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+        decoration: BoxDecoration(
+          color: palette.quoteBg,
+          borderRadius: BorderRadius.circular(8),
+          border: Border(left: BorderSide(color: palette.accent, width: 3.5)),
+        ),
+        child: Text(
+          block.text,
+          style: TextStyle(
+            color: palette.muted,
+            fontSize: _fontSize - 0.5,
+            fontStyle: FontStyle.italic,
+            height: 1.7,
+          ),
+        ),
+      ),
+      EpubBlockKind.paragraph => Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: Text(
+          block.text,
+          style: TextStyle(
+            color: palette.text,
+            fontSize: _fontSize,
+            height: 1.78,
+          ),
+        ),
+      ),
+    };
   }
 
   Widget _buildBottomBar(

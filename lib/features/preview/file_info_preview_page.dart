@@ -1,17 +1,17 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
-import 'package:orbis/features/browser/controllers/smart_external_opener.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/controllers/smart_external_opener.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
-import 'package:orbis/src/rust/models.dart';
 import 'package:orbis/l10n/app_localizations.dart';
+import 'package:orbis/src/rust/models.dart';
 
-/// 2B Modern Frosted file card for formats without inline rendering (PDF, EPUB,
+/// Modern Frosted file card for formats without inline rendering (PDF, EPUB,
 /// non-ZIP archives, or arbitrary binary files) — prevents garbled text dumps
 /// and gives one-tap external open & proxy link copy.
 class FileInfoPreviewPage extends ConsumerStatefulWidget {
@@ -48,6 +48,17 @@ class FileInfoPreviewPage extends ConsumerStatefulWidget {
 class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
   String? _proxyUrl;
   bool _resolving = false;
+
+  @override
+  void didUpdateWidget(covariant FileInfoPreviewPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.remotePath != widget.remotePath ||
+        oldWidget.serverId != widget.serverId ||
+        oldWidget.fileTypeName != widget.fileTypeName) {
+      _proxyUrl = null;
+      _resolving = false;
+    }
+  }
 
   FileType get _resolvedType => switch (widget.fileTypeName) {
     'pdf' => FileType.pdf,

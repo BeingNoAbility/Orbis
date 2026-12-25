@@ -676,25 +676,7 @@ MarkdownTargetResolution resolveMarkdownTarget({
 
   // Explicit URI scheme handling: allow ONLY http, https, mailto.
   if (_schemePrefixPattern.hasMatch(trimmed)) {
-    final uri = Uri.tryParse(trimmed);
-    if (uri == null) return const MarkdownTargetResolution.blocked();
-    final scheme = uri.scheme.toLowerCase();
-    if (scheme == 'http' || scheme == 'https') {
-      if (!uri.hasAuthority || uri.host.isEmpty) {
-        return const MarkdownTargetResolution.blocked();
-      }
-      return MarkdownTargetResolution.externalUrl(
-        uri,
-        isRasterImage: isFlutterSupportedRasterImagePath(uri.path),
-      );
-    }
-    if (scheme == 'mailto') {
-      if (uri.path.trim().isEmpty) {
-        return const MarkdownTargetResolution.blocked();
-      }
-      return MarkdownTargetResolution.externalUrl(uri, isRasterImage: false);
-    }
-    return const MarkdownTargetResolution.blocked();
+    return _resolveExplicitSchemeTarget(trimmed);
   }
 
   // Relative/root-relative paths require a valid server context.
@@ -702,39 +684,80 @@ MarkdownTargetResolution resolveMarkdownTarget({
     return const MarkdownTargetResolution.blocked();
   }
 
-  // Strip `#fragment` and `?query` BEFORE decoding and suffix matching.
+  final decoded = _stripAndDecodeRelativeTarget(trimmed);
+  if (decoded == null) {
+    return const MarkdownTargetResolution.blocked();
+  }
+
+  return _resolveRelativeSandboxPath(
+    normalizedSlashes: decoded,
+    currentDocPath: currentDocPath,
+    serverId: serverId,
+    localRoots: localRoots,
+    isAndroid: isAndroid,
+  );
+}
+
+MarkdownTargetResolution _resolveExplicitSchemeTarget(String trimmed) {
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null) return const MarkdownTargetResolution.blocked();
+  final scheme = uri.scheme.toLowerCase();
+  if (scheme == 'http' || scheme == 'https') {
+    if (!uri.hasAuthority || uri.host.isEmpty) {
+      return const MarkdownTargetResolution.blocked();
+    }
+    return MarkdownTargetResolution.externalUrl(
+      uri,
+      isRasterImage: isFlutterSupportedRasterImagePath(uri.path),
+    );
+  }
+  if (scheme == 'mailto') {
+    if (uri.path.trim().isEmpty) {
+      return const MarkdownTargetResolution.blocked();
+    }
+    return MarkdownTargetResolution.externalUrl(uri, isRasterImage: false);
+  }
+  return const MarkdownTargetResolution.blocked();
+}
+
+String? _stripAndDecodeRelativeTarget(String trimmed) {
   var pathPart = trimmed;
   final hashIdx = pathPart.indexOf('#');
   if (hashIdx >= 0) pathPart = pathPart.substring(0, hashIdx);
   final queryIdx = pathPart.indexOf('?');
   if (queryIdx >= 0) pathPart = pathPart.substring(0, queryIdx);
-  if (pathPart.isEmpty) return const MarkdownTargetResolution.blocked();
+  if (pathPart.isEmpty) return null;
 
-  // Single-pass percent decoding; reject malformed `%`, control chars,
-  // percent-encoded scheme smuggling, and double-encoding.
   final String decoded;
   try {
     decoded = Uri.decodeComponent(pathPart);
   } on ArgumentError {
-    return const MarkdownTargetResolution.blocked();
+    return null;
   }
   if (decoded.isEmpty ||
       _containsControlOrNull(decoded) ||
       _percentEncodedBytePattern.hasMatch(decoded) ||
       _schemePrefixPattern.hasMatch(decoded)) {
-    return const MarkdownTargetResolution.blocked();
+    return null;
   }
-
   if (decoded.startsWith(r'\\') || decoded.startsWith('//')) {
-    return const MarkdownTargetResolution.blocked();
+    return null;
   }
-
   final normalizedSlashes = decoded.replaceAll('\\', '/');
   if (normalizedSlashes.startsWith('//') ||
       _windowsDrivePrefixPattern.hasMatch(normalizedSlashes)) {
-    return const MarkdownTargetResolution.blocked();
+    return null;
   }
+  return normalizedSlashes;
+}
 
+MarkdownTargetResolution _resolveRelativeSandboxPath({
+  required String normalizedSlashes,
+  required String currentDocPath,
+  required String serverId,
+  required List<LocalRootEntry> localRoots,
+  required bool isAndroid,
+}) {
   final isLocal = serverId == kLocalServerId;
   if (isLocal && normalizedSlashes.startsWith('/')) {
     return const MarkdownTargetResolution.blocked();
