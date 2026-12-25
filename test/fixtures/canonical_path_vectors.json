@@ -1,0 +1,458 @@
+{
+  "virtual_paths": [
+    {
+      "name": "empty_string",
+      "input": "",
+      "expected": "/",
+      "expect_err": false
+    },
+    {
+      "name": "whitespace_only",
+      "input": "   ",
+      "expected": "/",
+      "expect_err": false
+    },
+    {
+      "name": "root_slash",
+      "input": "/",
+      "expected": "/",
+      "expect_err": false
+    },
+    {
+      "name": "repeated_root_slashes",
+      "input": "///",
+      "expected": "/",
+      "expect_err": false
+    },
+    {
+      "name": "bare_relative_segment",
+      "input": "Movies",
+      "expected": "/Movies",
+      "expect_err": false
+    },
+    {
+      "name": "trailing_slash",
+      "input": "/Movies/",
+      "expected": "/Movies",
+      "expect_err": false
+    },
+    {
+      "name": "repeated_slashes",
+      "input": "//Movies//demo.mkv//",
+      "expected": "/Movies/demo.mkv",
+      "expect_err": false
+    },
+    {
+      "name": "backslashes_to_slashes",
+      "input": "\\Movies\\demo.mkv",
+      "expected": "/Movies/demo.mkv",
+      "expect_err": false
+    },
+    {
+      "name": "outer_whitespace_outside_slashes",
+      "input": "  /A B/  ",
+      "expected": "/A B",
+      "expect_err": false
+    },
+    {
+      "name": "inner_and_edge_filename_spaces",
+      "input": "/dir/ foo.txt ",
+      "expected": "/dir/ foo.txt ",
+      "expect_err": false
+    },
+    {
+      "name": "bare_filename_edge_spaces",
+      "input": " report.pdf ",
+      "expected": "/ report.pdf ",
+      "expect_err": false
+    },
+    {
+      "name": "collapse_current_dot",
+      "input": "/Movies/./Action/./demo.mkv",
+      "expected": "/Movies/Action/demo.mkv",
+      "expect_err": false
+    },
+    {
+      "name": "collapse_parent_dotdot",
+      "input": "/Movies/Action/../Comedy/demo.mkv",
+      "expected": "/Movies/Comedy/demo.mkv",
+      "expect_err": false
+    },
+    {
+      "name": "clamp_dotdot_at_root",
+      "input": "/../../../etc/passwd",
+      "expected": "/etc/passwd",
+      "expect_err": false
+    },
+    {
+      "name": "dotdot_only_clamps_to_root",
+      "input": "..",
+      "expected": "/",
+      "expect_err": false
+    },
+    {
+      "name": "nested_dotdot_returns_root",
+      "input": "/a/b/../..",
+      "expected": "/",
+      "expect_err": false
+    },
+    {
+      "name": "backslash_dotdot_collapse",
+      "input": "\\a\\b\\..\\c",
+      "expected": "/a/c",
+      "expect_err": false
+    },
+    {
+      "name": "sdcard_not_rewritten_in_layer1",
+      "input": "/sdcard",
+      "expected": "/sdcard",
+      "expect_err": false
+    },
+    {
+      "name": "sdcard_subpath_not_rewritten_in_layer1",
+      "input": "/sdcard/Movies/demo.mkv",
+      "expected": "/sdcard/Movies/demo.mkv",
+      "expect_err": false
+    },
+    {
+      "name": "storage_self_primary_not_rewritten_in_layer1",
+      "input": "/storage/self/primary/Download",
+      "expected": "/storage/self/primary/Download",
+      "expect_err": false
+    },
+    {
+      "name": "unicode_cjk_and_hidden_files",
+      "input": "/电影/.hidden/..meta/葬送的芙莉莲 (1).mkv",
+      "expected": "/电影/.hidden/..meta/葬送的芙莉莲 (1).mkv",
+      "expect_err": false
+    },
+    {
+      "name": "nul_byte_in_path_rejected",
+      "input": "/Movies/demo\u0000.mkv",
+      "expected": null,
+      "expect_err": true
+    },
+    {
+      "name": "leading_nul_byte_rejected",
+      "input": "\u0000",
+      "expected": null,
+      "expect_err": true
+    }
+  ],
+  "local_paths": [
+    {
+      "name": "any_empty_root",
+      "input": "",
+      "platform": "any",
+      "expected": "/",
+      "expect_err": false
+    },
+    {
+      "name": "any_nul_byte_rejected",
+      "input": "/tmp/bad\u0000file",
+      "platform": "any",
+      "expected": null,
+      "expect_err": true
+    },
+    {
+      "name": "windows_unc_basic",
+      "input": "\\\\fileserver\\media\\Downloads",
+      "platform": "windows",
+      "expected": "/__unc__/fileserver/media/Downloads",
+      "expect_err": false
+    },
+    {
+      "name": "windows_unc_trailing_slash",
+      "input": "\\\\fileserver\\media\\Photos\\",
+      "platform": "windows",
+      "expected": "/__unc__/fileserver/media/Photos",
+      "expect_err": false
+    },
+    {
+      "name": "windows_unc_extended_upper",
+      "input": "\\\\?\\UNC\\fileserver\\media\\Downloads",
+      "platform": "windows",
+      "expected": "/__unc__/fileserver/media/Downloads",
+      "expect_err": false
+    },
+    {
+      "name": "windows_unc_extended_lower",
+      "input": "\\\\?\\unc\\fileserver\\media\\docs\\notes.txt",
+      "platform": "windows",
+      "expected": "/__unc__/fileserver/media/docs/notes.txt",
+      "expect_err": false
+    },
+    {
+      "name": "windows_unc_already_virtual",
+      "input": "/__unc__/fileserver/media/Downloads",
+      "platform": "windows",
+      "expected": "/__unc__/fileserver/media/Downloads",
+      "expect_err": false
+    },
+    {
+      "name": "windows_unc_sub_dotdot_collapse",
+      "input": "\\\\fileserver\\media\\sub\\..\\report.pdf",
+      "platform": "windows",
+      "expected": "/__unc__/fileserver/media/report.pdf",
+      "expect_err": false
+    },
+    {
+      "name": "windows_unc_share_root_clamp",
+      "input": "\\\\fileserver\\media\\..\\report.pdf",
+      "platform": "windows",
+      "expected": "/__unc__/fileserver/media/report.pdf",
+      "expect_err": false
+    },
+    {
+      "name": "windows_unc_virtual_share_root_clamp",
+      "input": "/__unc__/fileserver/media/../report.pdf",
+      "platform": "windows",
+      "expected": "/__unc__/fileserver/media/report.pdf",
+      "expect_err": false
+    },
+    {
+      "name": "windows_unc_excessive_dotdot_clamp",
+      "input": "\\\\fileserver\\media\\..\\..\\..",
+      "platform": "windows",
+      "expected": "/__unc__/fileserver/media",
+      "expect_err": false
+    },
+    {
+      "name": "windows_unc_bare_prefix_root",
+      "input": "\\\\",
+      "platform": "windows",
+      "expected": "/",
+      "expect_err": false
+    },
+    {
+      "name": "windows_unc_extended_empty_root",
+      "input": "\\\\?\\UNC\\",
+      "platform": "windows",
+      "expected": "/",
+      "expect_err": false
+    },
+    {
+      "name": "windows_unc_nul_rejected",
+      "input": "\\\\fileserver\\media\\bad\u0000.txt",
+      "platform": "windows",
+      "expected": null,
+      "expect_err": true
+    },
+    {
+      "name": "windows_drive_basic",
+      "input": "C:\\Users\\alice\\Downloads",
+      "platform": "windows",
+      "expected": "/C:/Users/alice/Downloads",
+      "expect_err": false
+    },
+    {
+      "name": "windows_drive_root",
+      "input": "C:\\",
+      "platform": "windows",
+      "expected": "/C:",
+      "expect_err": false
+    },
+    {
+      "name": "windows_drive_extended_prefix",
+      "input": "\\\\?\\C:\\Users\\alice\\Downloads",
+      "platform": "windows",
+      "expected": "/C:/Users/alice/Downloads",
+      "expect_err": false
+    },
+    {
+      "name": "windows_drive_root_dotdot_clamp",
+      "input": "C:\\Users\\..\\..\\report.pdf",
+      "platform": "windows",
+      "expected": "/C:/report.pdf",
+      "expect_err": false
+    },
+    {
+      "name": "windows_virtual_drive_dotdot_clamp",
+      "input": "/C:/../../..",
+      "platform": "windows",
+      "expected": "/C:",
+      "expect_err": false
+    },
+    {
+      "name": "windows_drive_preserves_case",
+      "input": "d:\\Media\\Film.mkv",
+      "platform": "windows",
+      "expected": "/d:/Media/Film.mkv",
+      "expect_err": false
+    },
+    {
+      "name": "unix_non_drive_colon_segment",
+      "input": "/1:/../ok.txt",
+      "platform": "unix",
+      "expected": "/ok.txt",
+      "expect_err": false
+    },
+    {
+      "name": "unix_posix_dot_collapse",
+      "input": "/home/alice/./docs/../notes.txt",
+      "platform": "unix",
+      "expected": "/home/alice/notes.txt",
+      "expect_err": false
+    },
+    {
+      "name": "unix_repeated_leading_slashes",
+      "input": "//home//alice//demo.mkv",
+      "platform": "unix",
+      "expected": "/home/alice/demo.mkv",
+      "expect_err": false
+    },
+    {
+      "name": "unix_filename_edge_spaces",
+      "input": "/home/alice/ report .txt ",
+      "platform": "unix",
+      "expected": "/home/alice/ report .txt ",
+      "expect_err": false
+    },
+    {
+      "name": "android_sdcard_root",
+      "input": "/sdcard",
+      "platform": "android",
+      "expected": "/storage/emulated/0",
+      "expect_err": false
+    },
+    {
+      "name": "android_sdcard_subpath",
+      "input": "/sdcard/Download/demo.mkv",
+      "platform": "android",
+      "expected": "/storage/emulated/0/Download/demo.mkv",
+      "expect_err": false
+    },
+    {
+      "name": "android_sdcard_dotdot_into_alias",
+      "input": "/tmp/../sdcard/Movies",
+      "platform": "android",
+      "expected": "/storage/emulated/0/Movies",
+      "expect_err": false
+    },
+    {
+      "name": "android_storage_self_primary_root",
+      "input": "/storage/self/primary",
+      "platform": "android",
+      "expected": "/storage/emulated/0",
+      "expect_err": false
+    },
+    {
+      "name": "android_storage_self_primary_subpath",
+      "input": "/storage/self/primary/DCIM/photo.jpg",
+      "platform": "android",
+      "expected": "/storage/emulated/0/DCIM/photo.jpg",
+      "expect_err": false
+    },
+    {
+      "name": "android_sdcard_sibling_prefix_untouched",
+      "input": "/sdcard2/Movies",
+      "platform": "android",
+      "expected": "/sdcard2/Movies",
+      "expect_err": false
+    },
+    {
+      "name": "android_primary_sibling_prefix_untouched",
+      "input": "/storage/self/primary2/DCIM",
+      "platform": "android",
+      "expected": "/storage/self/primary2/DCIM",
+      "expect_err": false
+    }
+  ],
+  "entry_names": [
+    {
+      "name": "empty",
+      "input": "",
+      "valid": false
+    },
+    {
+      "name": "single_dot",
+      "input": ".",
+      "valid": false
+    },
+    {
+      "name": "double_dot",
+      "input": "..",
+      "valid": false
+    },
+    {
+      "name": "forward_slash_inside",
+      "input": "a/b",
+      "valid": false
+    },
+    {
+      "name": "backslash_inside",
+      "input": "a\\b",
+      "valid": false
+    },
+    {
+      "name": "nul_byte_inside",
+      "input": "a\u0000b",
+      "valid": false
+    },
+    {
+      "name": "bare_forward_slash",
+      "input": "/",
+      "valid": false
+    },
+    {
+      "name": "bare_backslash",
+      "input": "\\",
+      "valid": false
+    },
+    {
+      "name": "leading_slash",
+      "input": "/foo",
+      "valid": false
+    },
+    {
+      "name": "trailing_slash",
+      "input": "foo/",
+      "valid": false
+    },
+    {
+      "name": "leading_backslash",
+      "input": "\\foo",
+      "valid": false
+    },
+    {
+      "name": "trailing_backslash",
+      "input": "foo\\",
+      "valid": false
+    },
+    {
+      "name": "dotfile_gitignore",
+      "input": ".gitignore",
+      "valid": true
+    },
+    {
+      "name": "double_dot_prefix_name",
+      "input": "..hidden",
+      "valid": true
+    },
+    {
+      "name": "leading_and_trailing_spaces",
+      "input": " foo.txt ",
+      "valid": true
+    },
+    {
+      "name": "unicode_cjk_video",
+      "input": "电影 (1).mkv",
+      "valid": true
+    },
+    {
+      "name": "multi_dot_extension",
+      "input": "a.b.c",
+      "valid": true
+    },
+    {
+      "name": "triple_dot",
+      "input": "...",
+      "valid": true
+    },
+    {
+      "name": "colon_in_posix_name",
+      "input": "1:",
+      "valid": true
+    }
+  ]
+}
