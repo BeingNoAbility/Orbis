@@ -9,12 +9,19 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
+  "native_dialogs.cc"
+  "tray_sni.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
 # Apply the standard set of build settings. This can be removed for applications
 # that need different build settings.
 apply_standard_settings(${BINARY_NAME})
+
+# Enforce stricter C++17 and warnings-as-errors strictly on Orbis's runner target
+# (never in root APPLY_STANDARD_SETTINGS, which third-party plugins inherit).
+target_compile_features(${BINARY_NAME} PRIVATE cxx_std_17)
+target_compile_options(${BINARY_NAME} PRIVATE -Wall -Wextra -Werror)
 
 # Add preprocessor definitions for the application ID.
 add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")

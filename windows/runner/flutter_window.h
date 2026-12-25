@@ -36,6 +36,8 @@ class FlutterWindow : public Win32Window {
   void RemoveTrayIcon();
   void ShowTrayContextMenu();
   void RestoreFromTray();
+  void SetTrayLabels(const std::string& show_label,
+                     const std::string& quit_label);
   void SetFullscreen(bool enabled);
   void SetTitleBarAppearance(bool is_dark, uint32_t caption_rgb,
                              uint32_t text_rgb);
@@ -60,6 +62,9 @@ class FlutterWindow : public Win32Window {
   bool close_to_tray_ = false;
   bool tray_icon_added_ = false;
   bool is_fullscreen_ = false;
+  UINT taskbar_created_msg_ = 0;
+  std::wstring tray_show_label_ = L"Open Orbis";
+  std::wstring tray_quit_label_ = L"Quit Orbis";
   NOTIFYICONDATAW tray_data_{};
   WINDOWPLACEMENT saved_placement_{sizeof(WINDOWPLACEMENT)};
   LONG saved_style_ = 0;

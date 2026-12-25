@@ -32,6 +32,35 @@ constexpr UINT kTrayCallbackMsg = WM_APP + 101;
 constexpr UINT kTrayMenuRestore = 40001;
 constexpr UINT kTrayMenuQuit = 40002;
 
+template <typename T>
+class ComPtr {
+ public:
+  ComPtr() = default;
+  ~ComPtr() { Reset(); }
+
+  ComPtr(const ComPtr&) = delete;
+  ComPtr& operator=(const ComPtr&) = delete;
+
+  T** Put() {
+    Reset();
+    return &ptr_;
+  }
+
+  T* Get() const { return ptr_; }
+  T* operator->() const { return ptr_; }
+  explicit operator bool() const { return ptr_ != nullptr; }
+
+  void Reset() {
+    if (ptr_ != nullptr) {
+      ptr_->Release();
+      ptr_ = nullptr;
+    }
+  }
+
+ private:
+  T* ptr_ = nullptr;
+};
+
 COLORREF RgbToColorRef(uint32_t rgb) {
   const BYTE r = static_cast<BYTE>((rgb >> 16) & 0xFF);
   const BYTE g = static_cast<BYTE>((rgb >> 8) & 0xFF);
@@ -63,6 +92,7 @@ bool ReadBoolArg(const flutter::EncodableMap* args, const char* key,
   }
   return fallback;
 }
+
 std::string ReadStringArg(const flutter::EncodableMap* args, const char* key) {
   if (!args) return "";
   auto it = args->find(flutter::EncodableValue(key));
@@ -71,6 +101,13 @@ std::string ReadStringArg(const flutter::EncodableMap* args, const char* key) {
     return *s;
   }
   return "";
+}
+
+std::string TrimWhitespace(const std::string& raw) {
+  const size_t first = raw.find_first_not_of(" \t\r\n");
+  if (first == std::string::npos) return "";
+  const size_t last = raw.find_last_not_of(" \t\r\n");
+  return raw.substr(first, last - first + 1);
 }
 
 std::wstring Utf8ToWide(const std::string& utf8) {
@@ -123,12 +160,11 @@ void ApplyInitialDirectory(IFileDialog* dialog,
       (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
     return;
   }
-  IShellItem* folder = nullptr;
+  ComPtr<IShellItem> folder;
   if (SUCCEEDED(SHCreateItemFromParsingName(full.c_str(), nullptr,
-                                            IID_PPV_ARGS(&folder))) &&
-      folder != nullptr) {
-    dialog->SetFolder(folder);
-    folder->Release();
+                                            IID_PPV_ARGS(folder.Put()))) &&
+      folder) {
+    dialog->SetFolder(folder.Get());
   }
 }
 }  // namespace
@@ -143,6 +179,8 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
+  taskbar_created_msg_ = RegisterWindowMessageW(L"TaskbarCreated");
+
   RECT frame = GetClientArea();
 
   flutter_controller_ = std::make_unique<flutter::FlutterViewController>(
@@ -154,7 +192,7 @@ bool FlutterWindow::OnCreate() {
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
   SetupWindowChannel();
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
+  flutter_controller_->engine()->SetNextFrameCallback([this]() {
     this->Show();
   });
 
@@ -185,6 +223,11 @@ void FlutterWindow::SetupWindowChannel() {
           } else {
             RemoveTrayIcon();
           }
+          result->Success();
+        } else if (call.method_name() == "setTrayLabels") {
+          const std::string show_label = ReadStringArg(args, "showLabel");
+          const std::string quit_label = ReadStringArg(args, "quitLabel");
+          SetTrayLabels(show_label, quit_label);
           result->Success();
         } else if (call.method_name() == "setFullscreen") {
           const bool enabled = ReadBoolArg(args, "enabled", false);
@@ -257,6 +300,16 @@ void FlutterWindow::SetTitleBarAppearance(bool is_dark, uint32_t caption_rgb,
                         sizeof(text_color));
 }
 
+void FlutterWindow::SetTrayLabels(const std::string& show_label,
+                                  const std::string& quit_label) {
+  const std::string trimmed_show = TrimWhitespace(show_label);
+  const std::string trimmed_quit = TrimWhitespace(quit_label);
+  std::wstring wshow = trimmed_show.empty() ? L"" : Utf8ToWide(trimmed_show);
+  std::wstring wquit = trimmed_quit.empty() ? L"" : Utf8ToWide(trimmed_quit);
+  tray_show_label_ = wshow.empty() ? L"Open Orbis" : std::move(wshow);
+  tray_quit_label_ = wquit.empty() ? L"Quit Orbis" : std::move(wquit);
+}
+
 void FlutterWindow::AddTrayIcon() {
   if (tray_icon_added_) return;
   HWND hwnd = GetHandle();
@@ -296,9 +349,9 @@ void FlutterWindow::ShowTrayContextMenu() {
   GetCursorPos(&pt);
   HMENU menu = CreatePopupMenu();
   if (!menu) return;
-  AppendMenuW(menu, MF_STRING, kTrayMenuRestore, L"Open Orbis");
+  AppendMenuW(menu, MF_STRING, kTrayMenuRestore, tray_show_label_.c_str());
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(menu, MF_STRING, kTrayMenuQuit, L"Quit");
+  AppendMenuW(menu, MF_STRING, kTrayMenuQuit, tray_quit_label_.c_str());
   SetForegroundWindow(hwnd);
   TrackPopupMenu(menu, TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, hwnd,
                  nullptr);
@@ -307,18 +360,24 @@ void FlutterWindow::ShowTrayContextMenu() {
 }
 
 bool FlutterWindow::OpenWithNativeApp(const std::string& path) {
-  if (path.empty()) return false;
+  if (path.empty() || path.find('\0') != std::string::npos) return false;
   const std::wstring wpath = Utf8ToWide(path);
   if (wpath.empty()) return false;
+  if (GetFileAttributesW(wpath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    return false;
+  }
   const HINSTANCE res = ShellExecuteW(GetHandle(), L"open", wpath.c_str(),
                                       nullptr, nullptr, SW_SHOWNORMAL);
   return reinterpret_cast<INT_PTR>(res) > 32;
 }
 
 bool FlutterWindow::RevealInFileManager(const std::string& path) {
-  if (path.empty()) return false;
+  if (path.empty() || path.find('\0') != std::string::npos) return false;
   const std::wstring wpath = Utf8ToWide(path);
   if (wpath.empty()) return false;
+  if (GetFileAttributesW(wpath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    return false;
+  }
   PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(wpath.c_str());
   if (pidl != nullptr) {
     const HRESULT hr = SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
@@ -333,38 +392,38 @@ bool FlutterWindow::RevealInFileManager(const std::string& path) {
 std::optional<std::string> FlutterWindow::PickSaveFile(
     const std::string& suggested_name, const std::string& title,
     const std::string& initial_directory) {
-  IFileSaveDialog* dialog = nullptr;
-  HRESULT hr = CoCreateInstance(CLSID_FileSaveDialog, nullptr,
-                                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
+  ComPtr<IFileSaveDialog> dialog;
+  const HRESULT hr = CoCreateInstance(CLSID_FileSaveDialog, nullptr,
+                                      CLSCTX_INPROC_SERVER,
+                                      IID_PPV_ARGS(dialog.Put()));
   if (FAILED(hr) || !dialog) return std::nullopt;
 
   if (!title.empty()) {
     const std::wstring wtitle = Utf8ToWide(title);
     dialog->SetTitle(wtitle.c_str());
   }
-  ApplyInitialDirectory(dialog, initial_directory);
+  ApplyInitialDirectory(dialog.Get(), initial_directory);
   if (!suggested_name.empty()) {
     const std::wstring wname = Utf8ToWide(suggested_name);
     dialog->SetFileName(wname.c_str());
   }
   std::optional<std::string> result;
   if (SUCCEEDED(dialog->Show(GetHandle()))) {
-    IShellItem* item = nullptr;
-    if (SUCCEEDED(dialog->GetResult(&item)) && item) {
-      result = ReadShellItemPath(item);
-      item->Release();
+    ComPtr<IShellItem> item;
+    if (SUCCEEDED(dialog->GetResult(item.Put())) && item) {
+      result = ReadShellItemPath(item.Get());
     }
   }
-  dialog->Release();
   return result;
 }
 
 std::vector<std::string> FlutterWindow::PickOpenFiles(const std::string& title,
                                                       bool allow_multiple) {
   std::vector<std::string> results;
-  IFileOpenDialog* dialog = nullptr;
-  HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr,
-                                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
+  ComPtr<IFileOpenDialog> dialog;
+  const HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr,
+                                      CLSCTX_INPROC_SERVER,
+                                      IID_PPV_ARGS(dialog.Put()));
   if (FAILED(hr) || !dialog) return results;
 
   DWORD options = 0;
@@ -380,33 +439,31 @@ std::vector<std::string> FlutterWindow::PickOpenFiles(const std::string& title,
     dialog->SetTitle(wtitle.c_str());
   }
   if (SUCCEEDED(dialog->Show(GetHandle()))) {
-    IShellItemArray* items = nullptr;
-    if (SUCCEEDED(dialog->GetResults(&items)) && items) {
+    ComPtr<IShellItemArray> items;
+    if (SUCCEEDED(dialog->GetResults(items.Put())) && items) {
       DWORD count = 0;
       if (SUCCEEDED(items->GetCount(&count))) {
         results.reserve(count);
         for (DWORD i = 0; i < count; ++i) {
-          IShellItem* item = nullptr;
-          if (SUCCEEDED(items->GetItemAt(i, &item)) && item) {
-            if (auto path = ReadShellItemPath(item); path.has_value()) {
+          ComPtr<IShellItem> item;
+          if (SUCCEEDED(items->GetItemAt(i, item.Put())) && item) {
+            if (auto path = ReadShellItemPath(item.Get()); path.has_value()) {
               results.push_back(std::move(*path));
             }
-            item->Release();
           }
         }
       }
-      items->Release();
     }
   }
-  dialog->Release();
   return results;
 }
 
 std::optional<std::string> FlutterWindow::PickDirectory(
     const std::string& title, const std::string& initial_directory) {
-  IFileOpenDialog* dialog = nullptr;
-  HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr,
-                                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
+  ComPtr<IFileOpenDialog> dialog;
+  const HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr,
+                                      CLSCTX_INPROC_SERVER,
+                                      IID_PPV_ARGS(dialog.Put()));
   if (FAILED(hr) || !dialog) return std::nullopt;
 
   DWORD options = 0;
@@ -417,16 +474,14 @@ std::optional<std::string> FlutterWindow::PickDirectory(
     const std::wstring wtitle = Utf8ToWide(title);
     dialog->SetTitle(wtitle.c_str());
   }
-  ApplyInitialDirectory(dialog, initial_directory);
+  ApplyInitialDirectory(dialog.Get(), initial_directory);
   std::optional<std::string> result;
   if (SUCCEEDED(dialog->Show(GetHandle()))) {
-    IShellItem* item = nullptr;
-    if (SUCCEEDED(dialog->GetResult(&item)) && item) {
-      result = ReadShellItemPath(item);
-      item->Release();
+    ComPtr<IShellItem> item;
+    if (SUCCEEDED(dialog->GetResult(item.Put())) && item) {
+      result = ReadShellItemPath(item.Get());
     }
   }
-  dialog->Release();
   return result;
 }
 
@@ -434,17 +489,21 @@ void FlutterWindow::SetFullscreen(bool enabled) {
   HWND hwnd = GetHandle();
   if (!hwnd || is_fullscreen_ == enabled) return;
   if (enabled) {
-    saved_style_ = GetWindowLong(hwnd, GWL_STYLE);
-    GetWindowPlacement(hwnd, &saved_placement_);
+    const LONG prev_style = GetWindowLong(hwnd, GWL_STYLE);
+    WINDOWPLACEMENT prev_placement{sizeof(WINDOWPLACEMENT)};
     MONITORINFO mi{sizeof(MONITORINFO)};
-    if (GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mi)) {
+    if (GetWindowPlacement(hwnd, &prev_placement) &&
+        GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY),
+                       &mi)) {
+      saved_style_ = prev_style;
+      saved_placement_ = prev_placement;
       SetWindowLong(hwnd, GWL_STYLE, saved_style_ & ~WS_OVERLAPPEDWINDOW);
       SetWindowPos(hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
                    mi.rcMonitor.right - mi.rcMonitor.left,
                    mi.rcMonitor.bottom - mi.rcMonitor.top,
                    SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+      is_fullscreen_ = true;
     }
-    is_fullscreen_ = true;
   } else {
     SetWindowLong(hwnd, GWL_STYLE, saved_style_);
     SetWindowPlacement(hwnd, &saved_placement_);
@@ -458,6 +517,7 @@ void FlutterWindow::SetFullscreen(bool enabled) {
 void FlutterWindow::OnDestroy() {
   RemoveTrayIcon();
   if (window_channel_) {
+    window_channel_->SetMethodCallHandler(nullptr);
     window_channel_ = nullptr;
   }
   if (flutter_controller_) {
@@ -480,6 +540,14 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     }
   }
 
+  if (taskbar_created_msg_ != 0 && message == taskbar_created_msg_) {
+    if (close_to_tray_) {
+      tray_icon_added_ = false;
+      AddTrayIcon();
+    }
+    return 0;
+  }
+
   switch (message) {
     case WM_FONTCHANGE:
       if (flutter_controller_) {
@@ -489,7 +557,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_CLOSE:
       if (close_to_tray_) {
         AddTrayIcon();
-        ShowWindow(hwnd, SW_HIDE);
+        if (tray_icon_added_) {
+          ShowWindow(hwnd, SW_HIDE);
+        } else {
+          ShowWindow(hwnd, SW_MINIMIZE);
+        }
         return 0;
       }
       break;
