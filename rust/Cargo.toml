@@ -18,39 +18,39 @@ bytes = "1"
 futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-quick-xml = "0.38"
-rusqlite = { version = "0.32", features = ["bundled"] }
+quick-xml = "0.43"
+rusqlite = { version = "0.44", features = ["bundled"] }
 thiserror = "2"
 async-trait = "0.1"
 url = "2"
 percent-encoding = "2"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["alloc"] }
-base64 = "0.22"
+base64 = "0.23"
 flate2 = "1"
 crc32fast = "1"
 encoding_rs = "0.8"
 icu_collator = "2"
 icu_locale_core = "2"
-sha2 = "0.10"
-sha1 = "0.10"
-hmac = "0.12"
+sha2 = "0.11"
+sha1 = "0.11"
+hmac = "0.13"
 chacha20poly1305 = { version = "0.10", features = ["std"] }
 subtle = "2"
 zeroize = { version = "1", features = ["derive"] }
-getrandom = "0.2"
+getrandom = "0.4"
 
 [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
 tokio = { version = "1", features = ["process"] }
 tar = "0.4"
-zip = { version = "2", default-features = false, features = ["deflate"] }
-md-5 = "0.10"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+md-5 = "0.11"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.59", features = [
+windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Storage_FileSystem",
