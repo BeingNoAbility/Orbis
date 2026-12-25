@@ -34,8 +34,9 @@ enum WindowControlHelpers {
   }
 }
 
-class MainFlutterWindow: NSWindow, NSWindowDelegate {
+class MainFlutterWindow: NSWindow {
   private var windowChannel: FlutterMethodChannel?
+  private var dropDelegate: DesktopWindowDropDelegate?
   private var closeToTray: Bool = false
   private var statusItem: NSStatusItem?
   private var trayShowLabel: String = WindowControlHelpers.defaultTrayShowLabel
@@ -48,7 +49,11 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
-    self.delegate = self
+
+    let dropDelegate = DesktopWindowDropDelegate(window: self)
+    self.dropDelegate = dropDelegate
+    self.delegate = dropDelegate
+    self.registerForDraggedTypes([.fileURL])
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     setupWindowChannel(controller: flutterViewController)
@@ -56,7 +61,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     super.awakeFromNib()
   }
 
-  func windowShouldClose(_ sender: NSWindow) -> Bool {
+  func handleWindowShouldClose(_ sender: NSWindow) -> Bool {
     if closeToTray {
       ensureStatusItem()
       sender.orderOut(nil)
@@ -66,6 +71,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
   }
 
   func teardownForTermination() {
+    self.unregisterDraggedTypes()
+    dropDelegate?.detachChannel()
+    self.delegate = nil
+    dropDelegate = nil
     windowChannel?.setMethodCallHandler(nil)
     windowChannel = nil
     removeStatusItem()
@@ -167,6 +176,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
       binaryMessenger: controller.engine.binaryMessenger
     )
     self.windowChannel = channel
+    self.dropDelegate?.attachChannel(channel)
     channel.setMethodCallHandler { [weak self] call, result in
       let invokeOnMain: () -> Void = {
         MainActor.assumeIsolated {
@@ -281,6 +291,13 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
       panel.allowsMultipleSelection = false
       self.presentPanel(panel) { response in
         result(response == .OK ? panel.url?.path : nil)
+      }
+    case "moveToTrash":
+      switch DesktopDropAndTrashHelpers.handleMoveToTrash(args: args) {
+      case .success:
+        result(nil)
+      case .failure(let error):
+        result(error.flutterError)
       }
     default:
       result(FlutterMethodNotImplemented)

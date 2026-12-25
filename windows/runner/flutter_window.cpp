@@ -172,7 +172,10 @@ void ApplyInitialDirectory(IFileDialog* dialog,
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
-FlutterWindow::~FlutterWindow() { RemoveTrayIcon(); }
+FlutterWindow::~FlutterWindow() {
+  external_drop_controller_.Detach();
+  RemoveTrayIcon();
+}
 
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
@@ -191,6 +194,9 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
   SetupWindowChannel();
+  external_drop_controller_.Attach(
+      GetHandle(), flutter_controller_->view()->GetNativeWindow(),
+      window_channel_.get());
 
   flutter_controller_->engine()->SetNextFrameCallback([this]() {
     this->Show();
@@ -277,6 +283,14 @@ void FlutterWindow::SetupWindowChannel() {
             result->Success(flutter::EncodableValue(*chosen));
           } else {
             result->Success();
+          }
+        } else if (call.method_name() == "moveToTrash") {
+          const TrashOperationResult trash_result =
+              HandleMoveToTrashArgs(args);
+          if (trash_result.ok) {
+            result->Success();
+          } else {
+            result->Error(trash_result.error_code, trash_result.error_message);
           }
         } else {
           result->NotImplemented();
@@ -515,6 +529,7 @@ void FlutterWindow::SetFullscreen(bool enabled) {
 }
 
 void FlutterWindow::OnDestroy() {
+  external_drop_controller_.Detach();
   RemoveTrayIcon();
   if (window_channel_) {
     window_channel_->SetMethodCallHandler(nullptr);

@@ -7,6 +7,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "native_dialogs.h"
+#include "os_shell_drop_trash.h"
 #include "tray_sni.h"
 
 struct _MyApplication {
@@ -20,6 +21,7 @@ struct _MyApplication {
   GCancellable* secret_service_cancellable;
   TraySniController* tray_sni;
   NativeDialogManager* native_dialogs;
+  LinuxExternalDropTarget* external_drop;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -156,6 +158,9 @@ void OnTrayQuitCb(gpointer user_data) {
 void OnWindowDestroy(GtkWidget* widget, gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
   if (GTK_WIDGET(self->main_window) == widget) {
+    if (self->external_drop != nullptr) {
+      self->external_drop->Detach();
+    }
     self->main_window = nullptr;
   }
 }
@@ -241,6 +246,8 @@ void WindowControlMethodCallCb(FlMethodChannel* /*channel*/,
         ReadStringMapArg(args, "title"), nullptr, FALSE,
         ReadStringMapArg(args, "initialDirectory"));
     return;
+  } else if (g_strcmp0(method, "moveToTrash") == 0) {
+    response = HandleMoveToTrash(args);
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }
@@ -308,6 +315,9 @@ static void my_application_activate(GApplication* application) {
       FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(
       self->window_channel, WindowControlMethodCallCb, self, nullptr);
+  if (self->external_drop != nullptr) {
+    self->external_drop->Attach(GTK_WIDGET(view), self->window_channel);
+  }
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -344,6 +354,9 @@ static void my_application_shutdown(GApplication* application) {
   if (self->native_dialogs != nullptr) {
     self->native_dialogs->CancelAll();
   }
+  if (self->external_drop != nullptr) {
+    self->external_drop->Detach();
+  }
   if (self->tray_sni != nullptr) {
     self->tray_sni->Unregister();
   }
@@ -353,6 +366,10 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  if (self->external_drop != nullptr) {
+    delete self->external_drop;
+    self->external_drop = nullptr;
+  }
   if (self->window_channel != nullptr) {
     fl_method_channel_set_method_call_handler(self->window_channel, nullptr,
                                               nullptr, nullptr);
@@ -393,6 +410,7 @@ static void my_application_init(MyApplication* self) {
   self->tray_sni = new TraySniController(
       G_OBJECT(self), TraySniCallbacks{OnTrayRestoreCb, OnTrayQuitCb, self});
   self->native_dialogs = new NativeDialogManager();
+  self->external_drop = new LinuxExternalDropTarget();
 }
 
 MyApplication* my_application_new() {

@@ -1,5 +1,6 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <ole2.h>
 #include <windows.h>
 
 #include "flutter_window.h"
@@ -13,9 +14,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     CreateAndAttachConsole();
   }
 
-  // Initialize COM, so that it is available for use in the library and/or
-  // plugins.
-  const HRESULT com_hr = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  // Initialize OLE (which also initializes STA COM for plugins and
+  // IFileOperation) so RegisterDragDrop / IDropTarget succeeds.
+  const HRESULT ole_hr = ::OleInitialize(nullptr);
 
   flutter::DartProject project(L"data");
 
@@ -28,8 +29,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
   if (!window.Create(L"Orbis", origin, size)) {
-    if (SUCCEEDED(com_hr)) {
-      ::CoUninitialize();
+    if (SUCCEEDED(ole_hr)) {
+      ::OleUninitialize();
     }
     return EXIT_FAILURE;
   }
@@ -41,8 +42,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
-  if (SUCCEEDED(com_hr)) {
-    ::CoUninitialize();
+  if (SUCCEEDED(ole_hr)) {
+    ::OleUninitialize();
   }
   return EXIT_SUCCESS;
 }

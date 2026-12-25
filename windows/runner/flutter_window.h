@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "os_shell_drop_trash.h"
 #include "win32_window.h"
 
 // A window that hosts the Flutter view plus native Windows DWM title bar,
@@ -58,6 +59,7 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       window_channel_;
+  WindowsExternalDropController external_drop_controller_;
 
   bool close_to_tray_ = false;
   bool tray_icon_added_ = false;
