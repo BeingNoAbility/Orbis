@@ -101,11 +101,10 @@ pub(crate) async fn execute_download_job(job: DownloadJob) {
         None => Err(CoreError::Cancelled),
     };
 
-    if let Ok(mut map) = job.controls.lock() {
-        map.remove(&job.ctx.task_id);
+    let mut classified = classify_outcome(outcome, &job.ctx.control);
+    if classified.status == TransferStatus::Cancelled {
+        let _ = tokio::fs::remove_file(part_path_for(&job.local_path)).await;
     }
-
-    let classified = classify_outcome(outcome, &job.ctx.control);
     if classified.status == TransferStatus::Completed && job.delete_source_on_complete {
         let parent = parent_virtual_path(&job.remote_path);
         let name = file_name_of(&job.remote_path);
@@ -155,6 +154,26 @@ pub(crate) async fn execute_download_job(job: DownloadJob) {
         },
     )
     .await;
+    if let Ok(mut map) = job.controls.lock() {
+        map.remove(&job.ctx.task_id);
+    }
+    if classified.status == TransferStatus::Paused && job.ctx.control.is_cancelled() {
+        classified.status = TransferStatus::Cancelled;
+        let _ = tokio::fs::remove_file(part_path_for(&job.local_path)).await;
+        persist_terminal_progress(
+            &job.ctx.db,
+            &job.ctx.task_id,
+            TerminalProgress {
+                transferred,
+                total,
+                status: TransferStatus::Cancelled,
+                error_code: None,
+                message: None,
+                updated_at: now_ms(),
+            },
+        )
+        .await;
+    }
     let _ = job.ctx.tx.send(TransferProgressEvent {
         task_id: job.ctx.task_id,
         transferred_bytes: transferred,
@@ -182,11 +201,7 @@ pub(crate) async fn execute_upload_job(job: UploadJob) {
         None => Err(CoreError::Cancelled),
     };
 
-    if let Ok(mut map) = job.controls.lock() {
-        map.remove(&job.ctx.task_id);
-    }
-
-    let classified = classify_outcome(outcome, &job.ctx.control);
+    let mut classified = classify_outcome(outcome, &job.ctx.control);
     let (transferred, _) =
         resolve_final_counts(&job.ctx.db, &job.ctx.task_id, classified.final_counts).await;
     let completed_at = now_ms();
@@ -203,6 +218,25 @@ pub(crate) async fn execute_upload_job(job: UploadJob) {
         },
     )
     .await;
+    if let Ok(mut map) = job.controls.lock() {
+        map.remove(&job.ctx.task_id);
+    }
+    if classified.status == TransferStatus::Paused && job.ctx.control.is_cancelled() {
+        classified.status = TransferStatus::Cancelled;
+        persist_terminal_progress(
+            &job.ctx.db,
+            &job.ctx.task_id,
+            TerminalProgress {
+                transferred,
+                total: job.total_bytes,
+                status: TransferStatus::Cancelled,
+                error_code: None,
+                message: None,
+                updated_at: now_ms(),
+            },
+        )
+        .await;
+    }
 
     if classified.status == TransferStatus::Completed {
         if job.delete_source_on_complete {
@@ -258,11 +292,7 @@ pub(crate) async fn execute_relay_job(job: RelayJob) {
         None => Err(CoreError::Cancelled),
     };
 
-    if let Ok(mut map) = job.controls.lock() {
-        map.remove(&job.ctx.task_id);
-    }
-
-    let classified = classify_outcome(outcome, &job.ctx.control);
+    let mut classified = classify_outcome(outcome, &job.ctx.control);
     let (transferred, total) =
         resolve_final_counts(&job.ctx.db, &job.ctx.task_id, classified.final_counts).await;
     let completed_at = now_ms();
@@ -279,6 +309,25 @@ pub(crate) async fn execute_relay_job(job: RelayJob) {
         },
     )
     .await;
+    if let Ok(mut map) = job.controls.lock() {
+        map.remove(&job.ctx.task_id);
+    }
+    if classified.status == TransferStatus::Paused && job.ctx.control.is_cancelled() {
+        classified.status = TransferStatus::Cancelled;
+        persist_terminal_progress(
+            &job.ctx.db,
+            &job.ctx.task_id,
+            TerminalProgress {
+                transferred,
+                total,
+                status: TransferStatus::Cancelled,
+                error_code: None,
+                message: None,
+                updated_at: now_ms(),
+            },
+        )
+        .await;
+    }
 
     if classified.status == TransferStatus::Completed {
         let dst_parent = parent_virtual_path(&job.dst_path);
@@ -395,6 +444,15 @@ pub(crate) async fn persist_terminal_progress(
     let tid = task_id.to_string();
     let _ = db
         .run_blocking(move |db| {
+            // Never let a non-terminal status (e.g. Paused) overwrite an already-terminal
+            // status (e.g. Cancelled) persisted concurrently by cancel_task().
+            if !progress.status.is_terminal()
+                && db
+                    .get_transfer_task(&tid)?
+                    .is_some_and(|existing| existing.status.is_terminal())
+            {
+                return Ok(());
+            }
             db.update_transfer_progress(
                 &tid,
                 &crate::db::repository::TransferProgressUpdate {

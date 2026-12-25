@@ -11,5 +11,7 @@ CLANG_WARN_OBJC_REPEATED_USE_OF_WEAK = YES
 CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES
 GCC_WARN_SHADOW = YES
 CLANG_WARN_UNREACHABLE_CODE = YES
-GCC_TREAT_WARNINGS_AS_ERRORS = YES
+// Runner is pure Swift; keep Swift warnings-as-errors strict while avoiding
+// Xcode 26 forwarding GCC_TREAT_WARNINGS_AS_ERRORS (-Xcc -Werror) into third-party
+// CocoaPods generated bridging headers (media_kit_video-Swift.h).
 SWIFT_TREAT_WARNINGS_AS_ERRORS = YES
