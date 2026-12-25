@@ -3414,4 +3414,82 @@ class AppLocalizationsZh extends AppLocalizations {
   String connectionSuccessSummary(int ms, String summary) {
     return '连接成功（$ms ms）· $summary';
   }
+
+  @override
+  String get moveToTrash => '移到回收站';
+
+  @override
+  String get deletePermanently => '永久删除';
+
+  @override
+  String movedItemsToTrash(int count) {
+    return '已将 $count 项移到回收站';
+  }
+
+  @override
+  String get trashUnavailableTitle => '回收站不可用';
+
+  @override
+  String trashUnavailableBody(int count) {
+    return '当前存储卷不支持移到回收站。是否改为永久删除选中的 $count 项？此操作不可撤销。';
+  }
+
+  @override
+  String trashFailedMessage(String detail) {
+    return '无法移到回收站：$detail';
+  }
+
+  @override
+  String dropExternalHereToUpload(String target) {
+    return '释放文件或文件夹以上传到 $target';
+  }
+
+  @override
+  String dropExternalHereToCopy(String target) {
+    return '释放文件或文件夹以复制到 $target';
+  }
+
+  @override
+  String get dropExternalUnsupported => '仅支持将本地文件或文件夹拖入 Orbis';
+
+  @override
+  String get dropExternalReadOnly => '无法将文件拖入此只读位置';
+
+  @override
+  String inboundShareLocalCopied(int count, String target) {
+    return '已将 $count 个分享项保存至 $target';
+  }
+
+  @override
+  String get checkForUpdates => '检查更新';
+
+  @override
+  String get checkForUpdatesSubtitle => '手动检查 GitHub Releases 新版本（无后台遥测）';
+
+  @override
+  String get checkingForUpdates => '正在检查更新…';
+
+  @override
+  String updateUpToDate(String version) {
+    return '当前 Orbis $version 已是最新版本';
+  }
+
+  @override
+  String get updateAvailableTitle => '发现新版本';
+
+  @override
+  String updateAvailableBody(String latest, String current) {
+    return '检测到新版本 Orbis $latest（当前：$current）。是否打开 GitHub Releases 查看更新说明？';
+  }
+
+  @override
+  String get openReleasePage => '打开下载页面';
+
+  @override
+  String updateCheckFailed(String detail) {
+    return '检查更新失败：$detail';
+  }
+
+  @override
+  String get startWithLocalFiles => '直接使用本地文件';
 }

@@ -226,6 +226,29 @@ KeyEventResult _handleSplitMutationKey(
     }
     return KeyEventResult.handled;
   }
+  final kb = HardwareKeyboard.instance;
+  final isShiftDelete =
+      event.logicalKey == LogicalKeyboardKey.delete &&
+      kb.isShiftPressed &&
+      !kb.isControlPressed &&
+      !kb.isMetaPressed &&
+      !kb.isAltPressed;
+  if (isShiftDelete && ctx.perms.canDelete) {
+    if (ctx.selectedEntries.isNotEmpty) {
+      unawaited(
+        DesktopPaneActionCoordinator.confirmAndDelete(
+          context,
+          ctx.ref,
+          paneId: BrowserPaneId.secondary,
+          entries: ctx.selectedEntries,
+          serverId: ctx.serverId,
+          forcePermanent: true,
+          onDeleted: ctx.onClearSelection,
+        ),
+      );
+    }
+    return KeyEventResult.handled;
+  }
   if (hit('delete', 'Delete') && ctx.perms.canDelete) {
     if (ctx.selectedEntries.isNotEmpty) {
       unawaited(
@@ -372,6 +395,16 @@ Future<void> showSecondaryEntryContextMenuAndHandle({
         paneId: BrowserPaneId.secondary,
         entries: targets,
         serverId: serverId,
+        onDeleted: onClearSelection,
+      );
+    case 'delete_permanent':
+      await DesktopPaneActionCoordinator.confirmAndDelete(
+        context,
+        ref,
+        paneId: BrowserPaneId.secondary,
+        entries: targets,
+        serverId: serverId,
+        forcePermanent: true,
         onDeleted: onClearSelection,
       );
   }

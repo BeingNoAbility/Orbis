@@ -6169,6 +6169,126 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Connected ({ms} ms) · {summary}'**
   String connectionSuccessSummary(int ms, String summary);
+
+  /// No description provided for @moveToTrash.
+  ///
+  /// In en, this message translates to:
+  /// **'Move to Trash'**
+  String get moveToTrash;
+
+  /// No description provided for @deletePermanently.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete Permanently'**
+  String get deletePermanently;
+
+  /// No description provided for @movedItemsToTrash.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Moved 1 item to Trash} other{Moved {count} items to Trash}}'**
+  String movedItemsToTrash(int count);
+
+  /// No description provided for @trashUnavailableTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Trash Unavailable'**
+  String get trashUnavailableTitle;
+
+  /// No description provided for @trashUnavailableBody.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{This volume does not support moving items to Trash. Permanently delete 1 selected item instead? This cannot be undone.} other{This volume does not support moving items to Trash. Permanently delete {count} selected items instead? This cannot be undone.}}'**
+  String trashUnavailableBody(int count);
+
+  /// No description provided for @trashFailedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not move items to Trash: {detail}'**
+  String trashFailedMessage(String detail);
+
+  /// No description provided for @dropExternalHereToUpload.
+  ///
+  /// In en, this message translates to:
+  /// **'Drop files or folders to upload to {target}'**
+  String dropExternalHereToUpload(String target);
+
+  /// No description provided for @dropExternalHereToCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'Drop files or folders to copy to {target}'**
+  String dropExternalHereToCopy(String target);
+
+  /// No description provided for @dropExternalUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Only local files and folders can be dropped into Orbis'**
+  String get dropExternalUnsupported;
+
+  /// No description provided for @dropExternalReadOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot drop files into this read-only location'**
+  String get dropExternalReadOnly;
+
+  /// No description provided for @inboundShareLocalCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Saved 1 shared item to {target}} other{Saved {count} shared items to {target}}}'**
+  String inboundShareLocalCopied(int count, String target);
+
+  /// No description provided for @checkForUpdates.
+  ///
+  /// In en, this message translates to:
+  /// **'Check for Updates'**
+  String get checkForUpdates;
+
+  /// No description provided for @checkForUpdatesSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Manually check GitHub Releases (no background telemetry)'**
+  String get checkForUpdatesSubtitle;
+
+  /// No description provided for @checkingForUpdates.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking for updates…'**
+  String get checkingForUpdates;
+
+  /// No description provided for @updateUpToDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Orbis {version} is up to date'**
+  String updateUpToDate(String version);
+
+  /// No description provided for @updateAvailableTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Update Available'**
+  String get updateAvailableTitle;
+
+  /// No description provided for @updateAvailableBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Orbis {latest} is available (current: {current}). Open GitHub Releases to view release notes?'**
+  String updateAvailableBody(String latest, String current);
+
+  /// No description provided for @openReleasePage.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Release Page'**
+  String get openReleasePage;
+
+  /// No description provided for @updateCheckFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not check for updates: {detail}'**
+  String updateCheckFailed(String detail);
+
+  /// No description provided for @startWithLocalFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Start with Local Files'**
+  String get startWithLocalFiles;
 }
 
 class _AppLocalizationsDelegate

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/l10n/locale_autonyms.dart';
+import 'package:orbis/core/platform/update_checker_service.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/theme/app_theme.dart';
@@ -12,6 +13,7 @@ import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/servers/config_sync_dialog.dart';
 import 'package:orbis/features/settings/settings_shared.dart';
+import 'package:orbis/features/settings/settings_update_tile.dart';
 import 'package:orbis/l10n/app_localizations.dart';
 
 /// 10-foot Android TV Settings view: classic living-room split-pane layout
@@ -31,6 +33,7 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
   static const int _categoryCount = 3;
 
   int _selectedCategory = 0;
+  bool _checkingUpdates = false;
 
   late final List<FocusNode> _categoryNodes = List<FocusNode>.generate(
     _categoryCount,
@@ -273,6 +276,35 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         valueLabel: strings.launch,
         onTap: () => unawaited(context.push('/onboarding')),
       ),
+      if (kAllowManualUpdateCheck &&
+          (ref.watch(allowManualUpdateCheckProvider).value ?? false))
+        _TvSettingOptionSpec(
+          icon: Icons.system_update_alt_rounded,
+          title: strings.checkForUpdates,
+          subtitle: _checkingUpdates
+              ? strings.checkingForUpdates
+              : strings.checkForUpdatesSubtitle,
+          valueLabel: ref.watch(appVersionLabelProvider),
+          onTap: () {
+            if (_checkingUpdates) return;
+            setState(() => _checkingUpdates = true);
+            unawaited(
+              runManualUpdateCheckFlow(
+                context,
+                ref,
+                onCheckFinished: () {
+                  if (mounted && _checkingUpdates) {
+                    setState(() => _checkingUpdates = false);
+                  }
+                },
+              ).whenComplete(() {
+                if (mounted && _checkingUpdates) {
+                  setState(() => _checkingUpdates = false);
+                }
+              }),
+            );
+          },
+        ),
     ];
   }
 

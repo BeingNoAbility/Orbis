@@ -203,6 +203,16 @@ Future<void> _dispatchPrimaryEntryAction({
         serverId: activeSid,
         onDeleted: tabController.clearSelection,
       );
+    case 'delete_permanent':
+      await DesktopPaneActionCoordinator.confirmAndDelete(
+        context,
+        ref,
+        paneId: BrowserPaneId.primary,
+        entries: <FileEntry>[entry],
+        serverId: activeSid,
+        forcePermanent: true,
+        onDeleted: tabController.clearSelection,
+      );
   }
 }
 

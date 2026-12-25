@@ -18,6 +18,7 @@ import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_external_drop_handler.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_file_undo.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_file_viewport.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_pane_action_coordinator.dart';
@@ -598,6 +599,17 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             onDeleted: _tabController.clearSelection,
           ),
         ),
+        onPermanentDelete: (entries) => unawaited(
+          DesktopPaneActionCoordinator.confirmAndDelete(
+            context,
+            ref,
+            paneId: BrowserPaneId.primary,
+            entries: entries,
+            serverId: activeSid,
+            forcePermanent: true,
+            onDeleted: _tabController.clearSelection,
+          ),
+        ),
         onOpenEntry: _open,
       ),
     );
@@ -785,40 +797,52 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         final renderedSecondaryW = showSplit
             ? math.max(0.0, splitTotalWidth - renderedPrimaryW)
             : 0.0;
-        return Row(
-          children: [
-            SizedBox(width: renderedPrimaryW, child: primaryPane),
-            if (showSplit) ...[
-              DesktopSplitResizeHandle(
-                width: handleW,
-                tooltip: strings.dragToResizeSplitPanes,
-                onDragDelta: (dx) => _resizeSplitRatio(
-                  dx: dx,
-                  splitTotalWidth: splitTotalWidth,
-                  effectiveMin: effectiveMin,
-                ),
-                onReset: _resetSplitRatio,
-              ),
+        return DesktopExternalDropHost(
+          showSplit: showSplit,
+          primaryInFiles: inFiles,
+          builder: (context, primaryKey, secondaryKey, wrapPane) => Row(
+            children: [
               SizedBox(
-                width: renderedSecondaryW,
-                child: DesktopSecondarySplitHost(
-                  state: state,
-                  showHiddenFiles: _showHiddenFiles,
-                  splitScopeNode: _splitScopeNode,
-                  onOpenFolderInNewTab: (sid, path) =>
-                      _tabController.openFolderInNewTab(
-                        ref,
-                        serverId: sid,
-                        path: path,
-                        searchController: _search,
-                        scrollController: _scrollController,
-                      ),
-                  onOpenPrimaryEntry: widget.onOpenEntry,
-                  onClose: () => _setSplitViewOpen(false),
-                ),
+                key: primaryKey,
+                width: renderedPrimaryW,
+                child: wrapPane(BrowserPaneId.primary, primaryPane),
               ),
+              if (showSplit) ...[
+                DesktopSplitResizeHandle(
+                  width: handleW,
+                  tooltip: strings.dragToResizeSplitPanes,
+                  onDragDelta: (dx) => _resizeSplitRatio(
+                    dx: dx,
+                    splitTotalWidth: splitTotalWidth,
+                    effectiveMin: effectiveMin,
+                  ),
+                  onReset: _resetSplitRatio,
+                ),
+                SizedBox(
+                  key: secondaryKey,
+                  width: renderedSecondaryW,
+                  child: wrapPane(
+                    BrowserPaneId.secondary,
+                    DesktopSecondarySplitHost(
+                      state: state,
+                      showHiddenFiles: _showHiddenFiles,
+                      splitScopeNode: _splitScopeNode,
+                      onOpenFolderInNewTab: (sid, path) =>
+                          _tabController.openFolderInNewTab(
+                            ref,
+                            serverId: sid,
+                            path: path,
+                            searchController: _search,
+                            scrollController: _scrollController,
+                          ),
+                      onOpenPrimaryEntry: widget.onOpenEntry,
+                      onClose: () => _setSplitViewOpen(false),
+                    ),
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         );
       },
     );

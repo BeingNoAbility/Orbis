@@ -3144,7 +3144,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Open Split View (defaults to kLocalServerId '/home/demo'), select victim.txt, press Delete.
+        // Open Split View (defaults to kLocalServerId '/home/demo'), select victim.txt, press Shift+Delete for permanent delete.
         await tester.tap(find.byIcon(Icons.vertical_split_outlined));
         await tester.pumpAndSettle();
         final secVictim = find.descendant(
@@ -3154,7 +3154,9 @@ void main() {
         expect(secVictim, findsOneWidget);
         await tester.tap(secVictim);
         await tester.pump();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
         await tester.pumpAndSettle();
 
         // Confirm delete dialog -> deleteItems suspends on deleteGate.

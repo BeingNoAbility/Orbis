@@ -705,6 +705,11 @@ class FakeCoreRepository implements CoreRepository {
     if (renamedDir) {
       _rewriteSubtree(oldPrefix: normPath, newPrefix: newPath, removeOld: true);
     }
+    _migratePlaybackProgressSubtree(
+      serverId: serverId,
+      oldPath: normPath,
+      newPath: newPath,
+    );
   }
 
   @override
@@ -756,14 +761,30 @@ class FakeCoreRepository implements CoreRepository {
     required String dstDir,
     required List<String> names,
   }) async {
+    final normSrc = _normPath(srcDir);
+    final normDst = _normPath(dstDir);
     await copyItems(
       serverId: serverId,
       srcDir: srcDir,
       dstDir: dstDir,
       names: names,
     );
-    if (_normPath(srcDir) != _normPath(dstDir)) {
-      await deleteItems(serverId: serverId, dirPath: srcDir, names: names);
+    if (normSrc != normDst) {
+      for (final name in names) {
+        final oldPath = normSrc == '/' ? '/$name' : '$normSrc/$name';
+        final newPath = normDst == '/' ? '/$name' : '$normDst/$name';
+        _migratePlaybackProgressSubtree(
+          serverId: serverId,
+          oldPath: oldPath,
+          newPath: newPath,
+        );
+      }
+      _deleteTreeItemsOnly(
+        serverId: serverId,
+        dirPath: srcDir,
+        names: names,
+        recordCall: true,
+      );
     }
   }
 
@@ -771,15 +792,16 @@ class FakeCoreRepository implements CoreRepository {
   final List<({String dirPath, List<String> names})> deleteCalls =
       <({String dirPath, List<String> names})>[];
 
-  @override
-  Future<void> deleteItems({
+  void _deleteTreeItemsOnly({
     required String serverId,
     required String dirPath,
     required List<String> names,
-  }) async {
-    _guard();
+    required bool recordCall,
+  }) {
     final normDir = _normPath(dirPath);
-    deleteCalls.add((dirPath: dirPath, names: List<String>.of(names)));
+    if (recordCall) {
+      deleteCalls.add((dirPath: dirPath, names: List<String>.of(names)));
+    }
     final current = _tree[normDir] ?? const <FileEntry>[];
     for (final entry in current) {
       if (entry.isDir && names.contains(entry.name)) {
@@ -791,6 +813,26 @@ class FakeCoreRepository implements CoreRepository {
       for (final entry in current)
         if (!names.contains(entry.name)) entry,
     ];
+  }
+
+  @override
+  Future<void> deleteItems({
+    required String serverId,
+    required String dirPath,
+    required List<String> names,
+  }) async {
+    _guard();
+    final normDir = _normPath(dirPath);
+    for (final name in names) {
+      final path = normDir == '/' ? '/$name' : '$normDir/$name';
+      _deletePlaybackProgressSubtree(serverId: serverId, path: path);
+    }
+    _deleteTreeItemsOnly(
+      serverId: serverId,
+      dirPath: dirPath,
+      names: names,
+      recordCall: true,
+    );
   }
 
   @override
@@ -1373,6 +1415,11 @@ class FakeCoreRepository implements CoreRepository {
         }
         if (isMove) {
           srcList.removeWhere((e) => e.name == item.srcName);
+          _migratePlaybackProgressSubtree(
+            serverId: srcServerId,
+            oldPath: srcEntry.path,
+            newPath: targetPath,
+          );
         }
       }
       _tree[normSrc] = srcList;
@@ -1473,10 +1520,145 @@ class FakeCoreRepository implements CoreRepository {
     return tasks;
   }
 
+  static String? _rewriteSubtreePath(
+    String path,
+    String oldNorm,
+    String newNorm,
+  ) {
+    final norm = _normPath(path);
+    if (norm == oldNorm) return newNorm;
+    if (norm.startsWith('$oldNorm/')) {
+      return '$newNorm${norm.substring(oldNorm.length)}';
+    }
+    return null;
+  }
+
+  static String? _normalizeFakeCoverPath(String? raw) {
+    if (raw == null) return null;
+    if (raw.contains('\u0000')) {
+      throw const CoreFfiError(
+        code: CoreErrorCode.invalidArgument,
+        message: 'cover_path must not contain NUL bytes',
+      );
+    }
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final lower = trimmed.toLowerCase();
+    if (lower.startsWith('http://') ||
+        lower.startsWith('https://') ||
+        lower.startsWith('file://') ||
+        lower.startsWith('local://') ||
+        lower.startsWith('content://') ||
+        lower.startsWith('data:') ||
+        lower.startsWith('blob:') ||
+        trimmed.contains('://')) {
+      throw const CoreFfiError(
+        code: CoreErrorCode.invalidArgument,
+        message: 'cover_path must be a virtual path, not a URL',
+      );
+    }
+    final normalized = _normPath(trimmed);
+    if (normalized == '/') {
+      throw const CoreFfiError(
+        code: CoreErrorCode.invalidArgument,
+        message: 'cover_path must point to a file, not /',
+      );
+    }
+    return normalized;
+  }
+
+  void _migratePlaybackProgressSubtree({
+    required String serverId,
+    required String oldPath,
+    required String newPath,
+  }) {
+    final oldNorm = _normPath(oldPath);
+    final newNorm = _normPath(newPath);
+    if (oldNorm == newNorm || oldNorm == '/') return;
+    final snapshot = _progress.entries
+        .where((e) => e.value.serverId == serverId)
+        .toList(growable: false);
+    for (final entry in snapshot) {
+      final item = entry.value;
+      final migratedPath = _rewriteSubtreePath(
+        item.remotePath,
+        oldNorm,
+        newNorm,
+      );
+      final migratedCover = item.coverPath == null
+          ? null
+          : (_rewriteSubtreePath(item.coverPath!, oldNorm, newNorm) ??
+                item.coverPath);
+      if (migratedPath == null && migratedCover == item.coverPath) {
+        continue;
+      }
+      final nextPath = migratedPath ?? item.remotePath;
+      final nextKey = '$serverId:$nextPath';
+      if (migratedPath != null) {
+        _progress.remove(entry.key);
+      }
+      final existingTarget = _progress[nextKey];
+      _progress[nextKey] = PlaybackProgress(
+        serverId: item.serverId,
+        remotePath: nextPath,
+        positionMs: item.positionMs,
+        durationMs: item.durationMs,
+        updatedAt: item.updatedAt,
+        coverPath: migratedCover ?? existingTarget?.coverPath,
+      );
+    }
+  }
+
+  void _deletePlaybackProgressSubtree({
+    required String serverId,
+    required String path,
+  }) {
+    final norm = _normPath(path);
+    final snapshot = _progress.entries
+        .where((e) => e.value.serverId == serverId)
+        .toList(growable: false);
+    for (final entry in snapshot) {
+      final item = entry.value;
+      final itemNorm = _normPath(item.remotePath);
+      final inDeletedSubtree =
+          norm == '/' || itemNorm == norm || itemNorm.startsWith('$norm/');
+      if (inDeletedSubtree) {
+        _progress.remove(entry.key);
+        continue;
+      }
+      final cover = item.coverPath;
+      if (cover != null) {
+        final coverNorm = _normPath(cover);
+        if (norm == '/' ||
+            coverNorm == norm ||
+            coverNorm.startsWith('$norm/')) {
+          _progress[entry.key] = PlaybackProgress(
+            serverId: item.serverId,
+            remotePath: item.remotePath,
+            positionMs: item.positionMs,
+            durationMs: item.durationMs,
+            updatedAt: item.updatedAt,
+            coverPath: null,
+          );
+        }
+      }
+    }
+  }
+
   @override
   Future<void> savePlaybackProgress(PlaybackProgress progress) async {
     _guard();
-    _progress['${progress.serverId}:${progress.remotePath}'] = progress;
+    final key = '${progress.serverId}:${progress.remotePath}';
+    final normalizedCover = _normalizeFakeCoverPath(progress.coverPath);
+    final existing = _progress[key];
+    _progress[key] = PlaybackProgress(
+      serverId: progress.serverId,
+      remotePath: progress.remotePath,
+      positionMs: progress.positionMs,
+      durationMs: progress.durationMs,
+      updatedAt: progress.updatedAt,
+      coverPath: normalizedCover ?? existing?.coverPath,
+    );
   }
 
   @override
@@ -1496,7 +1678,12 @@ class FakeCoreRepository implements CoreRepository {
     _guard();
     final items =
         _progress.values
-            .where((p) => p.serverId == serverId && p.positionMs > 0)
+            .where(
+              (p) =>
+                  p.serverId == serverId &&
+                  p.positionMs > 0 &&
+                  !p.remotePath.toLowerCase().endsWith('.epub'),
+            )
             .toList(growable: false)
           ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     return items.take(limit.clamp(1, 50)).toList(growable: false);

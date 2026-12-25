@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/core/media/tv_poster_cache.dart';
 import 'package:orbis/core/platform/android_platform_bridge.dart';
 import 'package:orbis/core/platform/window_control_bridge.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
@@ -56,6 +57,8 @@ class MediaPlayerController extends ChangeNotifier {
 
   CoreRepository? _repository;
   PlaybackProgressRevisionNotifier? _progressRevNotifier;
+  TvPosterCache? _posterCache;
+  String? _snapshottedCoverKey;
   PlayerBackend? backend;
   StreamSubscription<PlaybackStatus>? _statusSub;
   Timer? hudTimer;
@@ -711,6 +714,7 @@ class MediaPlayerController extends ChangeNotifier {
     final repository = ref.read(coreRepositoryProvider);
     _repository = repository;
     _progressRevNotifier = ref.read(playbackProgressRevisionProvider.notifier);
+    _posterCache = ref.read(tvPosterCacheProvider);
 
     await _loadDirectoryContext(
       resolvedServerId,
@@ -1066,6 +1070,23 @@ class MediaPlayerController extends ChangeNotifier {
     }
     lastSavedPositionMs = posMs;
     final revNotifier = _progressRevNotifier;
+    final coverPath = TvPosterCache.pickCanonicalCoverPath(
+      directoryEntries: directoryEntries,
+      mediaPath: currentPath,
+    );
+    final snapKey = '$activeServerId:$currentPath';
+    if (_snapshottedCoverKey != snapKey && _posterCache != null) {
+      _snapshottedCoverKey = snapKey;
+      unawaited(
+        _posterCache!.snapshotForMedia(
+          repository: repository,
+          serverId: activeServerId,
+          mediaPath: currentPath,
+          directoryEntries: directoryEntries,
+          coverPath: coverPath,
+        ),
+      );
+    }
     unawaited(
       repository
           .savePlaybackProgress(
@@ -1075,6 +1096,7 @@ class MediaPlayerController extends ChangeNotifier {
               positionMs: posMs,
               durationMs: durMs,
               updatedAt: DateTime.now().millisecondsSinceEpoch,
+              coverPath: coverPath,
             ),
           )
           .then((_) {

@@ -17,6 +17,7 @@ import 'package:orbis/features/browser/widgets/orbis_destination_picker_dialog.d
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/servers/config_sync_dialog.dart';
 import 'package:orbis/features/settings/settings_shared.dart';
+import 'package:orbis/features/settings/settings_update_tile.dart';
 import 'package:orbis/l10n/app_localizations.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -529,6 +530,7 @@ class MobileSettingsView extends ConsumerWidget {
           trailing: const Icon(Icons.chevron_right_rounded),
           onTap: () => unawaited(context.push('/onboarding')),
         ),
+        const SettingsUpdateTile(),
         const Divider(height: 1),
         ListTile(
           leading: const Icon(Icons.info_outline),

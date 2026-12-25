@@ -1,9 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
+import 'package:orbis/core/platform/os_shell_integration.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/local_openlist_provider.dart';
@@ -461,27 +465,158 @@ abstract final class DesktopPaneActionCoordinator {
     }
   }
 
-  /// Confirms and deletes [entries] in [paneId], invalidating Undo history.
+  static bool _supportsDesktopTrash(WidgetRef ref) {
+    if (kIsWeb || ref.read(isAndroidHostProvider)) return false;
+    return Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+  }
+
+  /// Moves Desktop local [entries] to the OS Trash / Recycle Bin unless
+  /// [forcePermanent] is `true`, or runs destructive confirm + permanent delete
+  /// for remote sites, mobile local storage, or `Shift+Delete`.
   static Future<void> confirmAndDelete(
     BuildContext context,
     WidgetRef ref, {
     required BrowserPaneId paneId,
     required List<FileEntry> entries,
     required String? serverId,
+    bool forcePermanent = false,
     VoidCallback? onDeleted,
   }) async {
     if (entries.isEmpty) return;
+    if (serverId == kLocalServerId &&
+        !forcePermanent &&
+        _supportsDesktopTrash(ref)) {
+      await _trashLocalEntries(
+        context,
+        ref,
+        paneId: paneId,
+        entries: entries,
+        onDeleted: onDeleted,
+      );
+      return;
+    }
+    await _permanentlyDeleteEntries(
+      context,
+      ref,
+      paneId: paneId,
+      entries: entries,
+      serverId: serverId,
+      requireConfirm: true,
+      onDeleted: onDeleted,
+    );
+  }
+
+  static Future<void> _trashLocalEntries(
+    BuildContext context,
+    WidgetRef ref, {
+    required BrowserPaneId paneId,
+    required List<FileEntry> entries,
+    VoidCallback? onDeleted,
+  }) async {
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final paneNotifier = ref.read(directoryPaneProvider(paneId).notifier);
+    final otherPane = paneId == BrowserPaneId.primary
+        ? BrowserPaneId.secondary
+        : BrowserPaneId.primary;
+    final otherPaneServerId = ref.read(paneServerIdProvider(otherPane));
+    final otherPaneNotifier = ref.read(
+      directoryPaneProvider(otherPane).notifier,
+    );
+    final trashHandler = ref.read(osTrashHandlerProvider);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final strings = ref.read(appLocalizationsProvider);
+    final deletedPaths = entries.map((e) => e.path).toList(growable: false);
+    final osPaths = entries
+        .map((e) => BrowserEntryActions.localVirtualPathToOs(e.path))
+        .where((path) => path.trim().isNotEmpty)
+        .toList(growable: false);
+    if (osPaths.isEmpty) return;
+
+    try {
+      await trashHandler(osPaths);
+      undoNotifier.invalidateDeletedPaths(kLocalServerId, deletedPaths);
+      await paneNotifier.refresh();
+      if (otherPaneServerId == kLocalServerId) {
+        await otherPaneNotifier.refresh();
+      }
+      if (context.mounted) {
+        onDeleted?.call();
+      }
+      if (messenger != null && messenger.mounted) {
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          SnackBar(content: Text(strings.movedItemsToTrash(entries.length))),
+        );
+      }
+    } on TrashUnavailableException {
+      if (!context.mounted) return;
+      final confirmedPermanent =
+          await confirmPermanentDeleteAfterTrashUnavailable(
+            context: context,
+            strings: strings,
+            count: entries.length,
+          );
+      if (!confirmedPermanent || !context.mounted) return;
+      await _permanentlyDeleteEntries(
+        context,
+        ref,
+        paneId: paneId,
+        entries: entries,
+        serverId: kLocalServerId,
+        requireConfirm: false,
+        onDeleted: onDeleted,
+      );
+    } on TrashOperationException catch (error) {
+      undoNotifier.invalidateDeletedPaths(kLocalServerId, deletedPaths);
+      await paneNotifier.refresh();
+      if (otherPaneServerId == kLocalServerId) {
+        await otherPaneNotifier.refresh();
+      }
+      if (messenger != null && messenger.mounted) {
+        messenger.showSnackBar(
+          SnackBar(content: Text(strings.trashFailedMessage(error.message))),
+        );
+      }
+    } catch (error) {
+      undoNotifier.invalidateDeletedPaths(kLocalServerId, deletedPaths);
+      await paneNotifier.refresh();
+      if (otherPaneServerId == kLocalServerId) {
+        await otherPaneNotifier.refresh();
+      }
+      if (messenger != null && messenger.mounted) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              strings.trashFailedMessage(formatCoreError(error, strings)),
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  static Future<void> _permanentlyDeleteEntries(
+    BuildContext context,
+    WidgetRef ref, {
+    required BrowserPaneId paneId,
+    required List<FileEntry> entries,
+    required String? serverId,
+    required bool requireConfirm,
+    VoidCallback? onDeleted,
+  }) async {
     final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
     final paneNotifier = ref.read(directoryPaneProvider(paneId).notifier);
     final messenger = ScaffoldMessenger.maybeOf(context);
     final strings = ref.read(appLocalizationsProvider);
-    final confirmed = await confirmDeleteEntries(
-      context: context,
-      strings: strings,
-      entries: entries,
-      isLocal: serverId == kLocalServerId,
-    );
-    if (!confirmed || !context.mounted) return;
+    if (requireConfirm) {
+      final confirmed = await confirmDeleteEntries(
+        context: context,
+        strings: strings,
+        entries: entries,
+        isLocal: serverId == kLocalServerId,
+      );
+      if (!confirmed || !context.mounted) return;
+    }
     final ok = await paneNotifier.delete(entries);
     if (ok) {
       if (serverId != null) {

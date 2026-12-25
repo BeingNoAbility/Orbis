@@ -60,6 +60,7 @@ class DesktopShellKeyContext {
     required this.onNewFolder,
     required this.onRename,
     required this.onDelete,
+    this.onPermanentDelete,
     required this.onOpenEntry,
   });
 
@@ -94,6 +95,7 @@ class DesktopShellKeyContext {
   final VoidCallback onNewFolder;
   final ValueChanged<FileEntry> onRename;
   final ValueChanged<List<FileEntry>> onDelete;
+  final ValueChanged<List<FileEntry>>? onPermanentDelete;
   final ValueChanged<FileEntry> onOpenEntry;
 }
 
@@ -309,6 +311,20 @@ KeyEventResult _handleFileManagerShortcuts(
         ctx.onOpenEntry(ctx.selectedEntries.first);
         return KeyEventResult.handled;
       }
+    }
+  }
+  final kb = HardwareKeyboard.instance;
+  final isShiftDelete =
+      event.logicalKey == LogicalKeyboardKey.delete &&
+      kb.isShiftPressed &&
+      !kb.isControlPressed &&
+      !kb.isMetaPressed &&
+      !kb.isAltPressed;
+  if (isShiftDelete) {
+    if (ctx.selectedEntries.isNotEmpty &&
+        ref.read(activeDirectoryPermissionsProvider).canDelete) {
+      (ctx.onPermanentDelete ?? ctx.onDelete)(ctx.selectedEntries);
+      return KeyEventResult.handled;
     }
   }
   if (hit('delete', 'Delete')) {

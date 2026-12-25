@@ -169,3 +169,44 @@ Future<bool> confirmDeleteEntries({
   );
   return confirmed == true;
 }
+
+/// Fail-closed fallback confirmation displayed when Desktop OS Trash / Recycle
+/// Bin is unavailable for the target volume (e.g. removable FAT32 or mount
+/// without Trash support). Never silently permanently deletes.
+Future<bool> confirmPermanentDeleteAfterTrashUnavailable({
+  required BuildContext context,
+  required AppLocalizations strings,
+  required int count,
+}) async {
+  if (count <= 0) return false;
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) {
+      final scheme = Theme.of(ctx).colorScheme;
+      return AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+        ),
+        icon: Icon(Icons.warning_amber_rounded, color: scheme.error, size: 32),
+        title: Text(strings.trashUnavailableTitle),
+        content: Text(strings.trashUnavailableBody(count)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(strings.cancel),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: scheme.error,
+              foregroundColor: scheme.onError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            icon: const Icon(Icons.delete_forever_rounded, size: 18),
+            label: Text(strings.deletePermanently),
+          ),
+        ],
+      );
+    },
+  );
+  return confirmed == true;
+}

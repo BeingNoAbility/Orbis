@@ -1,8 +1,12 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
+import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
@@ -62,6 +66,11 @@ Future<String?> showDesktopEntryContextMenu({
       perms: perms,
       isStarred: isStarred,
       showInspect: showInspect,
+      supportsDesktopTrash:
+          activeServerId == kLocalServerId &&
+          !kIsWeb &&
+          !ref.read(isAndroidHostProvider) &&
+          (Platform.isWindows || Platform.isMacOS || Platform.isLinux),
     ),
   ];
 
@@ -177,6 +186,7 @@ List<OrbisMenuEntry> _buildEntryMetadataMenuItems({
   required AccountPermissions perms,
   required bool isStarred,
   required bool showInspect,
+  required bool supportsDesktopTrash,
 }) {
   String? hint(String id) => shortcuts[id];
   return <OrbisMenuEntry>[
@@ -230,15 +240,34 @@ List<OrbisMenuEntry> _buildEntryMetadataMenuItems({
       ),
     if (perms.canDelete) ...[
       const OrbisMenuDivider(),
-      OrbisMenuAction(
-        OrbisMenuItem(
-          id: 'delete',
-          label: strings.delete,
-          icon: Icons.delete_outline_rounded,
-          trailingHint: hint('delete') ?? 'Del',
-          destructive: true,
+      if (supportsDesktopTrash) ...[
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'delete',
+            label: strings.moveToTrash,
+            icon: Icons.delete_outline_rounded,
+            trailingHint: hint('delete') ?? 'Del',
+          ),
         ),
-      ),
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'delete_permanent',
+            label: strings.deletePermanently,
+            icon: Icons.delete_forever_outlined,
+            trailingHint: 'Shift+Del',
+            destructive: true,
+          ),
+        ),
+      ] else
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'delete',
+            label: strings.delete,
+            icon: Icons.delete_outline_rounded,
+            trailingHint: hint('delete') ?? 'Del',
+            destructive: true,
+          ),
+        ),
     ],
   ];
 }

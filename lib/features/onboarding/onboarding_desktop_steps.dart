@@ -21,6 +21,7 @@ class OnboardingDesktopSteps extends ConsumerWidget {
     required this.onStepChanged,
     required this.onSiteConnected,
     required this.onComplete,
+    this.onStartLocalFiles,
     super.key,
   });
 
@@ -30,6 +31,7 @@ class OnboardingDesktopSteps extends ConsumerWidget {
   final ValueChanged<int> onStepChanged;
   final ValueChanged<ServerConfig> onSiteConnected;
   final void Function({bool loadRoot}) onComplete;
+  final VoidCallback? onStartLocalFiles;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -151,6 +153,21 @@ class OnboardingDesktopSteps extends ConsumerWidget {
             const SizedBox(height: 12),
           ],
           const Spacer(),
+          if (onStartLocalFiles != null) ...[
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: onStartLocalFiles,
+                icon: const Icon(Icons.folder_open_rounded, size: 17),
+                label: Text(
+                  strings.startWithLocalFiles,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
           TextButton.icon(
             onPressed: onComplete,
             icon: const Icon(Icons.skip_next_rounded, size: 17),

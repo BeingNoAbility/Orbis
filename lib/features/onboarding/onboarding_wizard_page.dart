@@ -8,6 +8,7 @@ import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/form_factor.dart';
+import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -106,12 +107,23 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
       );
     }
     ref.read(appSettingsProvider.notifier).setOnboardingCompleted(true);
-    if (loadRoot && ref.read(activeServerIdProvider) != null) {
-      unawaited(ref.read(browserProvider.notifier).load(path: '/'));
+    final activeId = ref.read(activeServerIdProvider);
+    if (loadRoot && activeId != null) {
+      final targetPath = defaultRootPathForServer(
+        serverId: activeId,
+        localRoots: ref.read(localRootsProvider),
+        isAndroid: ref.read(isAndroidHostProvider),
+      );
+      unawaited(ref.read(browserProvider.notifier).load(path: targetPath));
     }
     if (widget.fromSettings && context.canPop()) {
       context.pop();
     }
+  }
+
+  void _startWithLocalFiles() {
+    ref.read(activeServerIdProvider.notifier).select(kLocalServerId);
+    _complete(loadRoot: true);
   }
 
   Future<void> _ensureTvPairingStarted() async {
@@ -227,6 +239,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
         _step = 2;
       }),
       onComplete: _complete,
+      onStartLocalFiles: _startWithLocalFiles,
     );
   }
 }

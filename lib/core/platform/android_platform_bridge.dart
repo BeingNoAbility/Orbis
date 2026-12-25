@@ -151,4 +151,36 @@ abstract final class AndroidPlatformBridge {
       debugPrint('AndroidPlatformBridge.setMediaVolume: $error');
     }
   }
+
+  /// Queries Android `BuildConfig.ALLOW_MANUAL_UPDATE_CHECK` (`false` on Play
+  /// flavor, `true` on GitHub sideload flavor). Fails closed to `false` on
+  /// Android whenever the native channel is missing or returns an error.
+  static Future<bool> allowManualUpdateCheck() async {
+    if (kIsWeb || !Platform.isAndroid) return true;
+    try {
+      final allowed = await _channel.invokeMethod<bool>(
+        'allowManualUpdateCheck',
+      );
+      return allowed ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException catch (error) {
+      debugPrint('AndroidPlatformBridge.allowManualUpdateCheck: $error');
+      return false;
+    }
+  }
+
+  /// Reads Android `BuildConfig.FLAVOR` (`"play"` or `"github"`), or `null` on
+  /// non-Android hosts or when unavailable.
+  static Future<String?> getDistributionFlavor() async {
+    if (kIsWeb || !Platform.isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<String>('getDistributionFlavor');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (error) {
+      debugPrint('AndroidPlatformBridge.getDistributionFlavor: $error');
+      return null;
+    }
+  }
 }

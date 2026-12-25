@@ -23,6 +23,7 @@ import 'package:orbis/features/browser/shells/desktop/desktop_folder_drop_target
 import 'package:orbis/features/browser/shells/desktop/desktop_grid_view.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_viewport_drop_overlay.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_viewport_nav.dart';
 import 'package:orbis/l10n/app_localizations.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -465,12 +466,13 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
         );
       }
     } else if (_lastViewportWidth > 28) {
-      const pad = 14.0;
-      const spacing = 12.0;
+      const pad = DesktopViewportNav.gridPadding;
+      const spacing = DesktopViewportNav.gridSpacing;
       final usableW = _lastViewportWidth - pad * 2;
-      final crossAxisCount = (usableW / (widget.gridTileExtent + spacing))
-          .ceil()
-          .clamp(1, 32);
+      final crossAxisCount = DesktopViewportNav.computeGridCrossAxisCount(
+        viewportWidth: _lastViewportWidth,
+        gridTileExtent: widget.gridTileExtent,
+      );
       final tileWidth =
           (usableW - spacing * (crossAxisCount - 1)) / crossAxisCount;
       final tileHeight = tileWidth / 0.72;
@@ -641,19 +643,20 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
   }
 
   int? _resolveNavigationKeyIndex(LogicalKeyboardKey key, int count) {
-    if (key == LogicalKeyboardKey.arrowDown) {
-      return widget.focusedIndex == null
-          ? 0
-          : (widget.focusedIndex! + 1).clamp(0, count - 1);
-    }
-    if (key == LogicalKeyboardKey.arrowUp) {
-      return widget.focusedIndex == null
-          ? count - 1
-          : (widget.focusedIndex! - 1).clamp(0, count - 1);
-    }
-    if (key == LogicalKeyboardKey.home) return 0;
-    if (key == LogicalKeyboardKey.end) return count - 1;
-    return null;
+    final isGrid = widget.viewMode == DesktopViewMode.grid;
+    final cols = isGrid
+        ? DesktopViewportNav.computeGridCrossAxisCount(
+            viewportWidth: _lastViewportWidth,
+            gridTileExtent: widget.gridTileExtent,
+          )
+        : 1;
+    return DesktopViewportNav.resolveNavigationKeyIndex(
+      key: key,
+      count: count,
+      focusedIndex: widget.focusedIndex,
+      isGridView: isGrid,
+      crossAxisCount: cols,
+    );
   }
 
   KeyEventResult _handleTypeAheadKey(

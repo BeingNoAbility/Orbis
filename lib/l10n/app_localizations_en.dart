@@ -3704,4 +3704,104 @@ class AppLocalizationsEn extends AppLocalizations {
   String connectionSuccessSummary(int ms, String summary) {
     return 'Connected ($ms ms) · $summary';
   }
+
+  @override
+  String get moveToTrash => 'Move to Trash';
+
+  @override
+  String get deletePermanently => 'Delete Permanently';
+
+  @override
+  String movedItemsToTrash(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Moved $count items to Trash',
+      one: 'Moved 1 item to Trash',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get trashUnavailableTitle => 'Trash Unavailable';
+
+  @override
+  String trashUnavailableBody(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'This volume does not support moving items to Trash. Permanently delete $count selected items instead? This cannot be undone.',
+      one: 'This volume does not support moving items to Trash. Permanently delete 1 selected item instead? This cannot be undone.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String trashFailedMessage(String detail) {
+    return 'Could not move items to Trash: $detail';
+  }
+
+  @override
+  String dropExternalHereToUpload(String target) {
+    return 'Drop files or folders to upload to $target';
+  }
+
+  @override
+  String dropExternalHereToCopy(String target) {
+    return 'Drop files or folders to copy to $target';
+  }
+
+  @override
+  String get dropExternalUnsupported =>
+      'Only local files and folders can be dropped into Orbis';
+
+  @override
+  String get dropExternalReadOnly =>
+      'Cannot drop files into this read-only location';
+
+  @override
+  String inboundShareLocalCopied(int count, String target) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Saved $count shared items to $target',
+      one: 'Saved 1 shared item to $target',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get checkForUpdates => 'Check for Updates';
+
+  @override
+  String get checkForUpdatesSubtitle =>
+      'Manually check GitHub Releases (no background telemetry)';
+
+  @override
+  String get checkingForUpdates => 'Checking for updates…';
+
+  @override
+  String updateUpToDate(String version) {
+    return 'Orbis $version is up to date';
+  }
+
+  @override
+  String get updateAvailableTitle => 'Update Available';
+
+  @override
+  String updateAvailableBody(String latest, String current) {
+    return 'Orbis $latest is available (current: $current). Open GitHub Releases to view release notes?';
+  }
+
+  @override
+  String get openReleasePage => 'Open Release Page';
+
+  @override
+  String updateCheckFailed(String detail) {
+    return 'Could not check for updates: $detail';
+  }
+
+  @override
+  String get startWithLocalFiles => 'Start with Local Files';
 }

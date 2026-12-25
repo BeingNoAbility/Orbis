@@ -2265,5 +2265,94 @@
         "type": "String"
       }
     }
-  }
+  },
+  "moveToTrash": "Move to Trash",
+  "deletePermanently": "Delete Permanently",
+  "movedItemsToTrash": "{count, plural, =1{Moved 1 item to Trash} other{Moved {count} items to Trash}}",
+  "@movedItemsToTrash": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trashUnavailableTitle": "Trash Unavailable",
+  "trashUnavailableBody": "{count, plural, =1{This volume does not support moving items to Trash. Permanently delete 1 selected item instead? This cannot be undone.} other{This volume does not support moving items to Trash. Permanently delete {count} selected items instead? This cannot be undone.}}",
+  "@trashUnavailableBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "trashFailedMessage": "Could not move items to Trash: {detail}",
+  "@trashFailedMessage": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "dropExternalHereToUpload": "Drop files or folders to upload to {target}",
+  "@dropExternalHereToUpload": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "dropExternalHereToCopy": "Drop files or folders to copy to {target}",
+  "@dropExternalHereToCopy": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "dropExternalUnsupported": "Only local files and folders can be dropped into Orbis",
+  "dropExternalReadOnly": "Cannot drop files into this read-only location",
+  "inboundShareLocalCopied": "{count, plural, =1{Saved 1 shared item to {target}} other{Saved {count} shared items to {target}}}",
+  "@inboundShareLocalCopied": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "checkForUpdates": "Check for Updates",
+  "checkForUpdatesSubtitle": "Manually check GitHub Releases (no background telemetry)",
+  "checkingForUpdates": "Checking for updates…",
+  "updateUpToDate": "Orbis {version} is up to date",
+  "@updateUpToDate": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateAvailableTitle": "Update Available",
+  "updateAvailableBody": "Orbis {latest} is available (current: {current}). Open GitHub Releases to view release notes?",
+  "@updateAvailableBody": {
+    "placeholders": {
+      "latest": {
+        "type": "String"
+      },
+      "current": {
+        "type": "String"
+      }
+    }
+  },
+  "openReleasePage": "Open Release Page",
+  "updateCheckFailed": "Could not check for updates: {detail}",
+  "@updateCheckFailed": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "startWithLocalFiles": "Start with Local Files"
 }

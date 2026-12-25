@@ -2,13 +2,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/core/tv/tv_focus_kit.dart';
+import 'package:orbis/features/browser/shells/tv/tv_continue_watching_card.dart';
 import 'package:orbis/features/browser/shells/tv_directory_helpers.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/library_lists.dart';
 import 'package:orbis/l10n/app_localizations.dart';
 import 'package:orbis/src/rust/models.dart';
-import 'package:path/path.dart' as p;
 
 /// Focused item spotlight banner displayed above the 10-foot TV poster grid.
 class TvHeroBanner extends StatelessWidget {
@@ -508,14 +508,6 @@ class TvHomeShelf extends StatelessWidget {
   final ValueChanged<PlaybackProgress> onSelectContinue;
   final ValueChanged<FavoriteItem> onSelectFavorite;
 
-  String _formatPos(int ms) {
-    final d = Duration(milliseconds: ms);
-    final h = d.inHours;
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return h > 0 ? '$h:$m:$s' : '$m:$s';
-  }
-
   @override
   Widget build(BuildContext context) {
     final hasContinue = continueItems.isNotEmpty;
@@ -575,89 +567,13 @@ class TvHomeShelf extends StatelessWidget {
   }
 
   Widget _buildContinueCard(PlaybackProgress item, FocusNode? node) {
-    final title = p.posix.basename(item.remotePath);
-    final posMs = item.positionMs.toInt();
-    final durMs = item.durationMs.toInt();
-    final ratio = durMs > 0 ? (posMs / durMs).clamp(0.0, 1.0) : 0.0;
-    return SizedBox(
-      width: 248,
-      child: TvFocusableSurface(
-        focusNode: node,
-        borderRadius: 14,
-        borderWidth: 2,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        backgroundColor: TvPalette.cardElevated,
-        focusedBackgroundColor: TvPalette.fieldFocusedSurface,
-        borderColor: Colors.white.withValues(alpha: 0.12),
-        focusedBorderColor: Colors.white,
-        onDirectionalKey: node == null
-            ? null
-            : (event) => TvLinearFocusHelper.handleRowKey(
-                event,
-                current: node,
-                nodes: nodes,
-                onMoveUp: onMoveUp,
-                onMoveDown: onMoveDown,
-                clampHorizontal: true,
-                clampUp: true,
-                clampDown: true,
-              ),
-        onPressed: () => onSelectContinue(item),
-        builder: (context, focused) => Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.play_circle_fill_rounded,
-                  size: 16,
-                  color: focused ? Colors.white : AppTheme.focusRing,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(999),
-                    child: LinearProgressIndicator(
-                      value: ratio,
-                      minHeight: 4,
-                      backgroundColor: Colors.white.withValues(alpha: 0.14),
-                      color: AppTheme.focusRing,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  durMs > 0
-                      ? '${_formatPos(posMs)} / ${_formatPos(durMs)}'
-                      : _formatPos(posMs),
-                  style: const TextStyle(
-                    color: TvPalette.textSecondary,
-                    fontSize: 11,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
+    return TvContinueWatchingCard(
+      item: item,
+      focusNode: node,
+      nodes: nodes,
+      onMoveUp: onMoveUp,
+      onMoveDown: onMoveDown,
+      onPressed: () => onSelectContinue(item),
     );
   }
 
