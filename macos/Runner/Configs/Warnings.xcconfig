@@ -12,7 +12,8 @@ CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES
 GCC_WARN_SHADOW = YES
 CLANG_WARN_UNREACHABLE_CODE = YES
 // Runner is pure Swift: enforce Swift warnings-as-errors strictly on our code,
-// while preventing Xcode 26's explicit module builder (-emit-pcm) from promoting
-// third-party CocoaPods bridging-header warnings (media_kit_video-Swift.h) via -Xcc -Werror.
+// while disabling -Wignored-attributes in Clang (-Xcc) so Xcode 26's explicit
+// module builder (-emit-pcm, which appends -Xcc -Werror) does not fail on
+// third-party media_kit_video-Swift.h CVPixelBufferRef __unsafe_unretained.
 SWIFT_TREAT_WARNINGS_AS_ERRORS = YES
-OTHER_SWIFT_FLAGS = $(inherited) -Xcc -Wno-error
+OTHER_SWIFT_FLAGS = $(inherited) -Xcc -Wno-ignored-attributes
