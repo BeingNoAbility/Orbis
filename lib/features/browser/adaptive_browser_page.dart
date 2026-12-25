@@ -7,6 +7,7 @@ import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/theme/orbis_palettes.dart';
 import 'package:orbis/features/browser/shells/desktop_shell.dart';
 import 'package:orbis/features/browser/shells/mobile_shell.dart';
 import 'package:orbis/features/browser/shells/tv_shell.dart';
@@ -103,7 +104,7 @@ class _AdaptiveBrowserPageState extends ConsumerState<AdaptiveBrowserPage> {
       if (serversAsync.isLoading && !serversAsync.hasValue) {
         return Scaffold(
           backgroundColor: formFactor == AppFormFactor.tv
-              ? const Color(0xFF070C16)
+              ? TvPalette.canvas
               : null,
           body: const Center(child: CircularProgressIndicator()),
         );

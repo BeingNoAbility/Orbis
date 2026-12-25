@@ -140,15 +140,13 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
       _chapterSeq += 1;
       _archiveEntryNames.clear();
       _chapterCache.clear();
-      setState(() {
-        _book = null;
-        _activeBlocks = null;
-        _chapterIndex = 0;
-        _loadingBook = true;
-        _loadingChapter = false;
-        _error = null;
-      });
-      unawaited(_loadBook());
+      _book = null;
+      _activeBlocks = null;
+      _chapterIndex = 0;
+      _loadingBook = true;
+      _loadingChapter = false;
+      _error = null;
+      unawaited(_loadBook(fromInitState: true));
     }
   }
 

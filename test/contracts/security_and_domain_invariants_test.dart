@@ -197,6 +197,7 @@ void main() {
         final f2 = store.write(2);
         final f3 = store.write(3);
         await Future.wait(<Future<void>>[f1, f2, f3]);
+        expect(await store.read(), 99);
         // Enqueue one more after active drain settles to confirm fresh drain scheduling.
         await store.write(100);
 

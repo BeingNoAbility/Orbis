@@ -157,15 +157,13 @@ class _LiveArchivePreviewPageState
       _inFlightPages.clear();
       _extractingEntries.clear();
       _pageErrors.clear();
-      setState(() {
-        _entries = null;
-        _error = null;
-        _loading = true;
-        _comicMode = false;
-        _comicPageIndex = 0;
-        _comicZoomed = false;
-      });
-      unawaited(_loadEntries());
+      _entries = null;
+      _error = null;
+      _loading = true;
+      _comicMode = false;
+      _comicPageIndex = 0;
+      _comicZoomed = false;
+      unawaited(_loadEntries(fromInitState: true));
     }
   }
 

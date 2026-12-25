@@ -22,8 +22,8 @@ class OrbisApp extends ConsumerWidget {
   /// Orbis's generated [AppLocalizations.delegate] with `package:material_ui`'s
   /// [GlobalMaterialLocalizations.delegates] so `MaterialLocalizations.of`
   /// resolves cleanly on non-English locales (such as `zh`) inside `showDialog`.
-  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
-      <LocalizationsDelegate<dynamic>>[
+  static const List<LocalizationsDelegate<Object?>> localizationsDelegates =
+      <LocalizationsDelegate<Object?>>[
         AppLocalizations.delegate,
         ...GlobalMaterialLocalizations.delegates,
       ];
