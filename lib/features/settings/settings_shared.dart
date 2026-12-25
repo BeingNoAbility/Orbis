@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/shortcut_matcher.dart';
@@ -21,6 +21,7 @@ import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Shared frosted card container for Settings sections.
 class SettingsGroupCard extends StatelessWidget {
@@ -156,69 +157,69 @@ class CollapsibleSettingsCard extends StatelessWidget {
 }
 
 /// Localized labels for customizable Desktop File Manager shortcuts.
-Map<String, String> fileManagerShortcutLabels(AppStrings strings) =>
+Map<String, String> fileManagerShortcutLabels(AppLocalizations strings) =>
     <String, String>{
-      'newTab': strings.l10n.newTab,
-      'closeTab': strings.l10n.closeTab,
-      'refresh': strings.l10n.refreshFolder,
-      'focusSearch': strings.l10n.focusSearch,
-      'goUp': strings.l10n.goToParentFolder,
-      'newFolder': strings.l10n.newFolder2,
-      'copy': strings.l10n.copySelection,
-      'cut': strings.l10n.cutSelection,
-      'paste': strings.l10n.pasteHere,
-      'rename': strings.l10n.rename,
-      'delete': strings.l10n.deleteSelection,
-      'selectAll': strings.l10n.selectAll2,
-      'undo': strings.l10n.shortcutUndo,
-      'redo': strings.l10n.shortcutRedo,
-      'toggleViewMode': strings.l10n.toggleListGridView,
-      'toggleSplitView': strings.l10n.toggleSplitView2,
-      'toggleTransfers': strings.l10n.toggleTransferQueue,
-      'toggleInspector': strings.l10n.toggleInspectorPane,
+      'newTab': strings.newTab,
+      'closeTab': strings.closeTab,
+      'refresh': strings.refreshFolder,
+      'focusSearch': strings.focusSearch,
+      'goUp': strings.goToParentFolder,
+      'newFolder': strings.newFolderButton,
+      'copy': strings.copySelection,
+      'cut': strings.cutSelection,
+      'paste': strings.pasteHere,
+      'rename': strings.rename,
+      'delete': strings.deleteSelection,
+      'selectAll': strings.selectAllInFolder,
+      'undo': strings.shortcutUndo,
+      'redo': strings.shortcutRedo,
+      'toggleViewMode': strings.toggleListGridView,
+      'toggleSplitView': strings.toggleSplitViewTooltip,
+      'toggleTransfers': strings.toggleTransferQueue,
+      'toggleInspector': strings.toggleInspectorPane,
     };
 
 /// Localized labels for customizable Player shortcuts.
-Map<String, String> playerShortcutLabels(AppStrings strings) =>
+Map<String, String> playerShortcutLabels(AppLocalizations strings) =>
     <String, String>{
-      'playPause': strings.l10n.playPause,
-      'fullscreen': strings.l10n.toggleFullscreen,
-      'seekBack': strings.l10n.seekBackward,
-      'seekForward': strings.l10n.seekForward,
-      'volumeUp': strings.l10n.volumeUp,
-      'volumeDown': strings.l10n.volumeDown,
-      'mute': strings.l10n.muteUnmute,
-      'prevEpisode': strings.l10n.previousEpisode2,
-      'nextEpisode': strings.l10n.nextEpisode2,
-      'speedDown': strings.l10n.decreaseSpeed,
-      'speedUp': strings.l10n.increaseSpeed,
-      'speedReset': strings.l10n.resetSpeed10x,
-      'cycleSubtitle': strings.l10n.cycleSubtitleTrack,
-      'cycleFitMode': strings.l10n.cycleAspectRatio,
+      'playPause': strings.playPause,
+      'fullscreen': strings.toggleFullscreen,
+      'seekBack': strings.seekBackward,
+      'seekForward': strings.seekForward,
+      'volumeUp': strings.volumeUp,
+      'volumeDown': strings.volumeDown,
+      'mute': strings.muteUnmute,
+      'prevEpisode': strings.previousEpisodeShortcut,
+      'nextEpisode': strings.nextEpisodeShortcut,
+      'speedDown': strings.decreaseSpeed,
+      'speedUp': strings.increaseSpeed,
+      'speedReset': strings.resetSpeed10x,
+      'cycleSubtitle': strings.cycleSubtitleTrack,
+      'cycleFitMode': strings.cycleAspectRatio,
     };
 
 /// Human-readable label for [PlayerVerticalSwipeAction].
 String verticalSwipeActionLabel(
   PlayerVerticalSwipeAction action,
-  AppStrings strings,
+  AppLocalizations strings,
 ) => switch (action) {
-  PlayerVerticalSwipeAction.brightness => strings.l10n.screenBrightness,
-  PlayerVerticalSwipeAction.volume => strings.l10n.mediaVolume,
-  PlayerVerticalSwipeAction.off => strings.l10n.disabled,
+  PlayerVerticalSwipeAction.brightness => strings.screenBrightness,
+  PlayerVerticalSwipeAction.volume => strings.mediaVolume,
+  PlayerVerticalSwipeAction.off => strings.disabled,
 };
 
 /// Prompts for a custom player seek step in seconds (`1..300`).
 Future<void> promptCustomSeekSecondsDialog(
   BuildContext context,
   WidgetRef ref,
-  AppStrings strings,
+  AppLocalizations strings,
   int currentSeconds,
 ) async {
   final raw = await showOrbisTextDialog(
     context: context,
     strings: strings,
-    title: strings.l10n.customSeekStepSeconds,
-    label: strings.l10n.seconds1300,
+    title: strings.customSeekStepSeconds,
+    label: strings.secondsRangeHint,
     initial: '$currentSeconds',
   );
   if (raw == null) return;
@@ -228,48 +229,55 @@ Future<void> promptCustomSeekSecondsDialog(
 }
 
 /// Human-readable label for [HwdecMode].
-String hwdecModeLabel(HwdecMode mode, AppStrings strings) => switch (mode) {
-  HwdecMode.autoSafe => strings.hwdecAutoSafe,
-  HwdecMode.autoCopy => strings.hwdecAutoCopy,
-  HwdecMode.disabled => strings.hwdecDisabled,
-};
-
-/// Concise Android Media3 label for [HwdecMode] (`autoSafe` / `disabled`).
-String androidHwdecModeLabel(HwdecMode mode, AppStrings strings) =>
-    mode == HwdecMode.disabled
-    ? strings.l10n.media3HwdecSw
-    : strings.l10n.media3HwdecAuto;
-
-/// Concise Android Media3 label for [HdrToneMapping] (`auto` / `force`).
-String androidHdrToneMappingLabel(HdrToneMapping mapping, AppStrings strings) =>
-    mapping == HdrToneMapping.auto
-    ? strings.l10n.media3HdrAuto
-    : strings.l10n.media3HdrForce;
-
-/// Human-readable label for [VideoQualityProfile].
-String videoQualityLabel(VideoQualityProfile profile, AppStrings strings) =>
-    switch (profile) {
-      VideoQualityProfile.fast => strings.qualityFast,
-      VideoQualityProfile.balanced => strings.qualityBalanced,
-      VideoQualityProfile.high => strings.qualityHigh,
+String hwdecModeLabel(HwdecMode mode, AppLocalizations strings) =>
+    switch (mode) {
+      HwdecMode.autoSafe => strings.hwdecAutoSafe,
+      HwdecMode.autoCopy => strings.hwdecAutoCopy,
+      HwdecMode.disabled => strings.hwdecDisabled,
     };
 
+/// Concise Android Media3 label for [HwdecMode] (`autoSafe` / `disabled`).
+String androidHwdecModeLabel(HwdecMode mode, AppLocalizations strings) =>
+    mode == HwdecMode.disabled
+    ? strings.media3HwdecSw
+    : strings.media3HwdecAuto;
+
+/// Concise Android Media3 label for [HdrToneMapping] (`auto` / `force`).
+String androidHdrToneMappingLabel(
+  HdrToneMapping mapping,
+  AppLocalizations strings,
+) => mapping == HdrToneMapping.auto
+    ? strings.media3HdrAuto
+    : strings.media3HdrForce;
+
+/// Human-readable label for [VideoQualityProfile].
+String videoQualityLabel(
+  VideoQualityProfile profile,
+  AppLocalizations strings,
+) => switch (profile) {
+  VideoQualityProfile.fast => strings.qualityFast,
+  VideoQualityProfile.balanced => strings.qualityBalanced,
+  VideoQualityProfile.high => strings.qualityHigh,
+};
+
 /// Human-readable label for [HdrToneMapping].
-String hdrToneMappingLabel(HdrToneMapping mapping, AppStrings strings) =>
+String hdrToneMappingLabel(HdrToneMapping mapping, AppLocalizations strings) =>
     switch (mapping) {
-      HdrToneMapping.auto => strings.l10n.auto2,
+      HdrToneMapping.auto => strings.autoShort,
       HdrToneMapping.bt2446a => 'BT.2446a',
       HdrToneMapping.hable => 'Hable',
       HdrToneMapping.reinhard => 'Reinhard',
     };
 
 /// Human-readable label for [PlayerEnginePreference].
-String playerEngineLabel(PlayerEnginePreference pref, AppStrings strings) =>
-    switch (pref) {
-      PlayerEnginePreference.auto => strings.l10n.auto2,
-      PlayerEnginePreference.mediaKit => 'libmpv',
-      PlayerEnginePreference.media3 => 'Media3',
-    };
+String playerEngineLabel(
+  PlayerEnginePreference pref,
+  AppLocalizations strings,
+) => switch (pref) {
+  PlayerEnginePreference.auto => strings.autoShort,
+  PlayerEnginePreference.mediaKit => 'libmpv',
+  PlayerEnginePreference.media3 => 'Media3',
+};
 
 /// Modal dialog to capture a new keyboard shortcut on Desktop.
 Future<void> captureShortcutDialog(
@@ -358,7 +366,7 @@ Future<void> captureShortcutDialog(
   focusNode.dispose();
   if (captured != null && captured.isNotEmpty) {
     final existing = ref.read(appSettingsProvider).shortcuts;
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final isPlayerAction = playerShortcutLabels(strings).containsKey(actionId);
     final peerLabels = isPlayerAction
         ? playerShortcutLabels(strings)
@@ -376,7 +384,7 @@ Future<void> captureShortcutDialog(
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            strings.l10n.noteIsAlsoAssignedTo(
+            strings.noteIsAlsoAssignedTo(
               captured,
               peerLabels[conflict.key] ?? conflict.key,
             ),
@@ -391,7 +399,7 @@ Future<void> captureShortcutDialog(
 Future<void> editCustomMpvOptionsDialog(
   BuildContext context,
   WidgetRef ref,
-  AppStrings strings,
+  AppLocalizations strings,
   String initialValue,
 ) async {
   final controller = TextEditingController(text: initialValue);
@@ -693,7 +701,7 @@ class _InlineAccordionSelectorState<T>
 List<Widget> buildCommonPlaybackTuningTiles({
   required BuildContext context,
   required WidgetRef ref,
-  required AppStrings strings,
+  required AppLocalizations strings,
   required AppSettingsState settings,
   required AppSettingsNotifier settingsNotifier,
   bool showSubtitles = true,
@@ -719,12 +727,12 @@ List<Widget> buildCommonPlaybackTuningTiles({
       InlineAccordionSelector<HdrToneMapping>(
         icon: Icons.hdr_on_outlined,
         title: strings.hdrToneMappingTitle,
-        subtitle: showSubtitles ? strings.l10n.media3HdrSubtitle : null,
+        subtitle: showSubtitles ? strings.media3HdrSubtitle : null,
         currentLabel: androidHdrToneMappingLabel(normalizedHdr, strings),
         selectedValue: normalizedHdr,
         options: <(HdrToneMapping, String, String?)>[
-          (HdrToneMapping.auto, strings.l10n.media3HdrAuto, null),
-          (HdrToneMapping.bt2446a, strings.l10n.media3HdrForce, null),
+          (HdrToneMapping.auto, strings.media3HdrAuto, null),
+          (HdrToneMapping.bt2446a, strings.media3HdrForce, null),
         ],
         onSelected: settingsNotifier.setHdrToneMapping,
       ),
@@ -732,7 +740,7 @@ List<Widget> buildCommonPlaybackTuningTiles({
       InlineAccordionSelector<int>(
         icon: Icons.storage_outlined,
         title: strings.bufferSizeTitle,
-        subtitle: showSubtitles ? strings.l10n.media3BufferSubtitle : null,
+        subtitle: showSubtitles ? strings.media3BufferSubtitle : null,
         currentLabel: '$effectiveBufferMb MB',
         selectedValue: effectiveBufferMb,
         options: media3Buffers
@@ -880,7 +888,7 @@ class _DefaultDownloadDirSettingsTileState
   Widget build(BuildContext context) {
     final settings = ref.watch(appSettingsProvider);
     final notifier = ref.read(appSettingsProvider.notifier);
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final platform = theme.platform;
@@ -910,7 +918,7 @@ class _DefaultDownloadDirSettingsTileState
     );
     final displayDir = configuredDir.isNotEmpty
         ? configuredDir
-        : strings.l10n.downloadDirPlatformDefault(platformDefaultLabel);
+        : strings.downloadDirPlatformDefault(platformDefaultLabel);
 
     Future<void> pickDownloadDir() async {
       if (isMobileOs) {
@@ -928,8 +936,8 @@ class _DefaultDownloadDirSettingsTileState
               : BrowserEntryActions.localOsPathToVirtual(resolved.dirPath),
           isMove: false,
           localOnly: true,
-          titleOverride: strings.l10n.chooseDefaultDownloadFolder,
-          confirmLabelOverride: strings.l10n.useThisFolder,
+          titleOverride: strings.chooseDefaultDownloadFolder,
+          confirmLabelOverride: strings.useThisFolder,
         );
         if (choice == null || choice.dirPath.trim().isEmpty) return;
         notifier.setDownloadDestination(
@@ -944,7 +952,7 @@ class _DefaultDownloadDirSettingsTileState
       }
 
       final outcome = await NativeFileBridge.pickDirectoryOutcome(
-        title: strings.l10n.chooseDefaultDownloadFolder,
+        title: strings.chooseDefaultDownloadFolder,
         initialDirectory: configuredDir.isNotEmpty ? configuredDir : null,
       );
       if (outcome.status == NativePickerStatus.cancelled) return;
@@ -953,8 +961,8 @@ class _DefaultDownloadDirSettingsTileState
         picked = await showOrbisTextDialog(
           context: context,
           strings: strings,
-          title: strings.l10n.chooseDefaultDownloadFolder,
-          label: strings.l10n.localFolderPath,
+          title: strings.chooseDefaultDownloadFolder,
+          label: strings.localFolderPath,
           initial: configuredDir.isNotEmpty
               ? configuredDir
               : platformDefaultLabel,
@@ -977,14 +985,14 @@ class _DefaultDownloadDirSettingsTileState
         ListTile(
           leading: const Icon(Icons.download_for_offline_outlined),
           title: Text(
-            strings.l10n.downloadDirectoryTitle,
+            strings.downloadDirectoryTitle,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
           subtitle: Text(
             effectiveMode == DownloadDestinationMode.askEveryTime
-                ? strings.l10n.downloadDirectorySubtitleAsk
-                : strings.l10n.downloadDirectorySubtitleAuto(displayDir),
+                ? strings.downloadDirectorySubtitleAsk
+                : strings.downloadDirectorySubtitleAuto(displayDir),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -1014,11 +1022,11 @@ class _DefaultDownloadDirSettingsTileState
                       options: <OrbisSegmentOption<DownloadDestinationMode>>[
                         OrbisSegmentOption<DownloadDestinationMode>(
                           value: DownloadDestinationMode.askEveryTime,
-                          label: strings.l10n.downloadModeAskEveryTime,
+                          label: strings.downloadModeAskEveryTime,
                         ),
                         OrbisSegmentOption<DownloadDestinationMode>(
                           value: DownloadDestinationMode.defaultDirectory,
-                          label: strings.l10n.downloadModeDirectSave,
+                          label: strings.downloadModeDirectSave,
                         ),
                       ],
                       onChanged: notifier.setDownloadDestinationMode,
@@ -1041,13 +1049,13 @@ class _DefaultDownloadDirSettingsTileState
                         OutlinedButton.icon(
                           onPressed: () => unawaited(pickDownloadDir()),
                           icon: const Icon(Icons.folder_open_rounded, size: 16),
-                          label: Text(strings.l10n.downloadDirChange),
+                          label: Text(strings.downloadDirChange),
                         ),
                         if (configuredDir.isNotEmpty)
                           TextButton.icon(
                             onPressed: () => notifier.setDefaultDownloadDir(''),
                             icon: const Icon(Icons.restore_rounded, size: 16),
-                            label: Text(strings.l10n.downloadDirResetDefault),
+                            label: Text(strings.downloadDirResetDefault),
                           ),
                       ],
                     ),
@@ -1071,7 +1079,7 @@ class TempCacheDirSettingsTile extends ConsumerWidget {
     final tempCacheDir = ref.watch(
       appSettingsProvider.select((s) => s.tempCacheDir),
     );
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final currentPath = NativeFileBridge.effectiveCacheDirPath(tempCacheDir);
     final platform = Theme.of(context).platform;
     final isMobileOs =
@@ -1080,7 +1088,7 @@ class TempCacheDirSettingsTile extends ConsumerWidget {
 
     Future<void> pickCacheDir() async {
       final outcome = await NativeFileBridge.pickDirectoryOutcome(
-        title: strings.l10n.chooseAppCacheDirectory,
+        title: strings.chooseAppCacheDirectory,
         initialDirectory: currentPath,
       );
       if (outcome.status == NativePickerStatus.cancelled) return;
@@ -1089,8 +1097,8 @@ class TempCacheDirSettingsTile extends ConsumerWidget {
         picked = await showOrbisTextDialog(
           context: context,
           strings: strings,
-          title: strings.l10n.setAppCacheDirectory,
-          label: strings.l10n.localFolderPath,
+          title: strings.setAppCacheDirectory,
+          label: strings.localFolderPath,
           initial: currentPath,
         );
       }
@@ -1101,10 +1109,10 @@ class TempCacheDirSettingsTile extends ConsumerWidget {
 
     List<Widget> buildActionButtons() => <Widget>[
       if (!isMobileOs) ...[
-        TextButton(onPressed: pickCacheDir, child: Text(strings.l10n.change)),
+        TextButton(onPressed: pickCacheDir, child: Text(strings.change)),
         if (tempCacheDir.isNotEmpty)
           IconButton(
-            tooltip: strings.l10n.resetToDefault,
+            tooltip: strings.resetToDefault,
             icon: const Icon(Icons.restore_rounded, size: 18),
             onPressed: () =>
                 ref.read(appSettingsProvider.notifier).setTempCacheDir(''),
@@ -1113,7 +1121,7 @@ class TempCacheDirSettingsTile extends ConsumerWidget {
       FilledButton.tonalIcon(
         onPressed: () => showGranularCacheManagerDialog(context, ref),
         icon: const Icon(Icons.cleaning_services_outlined, size: 16),
-        label: Text(strings.l10n.manageCache),
+        label: Text(strings.manageCache),
       ),
     ];
 
@@ -1127,16 +1135,14 @@ class TempCacheDirSettingsTile extends ConsumerWidget {
             ListTile(
               leading: const Icon(Icons.folder_special_outlined),
               title: Text(
-                isMobileOs
-                    ? strings.l10n.appCacheTitle
-                    : strings.l10n.appCacheDirectory,
+                isMobileOs ? strings.appCacheTitle : strings.appCacheDirectory,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
               subtitle: Text(
                 isMobileOs
-                    ? strings.l10n.appCacheMobileSubtitle
-                    : strings.l10n.unifiedCacheForExternalApp(currentPath),
+                    ? strings.appCacheMobileSubtitle
+                    : strings.unifiedCacheForExternalApp(currentPath),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -1246,7 +1252,9 @@ class _GranularCacheManagerDialogState
       archiveCacheEntries: 0,
     );
     try {
-      disk = await NativeFileBridge.measureCacheDiskUsage(customDir);
+      disk = await ref
+          .read(cacheDirectoryOpsProvider)
+          .measureDiskUsage(customDir);
     } catch (_) {}
     try {
       stats = await repo.getCacheStats();
@@ -1280,30 +1288,32 @@ class _GranularCacheManagerDialogState
     setState(() => _clearing = true);
     final customDir = ref.read(appSettingsProvider).tempCacheDir;
     final repo = ref.read(coreRepositoryProvider);
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final clearedParts = <String>[];
 
     if (clearExternal) {
-      final n = await NativeFileBridge.clearExternalOpenCache(customDir);
-      clearedParts.add(strings.l10n.stagedFiles(n));
+      final n = await ref
+          .read(cacheDirectoryOpsProvider)
+          .clearExternalOpen(customDir);
+      clearedParts.add(strings.stagedFiles(n));
     }
     if (clearDir) {
       try {
         final n = await repo.clearDirCache();
-        clearedParts.add(strings.l10n.dirCaches(n));
+        clearedParts.add(strings.dirCaches(n));
       } catch (_) {}
     }
     if (clearArtwork) {
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
       ref.read(artworkCacheEpochProvider.notifier).invalidate();
-      await NativeFileBridge.clearThumbnailDiskCache(customDir);
-      clearedParts.add(strings.l10n.artworkCache);
+      await ref.read(cacheDirectoryOpsProvider).clearThumbnails(customDir);
+      clearedParts.add(strings.artworkCache);
     }
     if (clearArchive) {
       try {
         final n = await repo.clearArchiveCache();
-        clearedParts.add(strings.l10n.archiveIndexes(n));
+        clearedParts.add(strings.archiveIndexes(n));
       } catch (_) {}
     }
 
@@ -1311,13 +1321,13 @@ class _GranularCacheManagerDialogState
     if (!mounted) return;
     setState(() => _clearing = false);
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(strings.l10n.cleared(clearedParts.join(' · ')))),
+      SnackBar(content: Text(strings.cleared(clearedParts.join(' · ')))),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final isTv =
         const bool.fromEnvironment('ORBIS_FORCE_TV') ||
         ref.watch(nativeAndroidTvProvider);
@@ -1363,13 +1373,13 @@ class _GranularCacheManagerDialogState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      strings.l10n.manageAppCache,
+                      strings.manageAppCache,
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     Text(
-                      strings.l10n.chooseCacheTypesToClear,
+                      strings.chooseCacheTypesToClear,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),
@@ -1378,7 +1388,7 @@ class _GranularCacheManagerDialogState
                 ),
               ),
               IconButton(
-                tooltip: strings.l10n.close,
+                tooltip: strings.close,
                 onPressed: () => Navigator.of(context).pop(),
                 icon: const Icon(Icons.close_rounded, size: 18),
               ),
@@ -1398,8 +1408,8 @@ class _GranularCacheManagerDialogState
                       children: [
                         _CacheCategoryCheckTile(
                           icon: Icons.open_in_new_rounded,
-                          title: strings.l10n.externalOpenPreviewStaging,
-                          subtitle: strings.l10n.files3(
+                          title: strings.externalOpenPreviewStaging,
+                          subtitle: strings.filesSummaryCount(
                             _disk.externalFiles,
                             formatFileSize(_disk.externalBytes),
                           ),
@@ -1409,8 +1419,8 @@ class _GranularCacheManagerDialogState
                         const SizedBox(height: 6),
                         _CacheCategoryCheckTile(
                           icon: Icons.folder_copy_outlined,
-                          title: strings.l10n.directoryListingCache,
-                          subtitle: strings.l10n.cachedDirs(
+                          title: strings.directoryListingCache,
+                          subtitle: strings.cachedDirs(
                             _coreStats.dirCacheEntries,
                             formatFileSize(_coreStats.dirCacheBytes),
                           ),
@@ -1420,8 +1430,8 @@ class _GranularCacheManagerDialogState
                         const SizedBox(height: 6),
                         _CacheCategoryCheckTile(
                           icon: Icons.image_outlined,
-                          title: strings.l10n.imageCoverThumbnailCache,
-                          subtitle: strings.l10n.ramImgsCoversDisk(
+                          title: strings.imageCoverThumbnailCache,
+                          subtitle: strings.ramImgsCoversDisk(
                             _ramImages,
                             formatFileSize(imgCacheBytes),
                             _ramCovers,
@@ -1433,11 +1443,10 @@ class _GranularCacheManagerDialogState
                         const SizedBox(height: 6),
                         _CacheCategoryCheckTile(
                           icon: Icons.archive_outlined,
-                          title: strings.l10n.archiveIndexCache,
-                          subtitle: strings.l10n
-                              .parsedArchiveCentralDirectories(
-                                _coreStats.archiveCacheEntries,
-                              ),
+                          title: strings.archiveIndexCache,
+                          subtitle: strings.parsedArchiveCentralDirectories(
+                            _coreStats.archiveCacheEntries,
+                          ),
                           value: _selArchive,
                           onChanged: (v) => setState(() => _selArchive = v),
                         ),
@@ -1461,7 +1470,7 @@ class _GranularCacheManagerDialogState
                         clearArtwork: true,
                         clearArchive: true,
                       ),
-                child: Text(strings.l10n.clearAll),
+                child: Text(strings.clearAll),
               ),
               TextButton(
                 onPressed: _clearing ? null : () => Navigator.of(context).pop(),
@@ -1477,9 +1486,7 @@ class _GranularCacheManagerDialogState
                         clearArchive: _selArchive,
                       ),
                 child: Text(
-                  _clearing
-                      ? (strings.l10n.clearing)
-                      : (strings.l10n.clearSelected),
+                  _clearing ? (strings.clearing) : (strings.clearSelected),
                 ),
               ),
             ],
@@ -1491,15 +1498,15 @@ class _GranularCacheManagerDialogState
 
   Widget _buildTvDialog(
     BuildContext context, {
-    required AppStrings strings,
+    required AppLocalizations strings,
     required int imgCacheBytes,
     required bool hasAnySelected,
   }) {
     final rows = <(IconData, String, String, bool, VoidCallback)>[
       (
         Icons.open_in_new_rounded,
-        strings.l10n.externalOpenPreviewStaging,
-        strings.l10n.files3(
+        strings.externalOpenPreviewStaging,
+        strings.filesSummaryCount(
           _disk.externalFiles,
           formatFileSize(_disk.externalBytes),
         ),
@@ -1508,8 +1515,8 @@ class _GranularCacheManagerDialogState
       ),
       (
         Icons.folder_copy_outlined,
-        strings.l10n.directoryListingCache,
-        strings.l10n.cachedDirs(
+        strings.directoryListingCache,
+        strings.cachedDirs(
           _coreStats.dirCacheEntries,
           formatFileSize(_coreStats.dirCacheBytes),
         ),
@@ -1518,8 +1525,8 @@ class _GranularCacheManagerDialogState
       ),
       (
         Icons.image_outlined,
-        strings.l10n.imageCoverThumbnailCache,
-        strings.l10n.ramImgsCoversDisk(
+        strings.imageCoverThumbnailCache,
+        strings.ramImgsCoversDisk(
           _ramImages,
           formatFileSize(imgCacheBytes),
           _ramCovers,
@@ -1530,10 +1537,8 @@ class _GranularCacheManagerDialogState
       ),
       (
         Icons.archive_outlined,
-        strings.l10n.archiveIndexCache,
-        strings.l10n.parsedArchiveCentralDirectories(
-          _coreStats.archiveCacheEntries,
-        ),
+        strings.archiveIndexCache,
+        strings.parsedArchiveCentralDirectories(_coreStats.archiveCacheEntries),
         _selArchive,
         () => setState(() => _selArchive = !_selArchive),
       ),
@@ -1588,7 +1593,7 @@ class _GranularCacheManagerDialogState
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            strings.l10n.manageAppCache,
+                            strings.manageAppCache,
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 19,
@@ -1597,7 +1602,7 @@ class _GranularCacheManagerDialogState
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            strings.l10n.chooseCacheTypesToClear,
+                            strings.chooseCacheTypesToClear,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -1766,7 +1771,7 @@ class _GranularCacheManagerDialogState
                         builder: (context, focused) => Center(
                           widthFactor: 1.0,
                           child: Text(
-                            strings.l10n.clearAll,
+                            strings.clearAll,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -1879,8 +1884,8 @@ class _GranularCacheManagerDialogState
                                 widthFactor: 1.0,
                                 child: Text(
                                   _clearing
-                                      ? strings.l10n.clearing
-                                      : strings.l10n.clearSelected,
+                                      ? strings.clearing
+                                      : strings.clearSelected,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -2003,15 +2008,15 @@ class AndroidExternalPlayersSettingsTiles extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(appSettingsProvider);
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final videoPref = settings.androidExternalVideoPlayer;
     final audioPref = settings.androidExternalAudioPlayer;
     final videoSubtitle = videoPref != null
         ? videoPref.label
-        : strings.l10n.externalPlayerAskEveryTime;
+        : strings.externalPlayerAskEveryTime;
     final audioSubtitle = audioPref != null
         ? audioPref.label
-        : strings.l10n.externalPlayerAskEveryTime;
+        : strings.externalPlayerAskEveryTime;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -2020,7 +2025,7 @@ class AndroidExternalPlayersSettingsTiles extends ConsumerWidget {
         ListTile(
           leading: const Icon(Icons.smart_display_outlined),
           title: Text(
-            strings.l10n.defaultExternalVideoPlayer,
+            strings.defaultExternalVideoPlayer,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
@@ -2038,7 +2043,7 @@ class AndroidExternalPlayersSettingsTiles extends ConsumerWidget {
         ListTile(
           leading: const Icon(Icons.music_note_outlined),
           title: Text(
-            strings.l10n.defaultExternalAudioPlayer,
+            strings.defaultExternalAudioPlayer,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
@@ -2196,7 +2201,7 @@ class _AndroidExternalPlayerPickerDialogState
 
   @override
   Widget build(BuildContext context) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final settings = ref.watch(appSettingsProvider);
     final current = widget.isAudio
         ? settings.androidExternalAudioPlayer
@@ -2206,8 +2211,8 @@ class _AndroidExternalPlayerPickerDialogState
         (const bool.fromEnvironment('ORBIS_FORCE_TV') ||
             ref.watch(nativeAndroidTvProvider));
     final title = widget.isAudio
-        ? strings.l10n.externalPlayerChooseAudio
-        : strings.l10n.externalPlayerChooseVideo;
+        ? strings.externalPlayerChooseAudio
+        : strings.externalPlayerChooseVideo;
     final headerIcon = widget.isAudio
         ? Icons.music_note_rounded
         : Icons.smart_display_rounded;
@@ -2255,7 +2260,7 @@ class _AndroidExternalPlayerPickerDialogState
                       ),
                     ),
                     Text(
-                      strings.l10n.externalPlayerDetectedApps,
+                      strings.externalPlayerDetectedApps,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),
@@ -2264,7 +2269,7 @@ class _AndroidExternalPlayerPickerDialogState
                 ),
               ),
               IconButton(
-                tooltip: strings.l10n.close,
+                tooltip: strings.close,
                 onPressed: () => Navigator.of(context).pop(),
                 icon: const Icon(Icons.close_rounded, size: 18),
               ),
@@ -2291,7 +2296,7 @@ class _AndroidExternalPlayerPickerDialogState
                                       ? Icons.audiotrack_rounded
                                       : Icons.play_circle_outline_rounded),
                             title: options[i] == null
-                                ? strings.l10n.externalPlayerAskEveryTime
+                                ? strings.externalPlayerAskEveryTime
                                 : options[i]!.label,
                             subtitle: options[i]?.packageName,
                             selected: options[i] == null
@@ -2306,7 +2311,7 @@ class _AndroidExternalPlayerPickerDialogState
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 6),
                             child: Text(
-                              strings.l10n.externalPlayerNoAppsFound,
+                              strings.externalPlayerNoAppsFound,
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: scheme.onSurfaceVariant,
                               ),
@@ -2332,7 +2337,7 @@ class _AndroidExternalPlayerPickerDialogState
 
   Widget _buildTvDialog(
     BuildContext context, {
-    required AppStrings strings,
+    required AppLocalizations strings,
     required String title,
     required IconData headerIcon,
     required ExternalPlayerPreference? current,
@@ -2385,7 +2390,7 @@ class _AndroidExternalPlayerPickerDialogState
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            strings.l10n.externalPlayerDetectedApps,
+                            strings.externalPlayerDetectedApps,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -2430,7 +2435,7 @@ class _AndroidExternalPlayerPickerDialogState
                                     horizontal: 6,
                                   ),
                                   child: Text(
-                                    strings.l10n.externalPlayerNoAppsFound,
+                                    strings.externalPlayerNoAppsFound,
                                     style: const TextStyle(
                                       color: Color(0xFF94A3B8),
                                       fontSize: 13,
@@ -2498,10 +2503,10 @@ class _AndroidExternalPlayerPickerDialogState
     required ExternalPlayerPreference? option,
     required bool selected,
     required int totalCount,
-    required AppStrings strings,
+    required AppLocalizations strings,
   }) {
     final label = option == null
-        ? strings.l10n.externalPlayerAskEveryTime
+        ? strings.externalPlayerAskEveryTime
         : option.label;
     final sub = option?.packageName;
     final icon = option == null

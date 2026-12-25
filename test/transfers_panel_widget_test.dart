@@ -11,6 +11,8 @@ import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
 
+import 'package:orbis/core/security/secret_store.dart';
+
 TransferTask _task({
   required String id,
   required String name,
@@ -54,6 +56,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         coreRepositoryProvider.overrideWithValue(repository),
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
         transferProgressStreamProvider.overrideWith(
           (ref) => const Stream<TransferProgressEvent>.empty(),
         ),
@@ -137,6 +140,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         coreRepositoryProvider.overrideWithValue(repository),
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
         transferProgressStreamProvider.overrideWith((ref) => controller.stream),
       ],
     );
@@ -184,7 +188,10 @@ void main() {
     // No stream override here: the fake's own broadcast stream is the source,
     // so `repository.emitProgress` reaches the queue exactly like the Rust engine.
     final container = ProviderContainer(
-      overrides: [coreRepositoryProvider.overrideWithValue(repository)],
+      overrides: [
+        coreRepositoryProvider.overrideWithValue(repository),
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
+      ],
     );
     addTearDown(container.dispose);
     await repository.enqueueDownload(

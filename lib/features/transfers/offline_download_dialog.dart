@@ -2,10 +2,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
-import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/offline_download_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Opens the OpenList Cloud Offline Download submission dialog.
 ///
@@ -81,7 +81,7 @@ class _OfflineDownloadDialogState
   }
 
   Future<void> _submit(List<String> tools) async {
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final urls = _urlsController.text
         .split(RegExp(r'[\r\n]+'))
         .map((e) => e.trim())
@@ -89,14 +89,14 @@ class _OfflineDownloadDialogState
         .toList(growable: false);
     if (urls.isEmpty) {
       setState(() {
-        _error = strings.l10n.enterAtLeastOneDownload;
+        _error = strings.enterAtLeastOneDownload;
       });
       return;
     }
     final tool = _selectedTool ?? (tools.isNotEmpty ? tools.first : '');
     if (tool.isEmpty) {
       setState(() {
-        _error = strings.l10n.noOfflineDownloadToolsAre;
+        _error = strings.noOfflineDownloadToolsAre;
       });
       return;
     }
@@ -125,7 +125,7 @@ class _OfflineDownloadDialogState
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            strings.l10n.submittedCloudOfflineTaskS(created.length, tool),
+            strings.submittedCloudOfflineTaskS(created.length, tool),
           ),
         ),
       );
@@ -142,7 +142,7 @@ class _OfflineDownloadDialogState
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final tools = widget.serverId != null
         ? (ref.watch(offlineDownloadToolsProvider(widget.serverId!)).value ??
               const <String>[])
@@ -176,14 +176,14 @@ class _OfflineDownloadDialogState
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  strings.l10n.addCloudOfflineDownload2,
+                  strings.addOpenListOfflineDownload,
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
               IconButton(
-                tooltip: strings.l10n.close,
+                tooltip: strings.close,
                 visualDensity: VisualDensity.compact,
                 onPressed: _submitting
                     ? null
@@ -205,7 +205,7 @@ class _OfflineDownloadDialogState
                     maxLines: 6,
                     autofocus: true,
                     decoration: InputDecoration(
-                      labelText: strings.l10n.downloadUrlsOnePerLine,
+                      labelText: strings.downloadUrlsOnePerLine,
                       alignLabelWithHint: true,
                     ),
                   ),
@@ -213,7 +213,7 @@ class _OfflineDownloadDialogState
                   TextField(
                     controller: _pathController,
                     decoration: InputDecoration(
-                      labelText: strings.l10n.targetCloudDirectory,
+                      labelText: strings.targetCloudDirectory,
                     ),
                   ),
                   const SizedBox(height: 14),
@@ -224,7 +224,7 @@ class _OfflineDownloadDialogState
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              strings.l10n.tool,
+                              strings.tool,
                               style: theme.textTheme.labelSmall?.copyWith(
                                 color: scheme.onSurfaceVariant,
                                 fontWeight: FontWeight.w600,
@@ -235,7 +235,7 @@ class _OfflineDownloadDialogState
                               expand: true,
                               value: activeTool,
                               labelOverride: activeTool.isEmpty
-                                  ? (strings.l10n.none)
+                                  ? (strings.none)
                                   : activeTool,
                               items: [
                                 for (final t in tools)
@@ -257,7 +257,7 @@ class _OfflineDownloadDialogState
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              strings.l10n.deletePolicy,
+                              strings.deletePolicy,
                               style: theme.textTheme.labelSmall?.copyWith(
                                 color: scheme.onSurfaceVariant,
                                 fontWeight: FontWeight.w600,
@@ -270,19 +270,19 @@ class _OfflineDownloadDialogState
                               items: [
                                 OrbisDropdownItem<String>(
                                   value: 'delete_on_upload_succeed',
-                                  label: strings.l10n.deleteOnSucceed,
+                                  label: strings.deleteOnSucceed,
                                 ),
                                 OrbisDropdownItem<String>(
                                   value: 'delete_on_upload_failed',
-                                  label: strings.l10n.deleteOnFail,
+                                  label: strings.deleteOnFail,
                                 ),
                                 OrbisDropdownItem<String>(
                                   value: 'delete_never',
-                                  label: strings.l10n.neverDelete,
+                                  label: strings.neverDelete,
                                 ),
                                 OrbisDropdownItem<String>(
                                   value: 'delete_always',
-                                  label: strings.l10n.alwaysDelete,
+                                  label: strings.alwaysDelete,
                                 ),
                               ],
                               onChanged: (v) =>
@@ -328,7 +328,7 @@ class _OfflineDownloadDialogState
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.cloud_download_rounded, size: 16),
-                label: Text(strings.l10n.submitTask),
+                label: Text(strings.submitTask),
               ),
             ],
           ),

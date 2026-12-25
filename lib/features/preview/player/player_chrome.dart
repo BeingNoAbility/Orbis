@@ -1,16 +1,16 @@
 import 'dart:async';
 
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Formats a playback rate multiplier concisely (e.g. `1.0`, `1.25`, `1.5`).
 String formatPlayerRate(double rate) {
@@ -83,7 +83,7 @@ class PlayerTopBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final hasActiveSub = status.activeSubtitleTrackId != null;
     return Align(
       alignment: Alignment.topCenter,
@@ -252,9 +252,7 @@ class PlayerCenterTransportOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppStrings.l10nFor(
-      Localizations.maybeLocaleOf(context)?.languageCode == 'zh',
-    );
+    final l10n = context.l10n;
     return Center(
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -519,7 +517,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
 
   @override
   Widget build(BuildContext context) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final total = widget.status.duration.inMilliseconds;
     final position = widget.status.position.inMilliseconds.clamp(
       0,
@@ -641,7 +639,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                 PlayerDockPill(
                   focusNode: _nodeForKey('more'),
                   icon: Icons.tune_rounded,
-                  label: strings.l10n.more,
+                  label: strings.more,
                   compact: true,
                   touchTarget: touchTarget,
                   onTap: widget.onOpenMore,
@@ -715,7 +713,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                     ),
                     borderColor: Colors.transparent,
                     focusedBorderColor: AppTheme.focusRing,
-                    tooltip: strings.l10n.previousEpisode,
+                    tooltip: strings.previousEpisode,
                     onFocusChange: (f) {
                       if (f) onDockFocused('prev');
                     },
@@ -743,7 +741,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                     icon: Icons.replay_rounded,
                     label: '-${widget.seekSeconds}s',
                     compact: tightWide,
-                    tooltip: strings.l10n.seekBackS(widget.seekSeconds),
+                    tooltip: strings.seekBackS(widget.seekSeconds),
                     onTap: widget.onSeekBackward!,
                     onFocusActivity: () => onDockFocused('seekBack'),
                     onDirectionalKey: (e) => dockKeyHandler('seekBack', e),
@@ -752,7 +750,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                 ],
                 _PlayerPlayPauseButton(
                   playing: playing,
-                  label: playing ? strings.l10n.pause : strings.l10n.playAction,
+                  label: playing ? strings.pause : strings.playAction,
                   compact: tightWide,
                   touchTarget: wideMobileTouch,
                   focusNode: _playNode,
@@ -769,7 +767,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                     icon: Icons.forward_rounded,
                     label: '+${widget.seekSeconds}s',
                     compact: tightWide,
-                    tooltip: strings.l10n.seekForwardS(widget.seekSeconds),
+                    tooltip: strings.seekForwardS(widget.seekSeconds),
                     onTap: widget.onSeekForward!,
                     onFocusActivity: () => onDockFocused('seekForward'),
                     onDirectionalKey: (e) => dockKeyHandler('seekForward', e),
@@ -792,7 +790,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                     ),
                     borderColor: Colors.transparent,
                     focusedBorderColor: AppTheme.focusRing,
-                    tooltip: strings.l10n.nextEpisode,
+                    tooltip: strings.nextEpisode,
                     onFocusChange: (f) {
                       if (f) onDockFocused('next');
                     },
@@ -817,7 +815,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                   SizedBox(width: pillGap + 2),
                   _DesktopVolumeControl(
                     volume: widget.status.volume,
-                    isZh: strings.isZh,
+                    l10n: strings,
                     onChanged: (next) {
                       widget.onUserActivity?.call();
                       unawaited(widget.backend.setVolume(next));
@@ -878,7 +876,7 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                         : widget.activeEngineLabel!,
                     compact: tightWide,
                     active: widget.activeEngineLabel == 'Media3',
-                    tooltip: strings.l10n.hotSwitchEngineMedia3Libmpv,
+                    tooltip: strings.hotSwitchEngineMedia3Libmpv,
                     onTap: widget.switchingEngine
                         ? () {}
                         : widget.onHotSwitchEngine!,
@@ -888,9 +886,9 @@ class _PlayerBottomDockState extends ConsumerState<PlayerBottomDock> {
                 PlayerDockPill(
                   focusNode: _nodeForKey('more'),
                   icon: Icons.tune_rounded,
-                  label: tightWide ? '' : (strings.l10n.more),
+                  label: tightWide ? '' : (strings.more),
                   compact: tightWide,
-                  tooltip: strings.l10n.aspectRatioHwDecodeSeek,
+                  tooltip: strings.aspectRatioHwDecodeSeek,
                   onTap: widget.onOpenMore,
                   onFocusActivity: () => onDockFocused('more'),
                   onDirectionalKey: (e) => dockKeyHandler('more', e),
@@ -1543,12 +1541,12 @@ class PlayerSeekPreviewBar extends StatelessWidget {
 class _DesktopVolumeControl extends StatefulWidget {
   const _DesktopVolumeControl({
     required this.volume,
-    required this.isZh,
+    required this.l10n,
     required this.onChanged,
   });
 
   final double volume;
-  final bool isZh;
+  final AppLocalizations l10n;
   final ValueChanged<double> onChanged;
 
   @override
@@ -1572,9 +1570,7 @@ class _DesktopVolumeControlState extends State<_DesktopVolumeControl> {
       mainAxisSize: MainAxisSize.min,
       children: [
         IconButton(
-          tooltip: muted
-              ? (AppStrings.l10nFor(widget.isZh).unmuteM)
-              : (AppStrings.l10nFor(widget.isZh).muteM),
+          tooltip: muted ? widget.l10n.unmuteM : widget.l10n.muteM,
           visualDensity: VisualDensity.compact,
           padding: EdgeInsets.zero,
           constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
@@ -1593,7 +1589,7 @@ class _DesktopVolumeControlState extends State<_DesktopVolumeControl> {
               thumbColor: Colors.white,
             ),
             child: Semantics(
-              label: AppStrings.l10nFor(widget.isZh).volume,
+              label: widget.l10n.volume,
               value: '${vol.round()}%',
               child: Slider(
                 value: vol,

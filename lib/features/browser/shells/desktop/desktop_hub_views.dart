@@ -7,7 +7,6 @@ import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
-import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
@@ -19,6 +18,7 @@ import 'package:orbis/features/browser/widgets/storage_capacity_bar.dart';
 import 'package:orbis/features/servers/local_openlist_dialog.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Top-level "All Locations" hub displayed when clicking **全部位置** in the
 /// Desktop sidebar, clicking the root hub crumb, or navigating Up from `/`.
@@ -43,7 +43,7 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final servers =
         ref.watch(serverListProvider).value ?? const <ServerConfig>[];
     final activeId = ref.watch(activeServerIdProvider);
@@ -68,14 +68,14 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    strings.l10n.allLocations,
+                    strings.allLocations,
                     style: theme.textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    strings.l10n.browseAllConnectedCloudSites,
+                    strings.browseAllConnectedCloudSites,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
@@ -93,7 +93,7 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
         const SizedBox(height: 20),
         _SectionLabel(
           icon: Icons.cloud_outlined,
-          label: strings.l10n.cloudSites2(servers.length),
+          label: strings.cloudSitesCount(servers.length),
         ),
         const SizedBox(height: 10),
         if (servers.isEmpty)
@@ -117,7 +117,7 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
                     const SizedBox(width: 14),
                     Expanded(
                       child: Text(
-                        strings.l10n.noCloudSitesYetConnect,
+                        strings.noCloudSitesYetConnect,
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
@@ -134,7 +134,7 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
                       FilledButton.icon(
                         onPressed: () => LocalOpenListDialog.show(context),
                         icon: const Icon(Icons.hub_rounded, size: 18),
-                        label: Text(strings.l10n.localCloudAggregationService),
+                        label: Text(strings.localCloudAggregationService),
                       ),
                       OutlinedButton.icon(
                         onPressed: () => ServerFormDialog.show(context),
@@ -167,7 +167,9 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
               Expanded(
                 child: _SectionLabel(
                   icon: Icons.storage_rounded,
-                  label: strings.l10n.localDrives2(visibleLocalRoots.length),
+                  label: strings.localDrivesCountHeader(
+                    visibleLocalRoots.length,
+                  ),
                 ),
               ),
               Builder(
@@ -182,7 +184,7 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
                     unawaited(showManageLocalRootsMenu(context, ref, pos));
                   },
                   icon: const Icon(Icons.add_rounded, size: 17),
-                  label: Text(strings.l10n.addOrRestoreLocalFolders),
+                  label: Text(strings.addOrRestoreLocalFolders),
                 ),
               ),
             ],
@@ -204,7 +206,7 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
                   OutlinedButton.icon(
                     onPressed: () async {
                       final picked = await NativeFileBridge.pickDirectoryPath(
-                        title: strings.l10n.chooseFolderToPin,
+                        title: strings.chooseFolderToPin,
                       );
                       if (picked != null && picked.trim().isNotEmpty) {
                         ref
@@ -216,7 +218,7 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
                       Icons.create_new_folder_outlined,
                       size: 17,
                     ),
-                    label: Text(strings.l10n.pinLocalFolder),
+                    label: Text(strings.pinLocalFolder),
                   ),
                   if (hiddenDefaults.isNotEmpty)
                     FilledButton.tonalIcon(
@@ -227,7 +229,7 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
                         Icons.settings_backup_restore_rounded,
                         size: 17,
                       ),
-                      label: Text(strings.l10n.restoreAllDefaults),
+                      label: Text(strings.restoreAllDefaults),
                     ),
                 ],
               ),
@@ -240,11 +242,11 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
                 for (final item in visibleLocalRoots)
                   _HubLocalCard(
                     icon: localRootIcon(item.root.kind, rounded: true),
-                    title: localRootLabel(item.root, isZh: strings.isZh),
+                    title: localRootLabel(item.root, strings),
                     path: item.root.path,
                     openLabel: strings.open,
-                    removeLabel: strings.l10n.removeFromSidebar2,
-                    removeTooltip: strings.l10n.removeFromSidebar,
+                    removeLabel: strings.removeFromSidebarTitle,
+                    removeTooltip: strings.removeFromSidebar,
                     onTap: () => onOpenLocalRoot(item.root),
                     onRemove: () => removeManagedLocalRoot(ref, item),
                   ),
@@ -271,7 +273,7 @@ class _HubSiteCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final perms = ref.watch(serverPermissionsProvider(server.id)).value;
     final space = ref
         .watch(storageSpaceProvider((serverId: server.id, path: '/')))
@@ -418,7 +420,7 @@ class _HubSiteCard extends ConsumerWidget {
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: Text(
-                                    strings.l10n.ro,
+                                    strings.ro,
                                     style: theme.textTheme.labelSmall?.copyWith(
                                       color: scheme.onSecondaryContainer,
                                       fontWeight: FontWeight.w700,
@@ -650,7 +652,7 @@ class DesktopLibraryView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final library = ref.watch(libraryProvider);
     final servers =
         ref.watch(serverListProvider).value ?? const <ServerConfig>[];
@@ -673,12 +675,14 @@ class DesktopLibraryView extends ConsumerWidget {
                     OrbisSegmentOption<int>(
                       value: 0,
                       icon: Icons.star_rounded,
-                      label: strings.l10n.favorites2(library.favorites.length),
+                      label: strings.favoritesCountHeader(
+                        library.favorites.length,
+                      ),
                     ),
                     OrbisSegmentOption<int>(
                       value: 1,
                       icon: Icons.history_rounded,
-                      label: strings.l10n.history(library.history.length),
+                      label: strings.history(library.history.length),
                     ),
                   ],
                   selected: activeTab,
@@ -703,8 +707,8 @@ class DesktopLibraryView extends ConsumerWidget {
                       ),
                       label: Text(
                         library.historyEnabled
-                            ? (strings.l10n.pauseHistory2)
-                            : (strings.l10n.resumeHistory2),
+                            ? (strings.pauseHistoryShort)
+                            : (strings.resumeHistoryShort),
                       ),
                     ),
                     TextButton.icon(
@@ -714,7 +718,7 @@ class DesktopLibraryView extends ConsumerWidget {
                                 .read(libraryProvider.notifier)
                                 .clearHistory(),
                       icon: const Icon(Icons.delete_sweep_outlined, size: 16),
-                      label: Text(strings.l10n.clearHistory),
+                      label: Text(strings.clearHistory),
                     ),
                   ],
                 ),
@@ -728,7 +732,7 @@ class DesktopLibraryView extends ConsumerWidget {
                   strings: strings,
                   library: library,
                   servers: servers,
-                  emptyHint: strings.l10n.rightClickAnyFolderOr,
+                  emptyHint: strings.rightClickAnyFolderOr,
                   onTapFavorite: (fav) {
                     if (fav.isDir) {
                       onOpenFolder(fav.serverId, fav.path);

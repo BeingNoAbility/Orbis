@@ -5,11 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
-import 'package:orbis/core/platform/smart_external_opener.dart';
+import 'package:orbis/features/browser/controllers/smart_external_opener.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -27,6 +27,8 @@ import 'package:orbis/features/settings/tv_settings_view.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+
+import 'package:orbis/core/security/secret_store.dart';
 
 void main() {
   group('v3.1.0 Wave 1: Dual-Pane DirectoryPaneProvider Isolation & Sync', () {
@@ -66,6 +68,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
         ],
       );
@@ -113,6 +116,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
         ],
       );
@@ -166,6 +170,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
         ],
       );
@@ -642,7 +647,7 @@ void main() {
                     data: payload,
                     feedback: DesktopDragFeedbackPill(
                       payload: payload,
-                      strings: const AppStrings(AppLanguage.en),
+                      strings: l10nForLocale(const Locale('en')),
                       srcCanMove: true,
                     ),
                     child: const Padding(
@@ -750,9 +755,10 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             isAndroidHostProvider.overrideWithValue(false),
           ],
@@ -861,6 +867,7 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             isAndroidHostProvider.overrideWithValue(false),
           ],
@@ -920,9 +927,10 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             isAndroidHostProvider.overrideWithValue(true),
           ],
@@ -1021,9 +1029,10 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             isAndroidHostProvider.overrideWithValue(true),
           ],
@@ -1119,9 +1128,10 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             isAndroidHostProvider.overrideWithValue(true),
           ],
@@ -1337,9 +1347,10 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             isAndroidHostProvider.overrideWithValue(true),
           ],
@@ -1482,11 +1493,12 @@ void main() {
           final container = ProviderContainer(
             overrides: [
               coreRepositoryProvider.overrideWithValue(fake),
+              secretStoreProvider.overrideWithValue(MemorySecretStore()),
               settingsStorageProvider.overrideWithValue(
                 MemorySettingsStorage(),
               ),
-              appStringsProvider.overrideWithValue(
-                const AppStrings(AppLanguage.en),
+              appLocalizationsProvider.overrideWithValue(
+                l10nForLocale(const Locale('en')),
               ),
             ],
           );

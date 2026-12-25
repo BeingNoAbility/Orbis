@@ -538,7 +538,7 @@ extension _TvShellFocus on _TvShellState {
 
   void _handleBackStep(
     BrowserState state,
-    AppStrings strings, {
+    AppLocalizations strings, {
     required bool allowExit,
   }) {
     final now = DateTime.now();
@@ -575,7 +575,7 @@ extension _TvShellFocus on _TvShellState {
       ..showSnackBar(
         SnackBar(
           duration: const Duration(seconds: 2),
-          content: Text(strings.l10n.pressBackAgainToExit2),
+          content: Text(strings.pressBackAgainToExitTv),
         ),
       );
   }
@@ -603,7 +603,7 @@ extension _TvShellFocus on _TvShellState {
   void _toggleFavoriteEntry(
     String serverId,
     FileEntry entry,
-    AppStrings strings,
+    AppLocalizations strings,
   ) {
     final wasFavorite = ref
         .read(libraryProvider)
@@ -619,8 +619,8 @@ extension _TvShellFocus on _TvShellState {
           duration: const Duration(seconds: 2),
           content: Text(
             wasFavorite
-                ? strings.l10n.tvRemovedFromFavorites(entry.name)
-                : strings.l10n.tvAddedToFavorites(entry.name),
+                ? strings.tvRemovedFromFavorites(entry.name)
+                : strings.tvAddedToFavorites(entry.name),
           ),
         ),
       );
@@ -629,7 +629,7 @@ extension _TvShellFocus on _TvShellState {
   void _openFavoriteItem(FavoriteItem fav) {
     final servers =
         ref.read(serverListProvider).value ?? const <ServerConfig>[];
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final isUnsupportedLocal = fav.serverId == kLocalServerId;
     if (isUnsupportedLocal || !servers.any((s) => s.id == fav.serverId)) {
       if (mounted) {
@@ -639,8 +639,8 @@ extension _TvShellFocus on _TvShellState {
             SnackBar(
               content: Text(
                 isUnsupportedLocal
-                    ? strings.l10n.tvUnsupportedLocalSiteNotice
-                    : strings.l10n.siteRemovedCannotOpen,
+                    ? strings.tvUnsupportedLocalSiteNotice
+                    : strings.siteRemovedCannotOpen,
               ),
             ),
           );

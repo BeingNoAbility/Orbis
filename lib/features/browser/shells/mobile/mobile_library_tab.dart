@@ -2,13 +2,13 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/features/browser/widgets/library_lists.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Mobile "Library" tab displaying pinned favorites and recent visit history
 /// inside a cohesive Orbis 2B frosted segmented & card layout.
@@ -22,7 +22,7 @@ class MobileLibraryTab extends ConsumerStatefulWidget {
   });
 
   /// Active localized strings.
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   /// Switches the shell back to the Files tab when opening a favorited directory.
   final VoidCallback onJumpToFilesTab;
@@ -114,7 +114,7 @@ class _MobileLibraryTabState extends ConsumerState<MobileLibraryTab> {
                 servers: servers,
                 padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
                 compactLocalLabel: true,
-                emptyHint: strings.l10n.tapOnAnyFolderOr,
+                emptyHint: strings.tapOnAnyFolderOr,
                 onTapFavorite: (fav) {
                   widget.onJumpToFilesTab();
                   if (fav.isDir) {
@@ -142,7 +142,7 @@ class _MobileLibraryTabState extends ConsumerState<MobileLibraryTab> {
                 servers: servers,
                 padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
                 compactLocalLabel: true,
-                pausedSubtitle: strings.l10n.reEnableHistoryRecordingFrom,
+                pausedSubtitle: strings.reEnableHistoryRecordingFrom,
                 onTapItem: (item) {
                   ref
                       .read(activeServerIdProvider.notifier)

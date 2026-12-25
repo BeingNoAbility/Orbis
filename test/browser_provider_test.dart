@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/security/secret_store.dart';
+import 'package:orbis/src/rust/error.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
@@ -14,7 +16,10 @@ void main() {
   setUp(() {
     repository = FakeCoreRepository();
     container = ProviderContainer(
-      overrides: [coreRepositoryProvider.overrideWithValue(repository)],
+      overrides: [
+        coreRepositoryProvider.overrideWithValue(repository),
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
+      ],
     );
   });
 
@@ -124,7 +129,7 @@ void main() {
 
     final state = container.read(browserProvider);
     expect(state.requiresPassword, isTrue);
-    expect(state.errorMessage, contains('[PASSWORD_REQUIRED]'));
+    expect(state.error?.code, CoreErrorCode.passwordRequired);
 
     await notifier.submitFolderPassword('hunter2');
     await pump();
@@ -141,7 +146,8 @@ void main() {
 
     final state = container.read(browserProvider);
     expect(state.isLoading, isFalse);
-    expect(state.errorMessage, contains('[ERROR] fake failure'));
+    expect(state.error?.code, CoreErrorCode.upstream);
+    expect(state.errorMessage, contains('fake failure'));
   });
 
   test(

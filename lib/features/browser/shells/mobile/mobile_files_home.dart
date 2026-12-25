@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -13,6 +12,7 @@ import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/features/browser/widgets/storage_capacity_bar.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// True root Home view of the Mobile **Files** bottom tab:
 /// - Always surfaces **Local Storage** (with real-time disk capacity, quick
@@ -35,7 +35,7 @@ class MobileFilesHomeView extends ConsumerWidget {
   });
 
   /// Active localized strings.
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   /// Configured remote sites in persisted display order.
   final List<ServerConfig> servers;
@@ -84,8 +84,8 @@ class MobileFilesHomeView extends ConsumerWidget {
         .where((r) => normalizeBoundaryPath(r.path) == primaryLocalPath)
         .firstOrNull;
     final primaryTitle = primaryRoot != null
-        ? localRootLabel(primaryRoot, isZh: strings.isZh)
-        : strings.l10n.localStorage;
+        ? localRootLabel(primaryRoot, strings)
+        : strings.localStorage;
 
     final quickLocalDirs = <LocalRootEntry>[
       if (isAndroid)
@@ -122,7 +122,7 @@ class MobileFilesHomeView extends ConsumerWidget {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
                     child: Text(
-                      strings.l10n.thisDevice,
+                      strings.thisDevice,
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                         color: scheme.primary,
@@ -154,9 +154,9 @@ class MobileFilesHomeView extends ConsumerWidget {
                   for (final vol in externalVolumes) ...[
                     const SizedBox(height: 10),
                     _LocalStorageHomeCard(
-                      title: localRootLabel(vol, isZh: strings.isZh),
+                      title: localRootLabel(vol, strings),
                       path: normalizeBoundaryPath(vol.path),
-                      subtitleOverride: strings.l10n.externalVolume,
+                      subtitleOverride: strings.externalVolume,
                       icon: Icons.sd_storage_rounded,
                       strings: strings,
                       hasAllFiles: hasAllFiles,
@@ -171,7 +171,7 @@ class MobileFilesHomeView extends ConsumerWidget {
                         ref,
                         serverId: kLocalServerId,
                         path: normalizeBoundaryPath(vol.path),
-                        displayName: localRootLabel(vol, isZh: strings.isZh),
+                        displayName: localRootLabel(vol, strings),
                       ),
                     ),
                   ],
@@ -187,7 +187,7 @@ class MobileFilesHomeView extends ConsumerWidget {
                             children: [
                               Flexible(
                                 child: Text(
-                                  strings.l10n.cloudSites,
+                                  strings.cloudSites,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.titleSmall?.copyWith(
@@ -238,7 +238,7 @@ class MobileFilesHomeView extends ConsumerWidget {
                                     Icons.check_rounded,
                                     size: 16,
                                   ),
-                                  label: Text(strings.l10n.doneReordering),
+                                  label: Text(strings.doneReordering),
                                 )
                               : TextButton.icon(
                                   style: TextButton.styleFrom(
@@ -253,7 +253,7 @@ class MobileFilesHomeView extends ConsumerWidget {
                                     Icons.swap_vert_rounded,
                                     size: 17,
                                   ),
-                                  label: Text(strings.l10n.reorderSites),
+                                  label: Text(strings.reorderSites),
                                 ),
                       ],
                     ),
@@ -262,7 +262,7 @@ class MobileFilesHomeView extends ConsumerWidget {
                     Padding(
                       padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
                       child: Text(
-                        strings.l10n.dragToReorderSites,
+                        strings.dragToReorderSites,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
@@ -374,7 +374,7 @@ class MobileFilesHomeView extends ConsumerWidget {
       ..showSnackBar(
         SnackBar(
           duration: const Duration(seconds: 2),
-          content: Text(strings.l10n.startupLocationUpdated(displayName)),
+          content: Text(strings.startupLocationUpdated(displayName)),
         ),
       );
   }
@@ -383,7 +383,7 @@ class MobileFilesHomeView extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     ServerConfig srv,
-    AppStrings strings,
+    AppLocalizations strings,
   ) async {
     final scheme = Theme.of(context).colorScheme;
     final messenger = ScaffoldMessenger.maybeOf(context);
@@ -436,7 +436,7 @@ class _LocalStorageHomeCard extends ConsumerWidget {
   final String path;
   final String? subtitleOverride;
   final IconData icon;
-  final AppStrings strings;
+  final AppLocalizations strings;
   final bool hasAllFiles;
   final bool isStartup;
   final List<LocalRootEntry> quickDirs;
@@ -503,12 +503,12 @@ class _LocalStorageHomeCard extends ConsumerWidget {
                                 ),
                                 if (isStartup)
                                   _HomeMetaBadge(
-                                    label: strings.l10n.startupLocationBadge,
+                                    label: strings.startupLocationBadge,
                                     color: scheme.primary,
                                   ),
                                 if (!hasAllFiles)
                                   _HomeMetaBadge(
-                                    label: strings.l10n.permissionRequiredBadge,
+                                    label: strings.permissionRequiredBadge,
                                     color: scheme.error,
                                   ),
                               ],
@@ -517,7 +517,7 @@ class _LocalStorageHomeCard extends ConsumerWidget {
                               const SizedBox(height: 2),
                               Text(
                                 !hasAllFiles
-                                    ? strings.l10n.tapToGrantFullStorage
+                                    ? strings.tapToGrantFullStorage
                                     : subtitleOverride!,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -531,7 +531,7 @@ class _LocalStorageHomeCard extends ConsumerWidget {
                       ),
                       Builder(
                         builder: (btnCtx) => IconButton(
-                          tooltip: strings.l10n.more,
+                          tooltip: strings.more,
                           constraints: const BoxConstraints(
                             minWidth: 44,
                             minHeight: 44,
@@ -555,7 +555,7 @@ class _LocalStorageHomeCard extends ConsumerWidget {
                                 OrbisMenuAction(
                                   OrbisMenuItem(
                                     id: 'startup',
-                                    label: strings.l10n.setAsStartupLocation,
+                                    label: strings.setAsStartupLocation,
                                     icon: Icons.home_outlined,
                                     checked: isStartup,
                                   ),
@@ -597,7 +597,7 @@ class _LocalStorageHomeCard extends ConsumerWidget {
                         color: scheme.primary,
                       ),
                       label: Text(
-                        localRootLabel(dir, isZh: strings.isZh),
+                        localRootLabel(dir, strings),
                         style: theme.textTheme.labelSmall?.copyWith(
                           fontWeight: FontWeight.w600,
                         ),
@@ -636,7 +636,7 @@ class _SiteHomeCard extends ConsumerWidget {
   final ServerConfig server;
   final int index;
   final int totalCount;
-  final AppStrings strings;
+  final AppLocalizations strings;
   final bool reordering;
   final bool isStartup;
   final String hostSummary;
@@ -714,12 +714,12 @@ class _SiteHomeCard extends ConsumerWidget {
                             ),
                             if (isStartup)
                               _HomeMetaBadge(
-                                label: strings.l10n.startupLocationBadge,
+                                label: strings.startupLocationBadge,
                                 color: scheme.primary,
                               ),
                             if (isReadOnly)
                               _HomeMetaBadge(
-                                label: strings.l10n.readOnly,
+                                label: strings.readOnly,
                                 color: scheme.secondary,
                               ),
                           ],
@@ -738,13 +738,13 @@ class _SiteHomeCard extends ConsumerWidget {
                   ),
                   if (reordering) ...[
                     IconButton(
-                      tooltip: strings.l10n.moveUp,
+                      tooltip: strings.moveUp,
                       visualDensity: VisualDensity.compact,
                       onPressed: onMoveUp,
                       icon: const Icon(Icons.keyboard_arrow_up_rounded),
                     ),
                     IconButton(
-                      tooltip: strings.l10n.moveDown,
+                      tooltip: strings.moveDown,
                       visualDensity: VisualDensity.compact,
                       onPressed: onMoveDown,
                       icon: const Icon(Icons.keyboard_arrow_down_rounded),
@@ -763,7 +763,7 @@ class _SiteHomeCard extends ConsumerWidget {
                   ] else
                     Builder(
                       builder: (btnCtx) => IconButton(
-                        tooltip: strings.l10n.more,
+                        tooltip: strings.more,
                         constraints: const BoxConstraints(
                           minWidth: 48,
                           minHeight: 48,
@@ -794,7 +794,7 @@ class _SiteHomeCard extends ConsumerWidget {
                               OrbisMenuAction(
                                 OrbisMenuItem(
                                   id: 'startup',
-                                  label: strings.l10n.setAsStartupLocation,
+                                  label: strings.setAsStartupLocation,
                                   icon: Icons.home_outlined,
                                   checked: isStartup,
                                 ),
@@ -803,7 +803,7 @@ class _SiteHomeCard extends ConsumerWidget {
                                 OrbisMenuAction(
                                   OrbisMenuItem(
                                     id: 'reorder',
-                                    label: strings.l10n.reorderSites,
+                                    label: strings.reorderSites,
                                     icon: Icons.swap_vert_rounded,
                                   ),
                                 ),
@@ -851,7 +851,7 @@ class _SiteHomeCard extends ConsumerWidget {
 class _EmptySitesHomeCard extends StatelessWidget {
   const _EmptySitesHomeCard({required this.strings, required this.onAddSite});
 
-  final AppStrings strings;
+  final AppLocalizations strings;
   final VoidCallback onAddSite;
 
   @override
@@ -882,7 +882,7 @@ class _EmptySitesHomeCard extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             Text(
-              strings.l10n.emptySitesHomeSubtitle,
+              strings.emptySitesHomeSubtitle,
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: scheme.onSurfaceVariant,
@@ -892,7 +892,7 @@ class _EmptySitesHomeCard extends StatelessWidget {
             FilledButton.icon(
               onPressed: onAddSite,
               icon: const Icon(Icons.add_rounded, size: 19),
-              label: Text(strings.l10n.addYourFirstSite),
+              label: Text(strings.addYourFirstSite),
             ),
           ],
         ),

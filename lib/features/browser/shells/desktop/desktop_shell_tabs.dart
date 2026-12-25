@@ -1043,7 +1043,7 @@ extension _DesktopShellTabs on _DesktopShellState {
     FileEntry entry,
   ) async {
     _lastEntryMenuAt = DateTime.now();
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final activeServerId = ref.read(activeServerIdProvider);
     final perms = ref.read(activeDirectoryPermissionsProvider);
     final splitServerId =
@@ -1088,8 +1088,8 @@ extension _DesktopShellTabs on _DesktopShellState {
       entry: entry,
       canCopyToOtherPane: canCopyToSplit,
       canMoveToOtherPane: canMoveToSplit,
-      copyToOtherLabel: strings.l10n.copyToRightPane,
-      moveToOtherLabel: strings.l10n.moveToRightPane,
+      copyToOtherLabel: strings.copyToRightPane,
+      moveToOtherLabel: strings.moveToRightPane,
     );
     if (!context.mounted || action == null) return;
     if (action == 'open') {

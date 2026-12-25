@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
@@ -136,7 +136,7 @@ void main() {
           currentPath: '/storage/emulated/0/Download/Orbis',
           localRoots: androidRoots,
           isAndroid: true,
-          isZh: true,
+          l10n: l10nForLocale(const Locale('zh')),
         );
         expect(parts.rootPath, '/storage/emulated/0');
         expect(parts.rootLabel, '本机内部存储');
@@ -222,8 +222,8 @@ void main() {
             coreRepositoryProvider.overrideWithValue(repo),
             secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             isAndroidHostProvider.overrideWithValue(true),
             localRootsProvider.overrideWithValue(androidRoots),
@@ -311,8 +311,8 @@ void main() {
             coreRepositoryProvider.overrideWithValue(repo),
             secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             allFilesPermissionProvider.overrideWith(
               () => _FixedAllFilesPermissionNotifier(true),
@@ -406,8 +406,8 @@ void main() {
                 startupPath: '/Movies',
               ),
             ),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
           ],
         );
@@ -455,8 +455,8 @@ void main() {
           coreRepositoryProvider.overrideWithValue(repo),
           secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-          appStringsProvider.overrideWithValue(
-            const AppStrings(AppLanguage.zh),
+          appLocalizationsProvider.overrideWithValue(
+            l10nForLocale(const Locale('zh')),
           ),
         ],
       );
@@ -507,8 +507,8 @@ void main() {
             coreRepositoryProvider.overrideWithValue(repo),
             secretStoreProvider.overrideWithValue(vault),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
           ],
         );
@@ -583,8 +583,8 @@ void main() {
             coreRepositoryProvider.overrideWithValue(repo),
             secretStoreProvider.overrideWithValue(vault),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
           ],
         );

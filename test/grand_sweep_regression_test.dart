@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
@@ -38,10 +38,13 @@ import 'package:orbis/features/servers/config_sync_dialog.dart';
 import 'package:orbis/features/servers/config_sync_service.dart';
 import 'package:orbis/features/servers/site_connection_form.dart';
 import 'package:orbis/features/settings/settings_shared.dart';
+import 'package:orbis/src/rust/error.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:path/path.dart' as p;
 
 import 'fakes/fake_core_repository.dart';
+
+import 'package:orbis/features/preview/player_providers.dart';
 
 class _DelayedLibraryStorage implements LibraryStorage {
   _DelayedLibraryStorage(this._diskState, this._readCompleter);
@@ -543,6 +546,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           playerBackendFactoryProvider.overrideWithValue(
             _FakePlayerBackend.new,
           ),
@@ -587,7 +591,13 @@ void main() {
     (tester) async {
       final repo = FakeCoreRepository();
       final container = ProviderContainer(
-        overrides: [coreRepositoryProvider.overrideWithValue(repo)],
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
+          cacheDirectoryOpsProvider.overrideWithValue(
+            const MemoryCacheDirectoryOps(),
+          ),
+        ],
       );
       addTearDown(container.dispose);
 
@@ -641,12 +651,15 @@ void main() {
     );
     expect(SiteConnectionForm.isValidServerUrl('not a valid url ::'), isFalse);
 
-    final stringsEn = AppStrings(AppLanguage.en);
+    final stringsEn = l10nForLocale(const Locale('en'));
     final formatted = formatCoreError(
-      '[ERROR] network error: builder error',
+      const CoreFfiError(
+        code: CoreErrorCode.network,
+        message: 'network error: builder error',
+      ),
       stringsEn,
     );
-    expect(formatted, stringsEn.l10n.invalidServerUrl);
+    expect(formatted, stringsEn.invalidServerUrl);
 
     // D-21: ConfigSyncService excludes local/sidecar servers & settings clamps invalid imports
     final store = MemorySecretStore();
@@ -713,7 +726,10 @@ void main() {
     ]);
 
     final container = ProviderContainer(
-      overrides: [coreRepositoryProvider.overrideWithValue(repo)],
+      overrides: [
+        coreRepositoryProvider.overrideWithValue(repo),
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
+      ],
     );
     addTearDown(container.dispose);
 
@@ -811,7 +827,10 @@ void main() {
         servers: <ServerConfig>[_mockServer('srv-1', 'OpenList Cloud')],
       );
       final container = ProviderContainer(
-        overrides: [coreRepositoryProvider.overrideWithValue(repo)],
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        ],
       );
       addTearDown(container.dispose);
 
@@ -1181,7 +1200,7 @@ void main() {
                   body: FileListTile(
                     key: ValueKey<String>('tile-$tabular-$selected'),
                     entry: entry,
-                    strings: const AppStrings(AppLanguage.en),
+                    strings: l10nForLocale(const Locale('en')),
                     tabular: tabular,
                     selected: selected,
                     onTap: () {},
@@ -1236,25 +1255,15 @@ void main() {
       );
       expect(tracks.single.title, isNull);
       expect(tracks.single.isExternal, isTrue);
-      expect(
-        tracks.single.localizedDisplayLabel(AppStrings.l10nFor(false)),
-        'External subtitle',
-      );
-      expect(
-        tracks.single.localizedDisplayLabel(AppStrings.l10nFor(true)),
-        '外挂字幕',
-      );
+      final enL10n = l10nForLocale(const Locale('en'));
+      final zhL10n = l10nForLocale(const Locale('zh'));
+      expect(tracks.single.localizedDisplayLabel(enL10n), 'External subtitle');
+      expect(tracks.single.localizedDisplayLabel(zhL10n), '外挂字幕');
 
       const unnamedTrack = MediaTrackInfo(id: '3');
-      expect(
-        unnamedTrack.localizedDisplayLabel(AppStrings.l10nFor(false)),
-        'Track 3',
-      );
-      expect(
-        unnamedTrack.localizedDisplayLabel(AppStrings.l10nFor(true)),
-        '轨道 3',
-      );
-      expect(friendlyTrackLabel(unnamedTrack, isZh: true), '轨道 3');
+      expect(unnamedTrack.localizedDisplayLabel(enL10n), 'Track 3');
+      expect(unnamedTrack.localizedDisplayLabel(zhL10n), '轨道 3');
+      expect(friendlyTrackLabel(unnamedTrack, zhL10n), '轨道 3');
 
       // 2. MediaPlayerPage in ZH: localized decoderFallback banner + localized HW/SW HUD
       final repo = FakeCoreRepository();
@@ -1342,11 +1351,8 @@ void main() {
       expect(find.textContaining('音频编码（DTS）不受支持，已自动切换至兼容音轨'), findsOneWidget);
 
       // Verify EN & ZH noPlayerAvailable strings exist and differ properly
-      expect(
-        AppStrings.l10nFor(false).noPlayerAvailable,
-        'No player available',
-      );
-      expect(AppStrings.l10nFor(true).noPlayerAvailable, '暂无可用播放器');
+      expect(enL10n.noPlayerAvailable, 'No player available');
+      expect(zhL10n.noPlayerAvailable, '暂无可用播放器');
 
       // Drain auto-hide & HUD timers before teardown.
       await tester.pump(const Duration(seconds: 6));
@@ -1432,9 +1438,10 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-          appStringsProvider.overrideWithValue(
-            const AppStrings(AppLanguage.en),
+          appLocalizationsProvider.overrideWithValue(
+            l10nForLocale(const Locale('en')),
           ),
         ],
       );
@@ -1673,9 +1680,10 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-          appStringsProvider.overrideWithValue(
-            const AppStrings(AppLanguage.en),
+          appLocalizationsProvider.overrideWithValue(
+            l10nForLocale(const Locale('en')),
           ),
         ],
       );
@@ -2009,8 +2017,8 @@ void main() {
           secretStoreProvider.overrideWithValue(MemorySecretStore()),
           localRootsProvider.overrideWithValue(const <LocalRootEntry>[]),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-          appStringsProvider.overrideWithValue(
-            const AppStrings(AppLanguage.en),
+          appLocalizationsProvider.overrideWithValue(
+            l10nForLocale(const Locale('en')),
           ),
         ],
       );

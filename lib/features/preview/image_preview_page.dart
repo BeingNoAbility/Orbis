@@ -3,13 +3,14 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/platform/smart_external_opener.dart';
+import 'package:orbis/features/browser/controllers/smart_external_opener.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Swipeable, zoomable image gallery preview served through the loopback proxy.
 ///
@@ -140,8 +141,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
       if (mounted) {
         setState(
           () => _errors[index] = ref
-              .read(appStringsProvider)
-              .l10n
+              .read(appLocalizationsProvider)
               .noServerSelectedError,
         );
       }
@@ -247,7 +247,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
 
   @override
   Widget build(BuildContext context) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final current = _images[_currentIndex];
     final hasMultiple = _images.length > 1;
     final isLocal = _effectiveServerId == kLocalServerId;
@@ -344,29 +344,29 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
-                    tooltip: strings.l10n.zoomOutAction,
+                    tooltip: strings.zoomOutAction,
                     onPressed: () => _stepZoom(0.74),
                     icon: const Icon(Icons.zoom_out_rounded, size: 20),
                   ),
                   if (_isZoomed)
                     IconButton(
-                      tooltip: strings.l10n.resetZoomAction,
+                      tooltip: strings.resetZoomAction,
                       onPressed: _resetZoom,
                       icon: const Icon(Icons.fit_screen_rounded, size: 19),
                     ),
                   IconButton(
-                    tooltip: strings.l10n.zoomInAction,
+                    tooltip: strings.zoomInAction,
                     onPressed: () => _stepZoom(1.35),
                     icon: const Icon(Icons.zoom_in_rounded, size: 20),
                   ),
                   if (!isLocal && !isTv)
                     IconButton(
-                      tooltip: strings.l10n.downloadImageAction,
+                      tooltip: strings.downloadImageAction,
                       onPressed: () => unawaited(_downloadCurrent(current)),
                       icon: const Icon(Icons.download_rounded, size: 20),
                     ),
                   IconButton(
-                    tooltip: strings.l10n.shareImageAction,
+                    tooltip: strings.shareImageAction,
                     onPressed: () => unawaited(_shareOrOpenExternally(current)),
                     icon: const Icon(Icons.open_in_new_rounded, size: 20),
                   ),
@@ -406,7 +406,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
                   child: ExcludeFocus(
                     excluding: isTv,
                     child: IconButton.filledTonal(
-                      tooltip: strings.l10n.previousImage,
+                      tooltip: strings.previousImage,
                       onPressed: () => _goTo(_currentIndex - 1),
                       icon: const Icon(Icons.chevron_left),
                     ),
@@ -422,7 +422,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
                   child: ExcludeFocus(
                     excluding: isTv,
                     child: IconButton.filledTonal(
-                      tooltip: strings.l10n.nextImage,
+                      tooltip: strings.nextImage,
                       onPressed: () => _goTo(_currentIndex + 1),
                       icon: const Icon(Icons.chevron_right),
                     ),
@@ -487,7 +487,7 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
             errorBuilder: (context, err, stack) => Padding(
               padding: const EdgeInsets.all(24),
               child: Text(
-                ref.watch(appStringsProvider).l10n.failedToLoadImage('$err'),
+                ref.watch(appLocalizationsProvider).failedToLoadImage('$err'),
                 textAlign: TextAlign.center,
               ),
             ),

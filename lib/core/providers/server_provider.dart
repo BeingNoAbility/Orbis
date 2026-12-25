@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,41 +26,11 @@ enum BrowserPaneId {
 /// All configured sites, with passwords transparently migrated to OS Keychain
 /// (`SecretStore`) and hydrated into Rust's in-memory secret map (`setServerSecret`).
 class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
-  static const String _folderVaultKeySlot = '__folder_vault_key__';
-
-  Future<void> _hydrateFolderVaultKey({
-    required CoreRepository repository,
-    required SecretStore secretStore,
-  }) async {
-    try {
-      var hexKey = await secretStore.readPassword(_folderVaultKeySlot);
-      if (hexKey == null || hexKey.length != 64) {
-        // Never fabricate an ephemeral RAM-only vault key when no persistent
-        // OS Keychain is available — sealing rows with a volatile key would
-        // render saved folder passwords permanently unreadable after restart.
-        if (!secretStore.isPersistent) return;
-        final rng = Random.secure();
-        final buf = StringBuffer();
-        for (var i = 0; i < 32; i++) {
-          buf.write(rng.nextInt(256).toRadixString(16).padLeft(2, '0'));
-        }
-        hexKey = buf.toString();
-        await secretStore.writePassword(_folderVaultKeySlot, hexKey);
-      }
-      await repository.setFolderVaultKey(hexKey);
-    } on TransientSecretStoreException {
-      // Transient Keystore/Keychain lock or timeout: NEVER regenerate and
-      // overwrite the persisted folder vault key.
-    } catch (_) {
-      // Non-fatal: DB falls back to reading existing rows if key hydration fails.
-    }
-  }
-
   @override
   Future<List<ServerConfig>> build() async {
     final repository = ref.read(coreRepositoryProvider);
     final secretStore = ref.read(secretStoreProvider);
-    await _hydrateFolderVaultKey(
+    await hydrateFolderVaultKey(
       repository: repository,
       secretStore: secretStore,
     );
@@ -91,6 +60,73 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
     );
   }
 
+  Future<ServerConfig> _hydrateSingleServer(
+    ServerConfig server, {
+    required CoreRepository repository,
+    required SecretStore secretStore,
+  }) async {
+    String? savedToken;
+    try {
+      savedToken = await secretStore.readAuthToken(server.id);
+    } on TransientSecretStoreException {
+      savedToken = null;
+    }
+    if (savedToken != null && savedToken.isNotEmpty) {
+      await repository.setServerAuthToken(
+        serverId: server.id,
+        token: savedToken,
+      );
+    }
+    String? savedTotp;
+    try {
+      savedTotp = await secretStore.readTotpSecret(server.id);
+    } on TransientSecretStoreException {
+      savedTotp = null;
+    }
+    if (savedTotp != null && savedTotp.isNotEmpty) {
+      await repository.setServerTotpSecret(
+        serverId: server.id,
+        totpSecret: savedTotp,
+      );
+    }
+    if (server.password.isNotEmpty) {
+      final secret = server.password;
+      var persistedToKeychain = false;
+      try {
+        await secretStore.writePassword(server.id, secret);
+        persistedToKeychain = true;
+      } on TransientSecretStoreException catch (error) {
+        if (kDebugMode) {
+          debugPrint('ServerListNotifier migrate writePassword: $error');
+        }
+      }
+      await repository.setServerSecret(serverId: server.id, password: secret);
+      if (persistedToKeychain && secretStore.isPersistent) {
+        final scrubbed = _withPassword(server, '');
+        try {
+          await repository.upsertServer(scrubbed);
+          return scrubbed;
+        } catch (error) {
+          if (kDebugMode) {
+            debugPrint('ServerListNotifier scrub password: $error');
+          }
+          return server;
+        }
+      }
+      return server;
+    }
+    String? secret;
+    try {
+      secret = await secretStore.readPassword(server.id);
+    } on TransientSecretStoreException {
+      secret = null;
+    }
+    if (secret != null && secret.isNotEmpty) {
+      await repository.setServerSecret(serverId: server.id, password: secret);
+    }
+    return server;
+  }
+
   /// Migrates legacy plaintext SQLite passwords into the OS Keychain, scrubs
   /// `servers.password` in SQLite when the keychain is persistent, and hydrates
   /// Rust's in-memory secret vault so storage providers authenticate seamlessly.
@@ -101,65 +137,13 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
   }) async {
     if (rawServers.isEmpty) return const <ServerConfig>[];
     final result = await Future.wait(
-      rawServers.map((server) async {
-        // Hydrate persisted OpenList JWT session token and optional TOTP secret first
-        // so subsequent provider construction immediately reuses the 2FA session.
-        String? savedToken;
-        try {
-          savedToken = await secretStore.readAuthToken(server.id);
-        } on TransientSecretStoreException {
-          savedToken = null;
-        }
-        if (savedToken != null && savedToken.isNotEmpty) {
-          await repository.setServerAuthToken(
-            serverId: server.id,
-            token: savedToken,
-          );
-        }
-        String? savedTotp;
-        try {
-          savedTotp = await secretStore.readTotpSecret(server.id);
-        } on TransientSecretStoreException {
-          savedTotp = null;
-        }
-        if (savedTotp != null && savedTotp.isNotEmpty) {
-          await repository.setServerTotpSecret(
-            serverId: server.id,
-            totpSecret: savedTotp,
-          );
-        }
-        if (server.password.isNotEmpty) {
-          final secret = server.password;
-          await secretStore.writePassword(server.id, secret);
-          await repository.setServerSecret(
-            serverId: server.id,
-            password: secret,
-          );
-          if (secretStore.isPersistent) {
-            final scrubbed = _withPassword(server, '');
-            try {
-              await repository.upsertServer(scrubbed);
-              return scrubbed;
-            } catch (_) {
-              return server;
-            }
-          }
-          return server;
-        }
-        String? secret;
-        try {
-          secret = await secretStore.readPassword(server.id);
-        } on TransientSecretStoreException {
-          secret = null;
-        }
-        if (secret != null && secret.isNotEmpty) {
-          await repository.setServerSecret(
-            serverId: server.id,
-            password: secret,
-          );
-        }
-        return server;
-      }),
+      rawServers.map(
+        (server) => _hydrateSingleServer(
+          server,
+          repository: repository,
+          secretStore: secretStore,
+        ),
+      ),
     );
     return List<ServerConfig>.unmodifiable(result);
   }
@@ -211,6 +195,78 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
     }
   }
 
+  Future<ServerConfig> _syncSavedCredentials({
+    required CoreRepository repository,
+    required SecretStore secretStore,
+    required ServerConfig stored,
+    required ServerConfig config,
+    required String rawPassword,
+    required bool credentialsChanged,
+    required bool preservePasswordWhenEmpty,
+    String? authToken,
+    String? totpSecret,
+    required bool clearTotpSecret,
+    required bool clearAuthToken,
+  }) async {
+    var effectiveStored = stored;
+    if (rawPassword.isNotEmpty) {
+      await secretStore.writePassword(effectiveStored.id, rawPassword);
+      await repository.setServerSecret(
+        serverId: effectiveStored.id,
+        password: rawPassword,
+      );
+      if (!secretStore.isPersistent) {
+        effectiveStored = await repository.upsertServer(
+          _withPassword(effectiveStored, rawPassword),
+        );
+      }
+    } else if (!preservePasswordWhenEmpty) {
+      await secretStore.deletePassword(effectiveStored.id);
+      await repository.clearServerSecret(effectiveStored.id);
+    }
+
+    final cleanToken = authToken?.trim();
+    if (cleanToken != null && cleanToken.isNotEmpty) {
+      await secretStore.writeAuthToken(effectiveStored.id, cleanToken);
+      await repository.setServerAuthToken(
+        serverId: effectiveStored.id,
+        token: cleanToken,
+      );
+    } else if (clearAuthToken ||
+        credentialsChanged ||
+        config.serverType != ServerType.openList) {
+      await secretStore.deleteAuthToken(effectiveStored.id);
+      await repository.setServerAuthToken(
+        serverId: effectiveStored.id,
+        token: '',
+      );
+    }
+
+    if (clearTotpSecret || config.serverType != ServerType.openList) {
+      await secretStore.deleteTotpSecret(effectiveStored.id);
+      await repository.setServerTotpSecret(
+        serverId: effectiveStored.id,
+        totpSecret: '',
+      );
+    } else if (totpSecret != null) {
+      final cleanTotp = totpSecret.trim();
+      if (cleanTotp.isNotEmpty) {
+        await secretStore.writeTotpSecret(effectiveStored.id, cleanTotp);
+        await repository.setServerTotpSecret(
+          serverId: effectiveStored.id,
+          totpSecret: cleanTotp,
+        );
+      } else {
+        await secretStore.deleteTotpSecret(effectiveStored.id);
+        await repository.setServerTotpSecret(
+          serverId: effectiveStored.id,
+          totpSecret: '',
+        );
+      }
+    }
+    return effectiveStored;
+  }
+
   /// Inserts or updates a site, persisting its password (plus optional OpenList
   /// JWT session token and optional TOTP secret) in the OS keychain, hydrating
   /// Rust's in-memory vault, preserving existing display order on edit, and
@@ -239,7 +295,10 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
     if (previousServer != null) {
       try {
         previousPassword = await secretStore.readPassword(previousServer.id);
-      } catch (_) {
+      } catch (error) {
+        if (kDebugMode) {
+          debugPrint('ServerListNotifier.save readPassword: $error');
+        }
         previousPasswordReadFailed = true;
         previousPassword = previousServer.password;
       }
@@ -253,64 +312,20 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
                 !previousPasswordReadFailed &&
                 (previousPassword ?? '') != rawPassword));
 
-    // Never write plaintext passwords to SQLite first; upsert scrubbed metadata
-    // to obtain/preserve the normalized site ID.
     var stored = await repository.upsertServer(_withPassword(config, ''));
-
-    if (rawPassword.isNotEmpty) {
-      await secretStore.writePassword(stored.id, rawPassword);
-      await repository.setServerSecret(
-        serverId: stored.id,
-        password: rawPassword,
-      );
-      // Only fall back to SQLite storage on headless Linux hosts without a
-      // persistent keyring daemon so users do not lose credentials on reboot.
-      if (!secretStore.isPersistent) {
-        stored = await repository.upsertServer(
-          _withPassword(stored, rawPassword),
-        );
-      }
-    } else if (!preservePasswordWhenEmpty) {
-      await secretStore.deletePassword(stored.id);
-      await repository.clearServerSecret(stored.id);
-    }
-
-    // Persist & hydrate optional OpenList 2FA JWT session token; purge stale
-    // JWT whenever credentials/URL/type changed or caller explicitly requests reset.
-    final cleanToken = authToken?.trim();
-    if (cleanToken != null && cleanToken.isNotEmpty) {
-      await secretStore.writeAuthToken(stored.id, cleanToken);
-      await repository.setServerAuthToken(
-        serverId: stored.id,
-        token: cleanToken,
-      );
-    } else if (clearAuthToken ||
-        credentialsChanged ||
-        config.serverType != ServerType.openList) {
-      await secretStore.deleteAuthToken(stored.id);
-      await repository.setServerAuthToken(serverId: stored.id, token: '');
-    }
-
-    // Persist & hydrate optional RFC 6238 TOTP secret.
-    if (clearTotpSecret || config.serverType != ServerType.openList) {
-      await secretStore.deleteTotpSecret(stored.id);
-      await repository.setServerTotpSecret(serverId: stored.id, totpSecret: '');
-    } else if (totpSecret != null) {
-      final cleanTotp = totpSecret.trim();
-      if (cleanTotp.isNotEmpty) {
-        await secretStore.writeTotpSecret(stored.id, cleanTotp);
-        await repository.setServerTotpSecret(
-          serverId: stored.id,
-          totpSecret: cleanTotp,
-        );
-      } else {
-        await secretStore.deleteTotpSecret(stored.id);
-        await repository.setServerTotpSecret(
-          serverId: stored.id,
-          totpSecret: '',
-        );
-      }
-    }
+    stored = await _syncSavedCredentials(
+      repository: repository,
+      secretStore: secretStore,
+      stored: stored,
+      config: config,
+      rawPassword: rawPassword,
+      credentialsChanged: credentialsChanged,
+      preservePasswordWhenEmpty: preservePasswordWhenEmpty,
+      authToken: authToken,
+      totpSecret: totpSecret,
+      clearTotpSecret: clearTotpSecret,
+      clearAuthToken: clearAuthToken,
+    );
 
     if (!ref.mounted) return stored;
     final current = state.value ?? const <ServerConfig>[];
@@ -325,8 +340,6 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
     state = AsyncValue<List<ServerConfig>>.data(
       List<ServerConfig>.unmodifiable(next),
     );
-    // Bump session epoch so derived permissions & capacity refresh without
-    // creating a Riverpod 3 circular invalidation edge back to serverListProvider.
     ref.read(serverSessionEpochProvider.notifier).bump(stored.id);
     if (wasNew || ref.read(activeServerIdProvider) == null) {
       ref.read(activeServerIdProvider.notifier).select(stored.id);
@@ -378,9 +391,19 @@ class ServerListNotifier extends AsyncNotifier<List<ServerConfig>> {
     final secretStore = ref.read(secretStoreProvider);
     await repository.deleteServer(serverId);
     await repository.clearServerSecret(serverId);
-    await secretStore.deletePassword(serverId);
-    await secretStore.deleteAuthToken(serverId);
-    await secretStore.deleteTotpSecret(serverId);
+    for (final cleanup in <Future<void> Function()>[
+      () => secretStore.deletePassword(serverId),
+      () => secretStore.deleteAuthToken(serverId),
+      () => secretStore.deleteTotpSecret(serverId),
+    ]) {
+      try {
+        await cleanup();
+      } on TransientSecretStoreException catch (error) {
+        if (kDebugMode) {
+          debugPrint('ServerListNotifier.remove secret cleanup: $error');
+        }
+      }
+    }
     if (!ref.mounted) return;
     final settings = ref.read(appSettingsProvider);
     if (settings.startupServerId == serverId) {
@@ -546,7 +569,10 @@ final serverPermissionsProvider =
         return await ref
             .read(coreRepositoryProvider)
             .getServerPermissions(serverId);
-      } catch (_) {
+      } catch (error) {
+        if (kDebugMode) {
+          debugPrint('serverPermissionsProvider($serverId): $error');
+        }
         return defaultAccountPermissions;
       }
     });
@@ -562,10 +588,6 @@ final pathPermissionsProvider = FutureProvider.autoDispose
       if (target.serverId != kLocalServerId) {
         return ref.watch(serverPermissionsProvider(target.serverId).future);
       }
-      // Re-evaluate local directory writability whenever Android's
-      // All-Files Access permission transitions (denied -> granted), so
-      // `/storage/emulated/0` never remains stuck showing a stale read-only
-      // badge after the user grants storage access in System Settings.
       final hasAllFiles = ref.watch(
         allFilesPermissionProvider.select((v) => v.value),
       );
@@ -578,7 +600,10 @@ final pathPermissionsProvider = FutureProvider.autoDispose
         return await ref
             .read(coreRepositoryProvider)
             .getServerPermissions(target.serverId, path: target.path);
-      } catch (_) {
+      } catch (error) {
+        if (kDebugMode) {
+          debugPrint('pathPermissionsProvider(${target.path}): $error');
+        }
         return defaultAccountPermissions;
       }
     });
@@ -588,7 +613,7 @@ final pathPermissionsProvider = FutureProvider.autoDispose
 ///
 /// - Same-site Move requires `dstPerms.canMove`.
 /// - Same-site Copy requires `dstPerms.canCopy` on remote sites, or `dstPerms.canWrite` locally.
-/// - Cross-site / Local ↔ Remote Copy or Move writes into destination, requiring `dstPerms.canWrite`.
+/// - Cross-site / Local <-> Remote Copy or Move writes into destination, requiring `dstPerms.canWrite`.
 bool canAcceptTransferInto({
   required String srcServerId,
   required String dstServerId,
@@ -609,7 +634,6 @@ final activeServerPermissionsProvider = Provider<AccountPermissions>((ref) {
     return defaultAccountPermissions;
   }
   final asyncPerms = ref.watch(serverPermissionsProvider(activeId));
-  // Fail-closed while loading so read-only sites never flicker write buttons.
   return asyncPerms.value ?? loadingReadOnlyPermissions;
 });
 
@@ -618,15 +642,33 @@ final isLocalStorageActiveProvider = Provider<bool>(
   (ref) => ref.watch(activeServerIdProvider) == kLocalServerId,
 );
 
-/// Discovered local folders and mounted drives/volumes on the host OS.
+/// Optional pre-loaded local roots injected by `main()` before `runApp()` so
+/// frame 1 renders local storage volumes without blocking on OS probing.
+final initialLocalRootsProvider = Provider<List<LocalRootEntry>?>(
+  (ref) => null,
+);
+
+/// Async OS local roots provider backed by `CoreRepository.listLocalRoots()`.
 /// Watches Android full-storage permission changes so volumes refresh automatically on grant.
-final localRootsProvider = Provider<List<LocalRootEntry>>((ref) {
+final localRootsAsyncProvider = FutureProvider<List<LocalRootEntry>>((
+  ref,
+) async {
   ref.watch(allFilesPermissionProvider.select((v) => v.value));
   try {
-    return ref.watch(coreRepositoryProvider).listLocalRoots();
-  } catch (_) {
+    return await ref.watch(coreRepositoryProvider).listLocalRoots();
+  } catch (error) {
+    if (kDebugMode) {
+      debugPrint('localRootsAsyncProvider: $error');
+    }
     return const <LocalRootEntry>[];
   }
+});
+
+/// Discovered local folders and mounted drives/volumes on the host OS.
+final localRootsProvider = Provider<List<LocalRootEntry>>((ref) {
+  return ref.watch(localRootsAsyncProvider).asData?.value ??
+      ref.watch(initialLocalRootsProvider) ??
+      const <LocalRootEntry>[];
 });
 
 /// A visible local storage root paired with whether it is an OS-discovered
@@ -742,7 +784,10 @@ final storageSpaceProvider = FutureProvider.autoDispose
         return await ref
             .read(coreRepositoryProvider)
             .getStorageSpace(target.serverId, path: target.path);
-      } catch (_) {
+      } catch (error) {
+        if (kDebugMode) {
+          debugPrint('storageSpaceProvider(${target.serverId}): $error');
+        }
         return null;
       }
     });

@@ -16,7 +16,7 @@ extension _DesktopShellContent on _DesktopShellState {
     final activeServerId = ref.watch(activeServerIdProvider);
     final isLocal = ref.watch(isLocalStorageActiveProvider);
     final perms = ref.watch(activeDirectoryPermissionsProvider);
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
 
     if (_section == DesktopContentSection.hub) {
       return DesktopAllLocationsHubView(
@@ -130,10 +130,9 @@ extension _DesktopShellContent on _DesktopShellState {
     );
   }
 
-  Widget _buildNoSitesEmptyState(BuildContext context, dynamic strings) {
+  Widget _buildNoSitesEmptyState(BuildContext context, AppLocalizations l10n) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final isZh = strings.isZh as bool;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 440),
@@ -145,14 +144,14 @@ extension _DesktopShellContent on _DesktopShellState {
               AppTheme.brandLogo(size: 72),
               const SizedBox(height: 16),
               Text(
-                AppStrings.l10nFor(isZh).noMediaServersConnectedYet,
+                l10n.noMediaServersConnectedYet,
                 style: theme.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w800,
                 ),
               ),
               const SizedBox(height: 8),
               Text(
-                AppStrings.l10nFor(isZh).connectAnOpenlistOrWebdav,
+                l10n.connectAnOpenlistOrWebdav,
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: scheme.onSurfaceVariant,
@@ -167,12 +166,12 @@ extension _DesktopShellContent on _DesktopShellState {
                   FilledButton.icon(
                     onPressed: () => ServerFormDialog.show(context),
                     icon: const Icon(Icons.add_rounded, size: 18),
-                    label: Text(AppStrings.l10nFor(isZh).addFirstSite),
+                    label: Text(l10n.addFirstSite),
                   ),
                   OutlinedButton.icon(
                     onPressed: () => context.push('/onboarding'),
                     icon: const Icon(Icons.auto_awesome_outlined, size: 17),
-                    label: Text(AppStrings.l10nFor(isZh).openSetupWizard),
+                    label: Text(l10n.openSetupWizard),
                   ),
                 ],
               ),

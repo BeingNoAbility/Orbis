@@ -7,6 +7,7 @@ import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/settings/desktop_settings_view.dart';
 import 'package:orbis/features/settings/mobile_settings_view.dart';
 import 'package:orbis/features/settings/tv_settings_view.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Platform-decoupled Settings router: mounts the dedicated Desktop, Mobile, or
 /// TV settings experience gated by [PlatformCapabilities].
@@ -19,7 +20,7 @@ class SettingsPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final overrideFormFactor = ref.watch(formFactorOverrideProvider);
     final overrideCaps = ref.watch(platformCapabilitiesOverrideProvider);
     final nativeTv = ref.watch(nativeAndroidTvProvider);
@@ -64,7 +65,7 @@ class SettingsPage extends ConsumerWidget {
                 icon: const Icon(Icons.arrow_back_rounded),
               ),
             ),
-            title: Text(strings.settingsTitle),
+            title: Text(strings.settings),
           ),
           body: SafeArea(child: body),
         ),
@@ -73,7 +74,7 @@ class SettingsPage extends ConsumerWidget {
 
     return Scaffold(
       extendBodyBehindAppBar: true,
-      appBar: AppBar(title: Text(strings.settingsTitle)),
+      appBar: AppBar(title: Text(strings.settings)),
       body: AppTheme.micaBackdrop(context, child: SafeArea(child: body)),
     );
   }

@@ -1,8 +1,12 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:orbis/core/bridge/core_repository.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Abstraction for storing sensitive server credentials in the OS keychain
 /// (Windows Credential Manager/DPAPI, Android Keystore, macOS/iOS Keychain,
@@ -23,7 +27,7 @@ abstract interface class SecretStore {
   /// active `libsecret` keyring daemon and falling back to session RAM.
   bool get isPersistent;
 
-  /// Human-readable backend status shown in Settings.
+  /// Human-readable backend status fallback.
   String get backendLabel;
 }
 
@@ -31,10 +35,8 @@ abstract interface class SecretStore {
 extension SecretStoreL10n on SecretStore {
   /// Returns a localized description of whether secrets persist in OS Keychain
   /// or are running in temporary session-memory fallback mode.
-  String localizedBackendLabel({required bool isZh}) {
-    if (!isZh) return backendLabel;
-    return isPersistent ? '系统密钥库（硬件级加密托管）' : '临时会话内存保护（未检测到系统密钥环）';
-  }
+  String localizedBackendLabel(AppLocalizations l10n) =>
+      isPersistent ? l10n.credentialVaultHardware : l10n.credentialVaultSession;
 }
 
 /// Isolated OS Keychain slots for OpenList JWT session tokens and optional
@@ -82,18 +84,49 @@ class TransientSecretStoreException implements Exception {
   String toString() => 'TransientSecretStoreException: $message';
 }
 
+/// Keychain slot storing the 64-hex (32-byte) AEAD key for encrypted folder
+/// passwords persisted in SQLite (`enc:v2:` with AAD binding).
+const String kFolderVaultKeySlot = '__folder_vault_key__';
+
+/// Hydrates (or creates on first persistent run) the 32-byte OS Keychain folder
+/// vault key and installs it into Rust before any folder-password write runs.
+Future<void> hydrateFolderVaultKey({
+  required CoreRepository repository,
+  required SecretStore secretStore,
+}) async {
+  try {
+    var hexKey = await secretStore.readPassword(kFolderVaultKeySlot);
+    if (hexKey == null || hexKey.length != 64) {
+      // Never fabricate an ephemeral RAM-only vault key when no persistent
+      // OS Keychain is available — sealing rows with a volatile key would
+      // render saved folder passwords permanently unreadable after restart.
+      if (!secretStore.isPersistent) return;
+      final rng = Random.secure();
+      final buf = StringBuffer();
+      for (var i = 0; i < 32; i++) {
+        buf.write(rng.nextInt(256).toRadixString(16).padLeft(2, '0'));
+      }
+      hexKey = buf.toString();
+      await secretStore.writePassword(kFolderVaultKeySlot, hexKey);
+    }
+    await repository.setFolderVaultKey(hexKey);
+  } on TransientSecretStoreException catch (error) {
+    // Transient Keystore/Keychain lock or timeout: NEVER regenerate and
+    // overwrite the persisted folder vault key.
+    debugPrint('Folder vault key deferred due to transient keychain: $error');
+  } on Object catch (error) {
+    debugPrint('Folder vault key hydration failed: $error');
+  }
+}
+
 /// Real OS keychain vault powered by `flutter_secure_storage` with a safe
 /// session-memory fallback when running on headless hosts without a keyring.
 class PlatformKeychainSecretStore implements SecretStore {
   /// Creates the store.
   PlatformKeychainSecretStore({FlutterSecureStorage? storage})
     : _storage = storage ?? const FlutterSecureStorage(),
-      _nativeAvailable = !_isUnmockedFlutterTest(storage),
-      _needsLinuxProbe =
-          storage == null &&
-          !_isUnmockedFlutterTest(storage) &&
-          !kIsWeb &&
-          Platform.isLinux;
+      _nativeAvailable = true,
+      _needsLinuxProbe = storage == null && !kIsWeb && Platform.isLinux;
 
   static const String _keyPrefix = 'orbis.server.';
   static const String _keySuffix = '.password';
@@ -107,11 +140,6 @@ class PlatformKeychainSecretStore implements SecretStore {
   bool _nativeAvailable;
   final bool _needsLinuxProbe;
   Future<bool>? _linuxProbeFuture;
-
-  static bool _isUnmockedFlutterTest(FlutterSecureStorage? customStorage) {
-    if (customStorage != null || kIsWeb) return false;
-    return Platform.environment.containsKey('FLUTTER_TEST');
-  }
 
   /// On Linux, verify that D-Bus `org.freedesktop.secrets` is actually owned
   /// before touching `flutter_secure_storage_linux` (`libsecret`), preventing
@@ -136,9 +164,14 @@ class PlatformKeychainSecretStore implements SecretStore {
       if (ok != true) {
         _nativeAvailable = false;
       }
-    } catch (_) {
-      // If the native window channel is unavailable (e.g. unit test), fail safe
-      // rather than crashing inside libsecret.
+    } on MissingPluginException {
+      _nativeAvailable = false;
+    } on TimeoutException {
+      _nativeAvailable = false;
+    } on PlatformException {
+      _nativeAvailable = false;
+    } on Object catch (error) {
+      debugPrint('Linux Secret Service probe failed: $error');
       _nativeAvailable = false;
     }
     return _nativeAvailable;
@@ -156,17 +189,22 @@ class PlatformKeychainSecretStore implements SecretStore {
 
   @override
   Future<void> writePassword(String serverId, String password) async {
-    _fallback[serverId] = password;
-    if (!await _ensureNativeAvailable()) return;
+    if (!await _ensureNativeAvailable()) {
+      _fallback[serverId] = password;
+      return;
+    }
     try {
       await _storage
           .write(key: _keyFor(serverId), value: password)
           .timeout(_nativeTimeout);
+      _fallback[serverId] = password;
     } on MissingPluginException {
       _nativeAvailable = false;
-    } catch (_) {
+      _fallback[serverId] = password;
+    } on Object catch (err) {
       // Transient Keystore/Keychain error or timeout: keep `_nativeAvailable`
-      // intact so Orbis NEVER degrades to storing plaintext passwords in SQLite.
+      // intact, do not poison `_fallback`, and surface symmetrically.
+      throw TransientSecretStoreException(err.toString());
     }
   }
 
@@ -184,10 +222,7 @@ class PlatformKeychainSecretStore implements SecretStore {
         return null;
       } on MissingPluginException {
         _nativeAvailable = false;
-      } catch (err) {
-        // Return RAM cache if hydrated earlier in this session; otherwise throw
-        // a transient error so callers (e.g. folder vault key bootstrap) do not
-        // mistake a locked keychain for an absent key and overwrite existing keys.
+      } on Object catch (err) {
         if (_fallback.containsKey(serverId)) {
           return _fallback[serverId];
         }
@@ -199,14 +234,18 @@ class PlatformKeychainSecretStore implements SecretStore {
 
   @override
   Future<void> deletePassword(String serverId) async {
-    _fallback.remove(serverId);
-    if (!await _ensureNativeAvailable()) return;
+    if (!await _ensureNativeAvailable()) {
+      _fallback.remove(serverId);
+      return;
+    }
     try {
       await _storage.delete(key: _keyFor(serverId)).timeout(_nativeTimeout);
+      _fallback.remove(serverId);
     } on MissingPluginException {
       _nativeAvailable = false;
-    } catch (_) {
-      // Transient error: keep `_nativeAvailable` intact.
+      _fallback.remove(serverId);
+    } on Object catch (err) {
+      throw TransientSecretStoreException(err.toString());
     }
   }
 }

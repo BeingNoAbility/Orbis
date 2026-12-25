@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -48,14 +50,20 @@ class AtomicJsonStore<T extends Object> {
     final File file;
     try {
       file = await _file();
-    } catch (_) {
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
       return null;
     }
     if (!await file.exists()) return null;
     final raw = await file.readAsString();
     try {
       return decode(raw);
-    } catch (_) {
+    } on FormatException catch (error) {
+      debugPrint('AtomicJsonStore($fileName) corrupt JSON ignored: $error');
+      return null;
+    } on TypeError catch (error) {
+      debugPrint('AtomicJsonStore($fileName) schema mismatch ignored: $error');
       return null;
     }
   }
@@ -94,13 +102,17 @@ class AtomicJsonStore<T extends Object> {
       );
       await tmp.writeAsString(encode(value), flush: true);
       await tmp.rename(file.path);
-    } catch (_) {
+    } on MissingPluginException {
+      return;
+    } on Object catch (error) {
+      debugPrint('AtomicJsonStore($fileName) write failed: $error');
       if (tmp != null) {
         try {
           if (await tmp.exists()) await tmp.delete();
-        } catch (_) {}
+        } on FileSystemException catch (cleanupError) {
+          debugPrint('AtomicJsonStore($fileName) tmp cleanup: $cleanupError');
+        }
       }
-      // Non-fatal in sandbox/headless environments without path_provider.
     }
   }
 }

@@ -1,11 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
-import 'package:orbis/core/providers/core_providers.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Right-hand Inspector glass pane showing metadata and quick actions for the
 /// currently selected [FileEntry], or a multi-selection summary when 2+ items
@@ -72,36 +72,23 @@ class DesktopInspectorPane extends ConsumerWidget {
   /// Whether delete is allowed on the active site.
   final bool canDelete;
 
-  static String _localizedFileType(FileType type, AppStrings strings) {
-    if (!strings.isZh) {
-      return switch (type) {
-        FileType.directory => 'Folder',
-        FileType.video => 'Video',
-        FileType.audio => 'Audio',
-        FileType.image => 'Image',
-        FileType.pdf => 'PDF Document',
-        FileType.epub => 'EPUB eBook',
-        FileType.archive => 'Archive',
-        FileType.text => 'Text',
-        FileType.other => 'File',
-      };
-    }
+  static String _localizedFileType(FileType type, AppLocalizations l10n) {
     return switch (type) {
-      FileType.directory => '文件夹',
-      FileType.video => '视频',
-      FileType.audio => '音频',
-      FileType.image => '图片',
-      FileType.pdf => 'PDF 文档',
-      FileType.epub => '电子书 (EPUB)',
-      FileType.archive => '压缩包',
-      FileType.text => '文本文档',
-      FileType.other => '其他文件',
+      FileType.directory => l10n.folder,
+      FileType.video => l10n.fileTypeVideo,
+      FileType.audio => l10n.fileTypeAudio,
+      FileType.image => l10n.fileTypeImage,
+      FileType.pdf => l10n.formatPdfDocument,
+      FileType.epub => l10n.fileTypeEpub,
+      FileType.archive => l10n.fileTypeArchive,
+      FileType.text => l10n.fileTypeText,
+      FileType.other => l10n.fileTypeOther,
     };
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isMulti = selectedEntries.length > 1;
@@ -115,14 +102,14 @@ class DesktopInspectorPane extends ConsumerWidget {
           child: Row(
             children: [
               Text(
-                strings.l10n.inspector,
+                strings.inspector,
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w600,
                 ),
               ),
               const Spacer(),
               IconButton(
-                tooltip: strings.l10n.closeInspector,
+                tooltip: strings.closeInspector,
                 visualDensity: VisualDensity.compact,
                 onPressed: onClose,
                 icon: const Icon(Icons.close, size: 16),
@@ -139,7 +126,7 @@ class DesktopInspectorPane extends ConsumerWidget {
                   child: Padding(
                     padding: const EdgeInsets.all(20),
                     child: Text(
-                      strings.l10n.selectAnItemToInspect,
+                      strings.selectAnItemToInspect,
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
@@ -175,7 +162,7 @@ class DesktopInspectorPane extends ConsumerWidget {
                     ),
                     const SizedBox(height: 10),
                     _MetaRow(
-                      label: strings.l10n.l10nType,
+                      label: strings.l10nType,
                       value: _localizedFileType(item.fileType, strings),
                     ),
                     if (!item.isDir)
@@ -187,7 +174,7 @@ class DesktopInspectorPane extends ConsumerWidget {
                       label: strings.colModified,
                       value: formatModifiedAt(item.modifiedAt),
                     ),
-                    _MetaRow(label: strings.l10n.path, value: item.path),
+                    _MetaRow(label: strings.path, value: item.path),
                     if (item.etag != null)
                       _MetaRow(label: 'ETag', value: item.etag!),
                     const SizedBox(height: 14),
@@ -198,9 +185,7 @@ class DesktopInspectorPane extends ConsumerWidget {
                         size: 16,
                       ),
                       label: Text(
-                        item.isDir
-                            ? (strings.l10n.openFolder)
-                            : strings.preview,
+                        item.isDir ? (strings.openFolder) : strings.preview,
                       ),
                     ),
                     if (onToggleFavorite != null) ...[
@@ -220,8 +205,8 @@ class DesktopInspectorPane extends ConsumerWidget {
                         ),
                         label: Text(
                           isFavorite
-                              ? (strings.l10n.removeFromFavorites)
-                              : (strings.l10n.addToFavorites),
+                              ? (strings.removeFromFavorites)
+                              : (strings.addToFavorites),
                         ),
                       ),
                     ],
@@ -239,7 +224,7 @@ class DesktopInspectorPane extends ConsumerWidget {
                       OutlinedButton.icon(
                         onPressed: onShare,
                         icon: const Icon(Icons.share_outlined, size: 16),
-                        label: Text(strings.l10n.shareLink2),
+                        label: Text(strings.shareDirectLink),
                       ),
                     ],
                     if (canRename || canDelete) ...[
@@ -274,7 +259,10 @@ class DesktopInspectorPane extends ConsumerWidget {
     );
   }
 
-  Widget _buildMultiSelectionSummary(BuildContext context, AppStrings strings) {
+  Widget _buildMultiSelectionSummary(
+    BuildContext context,
+    AppLocalizations strings,
+  ) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final dirCount = selectedEntries.where((e) => e.isDir).length;
@@ -299,7 +287,7 @@ class DesktopInspectorPane extends ConsumerWidget {
                 Icon(Icons.checklist_rounded, size: 36, color: scheme.primary),
                 const SizedBox(height: 6),
                 Text(
-                  strings.l10n.itemsSelected(selectedEntries.length),
+                  strings.itemsSelected(selectedEntries.length),
                   style: theme.textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.w700,
                     color: scheme.primary,
@@ -310,18 +298,15 @@ class DesktopInspectorPane extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 12),
-        _MetaRow(label: strings.l10n.files2, value: '$fileCount'),
-        _MetaRow(label: strings.l10n.folders, value: '$dirCount'),
-        _MetaRow(
-          label: strings.l10n.totalSize,
-          value: formatFileSize(totalBytes),
-        ),
+        _MetaRow(label: strings.fileCountColumn, value: '$fileCount'),
+        _MetaRow(label: strings.folders, value: '$dirCount'),
+        _MetaRow(label: strings.totalSize, value: formatFileSize(totalBytes)),
         const SizedBox(height: 16),
         if (selectedEntries.isNotEmpty && onBatchDownload != null)
           FilledButton.icon(
             onPressed: onBatchDownload,
             icon: const Icon(Icons.download_outlined, size: 16),
-            label: Text(strings.l10n.download2(selectedEntries.length)),
+            label: Text(strings.batchDownloadCount(selectedEntries.length)),
           ),
         if (canDelete && onBatchDelete != null) ...[
           const SizedBox(height: 8),
@@ -329,7 +314,7 @@ class DesktopInspectorPane extends ConsumerWidget {
             style: OutlinedButton.styleFrom(foregroundColor: scheme.error),
             onPressed: onBatchDelete,
             icon: const Icon(Icons.delete_outline, size: 16),
-            label: Text(strings.l10n.delete2(selectedEntries.length)),
+            label: Text(strings.batchDeleteCount(selectedEntries.length)),
           ),
         ],
       ],

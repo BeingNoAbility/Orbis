@@ -27,6 +27,8 @@ import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
 
+import 'package:orbis/features/preview/player_providers.dart';
+
 class _PreviewFakePlayerBackend implements PlayerBackend {
   final StreamController<PlaybackStatus> _controller =
       StreamController<PlaybackStatus>.broadcast();

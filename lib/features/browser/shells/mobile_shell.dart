@@ -4,7 +4,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
@@ -28,6 +28,7 @@ import 'package:orbis/features/settings/settings_page.dart';
 import 'package:orbis/features/transfers/offline_download_dialog.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Native Mobile shell (`< 1080dp` on Android / iOS / compact tablets):
 /// - True **Files Home** root inside the Files tab (Local Storage + Cloud Sites
@@ -362,8 +363,11 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   }
 
   Future<void> _refreshHomeCapacities() async {
-    ref.invalidate(localRootsProvider);
-    final roots = ref.read(localRootsProvider);
+    ref.invalidate(localRootsAsyncProvider);
+    final roots = await ref
+        .read(localRootsAsyncProvider.future)
+        .catchError((Object _) => ref.read(localRootsProvider));
+    if (!mounted) return;
     final isAndroid = ref.read(isAndroidHostProvider);
     final primaryPath = defaultRootPathForServer(
       serverId: kLocalServerId,
@@ -547,13 +551,13 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       return;
     }
     _lastBackAttempt = now;
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
           duration: const Duration(seconds: 2),
-          content: Text(strings.l10n.pressBackAgainToExit),
+          content: Text(strings.pressBackAgainToExit),
         ),
       );
   }
@@ -640,7 +644,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         _goToShellPage(targetPage);
       }
     });
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final state = ref.watch(browserProvider);
     final activeServerId = ref.watch(activeServerIdProvider);
     final isLocal = activeServerId == kLocalServerId;
@@ -707,7 +711,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(18),
                     ),
-                    tooltip: strings.l10n.createOrUpload,
+                    tooltip: strings.createOrUpload,
                     onPressed: () => unawaited(
                       showMobileQuickCreateSheet(
                         context: context,
@@ -819,7 +823,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 NavigationDestination(
                   icon: const Icon(Icons.star_outline_rounded),
                   selectedIcon: const Icon(Icons.star_rounded),
-                  label: strings.l10n.l10nLibrary,
+                  label: strings.l10nLibrary,
                 ),
                 NavigationDestination(
                   icon: Badge(
@@ -845,7 +849,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
   PreferredSizeWidget _buildAppBar(
     BuildContext context,
-    AppStrings strings,
+    AppLocalizations strings,
     BrowserState state,
     ServerConfig? activeServer,
     List<ServerConfig> servers, {
@@ -859,7 +863,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
           icon: const Icon(Icons.close_rounded),
         ),
         title: Text(
-          strings.l10n.selected(_selectedPaths.length),
+          strings.selected(_selectedPaths.length),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -900,7 +904,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         ),
         actions: [
           IconButton(
-            tooltip: strings.l10n.clearSearch,
+            tooltip: strings.clearSearch,
             onPressed: () {
               _searchController.clear();
               ref.read(browserProvider.notifier).clearSearch();
@@ -914,9 +918,9 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     if (_tabIndex != 0) {
       final theme = Theme.of(context);
       final title = switch (_tabIndex) {
-        1 => strings.libraryTitle,
+        1 => strings.libraryLabel,
         2 => strings.transfersTitle,
-        _ => strings.settingsTitle,
+        _ => strings.settings,
       };
       final List<Widget> tabActions;
       if (_tabIndex == 1) {
@@ -924,8 +928,8 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         tabActions = <Widget>[
           IconButton(
             tooltip: library.historyEnabled
-                ? (strings.l10n.pauseHistory)
-                : (strings.l10n.resumeHistory),
+                ? (strings.pauseHistory)
+                : (strings.resumeHistory),
             onPressed: () => ref
                 .read(libraryProvider.notifier)
                 .setHistoryEnabled(!library.historyEnabled),
@@ -938,7 +942,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
           ),
           if (library.history.isNotEmpty)
             IconButton(
-              tooltip: strings.l10n.clearHistoryTitle,
+              tooltip: strings.clearHistoryTitle,
               onPressed: () =>
                   ref.read(libraryProvider.notifier).clearHistory(),
               icon: const Icon(Icons.delete_sweep_outlined, size: 20),
@@ -969,7 +973,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               offlineTools.isNotEmpty &&
               perms.canOfflineDl)
             IconButton(
-              tooltip: strings.l10n.addCloudOfflineDownload,
+              tooltip: strings.addCloudOfflineDownload,
               onPressed: () => showOfflineDownloadDialog(
                 context: context,
                 ref: ref,
@@ -979,7 +983,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               icon: const Icon(Icons.add_link_rounded, size: 21),
             ),
           IconButton(
-            tooltip: strings.l10n.clearFinishedTasks,
+            tooltip: strings.clearFinishedTasks,
             onPressed: !isCloudOffline
                 ? (hasClearableLocal
                       ? () => ref
@@ -1100,7 +1104,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
           ),
           IconButton(
             key: _sortBtnKey,
-            tooltip: strings.l10n.sort,
+            tooltip: strings.sort,
             onPressed: () => unawaited(
               showMobileSortSheet(
                 context: context,
@@ -1119,7 +1123,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
   Widget _buildUnifiedShellPager(
     BuildContext context,
-    AppStrings strings,
+    AppLocalizations strings,
     BrowserState state,
     ServerConfig? activeServer,
     List<ServerConfig> servers, {
@@ -1245,7 +1249,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   }
 
   Widget _buildLibrarySubTabHeader(
-    AppStrings strings, {
+    AppLocalizations strings, {
     required int selectedSegment,
   }) {
     return Column(
@@ -1298,7 +1302,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   }
 
   Widget _buildTransfersSubTabHeader(
-    AppStrings strings, {
+    AppLocalizations strings, {
     required int selectedSegment,
   }) {
     return Column(
@@ -1325,15 +1329,15 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                         value: 0,
                         icon: Icons.swap_vert_rounded,
                         label: localCount > 0
-                            ? '${strings.l10n.local3} ($localCount)'
-                            : strings.l10n.local3,
+                            ? '${strings.localTransfersTab} ($localCount)'
+                            : strings.localTransfersTab,
                       ),
                       OrbisSegmentOption<int>(
                         value: 1,
                         icon: Icons.cloud_download_outlined,
                         label: offlineCount > 0
-                            ? '${strings.l10n.offline} ($offlineCount)'
-                            : strings.l10n.cloudOffline,
+                            ? '${strings.offline} ($offlineCount)'
+                            : strings.cloudOffline,
                       ),
                     ],
                     onChanged: (seg) => _goToShellPage(
@@ -1351,7 +1355,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   }
 
   Widget _buildFavoritesPage(
-    AppStrings strings,
+    AppLocalizations strings,
     List<ServerConfig> servers,
     double topInset,
   ) {
@@ -1367,7 +1371,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             servers: servers,
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
             compactLocalLabel: true,
-            emptyHint: strings.l10n.tapOnAnyFolderOr,
+            emptyHint: strings.tapOnAnyFolderOr,
             onTapFavorite: (fav) {
               _exitSearchIfActive(reload: false);
               setState(() {
@@ -1399,7 +1403,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
   }
 
   Widget _buildHistoryPage(
-    AppStrings strings,
+    AppLocalizations strings,
     List<ServerConfig> servers,
     double topInset,
   ) {
@@ -1415,7 +1419,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             servers: servers,
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
             compactLocalLabel: true,
-            pausedSubtitle: strings.l10n.reEnableHistoryRecordingFrom,
+            pausedSubtitle: strings.reEnableHistoryRecordingFrom,
             onTapItem: (item) {
               subRef
                   .read(activeServerIdProvider.notifier)
@@ -1430,7 +1434,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
   Widget _buildFilesTab(
     BuildContext context,
-    AppStrings strings,
+    AppLocalizations strings,
     BrowserState state,
     ServerConfig? activeServer,
     List<ServerConfig> servers, {
@@ -1471,6 +1475,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         if (state.errorMessage != null)
           BrowserErrorBanner(
             paneId: BrowserPaneId.primary,
+            error: state.error,
             rawError: state.errorMessage!,
             requiresPassword: state.requiresPassword,
             requires2fa: state.requires2fa,
@@ -1534,7 +1539,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
   Widget _buildBreadcrumbStrip(
     BuildContext context,
-    AppStrings strings,
+    AppLocalizations strings,
     BrowserState state,
   ) {
     final notifier = ref.read(browserProvider.notifier);
@@ -1546,7 +1551,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       currentPath: state.path,
       localRoots: roots,
       isAndroid: isAndroid,
-      isZh: strings.isZh,
+      l10n: strings,
     );
     final segments = crumbParts.relativeSegments;
     final scheme = Theme.of(context).colorScheme;
@@ -1638,8 +1643,8 @@ class _MobileShellState extends ConsumerState<MobileShell> {
               padding: const EdgeInsets.only(right: 4),
               child: IconButton(
                 tooltip: isCurrentDirFav
-                    ? (strings.l10n.removeFolderFromFavorites)
-                    : (strings.l10n.addFolderToFavorites),
+                    ? (strings.removeFolderFromFavorites)
+                    : (strings.addFolderToFavorites),
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 icon: Icon(
                   isCurrentDirFav
@@ -1674,7 +1679,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
   Widget _buildFileList(
     BuildContext context,
-    AppStrings strings,
+    AppLocalizations strings,
     BrowserState state,
   ) {
     final activeServerId = ref.watch(activeServerIdProvider);
@@ -1718,7 +1723,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                     : TextButton(
                         onPressed: () =>
                             ref.read(browserProvider.notifier).loadMore(),
-                        child: Text(strings.l10n.loadMore),
+                        child: Text(strings.loadMore),
                       ),
               ),
             );
@@ -1772,7 +1777,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                       )
                     : Builder(
                         builder: (btnCtx) => IconButton(
-                          tooltip: strings.l10n.more,
+                          tooltip: strings.more,
                           constraints: const BoxConstraints(
                             minWidth: 48,
                             minHeight: 48,
@@ -1805,7 +1810,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
   Widget _buildPosterGrid(
     BuildContext context,
-    AppStrings strings,
+    AppLocalizations strings,
     BrowserState state,
   ) {
     final activeServerId = ref.watch(activeServerIdProvider);
@@ -1845,7 +1850,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                       : TextButton(
                           onPressed: () =>
                               ref.read(browserProvider.notifier).loadMore(),
-                          child: Text(strings.l10n.loadMore),
+                          child: Text(strings.loadMore),
                         ),
                 );
               }
@@ -1965,7 +1970,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                               if (_selectedPaths.isEmpty)
                                 Builder(
                                   builder: (btnCtx) => IconButton(
-                                    tooltip: strings.l10n.actions,
+                                    tooltip: strings.actions,
                                     padding: EdgeInsets.zero,
                                     constraints: const BoxConstraints(
                                       minWidth: 44,
@@ -2014,7 +2019,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
   void _openEntrySheet(
     BuildContext context,
-    AppStrings strings,
+    AppLocalizations strings,
     FileEntry entry, {
     Offset? anchorPosition,
   }) {
@@ -2129,15 +2134,13 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                   container == null) {
                 return;
               }
-              final liveStrings = container.read(appStringsProvider);
+              final liveStrings = container.read(appLocalizationsProvider);
               final crossSite = srcServerId != dstServerId;
               final message = crossSite || outcome.queuedTasks > 0
-                  ? liveStrings.l10n.queuedItemSForTransfer(
-                      outcome.executedCount,
-                    )
+                  ? liveStrings.queuedItemSForTransfer(outcome.executedCount)
                   : isMove
-                  ? liveStrings.l10n.movedItemSHere(outcome.executedCount)
-                  : liveStrings.l10n.copiedItemSHere(outcome.executedCount);
+                  ? liveStrings.movedItemSHere(outcome.executedCount)
+                  : liveStrings.copiedItemSHere(outcome.executedCount);
               _showMobileActionSnackBar(
                 messenger: messenger,
                 container: container,
@@ -2174,7 +2177,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
   Future<void> _promptNewFolder(
     BuildContext context,
-    AppStrings strings,
+    AppLocalizations strings,
   ) async {
     final undoNotifier = ref.read(fileUndoProvider.notifier);
     final messenger = ScaffoldMessenger.maybeOf(context);
@@ -2195,11 +2198,11 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         folderName: created.folderName,
       );
       if (messenger == null || !messenger.mounted || container == null) return;
-      final liveStrings = container.read(appStringsProvider);
+      final liveStrings = container.read(appLocalizationsProvider);
       _showMobileActionSnackBar(
         messenger: messenger,
         container: container,
-        message: liveStrings.l10n.createdFolderToast(created.folderName),
+        message: liveStrings.createdFolderToast(created.folderName),
         undoAction: action,
       );
     } else {
@@ -2212,7 +2215,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
   Future<void> _promptRenameMobile(
     BuildContext context,
-    AppStrings strings,
+    AppLocalizations strings,
     FileEntry entry,
   ) async {
     final undoNotifier = ref.read(fileUndoProvider.notifier);
@@ -2229,18 +2232,18 @@ class _MobileShellState extends ConsumerState<MobileShell> {
       newName: renamed.newName,
     );
     if (messenger == null || !messenger.mounted || container == null) return;
-    final liveStrings = container.read(appStringsProvider);
+    final liveStrings = container.read(appLocalizationsProvider);
     _showMobileActionSnackBar(
       messenger: messenger,
       container: container,
-      message: liveStrings.l10n.renamedItemToast(renamed.newName),
+      message: liveStrings.renamedItemToast(renamed.newName),
       undoAction: action,
     );
   }
 
   Widget _buildAllFilesPermissionCard(
     BuildContext context,
-    AppStrings strings,
+    AppLocalizations strings,
     List<LocalRootEntry> roots,
   ) {
     final theme = Theme.of(context);
@@ -2273,7 +2276,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        strings.l10n.allFilesAccessRequired,
+                        strings.allFilesAccessRequired,
                         textAlign: TextAlign.center,
                         style: theme.textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w700,
@@ -2281,7 +2284,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        strings.l10n.grantFullLocalStorageAccess,
+                        strings.grantFullLocalStorageAccess,
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: scheme.onSurfaceVariant,
@@ -2312,7 +2315,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                           Icons.verified_user_outlined,
                           size: 18,
                         ),
-                        label: Text(strings.l10n.grantAllFilesAccess),
+                        label: Text(strings.grantAllFilesAccess),
                       ),
                     ],
                   ),
@@ -2327,7 +2330,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
   Future<void> _promptMoveMobile(
     BuildContext context,
-    AppStrings strings,
+    AppLocalizations strings,
     FileEntry entry, {
     bool isCopy = false,
   }) {
@@ -2367,19 +2370,19 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                 container == null) {
               return;
             }
-            final liveStrings = container.read(appStringsProvider);
+            final liveStrings = container.read(appLocalizationsProvider);
             final message = outcome.queuedTasks > 0
-                ? liveStrings.l10n.queuedTransferS(
+                ? liveStrings.queuedTransferS(
                     outcome.queuedTasks,
                     dstServerName,
                   )
                 : isMove
-                ? liveStrings.l10n.movedItemSTo(
+                ? liveStrings.movedItemSTo(
                     outcome.executedCount,
                     dstServerName,
                     dstDir,
                   )
-                : liveStrings.l10n.copiedItemSTo(
+                : liveStrings.copiedItemSTo(
                     outcome.executedCount,
                     dstServerName,
                     dstDir,
@@ -2396,7 +2399,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
   Future<void> _openExternallyMobile(
     BuildContext context,
-    AppStrings strings,
+    AppLocalizations strings,
     FileEntry entry,
   ) => BrowserEntryActions.openExternally(context, ref, entry);
 }

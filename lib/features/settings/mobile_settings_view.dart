@@ -16,6 +16,9 @@ import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/servers/config_sync_dialog.dart';
 import 'package:orbis/features/settings/settings_shared.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/core/l10n/locale_autonyms.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Mobile-dedicated Settings view (Android / iOS):
 /// - Zero bottom-sheet option popups: every multi-choice setting expands cleanly
@@ -34,7 +37,7 @@ class MobileSettingsView extends ConsumerWidget {
     final settings = ref.watch(appSettingsProvider);
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
     final appVersion = ref.watch(appVersionLabelProvider);
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final vault = ref.watch(secretStoreProvider);
     final isMedia3Only = capabilities.supportsMedia3Engine;
     final subCodepage = ref.watch(subtitleCodepageProvider);
@@ -72,15 +75,15 @@ class MobileSettingsView extends ConsumerWidget {
               icon: Icons.translate_rounded,
               title: strings.languageLabel,
               currentLabel: switch (settings.languagePreference) {
-                AppLanguagePreference.system => strings.languageSystem,
-                AppLanguagePreference.zh => '简体中文',
-                AppLanguagePreference.en => 'English',
+                AppLanguagePreference.system => strings.themeSystem,
+                AppLanguagePreference.zh => LocaleAutonyms.zh,
+                AppLanguagePreference.en => LocaleAutonyms.en,
               },
               selectedValue: settings.languagePreference,
               options: <(AppLanguagePreference, String, String?)>[
-                (AppLanguagePreference.system, strings.languageSystem, null),
-                (AppLanguagePreference.zh, '简体中文', null),
-                (AppLanguagePreference.en, 'English', null),
+                (AppLanguagePreference.system, strings.themeSystem, null),
+                (AppLanguagePreference.zh, LocaleAutonyms.zh, null),
+                (AppLanguagePreference.en, LocaleAutonyms.en, null),
               ],
               onSelected: settingsNotifier.setLanguagePreference,
             ),
@@ -104,34 +107,33 @@ class MobileSettingsView extends ConsumerWidget {
 
         // 2. Browsing
         SettingsGroupCard(
-          title: strings.l10n.browsing,
+          title: strings.browsing,
           children: [
             InlineAccordionSelector<StartupLocationMode>(
               icon: Icons.home_outlined,
-              title: strings.l10n.startupLocationTitle,
+              title: strings.startupLocationTitle,
               currentLabel: switch (settings.startupLocationMode) {
-                StartupLocationMode.home => strings.l10n.startupModeHome,
+                StartupLocationMode.home => strings.startupModeHome,
                 StartupLocationMode.lastVisited =>
-                  strings.l10n.startupModeLastVisited,
-                StartupLocationMode.specific =>
-                  strings.l10n.startupModeSpecific,
+                  strings.startupModeLastVisited,
+                StartupLocationMode.specific => strings.startupModeSpecific,
               },
               selectedValue: settings.startupLocationMode,
               options: <(StartupLocationMode, String, String?)>[
                 (
                   StartupLocationMode.home,
-                  strings.l10n.startupModeHome,
-                  strings.l10n.startupModeHomeDesc,
+                  strings.startupModeHome,
+                  strings.startupModeHomeDesc,
                 ),
                 (
                   StartupLocationMode.lastVisited,
-                  strings.l10n.startupModeLastVisited,
-                  strings.l10n.startupModeLastVisitedDesc,
+                  strings.startupModeLastVisited,
+                  strings.startupModeLastVisitedDesc,
                 ),
                 (
                   StartupLocationMode.specific,
-                  strings.l10n.startupModeSpecific,
-                  strings.l10n.startupModeSpecificDesc,
+                  strings.startupModeSpecific,
+                  strings.startupModeSpecificDesc,
                 ),
               ],
               onSelected: (mode) {
@@ -148,16 +150,16 @@ class MobileSettingsView extends ConsumerWidget {
               const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.my_location_rounded),
-                title: Text(strings.l10n.startupTargetLabel),
+                title: Text(strings.startupTargetLabel),
                 subtitle: Text(
-                  _startupTargetSummary(ref, settings, strings.isZh),
+                  _startupTargetSummary(ref, settings, strings),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
                 trailing: TextButton(
                   onPressed: () =>
                       unawaited(_pickStartupLocation(context, ref)),
-                  child: Text(strings.l10n.change),
+                  child: Text(strings.change),
                 ),
                 onTap: () => unawaited(_pickStartupLocation(context, ref)),
               ),
@@ -192,16 +194,16 @@ class MobileSettingsView extends ConsumerWidget {
           children: [
             InlineAccordionSelector<int>(
               icon: Icons.fast_forward_rounded,
-              title: strings.l10n.seekForwardBackStep,
+              title: strings.seekForwardBackStep,
               currentLabel: '${settings.playerSeekSeconds}s',
               selectedValue: settings.playerSeekSeconds,
               options: <(int, String, String?)>[
-                (5, strings.l10n.msg5s, null),
-                (10, strings.l10n.msg10sDefault, null),
-                (15, strings.l10n.msg15s, null),
-                (30, strings.l10n.msg30s, null),
-                (60, strings.l10n.msg60s, null),
-                (-1, strings.l10n.custom, null),
+                (5, strings.msg5s, null),
+                (10, strings.msg10sDefault, null),
+                (15, strings.msg15s, null),
+                (30, strings.msg30s, null),
+                (60, strings.msg60s, null),
+                (-1, strings.custom, null),
               ],
               onSelected: (v) {
                 if (v < 0) {
@@ -228,8 +230,8 @@ class MobileSettingsView extends ConsumerWidget {
                   : settings.hwdecMode,
               options: isMedia3Only
                   ? <(HwdecMode, String, String?)>[
-                      (HwdecMode.autoSafe, strings.l10n.media3HwdecAuto, null),
-                      (HwdecMode.disabled, strings.l10n.media3HwdecSw, null),
+                      (HwdecMode.autoSafe, strings.media3HwdecAuto, null),
+                      (HwdecMode.disabled, strings.media3HwdecSw, null),
                     ]
                   : HwdecMode.values
                         .map((m) => (m, hwdecModeLabel(m, strings), null))
@@ -241,7 +243,7 @@ class MobileSettingsView extends ConsumerWidget {
               InlineAccordionSelector<double>(
                 icon: Icons.format_size_outlined,
                 title: strings.subtitleScaleTitle,
-                subtitle: strings.l10n.androidSubtitlesAutoHint,
+                subtitle: strings.androidSubtitlesAutoHint,
                 currentLabel: '${(settings.subtitleScale * 100).round()}%',
                 selectedValue: settings.subtitleScale,
                 options: const <(double, String, String?)>[
@@ -284,14 +286,14 @@ class MobileSettingsView extends ConsumerWidget {
                 icon: Icons.font_download_outlined,
                 title: strings.subtitleFontTitle,
                 currentLabel: subFont.isEmpty
-                    ? (strings.l10n.systemDefault)
+                    ? (strings.systemDefault)
                     : subFont,
                 selectedValue: subFont,
                 options: <(String, String, String?)>[
                   ('Noto Sans CJK SC', 'Noto Sans CJK SC', null),
                   ('Source Han Sans SC', 'Source Han Sans SC', null),
                   ('PingFang SC', 'PingFang SC', null),
-                  ('', strings.l10n.systemDefault, null),
+                  ('', strings.systemDefault, null),
                 ],
                 onSelected: (v) =>
                     ref.read(subtitleFontProvider.notifier).select(v),
@@ -303,11 +305,11 @@ class MobileSettingsView extends ConsumerWidget {
 
         // 3.5 Player Touch Gestures
         SettingsGroupCard(
-          title: strings.l10n.playerGestures,
+          title: strings.playerGestures,
           children: [
             InlineAccordionSelector<PlayerVerticalSwipeAction>(
               icon: Icons.brightness_6_outlined,
-              title: strings.l10n.leftVerticalSwipe,
+              title: strings.leftVerticalSwipe,
               currentLabel: verticalSwipeActionLabel(
                 settings.playerLeftSwipeAction,
                 strings,
@@ -321,7 +323,7 @@ class MobileSettingsView extends ConsumerWidget {
             const Divider(height: 1),
             InlineAccordionSelector<PlayerVerticalSwipeAction>(
               icon: Icons.volume_up_outlined,
-              title: strings.l10n.rightVerticalSwipe,
+              title: strings.rightVerticalSwipe,
               currentLabel: verticalSwipeActionLabel(
                 settings.playerRightSwipeAction,
                 strings,
@@ -336,14 +338,12 @@ class MobileSettingsView extends ConsumerWidget {
             SwitchListTile(
               secondary: const Icon(Icons.touch_app_outlined),
               title: Text(
-                strings.l10n.doubleTapSidesToSeek,
+                strings.doubleTapSidesToSeek,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
               subtitle: Text(
-                strings.l10n.doubleTapLeftRightThird(
-                  settings.playerSeekSeconds,
-                ),
+                strings.doubleTapLeftRightThird(settings.playerSeekSeconds),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -353,7 +353,7 @@ class MobileSettingsView extends ConsumerWidget {
             const Divider(height: 1),
             InlineAccordionSelector<double>(
               icon: Icons.speed_rounded,
-              title: strings.l10n.longPressSpeedBoost,
+              title: strings.longPressSpeedBoost,
               currentLabel: '${settings.playerLongPressRate}x',
               selectedValue: settings.playerLongPressRate,
               options: const <(double, String, String?)>[
@@ -371,7 +371,7 @@ class MobileSettingsView extends ConsumerWidget {
         // 4. Collapsible Advanced Playback & Audio
         CollapsibleSettingsCard(
           icon: Icons.tune_rounded,
-          title: strings.l10n.advancedPlaybackTuning,
+          title: strings.advancedPlaybackTuning,
           subtitle: isMedia3Only
               ? 'Media3 · ${settings.playerBufferMb.clamp(16, 48)} MB · HDR ${androidHdrToneMappingLabel(settings.hdrToneMapping, strings)}'
               : '${videoQualityLabel(settings.videoQualityProfile, strings)} · HDR ${hdrToneMappingLabel(settings.hdrToneMapping, strings)} · ${settings.playerBufferMb} MB',
@@ -394,12 +394,12 @@ class MobileSettingsView extends ConsumerWidget {
               SwitchListTile(
                 secondary: const Icon(Icons.open_in_new_rounded),
                 title: Text(
-                  strings.l10n.externalPlayerSyncProgressTitle,
+                  strings.externalPlayerSyncProgressTitle,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
                 subtitle: Text(
-                  strings.l10n.externalPlayerSyncProgressSubtitle,
+                  strings.externalPlayerSyncProgressSubtitle,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -453,7 +453,7 @@ class MobileSettingsView extends ConsumerWidget {
               leading: const Icon(Icons.vpn_key_outlined),
               title: Text(strings.credentialStorageTitle),
               subtitle: Text(
-                vault.localizedBackendLabel(isZh: strings.isZh),
+                vault.localizedBackendLabel(strings),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -461,14 +461,14 @@ class MobileSettingsView extends ConsumerWidget {
             const Divider(height: 1),
             ListTile(
               leading: const Icon(Icons.sync_alt_rounded),
-              title: Text(strings.l10n.crossDeviceConfigSync2),
+              title: Text(strings.crossDeviceConfigSyncDetail),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => showConfigSyncDialog(context),
             ),
             const Divider(height: 1),
             ListTile(
               leading: const Icon(Icons.auto_awesome_outlined),
-              title: Text(strings.l10n.runSetupWizardAgain),
+              title: Text(strings.runSetupWizardAgain),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => context.push('/onboarding'),
             ),
@@ -498,12 +498,11 @@ class MobileSettingsView extends ConsumerWidget {
   static String _startupTargetSummary(
     WidgetRef ref,
     AppSettingsState settings,
-    bool isZh,
+    AppLocalizations strings,
   ) {
-    final strings = ref.watch(appStringsProvider);
     final serverId = settings.startupServerId;
     if (serverId == null || serverId.isEmpty) {
-      return strings.l10n.startupTargetNotSet;
+      return strings.startupTargetNotSet;
     }
     if (serverId == kLocalServerId) {
       final roots = ref.watch(localRootsProvider);
@@ -513,27 +512,27 @@ class MobileSettingsView extends ConsumerWidget {
         currentPath: settings.startupPath,
         localRoots: roots,
         isAndroid: isAndroid,
-        isZh: isZh,
+        l10n: strings,
       );
       final rootLabel =
           crumb.rootLabel ??
           (roots.isNotEmpty
-              ? localRootLabel(roots.first, isZh: isZh)
-              : strings.l10n.localStorage);
+              ? localRootLabel(roots.first, strings)
+              : strings.localStorage);
       if (crumb.relativeSegments.isEmpty) return rootLabel;
       return '$rootLabel · /${crumb.relativeSegments.join('/')}';
     }
     final servers =
         ref.watch(serverListProvider).value ?? const <ServerConfig>[];
     final match = servers.where((s) => s.id == serverId).firstOrNull;
-    if (match == null) return strings.l10n.startupTargetNotSet;
+    if (match == null) return strings.startupTargetNotSet;
     return settings.startupPath == '/'
         ? match.name
         : '${match.name} · ${settings.startupPath}';
   }
 
   Future<void> _pickStartupLocation(BuildContext context, WidgetRef ref) async {
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final settings = ref.read(appSettingsProvider);
     final roots = ref.read(localRootsProvider);
     final isAndroid = ref.read(isAndroidHostProvider);
@@ -552,7 +551,7 @@ class MobileSettingsView extends ConsumerWidget {
       currentPath: initialPath,
       isMove: false,
       pickAnyLocation: true,
-      titleOverride: strings.l10n.chooseStartupLocation,
+      titleOverride: strings.chooseStartupLocation,
       confirmLabelOverride: strings.ok,
     );
     if (picked == null) return;

@@ -13,6 +13,7 @@ import 'package:orbis/features/preview/http_reader.dart';
 import 'package:orbis/features/preview/markdown_document.dart';
 import 'package:orbis/features/preview/markdown_preview_view.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Maximum number of bytes read for a text preview (keeps huge logs off the heap).
 const int maxTextPreviewBytes = 256 * 1024;
@@ -519,7 +520,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
       setState(
-        () => _error = ref.read(appStringsProvider).l10n.noServerSelectedError,
+        () => _error = ref.read(appLocalizationsProvider).noServerSelectedError,
       );
       _scheduleTvSync();
       return;
@@ -613,7 +614,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
     if (trimmed.isEmpty || trimmed.startsWith('#')) {
       return;
     }
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final serverId =
         _effectiveServerId ??
         widget.serverId ??
@@ -639,9 +640,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
           if (!mounted) return;
           ScaffoldMessenger.of(context)
             ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(content: Text(strings.l10n.markdownLinkCopied)),
-            );
+            ..showSnackBar(SnackBar(content: Text(strings.markdownLinkCopied)));
         }
       case MarkdownTargetKind.localOrRemoteRelative:
         final targetPath = resolved.virtualPath!;
@@ -651,7 +650,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
           ..hideCurrentSnackBar()
           ..showSnackBar(
             SnackBar(
-              content: Text('${strings.l10n.markdownLinkCopied}: $targetPath'),
+              content: Text('${strings.markdownLinkCopied}: $targetPath'),
             ),
           );
       case MarkdownTargetKind.blocked:
@@ -659,14 +658,14 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
-            SnackBar(content: Text(strings.l10n.markdownUnsafeLinkBlocked)),
+            SnackBar(content: Text(strings.markdownUnsafeLinkBlocked)),
           );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final isTv =
         const bool.fromEnvironment('ORBIS_FORCE_TV') ||
         ref.watch(nativeAndroidTvProvider) ||
@@ -744,7 +743,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
             if (_truncated)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Center(child: Text(strings.l10n.truncatedTo256Kb)),
+                child: Center(child: Text(strings.truncatedTo256Kb)),
               ),
             if (showMarkdownToggle)
               if (isTv)
@@ -766,8 +765,8 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
                       borderColor: Colors.transparent,
                       focusedBorderColor: AppTheme.focusRing,
                       tooltip: _renderMarkdown
-                          ? strings.l10n.markdownSourceView
-                          : strings.l10n.markdownRenderedView,
+                          ? strings.markdownSourceView
+                          : strings.markdownRenderedView,
                       clampUp: true,
                       clampLeft: true,
                       clampRight: true,
@@ -798,8 +797,8 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
                 IconButton(
                   key: const ValueKey<String>('markdown-mode-toggle'),
                   tooltip: _renderMarkdown
-                      ? strings.l10n.markdownSourceView
-                      : strings.l10n.markdownRenderedView,
+                      ? strings.markdownSourceView
+                      : strings.markdownRenderedView,
                   onPressed: _toggleMarkdownMode,
                   icon: Icon(
                     _renderMarkdown
@@ -862,7 +861,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
   }
 
   Widget _buildBody(BuildContext context, {required bool isTv}) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     if (_error != null) {
       return Center(
         child: Padding(
@@ -913,7 +912,7 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
         resolvePassthroughUrl: (virtualPath) {
           if (effectiveServerId == null) {
             return Future<String>.error(
-              StateError(strings.l10n.noServerSelectedError),
+              StateError(strings.noServerSelectedError),
             );
           }
           return ref

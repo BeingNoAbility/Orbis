@@ -10,7 +10,6 @@ import 'package:orbis/features/settings/settings_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
@@ -21,6 +20,9 @@ import 'package:orbis/features/preview/media_player_page.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 
 import 'fakes/fake_core_repository.dart';
+
+import 'package:orbis/features/preview/player_providers.dart';
+import 'package:orbis/core/security/secret_store.dart';
 
 class _SimplePlayerBackend implements PlayerBackend {
   final StreamController<PlaybackStatus> _c =
@@ -95,12 +97,12 @@ void main() {
     );
     final s0 = c1.read(appSettingsProvider);
     expect(
-      s0.resolveLanguage(systemLocale: const Locale('zh', 'CN')),
-      AppLanguage.zh,
+      s0.resolveLocale(systemLocale: const Locale('zh', 'CN')),
+      const Locale('zh'),
     );
     expect(
-      s0.resolveLanguage(systemLocale: const Locale('en', 'US')),
-      AppLanguage.en,
+      s0.resolveLocale(systemLocale: const Locale('en', 'US')),
+      const Locale('en'),
     );
 
     final n1 = c1.read(appSettingsProvider.notifier);
@@ -134,6 +136,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           playerBackendFactoryProvider.overrideWithValue(() => backend),
         ],
@@ -191,6 +194,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
         ],
       );

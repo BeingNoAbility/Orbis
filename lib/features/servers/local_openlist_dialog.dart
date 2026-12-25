@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 import 'dart:convert';
 
@@ -9,7 +9,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
-import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/local_openlist_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
@@ -19,6 +18,7 @@ import 'package:orbis/features/servers/config_sync_service.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Desktop frosted management console for the on-demand Local OpenList Sidecar.
 ///
@@ -83,7 +83,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
   }
 
   Future<void> _openWebUi(String baseUrl) async {
-    final zh = ref.read(appStringsProvider).isZh;
+    final l10n = ref.read(appLocalizationsProvider);
     final uri = Uri.tryParse(
       '${baseUrl.replaceAll(RegExp(r'/+$'), '')}/@manage',
     );
@@ -92,13 +92,13 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
     if (!mounted) return;
     if (!ok) {
       setState(() {
-        _notice = AppStrings.l10nFor(zh).couldNotLaunchBrowserOpen(uri);
+        _notice = l10n.couldNotLaunchBrowserOpen(uri.toString());
       });
     }
   }
 
   Future<void> _copyAdminPassword() async {
-    final zh = ref.read(appStringsProvider).isZh;
+    final l10n = ref.read(appLocalizationsProvider);
     final pwd =
         await ref
             .read(localOpenListProvider.notifier)
@@ -107,7 +107,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
     if (!mounted) return;
     if (pwd == null || pwd.isEmpty) {
       setState(() {
-        _notice = AppStrings.l10nFor(zh).noSavedAdminPasswordYet;
+        _notice = l10n.noSavedAdminPasswordYet;
       });
       return;
     }
@@ -115,12 +115,12 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
     if (!mounted) return;
     setState(() {
       _cachedAdminPassword = pwd;
-      _notice = AppStrings.l10nFor(zh).copiedAdminPasswordUsernameAdmin;
+      _notice = l10n.copiedAdminPasswordUsernameAdmin;
     });
   }
 
   String _buildLanSyncQrPayload(LocalOpenListStatus status) {
-    final zh = ref.read(appStringsProvider).isZh;
+    final l10n = ref.read(appLocalizationsProvider);
     final pwd = _qrIncludePassword ? (_cachedAdminPassword ?? '') : '';
     final payload = <String, Object?>{
       'format': kOrbisSyncFormat,
@@ -129,7 +129,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
       'includePasswords': _qrIncludePassword && pwd.isNotEmpty,
       'servers': <Map<String, Object?>>[
         <String, Object?>{
-          'name': AppStrings.l10nFor(zh).localOpenlistLan,
+          'name': l10n.localOpenlistLan,
           'serverType': ServerType.openList.name,
           'baseUrl': status.lanUrl,
           'username': 'admin',
@@ -144,9 +144,9 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
   }
 
   Future<void> _pickAndImportBinary() async {
-    final zh = ref.read(appStringsProvider).isZh;
+    final l10n = ref.read(appLocalizationsProvider);
     final path = await NativeFileBridge.pickOpenFilePath(
-      title: AppStrings.l10nFor(zh).selectOpenlistBinaryOrRelease,
+      title: l10n.selectOpenlistBinaryOrRelease,
     );
     if (path == null || !mounted) return;
     final ok = await ref
@@ -155,17 +155,17 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
     if (!mounted) return;
     if (ok) {
       setState(() {
-        _notice = AppStrings.l10nFor(zh).importedOpenlistBinaryClickStart;
+        _notice = l10n.importedOpenlistBinaryClickStart;
       });
     }
   }
 
   Future<void> _connectExisting5244() async {
-    final zh = ref.read(appStringsProvider).isZh;
+    final l10n = ref.read(appLocalizationsProvider);
     final now = DateTime.now().millisecondsSinceEpoch;
     final draft = ServerConfig(
       id: '',
-      name: AppStrings.l10nFor(zh).localOpenlist5244,
+      name: l10n.localOpenlist5244,
       serverType: ServerType.openList,
       baseUrl: 'http://127.0.0.1:5244',
       username: 'admin',
@@ -184,43 +184,43 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
 
   (String, Color, IconData) _phaseBadge(
     SidecarPhase phase,
-    bool zh,
+    AppLocalizations l10n,
     Brightness brightness,
   ) {
     final isDark = brightness == Brightness.dark;
     return switch (phase) {
       SidecarPhase.running => (
-        AppStrings.l10nFor(zh).running,
+        l10n.running,
         isDark ? const Color(0xFF34D399) : const Color(0xFF065F46),
         Icons.check_circle_rounded,
       ),
       SidecarPhase.starting => (
-        AppStrings.l10nFor(zh).starting,
+        l10n.starting,
         isDark ? const Color(0xFFFBBF24) : const Color(0xFF92400E),
         Icons.hourglass_top_rounded,
       ),
       SidecarPhase.downloading => (
-        AppStrings.l10nFor(zh).downloading,
+        l10n.downloading,
         isDark ? const Color(0xFF60A5FA) : const Color(0xFF1D4ED8),
         Icons.downloading_rounded,
       ),
       SidecarPhase.extracting => (
-        AppStrings.l10nFor(zh).extracting,
+        l10n.extracting,
         isDark ? const Color(0xFF22D3EE) : const Color(0xFF155E75),
         Icons.unarchive_outlined,
       ),
       SidecarPhase.stopped => (
-        AppStrings.l10nFor(zh).stopped,
+        l10n.stopped,
         isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
         Icons.pause_circle_outline_rounded,
       ),
       SidecarPhase.error => (
-        AppStrings.l10nFor(zh).error,
+        l10n.error,
         isDark ? const Color(0xFFF87171) : const Color(0xFFB91C1C),
         Icons.error_outline_rounded,
       ),
       SidecarPhase.notInstalled => (
-        AppStrings.l10nFor(zh).notInstalled,
+        l10n.notInstalled,
         isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
         Icons.cloud_download_outlined,
       ),
@@ -230,7 +230,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
   Future<void> _toggleQrIncludePassword(
     bool next,
     LocalOpenListNotifier notifier,
-    AppStrings strings,
+    AppLocalizations strings,
   ) async {
     if (next &&
         (_cachedAdminPassword == null || _cachedAdminPassword!.isEmpty)) {
@@ -239,7 +239,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
       if (fetched == null || fetched.isEmpty) {
         setState(() {
           _qrIncludePassword = false;
-          _notice = strings.l10n.noSavedAdminPasswordHint;
+          _notice = strings.noSavedAdminPasswordHint;
         });
         return;
       }
@@ -255,8 +255,8 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final strings = ref.watch(appStringsProvider);
-    final zh = strings.isZh;
+    final strings = ref.watch(appLocalizationsProvider);
+    final l10n = strings;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final sidecar = ref.watch(localOpenListProvider);
@@ -271,7 +271,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
 
     final (phaseLabel, phaseColor, phaseIcon) = _phaseBadge(
       status.phase,
-      zh,
+      l10n,
       theme.brightness,
     );
     final downloadFrac =
@@ -299,14 +299,14 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  AppStrings.l10nFor(zh).localCloudAggregationServiceOpenlist,
+                  l10n.localCloudAggregationServiceOpenlist,
                   style: const TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
                 Text(
-                  AppStrings.l10nFor(zh).optionalServiceMount40Cloud,
+                  l10n.optionalServiceMount40Cloud,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
@@ -389,12 +389,10 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                       const SizedBox(height: 6),
                       Text(
                         status.phase == SidecarPhase.extracting
-                            ? (AppStrings.l10nFor(zh)
-                                  .verifyingMd5AndExtractingOpenlist)
+                            ? (l10n.verifyingMd5AndExtractingOpenlist)
                             : status.downloadTotalBytes > 0
                             ? '${formatFileSize(status.downloadDoneBytes)} / ${formatFileSize(status.downloadTotalBytes)} (${((downloadFrac ?? 0) * 100).round()}%)'
-                            : (AppStrings.l10nFor(zh)
-                                  .connectingToGithubReleases),
+                            : (l10n.connectingToGithubReleases),
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
@@ -448,14 +446,14 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          AppStrings.l10nFor(zh).detectedAnExistingOpenlistOn,
+                          l10n.detectedAnExistingOpenlistOn,
                           style: theme.textTheme.bodySmall,
                         ),
                       ),
                       const SizedBox(width: 8),
                       TextButton(
                         onPressed: _connectExisting5244,
-                        child: Text(AppStrings.l10nFor(zh).connect5244),
+                        child: Text(l10n.connect5244),
                       ),
                     ],
                   ),
@@ -484,19 +482,19 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                 if (mounted) {
                                   setState(() {
                                     _cachedAdminPassword = pwd;
-                                    _notice = AppStrings.l10nFor(zh)
-                                        .localOpenlistStartedConnectedOpen;
+                                    _notice =
+                                        l10n.localOpenlistStartedConnectedOpen;
                                   });
                                 }
                               }
                             },
                       icon: const Icon(Icons.rocket_launch_rounded, size: 18),
-                      label: Text(AppStrings.l10nFor(zh).downloadStart),
+                      label: Text(l10n.downloadStart),
                     ),
                     OutlinedButton.icon(
                       onPressed: sidecar.busy ? null : _pickAndImportBinary,
                       icon: const Icon(Icons.folder_open_rounded, size: 18),
-                      label: Text(AppStrings.l10nFor(zh).importBinary),
+                      label: Text(l10n.importBinary),
                     ),
                   ] else if (!sidecar.isRunning) ...[
                     FilledButton.icon(
@@ -514,23 +512,23 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                               }
                             },
                       icon: const Icon(Icons.play_arrow_rounded, size: 19),
-                      label: Text(AppStrings.l10nFor(zh).startEngine),
+                      label: Text(l10n.startEngine),
                     ),
                     OutlinedButton.icon(
                       onPressed: sidecar.busy ? null : _pickAndImportBinary,
                       icon: const Icon(Icons.upload_file_rounded, size: 17),
-                      label: Text(AppStrings.l10nFor(zh).replaceBinary),
+                      label: Text(l10n.replaceBinary),
                     ),
                   ] else ...[
                     FilledButton.icon(
                       onPressed: () => _openWebUi(status.localUrl),
                       icon: const Icon(Icons.open_in_browser_rounded, size: 18),
-                      label: Text(AppStrings.l10nFor(zh).openWebuiAdmin),
+                      label: Text(l10n.openWebuiAdmin),
                     ),
                     FilledButton.tonalIcon(
                       onPressed: _copyAdminPassword,
                       icon: const Icon(Icons.key_rounded, size: 17),
-                      label: Text(AppStrings.l10nFor(zh).copyAdminPassword),
+                      label: Text(l10n.copyAdminPassword),
                     ),
                     OutlinedButton.icon(
                       onPressed: () {
@@ -546,17 +544,17 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                         Navigator.of(context).pop(true);
                       },
                       icon: const Icon(Icons.folder_open_rounded, size: 17),
-                      label: Text(AppStrings.l10nFor(zh).browseNow),
+                      label: Text(l10n.browseNow),
                     ),
                     OutlinedButton.icon(
                       onPressed: sidecar.busy ? null : notifier.restart,
                       icon: const Icon(Icons.refresh_rounded, size: 17),
-                      label: Text(AppStrings.l10nFor(zh).restart),
+                      label: Text(l10n.restart),
                     ),
                     TextButton.icon(
                       onPressed: sidecar.busy ? null : notifier.stop,
                       icon: const Icon(Icons.stop_circle_outlined, size: 17),
-                      label: Text(AppStrings.l10nFor(zh).stop),
+                      label: Text(l10n.stop),
                     ),
                   ],
                 ],
@@ -571,7 +569,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                     borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                   ),
                   child: Text(
-                    AppStrings.l10nFor(zh).quickGuideSignInTo,
+                    l10n.quickGuideSignInTo,
                     style: theme.textTheme.bodySmall?.copyWith(height: 1.45),
                   ),
                 ),
@@ -593,7 +591,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        AppStrings.l10nFor(zh).localListeningPort,
+                        l10n.localListeningPort,
                         style: theme.textTheme.bodyMedium?.copyWith(
                           fontWeight: FontWeight.w600,
                         ),
@@ -602,7 +600,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                     SizedBox(
                       width: 96,
                       child: Semantics(
-                        label: AppStrings.l10nFor(zh).localListeningPort,
+                        label: l10n.localListeningPort,
                         textField: true,
                         child: TextField(
                           controller: _portCtrl,
@@ -630,8 +628,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                   parsed < 1024 ||
                                   parsed > 65000) {
                                 setState(() {
-                                  _notice = AppStrings.l10nFor(zh)
-                                      .enterAValidPortBetween;
+                                  _notice = l10n.enterAValidPortBetween;
                                 });
                                 return;
                               }
@@ -647,7 +644,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                 }
                               });
                             },
-                      child: Text(AppStrings.l10nFor(zh).apply),
+                      child: Text(l10n.apply),
                     ),
                   ],
                 ),
@@ -655,10 +652,8 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 secondary: const Icon(Icons.power_settings_new_rounded),
-                title: Text(AppStrings.l10nFor(zh).autoStartWithOrbis),
-                subtitle: Text(
-                  AppStrings.l10nFor(zh).startsSilentlyOnDesktopLaunch,
-                ),
+                title: Text(l10n.autoStartWithOrbis),
+                subtitle: Text(l10n.startsSilentlyOnDesktopLaunch),
                 value: status.autoStart,
                 onChanged: sidecar.busy
                     ? null
@@ -667,8 +662,8 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 secondary: const Icon(Icons.wifi_tethering_rounded),
-                title: Text(AppStrings.l10nFor(zh).allowLanAccessShareTo),
-                subtitle: Text(AppStrings.l10nFor(zh).binds0000),
+                title: Text(l10n.allowLanAccessShareTo),
+                subtitle: Text(l10n.binds0000),
                 value: status.bindLan,
                 onChanged: sidecar.busy
                     ? null
@@ -700,7 +695,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              AppStrings.l10nFor(zh).lanQuickConnectQr,
+                              l10n.lanQuickConnectQr,
                               style: theme.textTheme.titleSmall?.copyWith(
                                 fontWeight: FontWeight.w700,
                               ),
@@ -715,7 +710,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              AppStrings.l10nFor(zh).scanViaConfigSyncImport,
+                              l10n.scanViaConfigSyncImport,
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: scheme.onSurfaceVariant,
                                 fontSize: 12,
@@ -747,8 +742,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                     ),
                                     Expanded(
                                       child: Text(
-                                        AppStrings.l10nFor(zh)
-                                            .includeAdminPasswordInQr,
+                                        l10n.includeAdminPasswordInQr,
                                         style: theme.textTheme.labelSmall,
                                       ),
                                     ),
@@ -763,13 +757,12 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                 );
                                 if (mounted) {
                                   setState(() {
-                                    _notice = AppStrings.l10nFor(zh)
-                                        .copiedLanUrl(status.lanUrl);
+                                    _notice = l10n.copiedLanUrl(status.lanUrl);
                                   });
                                 }
                               },
                               icon: const Icon(Icons.copy_rounded, size: 15),
-                              label: Text(AppStrings.l10nFor(zh).copyLanUrl),
+                              label: Text(l10n.copyLanUrl),
                             ),
                           ],
                         ),
@@ -788,7 +781,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                   tilePadding: EdgeInsets.zero,
                   leading: const Icon(Icons.tune_rounded, size: 19),
                   title: Text(
-                    AppStrings.l10nFor(zh).advancedMirrorUpdateLogsUninstall,
+                    l10n.advancedMirrorUpdateLogsUninstall,
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -801,8 +794,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                             controller: _mirrorCtrl,
                             decoration: InputDecoration(
                               isDense: true,
-                              labelText: AppStrings.l10nFor(zh)
-                                  .customGithubMirrorPrefixOptional,
+                              labelText: l10n.customGithubMirrorPrefixOptional,
                               hintText: 'https://your-mirror.example/',
                             ),
                           ),
@@ -816,7 +808,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                     mirrorPrefix: _mirrorCtrl.text.trim(),
                                   ),
                                 ),
-                          child: Text(AppStrings.l10nFor(zh).save),
+                          child: Text(l10n.save),
                         ),
                       ],
                     ),
@@ -837,14 +829,12 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                             Icons.system_update_alt_rounded,
                             size: 16,
                           ),
-                          label: Text(
-                            AppStrings.l10nFor(zh).downloadUpdateCore,
-                          ),
+                          label: Text(l10n.downloadUpdateCore),
                         ),
                         OutlinedButton.icon(
                           onPressed: sidecar.busy ? null : _pickAndImportBinary,
                           icon: const Icon(Icons.folder_open_rounded, size: 16),
-                          label: Text(AppStrings.l10nFor(zh).importLocalBinary),
+                          label: Text(l10n.importLocalBinary),
                         ),
                         if (status.installed)
                           OutlinedButton.icon(
@@ -860,8 +850,8 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                     if (mounted) {
                                       setState(() {
                                         _cachedAdminPassword = pwd;
-                                        _notice = AppStrings.l10nFor(zh)
-                                            .adminPasswordResetSyncedTo;
+                                        _notice =
+                                            l10n.adminPasswordResetSyncedTo;
                                       });
                                     }
                                   },
@@ -869,9 +859,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                               Icons.lock_reset_rounded,
                               size: 16,
                             ),
-                            label: Text(
-                              AppStrings.l10nFor(zh).resetAdminPassword,
-                            ),
+                            label: Text(l10n.resetAdminPassword),
                           ),
                       ],
                     ),
@@ -880,8 +868,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                       Row(
                         children: [
                           Text(
-                            AppStrings.l10nFor(zh)
-                                .recentLogs(status.recentLogs.length),
+                            l10n.recentLogs(status.recentLogs.length),
                             style: theme.textTheme.labelMedium?.copyWith(
                               fontWeight: FontWeight.w700,
                             ),
@@ -896,12 +883,12 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                               );
                               if (mounted) {
                                 setState(() {
-                                  _notice = AppStrings.l10nFor(zh).copiedLogs;
+                                  _notice = l10n.copiedLogs;
                                 });
                               }
                             },
                             icon: const Icon(Icons.copy_rounded, size: 14),
-                            label: Text(AppStrings.l10nFor(zh).copy),
+                            label: Text(l10n.copyLogs),
                           ),
                         ],
                       ),
@@ -950,8 +937,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                                     ),
                                     Expanded(
                                       child: Text(
-                                        AppStrings.l10nFor(zh)
-                                            .alsoDeleteOpenlistDataDirectory,
+                                        l10n.alsoDeleteOpenlistDataDirectory,
                                         style: theme.textTheme.bodySmall,
                                       ),
                                     ),
@@ -975,7 +961,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
                               Icons.delete_outline_rounded,
                               size: 16,
                             ),
-                            label: Text(AppStrings.l10nFor(zh).uninstall),
+                            label: Text(l10n.uninstall),
                           ),
                         ],
                       ),
@@ -990,7 +976,7 @@ class _LocalOpenListDialogState extends ConsumerState<LocalOpenListDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(sidecar.isRunning),
-          child: Text(AppStrings.l10nFor(zh).close),
+          child: Text(l10n.close),
         ),
       ],
     );

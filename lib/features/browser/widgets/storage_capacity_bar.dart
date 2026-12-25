@@ -1,8 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Compact storage capacity indicator (rounded progress bar + localized byte summary)
 /// shared by Mobile Files Home (Local Storage + Sites) and Desktop All Locations Hub.
@@ -29,7 +29,7 @@ class StorageCapacityBar extends ConsumerWidget {
     if (info == null || info.totalBytes <= 0) {
       return const SizedBox.shrink();
     }
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final ratio = (info.usedBytes / info.totalBytes).clamp(0.0, 1.0);
@@ -44,12 +44,8 @@ class StorageCapacityBar extends ConsumerWidget {
     final totalText = formatFileSize(info.totalBytes);
     final freeText = formatFileSize(info.freeBytes);
     final summary = info.isAggregated && info.mountCount > 1
-        ? strings.l10n.storageUsageAggregated(
-            usedText,
-            totalText,
-            info.mountCount,
-          )
-        : strings.l10n.storageUsageSummary(usedText, totalText, freeText);
+        ? strings.storageUsageAggregated(usedText, totalText, info.mountCount)
+        : strings.storageUsageSummary(usedText, totalText, freeText);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

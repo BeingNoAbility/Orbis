@@ -6,7 +6,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -16,6 +15,7 @@ import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:path/path.dart' as p;
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Returns true when [reason] represents a hard forbidden drop target that
 /// should show an error badge, forbidden mouse cursor, and occlude outer
@@ -489,7 +489,7 @@ class DesktopDragFeedbackPill extends StatefulWidget {
   final DesktopDragPayload payload;
 
   /// Localized strings.
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   /// Whether the source directory allows Move (when false, pill shows Copy).
   final bool srcCanMove;
@@ -539,9 +539,9 @@ class _DesktopDragFeedbackPillState extends State<DesktopDragFeedbackPill> {
   }
 
   String _rejectionBadgeText(String? reason) {
-    final l10n = widget.strings.l10n;
+    final l10n = widget.strings;
     return switch (reason) {
-      'readonly' => l10n.dragRejectedReadOnly,
+      'readonly' => l10n.readOnly,
       'self' || 'descendant' => l10n.dragRejectedSelfOrDescendant,
       'offline' => l10n.dragRejectedLocalEngineOffline,
       _ => l10n.dragCannotDropHere,
@@ -552,7 +552,7 @@ class _DesktopDragFeedbackPillState extends State<DesktopDragFeedbackPill> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final l10n = widget.strings.l10n;
+    final l10n = widget.strings;
     final entries = widget.payload.entries;
     if (entries.isEmpty) return const SizedBox.shrink();
     final first = entries.first;
@@ -567,7 +567,7 @@ class _DesktopDragFeedbackPillState extends State<DesktopDragFeedbackPill> {
         : (_copyModifier || !widget.srcCanMove);
     final badgeLabel = isRejected
         ? _rejectionBadgeText(hoveredDecision.reason)
-        : (isCopyMode ? l10n.dragCopyLabel : l10n.dragMoveLabel);
+        : (isCopyMode ? l10n.copy : l10n.dragMoveLabel);
     final isMac = Theme.of(context).platform == TargetPlatform.macOS;
     final subtitleHint = (!isRejected && !isCopyMode)
         ? (isMac

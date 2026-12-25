@@ -201,12 +201,6 @@ abstract class AppLocalizations {
   /// **'Back'**
   String get back;
 
-  /// No description provided for @forward.
-  ///
-  /// In en, this message translates to:
-  /// **'Forward'**
-  String get forward;
-
   /// No description provided for @folder.
   ///
   /// In en, this message translates to:
@@ -411,12 +405,6 @@ abstract class AppLocalizations {
   /// **'Modified'**
   String get colModified;
 
-  /// No description provided for @settingsTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Settings'**
-  String get settingsTitle;
-
   /// No description provided for @appearanceSection.
   ///
   /// In en, this message translates to:
@@ -452,12 +440,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Language'**
   String get languageLabel;
-
-  /// No description provided for @languageSystem.
-  ///
-  /// In en, this message translates to:
-  /// **'System'**
-  String get languageSystem;
 
   /// No description provided for @fontSizeLabel.
   ///
@@ -560,12 +542,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Fallback font for libass/libmpv; custom .ttf/.otf also loaded from app fonts/ folder'**
   String get subtitleFontSubtitle;
-
-  /// No description provided for @playerEngineTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Player Engine'**
-  String get playerEngineTitle;
 
   /// No description provided for @hwdecModeTitle.
   ///
@@ -750,7 +726,7 @@ abstract class AppLocalizations {
   /// No description provided for @pressNewKeyHint.
   ///
   /// In en, this message translates to:
-  /// **'Press a new key...'**
+  /// **'Press a new key…'**
   String get pressNewKeyHint;
 
   /// No description provided for @credentialStorageTitle.
@@ -782,12 +758,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Transfers'**
   String get transfersTitle;
-
-  /// No description provided for @libraryTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Library'**
-  String get libraryTitle;
 
   /// No description provided for @favoritesTitle.
   ///
@@ -942,14 +912,14 @@ abstract class AppLocalizations {
   /// No description provided for @savedTo.
   ///
   /// In en, this message translates to:
-  /// **'Saved to {p0}'**
-  String savedTo(Object p0);
+  /// **'Saved to {path}'**
+  String savedTo(String path);
 
   /// No description provided for @saveFailed.
   ///
   /// In en, this message translates to:
-  /// **'Save failed: {p0}'**
-  String saveFailed(Object p0);
+  /// **'Save failed: {error}'**
+  String saveFailed(Object error);
 
   /// No description provided for @selectOrbisSyncConfigJson.
   ///
@@ -966,26 +936,26 @@ abstract class AppLocalizations {
   /// No description provided for @failedToReadFile.
   ///
   /// In en, this message translates to:
-  /// **'Failed to read file: {p0}'**
-  String failedToReadFile(Object p0);
+  /// **'Failed to read file: {error}'**
+  String failedToReadFile(Object error);
 
   /// No description provided for @added.
   ///
   /// In en, this message translates to:
-  /// **'{p0} added'**
-  String added(Object p0);
+  /// **'{count} added'**
+  String added(int count);
 
   /// No description provided for @updated.
   ///
   /// In en, this message translates to:
-  /// **'{p0} updated'**
-  String updated(Object p0);
+  /// **'{count} updated'**
+  String updated(int count);
 
   /// No description provided for @skipped.
   ///
   /// In en, this message translates to:
-  /// **'{p0} skipped'**
-  String skipped(Object p0);
+  /// **'{count} skipped'**
+  String skipped(int count);
 
   /// No description provided for @msgText.
   ///
@@ -996,20 +966,20 @@ abstract class AppLocalizations {
   /// No description provided for @importedPreferencesApplied.
   ///
   /// In en, this message translates to:
-  /// **'Imported: {p0} · preferences applied'**
-  String importedPreferencesApplied(Object p0);
+  /// **'Imported: {summary} · preferences applied'**
+  String importedPreferencesApplied(String summary);
 
   /// No description provided for @imported.
   ///
   /// In en, this message translates to:
-  /// **'Imported: {p0}'**
-  String imported(Object p0);
+  /// **'Imported: {summary}'**
+  String imported(String summary);
 
   /// No description provided for @importFailedInvalidBundle.
   ///
   /// In en, this message translates to:
-  /// **'Import failed: invalid bundle ({p0})'**
-  String importFailedInvalidBundle(Object p0);
+  /// **'Import failed: invalid bundle ({error})'**
+  String importFailedInvalidBundle(Object error);
 
   /// No description provided for @crossDeviceConfigSync.
   ///
@@ -1062,14 +1032,14 @@ abstract class AppLocalizations {
   /// No description provided for @payloadSizeBytesQrScan.
   ///
   /// In en, this message translates to:
-  /// **'Payload size: {p0} bytes · QR scan ready'**
-  String payloadSizeBytesQrScan(Object p0);
+  /// **'Payload size: {bytes} bytes · QR scan ready'**
+  String payloadSizeBytesQrScan(int bytes);
 
-  /// No description provided for @payloadSizeBytesOver1.
+  /// No description provided for @payloadSizeBytesOverLimit.
   ///
   /// In en, this message translates to:
-  /// **'Payload size: {p0} bytes · Over 1,800 B — use Copy or Save JSON'**
-  String payloadSizeBytesOver1(Object p0);
+  /// **'Payload size: {bytes} bytes · Over 1,800 B — use Copy or Save JSON'**
+  String payloadSizeBytesOverLimit(int bytes);
 
   /// No description provided for @copyJson.
   ///
@@ -1116,8 +1086,8 @@ abstract class AppLocalizations {
   /// No description provided for @couldNotLaunchBrowserOpen.
   ///
   /// In en, this message translates to:
-  /// **'Could not launch browser — open {p0} manually'**
-  String couldNotLaunchBrowserOpen(Object p0);
+  /// **'Could not launch browser — open {url} manually'**
+  String couldNotLaunchBrowserOpen(String url);
 
   /// No description provided for @noSavedAdminPasswordYet.
   ///
@@ -1362,8 +1332,8 @@ abstract class AppLocalizations {
   /// No description provided for @copiedLanUrl.
   ///
   /// In en, this message translates to:
-  /// **'Copied LAN URL: {p0}'**
-  String copiedLanUrl(Object p0);
+  /// **'Copied LAN URL: {url}'**
+  String copiedLanUrl(String url);
 
   /// No description provided for @copyLanUrl.
   ///
@@ -1410,8 +1380,8 @@ abstract class AppLocalizations {
   /// No description provided for @recentLogs.
   ///
   /// In en, this message translates to:
-  /// **'Recent Logs ({p0})'**
-  String recentLogs(Object p0);
+  /// **'Recent Logs ({count})'**
+  String recentLogs(int count);
 
   /// No description provided for @copiedLogs.
   ///
@@ -1419,11 +1389,11 @@ abstract class AppLocalizations {
   /// **'Copied logs'**
   String get copiedLogs;
 
-  /// No description provided for @copy.
+  /// No description provided for @copyLogs.
   ///
   /// In en, this message translates to:
   /// **'Copy'**
-  String get copy;
+  String get copyLogs;
 
   /// No description provided for @alsoDeleteOpenlistDataDirectory.
   ///
@@ -1671,11 +1641,11 @@ abstract class AppLocalizations {
   /// **'Read-only'**
   String get readOnly;
 
-  /// No description provided for @local2.
+  /// No description provided for @localShortLabel.
   ///
   /// In en, this message translates to:
   /// **'Local'**
-  String get local2;
+  String get localShortLabel;
 
   /// No description provided for @current.
   ///
@@ -1734,26 +1704,26 @@ abstract class AppLocalizations {
   /// No description provided for @permanentlyDeleteLocalThisCannot.
   ///
   /// In en, this message translates to:
-  /// **'Permanently delete local {p0} \"{p1}\"? This cannot be undone.'**
-  String permanentlyDeleteLocalThisCannot(Object p0, Object p1);
+  /// **'Permanently delete local {itemType} \"{name}\"? This cannot be undone.'**
+  String permanentlyDeleteLocalThisCannot(String itemType, String name);
 
   /// No description provided for @permanentlyDeleteThisCannotBe.
   ///
   /// In en, this message translates to:
-  /// **'Permanently delete {p0} \"{p1}\"? This cannot be undone.'**
-  String permanentlyDeleteThisCannotBe(Object p0, Object p1);
+  /// **'Permanently delete {itemType} \"{name}\"? This cannot be undone.'**
+  String permanentlyDeleteThisCannotBe(String itemType, String name);
 
   /// No description provided for @includingFolderS.
   ///
   /// In en, this message translates to:
-  /// **' (including {p0} folder(s))'**
-  String includingFolderS(Object p0);
+  /// **'{count, plural, =1{ (including 1 folder)} other{ (including {count} folders)}}'**
+  String includingFolderS(int count);
 
   /// No description provided for @permanentlyDeleteSelectedItemsThis.
   ///
   /// In en, this message translates to:
-  /// **'Permanently delete {p0} selected items{p1}? This cannot be undone.'**
-  String permanentlyDeleteSelectedItemsThis(Object p0, Object p1);
+  /// **'Permanently delete {count} selected items{folderNote}? This cannot be undone.'**
+  String permanentlyDeleteSelectedItemsThis(int count, String folderNote);
 
   /// No description provided for @noSitesYetAddSite.
   ///
@@ -1772,12 +1742,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Browse local drives & folders'**
   String get browseLocalDrivesFolders;
-
-  /// No description provided for @manageSites.
-  ///
-  /// In en, this message translates to:
-  /// **'Manage Sites…'**
-  String get manageSites;
 
   /// No description provided for @couldNotOpenSystemShare.
   ///
@@ -1821,11 +1785,11 @@ abstract class AppLocalizations {
   /// **'Share Link'**
   String get shareLink;
 
-  /// No description provided for @shareFile2.
+  /// No description provided for @downloadAndShareFile.
   ///
   /// In en, this message translates to:
   /// **'Share File'**
-  String get shareFile2;
+  String get downloadAndShareFile;
 
   /// No description provided for @folderName.
   ///
@@ -1842,20 +1806,20 @@ abstract class AppLocalizations {
   /// No description provided for @queuedTransferS.
   ///
   /// In en, this message translates to:
-  /// **'Queued {p0} transfer(s) -> {p1}'**
-  String queuedTransferS(Object p0, Object p1);
+  /// **'{count, plural, =1{Queued 1 transfer -> {destination}} other{Queued {count} transfers -> {destination}}}'**
+  String queuedTransferS(int count, String destination);
 
   /// No description provided for @copiedItemSTo.
   ///
   /// In en, this message translates to:
-  /// **'Copied {p0} item(s) to {p1} · {p2}'**
-  String copiedItemSTo(Object p0, Object p1, Object p2);
+  /// **'{count, plural, =1{Copied 1 item to {destination} · {target}} other{Copied {count} items to {destination} · {target}}}'**
+  String copiedItemSTo(int count, String destination, String target);
 
   /// No description provided for @movedItemSTo.
   ///
   /// In en, this message translates to:
-  /// **'Moved {p0} item(s) to {p1} · {p2}'**
-  String movedItemSTo(Object p0, Object p1, Object p2);
+  /// **'{count, plural, =1{Moved 1 item to {destination} · {target}} other{Moved {count} items to {destination} · {target}}}'**
+  String movedItemSTo(int count, String destination, String target);
 
   /// No description provided for @selectFilesToUpload.
   ///
@@ -1872,32 +1836,32 @@ abstract class AppLocalizations {
   /// No description provided for @queuedFileSForUpload.
   ///
   /// In en, this message translates to:
-  /// **'Queued {p0} file(s) for upload'**
-  String queuedFileSForUpload(Object p0);
+  /// **'{count, plural, =1{Queued 1 file for upload} other{Queued {count} files for upload}}'**
+  String queuedFileSForUpload(int count);
 
-  /// No description provided for @unlock2.
+  /// No description provided for @unlockWithPassword.
   ///
   /// In en, this message translates to:
   /// **'Unlock'**
-  String get unlock2;
+  String get unlockWithPassword;
 
   /// No description provided for @cloudSitesLocalLocations.
   ///
   /// In en, this message translates to:
-  /// **'{p0} cloud sites · {p1} local locations'**
-  String cloudSitesLocalLocations(Object p0, Object p1);
+  /// **'{cloudCount} cloud sites · {localCount} local locations'**
+  String cloudSitesLocalLocations(int cloudCount, int localCount);
 
   /// No description provided for @favorites.
   ///
   /// In en, this message translates to:
-  /// **'{p0} favorites'**
-  String favorites(Object p0);
+  /// **'{count} favorites'**
+  String favorites(int count);
 
   /// No description provided for @recentItems.
   ///
   /// In en, this message translates to:
-  /// **'{p0} recent items'**
-  String recentItems(Object p0);
+  /// **'{count} recent items'**
+  String recentItems(int count);
 
   /// No description provided for @pressBackAgainToExit.
   ///
@@ -1920,8 +1884,8 @@ abstract class AppLocalizations {
   /// No description provided for @selected.
   ///
   /// In en, this message translates to:
-  /// **'{p0} selected'**
-  String selected(Object p0);
+  /// **'{count} selected'**
+  String selected(int count);
 
   /// No description provided for @pauseHistory.
   ///
@@ -1946,12 +1910,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Clear finished tasks'**
   String get clearFinishedTasks;
-
-  /// No description provided for @sitesLocalStorage.
-  ///
-  /// In en, this message translates to:
-  /// **'Sites & Local Storage'**
-  String get sitesLocalStorage;
 
   /// No description provided for @sort.
   ///
@@ -1995,12 +1953,6 @@ abstract class AppLocalizations {
   /// **'Grant All Files Access'**
   String get grantAllFilesAccess;
 
-  /// No description provided for @en.
-  ///
-  /// In en, this message translates to:
-  /// **'en'**
-  String get en;
-
   /// No description provided for @noServer.
   ///
   /// In en, this message translates to:
@@ -2010,8 +1962,8 @@ abstract class AppLocalizations {
   /// No description provided for @search.
   ///
   /// In en, this message translates to:
-  /// **'Search: {p0}'**
-  String search(Object p0);
+  /// **'Search: {query}'**
+  String search(String query);
 
   /// No description provided for @media.
   ///
@@ -2019,11 +1971,11 @@ abstract class AppLocalizations {
   /// **'Media'**
   String get media;
 
-  /// No description provided for @media2.
+  /// No description provided for @mediaTabLabel.
   ///
   /// In en, this message translates to:
   /// **'Media'**
-  String get media2;
+  String get mediaTabLabel;
 
   /// No description provided for @all.
   ///
@@ -2049,17 +2001,17 @@ abstract class AppLocalizations {
   /// **'Clear'**
   String get clear;
 
-  /// No description provided for @search2.
+  /// No description provided for @searchAction.
   ///
   /// In en, this message translates to:
   /// **'Search'**
-  String get search2;
+  String get searchAction;
 
-  /// No description provided for @search3.
+  /// No description provided for @searchLibraryAction.
   ///
   /// In en, this message translates to:
   /// **'Search'**
-  String get search3;
+  String get searchLibraryAction;
 
   /// No description provided for @scanToPair.
   ///
@@ -2097,11 +2049,11 @@ abstract class AppLocalizations {
   /// **'Drag to resize Size/Modified (double-click to reset)'**
   String get dragToResizeSizeModified;
 
-  /// No description provided for @copy2.
+  /// No description provided for @copy.
   ///
   /// In en, this message translates to:
   /// **'Copy'**
-  String get copy2;
+  String get copy;
 
   /// No description provided for @copyTo.
   ///
@@ -2148,26 +2100,26 @@ abstract class AppLocalizations {
   /// No description provided for @capS.
   ///
   /// In en, this message translates to:
-  /// **'Cap: {p0}/s'**
-  String capS(Object p0);
+  /// **'Cap: {speed}/s'**
+  String capS(String speed);
 
   /// No description provided for @loadedOf.
   ///
   /// In en, this message translates to:
-  /// **'{p0} loaded of {p1}'**
-  String loadedOf(Object p0, Object p1);
+  /// **'{loaded} loaded of {total}'**
+  String loadedOf(int loaded, int total);
 
   /// No description provided for @items.
   ///
   /// In en, this message translates to:
-  /// **'{p0} items'**
-  String items(Object p0);
+  /// **'{count} items'**
+  String items(int count);
 
-  /// No description provided for @selected2.
+  /// No description provided for @selectedItemsWithDetail.
   ///
   /// In en, this message translates to:
-  /// **'{p0} selected{p1}'**
-  String selected2(Object p0, Object p1);
+  /// **'{count} selected{detail}'**
+  String selectedItemsWithDetail(int count, String detail);
 
   /// No description provided for @swrCache.
   ///
@@ -2178,8 +2130,8 @@ abstract class AppLocalizations {
   /// No description provided for @active.
   ///
   /// In en, this message translates to:
-  /// **'{p0} active'**
-  String active(Object p0);
+  /// **'{count} active'**
+  String active(int count);
 
   /// No description provided for @transferSpeedCap.
   ///
@@ -2202,14 +2154,14 @@ abstract class AppLocalizations {
   /// No description provided for @pasteHereMove.
   ///
   /// In en, this message translates to:
-  /// **'Paste Here (Move {p0})'**
-  String pasteHereMove(Object p0);
+  /// **'Paste Here (Move {count})'**
+  String pasteHereMove(int count);
 
   /// No description provided for @pasteHereCopy.
   ///
   /// In en, this message translates to:
-  /// **'Paste Here (Copy {p0})'**
-  String pasteHereCopy(Object p0);
+  /// **'Paste Here (Copy {count})'**
+  String pasteHereCopy(int count);
 
   /// No description provided for @downloadTo.
   ///
@@ -2241,11 +2193,11 @@ abstract class AppLocalizations {
   /// **'Browse all connected cloud sites and local drives in one place'**
   String get browseAllConnectedCloudSites;
 
-  /// No description provided for @cloudSites2.
+  /// No description provided for @cloudSitesCount.
   ///
   /// In en, this message translates to:
-  /// **'Cloud Sites ({p0})'**
-  String cloudSites2(Object p0);
+  /// **'Cloud Sites ({count})'**
+  String cloudSitesCount(int count);
 
   /// No description provided for @noCloudSitesYetConnect.
   ///
@@ -2259,11 +2211,11 @@ abstract class AppLocalizations {
   /// **'Local Cloud Aggregation Service'**
   String get localCloudAggregationService;
 
-  /// No description provided for @localDrives2.
+  /// No description provided for @localDrivesCountHeader.
   ///
   /// In en, this message translates to:
-  /// **'Local Drives ({p0})'**
-  String localDrives2(Object p0);
+  /// **'Local Drives ({count})'**
+  String localDrivesCountHeader(int count);
 
   /// No description provided for @ro.
   ///
@@ -2271,29 +2223,29 @@ abstract class AppLocalizations {
   /// **'RO'**
   String get ro;
 
-  /// No description provided for @favorites2.
+  /// No description provided for @favoritesCountHeader.
   ///
   /// In en, this message translates to:
-  /// **'Favorites ({p0})'**
-  String favorites2(Object p0);
+  /// **'Favorites ({count})'**
+  String favoritesCountHeader(int count);
 
   /// No description provided for @history.
   ///
   /// In en, this message translates to:
-  /// **'History ({p0})'**
-  String history(Object p0);
+  /// **'History ({count})'**
+  String history(int count);
 
-  /// No description provided for @pauseHistory2.
+  /// No description provided for @pauseHistoryShort.
   ///
   /// In en, this message translates to:
   /// **'Pause History'**
-  String get pauseHistory2;
+  String get pauseHistoryShort;
 
-  /// No description provided for @resumeHistory2.
+  /// No description provided for @resumeHistoryShort.
   ///
   /// In en, this message translates to:
   /// **'Resume History'**
-  String get resumeHistory2;
+  String get resumeHistoryShort;
 
   /// No description provided for @clearHistory.
   ///
@@ -2343,23 +2295,23 @@ abstract class AppLocalizations {
   /// **'Open Folder'**
   String get openFolder;
 
-  /// No description provided for @shareLink2.
+  /// No description provided for @shareDirectLink.
   ///
   /// In en, this message translates to:
   /// **'Share Link'**
-  String get shareLink2;
+  String get shareDirectLink;
 
   /// No description provided for @itemsSelected.
   ///
   /// In en, this message translates to:
-  /// **'{p0} items selected'**
-  String itemsSelected(Object p0);
+  /// **'{count} items selected'**
+  String itemsSelected(int count);
 
-  /// No description provided for @files2.
+  /// No description provided for @fileCountColumn.
   ///
   /// In en, this message translates to:
   /// **'Files'**
-  String get files2;
+  String get fileCountColumn;
 
   /// No description provided for @folders.
   ///
@@ -2373,17 +2325,17 @@ abstract class AppLocalizations {
   /// **'Total size'**
   String get totalSize;
 
-  /// No description provided for @download2.
+  /// No description provided for @batchDownloadCount.
   ///
   /// In en, this message translates to:
-  /// **'Download ({p0})'**
-  String download2(Object p0);
+  /// **'Download ({count})'**
+  String batchDownloadCount(int count);
 
-  /// No description provided for @delete2.
+  /// No description provided for @batchDeleteCount.
   ///
   /// In en, this message translates to:
-  /// **'Delete ({p0})'**
-  String delete2(Object p0);
+  /// **'Delete ({count})'**
+  String batchDeleteCount(int count);
 
   /// No description provided for @chooseDownloadFolder.
   ///
@@ -2394,8 +2346,8 @@ abstract class AppLocalizations {
   /// No description provided for @queuedFileSForDownload.
   ///
   /// In en, this message translates to:
-  /// **'Queued {p0} file(s) for download'**
-  String queuedFileSForDownload(Object p0);
+  /// **'{count, plural, =1{Queued 1 file for download} other{Queued {count} files for download}}'**
+  String queuedFileSForDownload(int count);
 
   /// No description provided for @saveFileAs.
   ///
@@ -2418,56 +2370,56 @@ abstract class AppLocalizations {
   /// No description provided for @queuedDownload.
   ///
   /// In en, this message translates to:
-  /// **'Queued download: {p0} -> {p1}'**
-  String queuedDownload(Object p0, Object p1);
+  /// **'Queued download: {name} -> {destination}'**
+  String queuedDownload(String name, String destination);
 
   /// No description provided for @cutItemSPressCtrl.
   ///
   /// In en, this message translates to:
-  /// **'Cut {p0} item(s) — press Ctrl+V or paste in destination'**
-  String cutItemSPressCtrl(Object p0);
+  /// **'{count, plural, =1{Cut 1 item — press Ctrl+V or paste in destination} other{Cut {count} items — press Ctrl+V or paste in destination}}'**
+  String cutItemSPressCtrl(int count);
 
   /// No description provided for @copiedItemSPressCtrl.
   ///
   /// In en, this message translates to:
-  /// **'Copied {p0} item(s) — press Ctrl+V or paste in destination'**
-  String copiedItemSPressCtrl(Object p0);
+  /// **'{count, plural, =1{Copied 1 item — press Ctrl+V or paste in destination} other{Copied {count} items — press Ctrl+V or paste in destination}}'**
+  String copiedItemSPressCtrl(int count);
 
   /// No description provided for @queuedItemSForTransfer.
   ///
   /// In en, this message translates to:
-  /// **'Queued {p0} item(s) for transfer'**
-  String queuedItemSForTransfer(Object p0);
+  /// **'{count, plural, =1{Queued 1 item for transfer} other{Queued {count} items for transfer}}'**
+  String queuedItemSForTransfer(int count);
 
   /// No description provided for @movedItemSHere.
   ///
   /// In en, this message translates to:
-  /// **'Moved {p0} item(s) here'**
-  String movedItemSHere(Object p0);
+  /// **'{count, plural, =1{Moved 1 item here} other{Moved {count} items here}}'**
+  String movedItemSHere(int count);
 
   /// No description provided for @copiedItemSHere.
   ///
   /// In en, this message translates to:
-  /// **'Copied {p0} item(s) here'**
-  String copiedItemSHere(Object p0);
+  /// **'{count, plural, =1{Copied 1 item here} other{Copied {count} items here}}'**
+  String copiedItemSHere(int count);
 
   /// No description provided for @queuedFileSForTransfer.
   ///
   /// In en, this message translates to:
-  /// **'Queued {p0} file(s) for transfer'**
-  String queuedFileSForTransfer(Object p0);
+  /// **'{count, plural, =1{Queued 1 file for transfer} other{Queued {count} files for transfer}}'**
+  String queuedFileSForTransfer(int count);
 
   /// No description provided for @movedItemSToRight.
   ///
   /// In en, this message translates to:
-  /// **'Moved {p0} item(s) to right pane'**
-  String movedItemSToRight(Object p0);
+  /// **'{count, plural, =1{Moved 1 item to right pane} other{Moved {count} items to right pane}}'**
+  String movedItemSToRight(int count);
 
   /// No description provided for @copiedItemSToRight.
   ///
   /// In en, this message translates to:
-  /// **'Copied {p0} item(s) to right pane'**
-  String copiedItemSToRight(Object p0);
+  /// **'{count, plural, =1{Copied 1 item to right pane} other{Copied {count} items to right pane}}'**
+  String copiedItemSToRight(int count);
 
   /// No description provided for @customTransferSpeedLimit.
   ///
@@ -2484,8 +2436,8 @@ abstract class AppLocalizations {
   /// No description provided for @copiedLocalProxyStreamUrl.
   ///
   /// In en, this message translates to:
-  /// **'Copied local proxy stream URL: {p0}'**
-  String copiedLocalProxyStreamUrl(Object p0);
+  /// **'Copied local proxy stream URL: {name}'**
+  String copiedLocalProxyStreamUrl(String name);
 
   /// No description provided for @noMediaServersConnectedYet.
   ///
@@ -2535,29 +2487,29 @@ abstract class AppLocalizations {
   /// **'Forward (Alt+Right)'**
   String get forwardAltRight;
 
-  /// No description provided for @allLocations2.
+  /// No description provided for @backToAllLocations.
   ///
   /// In en, this message translates to:
   /// **'All Locations'**
-  String get allLocations2;
+  String get backToAllLocations;
 
-  /// No description provided for @all2.
+  /// No description provided for @allLocationsShort.
   ///
   /// In en, this message translates to:
   /// **'All'**
-  String get all2;
+  String get allLocationsShort;
 
-  /// No description provided for @addFolderToFavorites2.
+  /// No description provided for @addCurrentFolderToFavorites.
   ///
   /// In en, this message translates to:
   /// **'Add folder to Favorites'**
-  String get addFolderToFavorites2;
+  String get addCurrentFolderToFavorites;
 
-  /// No description provided for @favorites3.
+  /// No description provided for @favoritesNavLabel.
   ///
   /// In en, this message translates to:
   /// **'Favorites'**
-  String get favorites3;
+  String get favoritesNavLabel;
 
   /// No description provided for @recentHistory.
   ///
@@ -2613,11 +2565,11 @@ abstract class AppLocalizations {
   /// **'Read-only account'**
   String get readOnlyAccount;
 
-  /// No description provided for @readOnlyAccount2.
+  /// No description provided for @readOnlyCannotCreateFolder.
   ///
   /// In en, this message translates to:
   /// **'Read-only account'**
-  String get readOnlyAccount2;
+  String get readOnlyCannotCreateFolder;
 
   /// No description provided for @noCloudSitesYet.
   ///
@@ -2625,11 +2577,11 @@ abstract class AppLocalizations {
   /// **'No cloud sites yet'**
   String get noCloudSitesYet;
 
-  /// No description provided for @localDrives3.
+  /// No description provided for @localLocationsLabel.
   ///
   /// In en, this message translates to:
   /// **'Local Drives'**
-  String get localDrives3;
+  String get localLocationsLabel;
 
   /// No description provided for @addOrRestoreLocalFolders.
   ///
@@ -2679,11 +2631,11 @@ abstract class AppLocalizations {
   /// **'Start Local Engine'**
   String get startLocalEngine;
 
-  /// No description provided for @openWebuiAdmin2.
+  /// No description provided for @openWebuiAdminConsole.
   ///
   /// In en, this message translates to:
   /// **'Open WebUI Admin'**
-  String get openWebuiAdmin2;
+  String get openWebuiAdminConsole;
 
   /// No description provided for @localEngineConsole.
   ///
@@ -2691,11 +2643,11 @@ abstract class AppLocalizations {
   /// **'Local Engine Console…'**
   String get localEngineConsole;
 
-  /// No description provided for @removeFromSidebar2.
+  /// No description provided for @removeFromSidebarTitle.
   ///
   /// In en, this message translates to:
   /// **'Remove from Sidebar'**
-  String get removeFromSidebar2;
+  String get removeFromSidebarTitle;
 
   /// No description provided for @pinLocalFolder.
   ///
@@ -2706,8 +2658,8 @@ abstract class AppLocalizations {
   /// No description provided for @restore.
   ///
   /// In en, this message translates to:
-  /// **'Restore {p0}'**
-  String restore(Object p0);
+  /// **'Restore {label}'**
+  String restore(String label);
 
   /// No description provided for @restoreAllDefaults.
   ///
@@ -2721,17 +2673,11 @@ abstract class AppLocalizations {
   /// **'Choose folder to pin'**
   String get chooseFolderToPin;
 
-  /// No description provided for @closeSplitView2.
+  /// No description provided for @closeSplitPane.
   ///
   /// In en, this message translates to:
   /// **'Close Split View'**
-  String get closeSplitView2;
-
-  /// No description provided for @unselect.
-  ///
-  /// In en, this message translates to:
-  /// **'Unselect'**
-  String get unselect;
+  String get closeSplitPane;
 
   /// No description provided for @select.
   ///
@@ -2763,35 +2709,17 @@ abstract class AppLocalizations {
   /// **'Re-enable history recording from the top bar'**
   String get reEnableHistoryRecordingFrom;
 
-  /// No description provided for @fullLocalStorageAccessCopy.
-  ///
-  /// In en, this message translates to:
-  /// **'Full local storage access · Copy/Move with cloud sites'**
-  String get fullLocalStorageAccessCopy;
-
   /// No description provided for @tapToGrantFullStorage.
   ///
   /// In en, this message translates to:
   /// **'Tap to grant full storage access'**
   String get tapToGrantFullStorage;
 
-  /// No description provided for @configuredSites.
-  ///
-  /// In en, this message translates to:
-  /// **'Configured Sites'**
-  String get configuredSites;
-
   /// No description provided for @welcomeToOrbis.
   ///
   /// In en, this message translates to:
   /// **'Welcome to Orbis'**
   String get welcomeToOrbis;
-
-  /// No description provided for @addYourOpenlistOrWebdav.
-  ///
-  /// In en, this message translates to:
-  /// **'Add your OpenList or WebDAV server to start browsing and streaming.'**
-  String get addYourOpenlistOrWebdav;
 
   /// No description provided for @addYourFirstSite.
   ///
@@ -2814,26 +2742,14 @@ abstract class AppLocalizations {
   /// No description provided for @cutItemS.
   ///
   /// In en, this message translates to:
-  /// **'Cut {p0} item(s)'**
-  String cutItemS(Object p0);
+  /// **'{count, plural, =1{Cut 1 item} other{Cut {count} items}}'**
+  String cutItemS(int count);
 
   /// No description provided for @copiedItemS.
   ///
   /// In en, this message translates to:
-  /// **'Copied {p0} item(s)'**
-  String copiedItemS(Object p0);
-
-  /// No description provided for @movedItemSHere2.
-  ///
-  /// In en, this message translates to:
-  /// **'Moved {p0} item(s) here'**
-  String movedItemSHere2(Object p0);
-
-  /// No description provided for @copiedItemSHere2.
-  ///
-  /// In en, this message translates to:
-  /// **'Copied {p0} item(s) here'**
-  String copiedItemSHere2(Object p0);
+  /// **'{count, plural, =1{Copied 1 item} other{Copied {count} items}}'**
+  String copiedItemS(int count);
 
   /// No description provided for @paste.
   ///
@@ -2841,11 +2757,11 @@ abstract class AppLocalizations {
   /// **'Paste'**
   String get paste;
 
-  /// No description provided for @active2.
+  /// No description provided for @activeTransfersDetail.
   ///
   /// In en, this message translates to:
-  /// **'{p0} active · {p1}'**
-  String active2(Object p0, Object p1);
+  /// **'{count} active · {detail}'**
+  String activeTransfersDetail(int count, String detail);
 
   /// No description provided for @searchMediaLibrary.
   ///
@@ -2859,17 +2775,17 @@ abstract class AppLocalizations {
   /// **'Type movie or anime title and press Enter'**
   String get typeMovieOrAnimeTitle;
 
-  /// No description provided for @clear2.
+  /// No description provided for @clearSearchButton.
   ///
   /// In en, this message translates to:
   /// **'Clear'**
-  String get clear2;
+  String get clearSearchButton;
 
   /// No description provided for @couldNotStartPairingServer.
   ///
   /// In en, this message translates to:
-  /// **'Could not start pairing server: {p0}'**
-  String couldNotStartPairingServer(Object p0);
+  /// **'Could not start pairing server: {error}'**
+  String couldNotStartPairingServer(Object error);
 
   /// No description provided for @switchMediaServer.
   ///
@@ -2895,11 +2811,11 @@ abstract class AppLocalizations {
   /// **'ONE-TIME PIN'**
   String get oneTimePin;
 
-  /// No description provided for @pressBackAgainToExit2.
+  /// No description provided for @pressBackAgainToExitTv.
   ///
   /// In en, this message translates to:
   /// **'Press BACK again to exit Orbis'**
-  String get pressBackAgainToExit2;
+  String get pressBackAgainToExitTv;
 
   /// No description provided for @useScanToPairAbove.
   ///
@@ -2916,14 +2832,14 @@ abstract class AppLocalizations {
   /// No description provided for @noMediaFilesHereNon.
   ///
   /// In en, this message translates to:
-  /// **'No media files here ({p0} non-media files hidden)'**
-  String noMediaFilesHereNon(Object p0);
+  /// **'No media files here ({count} non-media files hidden)'**
+  String noMediaFilesHereNon(int count);
 
   /// No description provided for @noItemsInThisFolder.
   ///
   /// In en, this message translates to:
-  /// **'No \"{p0}\" items in this folder'**
-  String noItemsInThisFolder(Object p0);
+  /// **'No \"{bucket}\" items in this folder'**
+  String noItemsInThisFolder(String bucket);
 
   /// No description provided for @thisFolderIsEmpty.
   ///
@@ -2949,17 +2865,17 @@ abstract class AppLocalizations {
   /// **'Go Up'**
   String get goUp;
 
-  /// No description provided for @folder2.
+  /// No description provided for @folderBadge.
   ///
   /// In en, this message translates to:
   /// **'FOLDER'**
-  String get folder2;
+  String get folderBadge;
 
-  /// No description provided for @open2.
+  /// No description provided for @openCardHint.
   ///
   /// In en, this message translates to:
   /// **'OPEN'**
-  String get open2;
+  String get openCardHint;
 
   /// No description provided for @playView.
   ///
@@ -2994,8 +2910,8 @@ abstract class AppLocalizations {
   /// No description provided for @method.
   ///
   /// In en, this message translates to:
-  /// **'Method {p0}'**
-  String method(Object p0);
+  /// **'Method {methodId}'**
+  String method(int methodId);
 
   /// No description provided for @noServerSelected.
   ///
@@ -3006,20 +2922,20 @@ abstract class AppLocalizations {
   /// No description provided for @extractFailed.
   ///
   /// In en, this message translates to:
-  /// **'Extract failed: {p0}'**
-  String extractFailed(Object p0);
+  /// **'Extract failed: {error}'**
+  String extractFailed(Object error);
 
   /// No description provided for @extractedImagePreviewUnavailable.
   ///
   /// In en, this message translates to:
-  /// **'Extracted {p0} (image preview unavailable)'**
-  String extractedImagePreviewUnavailable(Object p0);
+  /// **'Extracted {size} (image preview unavailable)'**
+  String extractedImagePreviewUnavailable(String size);
 
   /// No description provided for @showingFirst256KbOf.
   ///
   /// In en, this message translates to:
-  /// **'Showing first 256 KB of {p0}'**
-  String showingFirst256KbOf(Object p0);
+  /// **'Showing first 256 KB of {size}'**
+  String showingFirst256KbOf(String size);
 
   /// No description provided for @archiveListView.
   ///
@@ -3036,20 +2952,20 @@ abstract class AppLocalizations {
   /// No description provided for @page.
   ///
   /// In en, this message translates to:
-  /// **'Page {p0}: {p1} ({p2})'**
-  String page(Object p0, Object p1, Object p2);
+  /// **'Page {pageNumber}: {name} ({size})'**
+  String page(int pageNumber, String name, String size);
 
   /// No description provided for @localArchiveFiles.
   ///
   /// In en, this message translates to:
-  /// **'Local Archive · {p0} files · {p1}'**
-  String localArchiveFiles(Object p0, Object p1);
+  /// **'Local Archive · {count} files · {size}'**
+  String localArchiveFiles(int count, String size);
 
   /// No description provided for @onlinePeekFiles.
   ///
   /// In en, this message translates to:
-  /// **'Online Peek · {p0} files · {p1}'**
-  String onlinePeekFiles(Object p0, Object p1);
+  /// **'Online Peek · {count} files · {size}'**
+  String onlinePeekFiles(int count, String size);
 
   /// No description provided for @comicMode.
   ///
@@ -3060,8 +2976,8 @@ abstract class AppLocalizations {
   /// No description provided for @directoryIndexedUsingOnlyBandwidth.
   ///
   /// In en, this message translates to:
-  /// **'Directory indexed using only {p0} ({p1}% bandwidth saved — no full download).'**
-  String directoryIndexedUsingOnlyBandwidth(Object p0, Object p1);
+  /// **'Directory indexed using only {size} ({percent}% bandwidth saved — no full download).'**
+  String directoryIndexedUsingOnlyBandwidth(String size, String percent);
 
   /// No description provided for @peek.
   ///
@@ -3138,8 +3054,8 @@ abstract class AppLocalizations {
   /// No description provided for @chPx.
   ///
   /// In en, this message translates to:
-  /// **'Ch {p0} / {p1} · {p2}px'**
-  String chPx(Object p0, Object p1, Object p2);
+  /// **'Ch {current} / {total} · {fontSize}px'**
+  String chPx(int current, int total, int fontSize);
 
   /// No description provided for @next.
   ///
@@ -3207,12 +3123,6 @@ abstract class AppLocalizations {
   /// **'Switched to libmpv Subtitle Engine'**
   String get switchedToLibmpvSubtitleEngine;
 
-  /// No description provided for @switchedToCompatibleAudio.
-  ///
-  /// In en, this message translates to:
-  /// **'Switched to compatible audio: {p0}'**
-  String switchedToCompatibleAudio(Object p0);
-
   /// No description provided for @muted.
   ///
   /// In en, this message translates to:
@@ -3258,8 +3168,8 @@ abstract class AppLocalizations {
   /// No description provided for @seekStepS.
   ///
   /// In en, this message translates to:
-  /// **'Seek step: {p0}s'**
-  String seekStepS(Object p0);
+  /// **'Seek step: {seconds}s'**
+  String seekStepS(int seconds);
 
   /// No description provided for @playbackError.
   ///
@@ -3267,11 +3177,11 @@ abstract class AppLocalizations {
   /// **'Playback error'**
   String get playbackError;
 
-  /// No description provided for @retry2.
+  /// No description provided for @retryPlayback.
   ///
   /// In en, this message translates to:
   /// **'Retry'**
-  String get retry2;
+  String get retryPlayback;
 
   /// No description provided for @more.
   ///
@@ -3288,14 +3198,14 @@ abstract class AppLocalizations {
   /// No description provided for @seekBackS.
   ///
   /// In en, this message translates to:
-  /// **'Seek back {p0}s'**
-  String seekBackS(Object p0);
+  /// **'Seek back {seconds}s'**
+  String seekBackS(int seconds);
 
   /// No description provided for @seekForwardS.
   ///
   /// In en, this message translates to:
-  /// **'Seek forward {p0}s'**
-  String seekForwardS(Object p0);
+  /// **'Seek forward {seconds}s'**
+  String seekForwardS(int seconds);
 
   /// No description provided for @nextEpisode.
   ///
@@ -3345,12 +3255,6 @@ abstract class AppLocalizations {
   /// **'ASS/SSA'**
   String get assSsa;
 
-  /// No description provided for @offsetRequiresLibmpv.
-  ///
-  /// In en, this message translates to:
-  /// **'Offset requires libmpv'**
-  String get offsetRequiresLibmpv;
-
   /// No description provided for @defaultAudioStream.
   ///
   /// In en, this message translates to:
@@ -3387,11 +3291,11 @@ abstract class AppLocalizations {
   /// **'Seek Forward / Back Step'**
   String get seekForwardBackStep;
 
-  /// No description provided for @running2.
+  /// No description provided for @sidecarRunningSummary.
   ///
   /// In en, this message translates to:
-  /// **'Running · {p0}{p1}'**
-  String running2(Object p0, Object p1);
+  /// **'Running · {url}{extra}'**
+  String sidecarRunningSummary(String url, String extra);
 
   /// No description provided for @installedStopped.
   ///
@@ -3405,11 +3309,11 @@ abstract class AppLocalizations {
   /// **'Not installed · On-demand 40+ cloud & protocol engine'**
   String get notInstalledOnDemand40;
 
-  /// No description provided for @localCloudAggregationService2.
+  /// No description provided for @localCloudServiceSubtitle.
   ///
   /// In en, this message translates to:
   /// **'Local Cloud Aggregation Service'**
-  String get localCloudAggregationService2;
+  String get localCloudServiceSubtitle;
 
   /// No description provided for @manageLocalService.
   ///
@@ -3627,24 +3531,6 @@ abstract class AppLocalizations {
   /// **'Browsing'**
   String get browsing;
 
-  /// No description provided for @recommendedBalanceOfHwDecode.
-  ///
-  /// In en, this message translates to:
-  /// **'Recommended balance of HW decode & subtitles'**
-  String get recommendedBalanceOfHwDecode;
-
-  /// No description provided for @bestAssSubtitleCodecCompatibility.
-  ///
-  /// In en, this message translates to:
-  /// **'Best ASS subtitle & codec compatibility'**
-  String get bestAssSubtitleCodecCompatibility;
-
-  /// No description provided for @nativeAndroidHwDecodeLow.
-  ///
-  /// In en, this message translates to:
-  /// **'Native Android HW decode, low power'**
-  String get nativeAndroidHwDecodeLow;
-
   /// No description provided for @msg5s.
   ///
   /// In en, this message translates to:
@@ -3690,8 +3576,8 @@ abstract class AppLocalizations {
   /// No description provided for @doubleTapLeftRightThird.
   ///
   /// In en, this message translates to:
-  /// **'Double-tap left/right third to seek ±{p0}s'**
-  String doubleTapLeftRightThird(Object p0);
+  /// **'Double-tap left/right third to seek ±{seconds}s'**
+  String doubleTapLeftRightThird(int seconds);
 
   /// No description provided for @advancedPlaybackTuning.
   ///
@@ -3699,11 +3585,11 @@ abstract class AppLocalizations {
   /// **'Advanced Playback Tuning'**
   String get advancedPlaybackTuning;
 
-  /// No description provided for @crossDeviceConfigSync2.
+  /// No description provided for @crossDeviceConfigSyncDetail.
   ///
   /// In en, this message translates to:
   /// **'Cross-Device Config Sync'**
-  String get crossDeviceConfigSync2;
+  String get crossDeviceConfigSyncDetail;
 
   /// No description provided for @newTab.
   ///
@@ -3735,11 +3621,11 @@ abstract class AppLocalizations {
   /// **'Go to Parent Folder'**
   String get goToParentFolder;
 
-  /// No description provided for @newFolder2.
+  /// No description provided for @newFolderButton.
   ///
   /// In en, this message translates to:
   /// **'New Folder'**
-  String get newFolder2;
+  String get newFolderButton;
 
   /// No description provided for @copySelection.
   ///
@@ -3765,11 +3651,11 @@ abstract class AppLocalizations {
   /// **'Delete Selection'**
   String get deleteSelection;
 
-  /// No description provided for @selectAll2.
+  /// No description provided for @selectAllInFolder.
   ///
   /// In en, this message translates to:
   /// **'Select All'**
-  String get selectAll2;
+  String get selectAllInFolder;
 
   /// No description provided for @toggleListGridView.
   ///
@@ -3777,11 +3663,11 @@ abstract class AppLocalizations {
   /// **'Toggle List / Grid View'**
   String get toggleListGridView;
 
-  /// No description provided for @toggleSplitView2.
+  /// No description provided for @toggleSplitViewTooltip.
   ///
   /// In en, this message translates to:
   /// **'Toggle Split View'**
-  String get toggleSplitView2;
+  String get toggleSplitViewTooltip;
 
   /// No description provided for @toggleTransferQueue.
   ///
@@ -3837,17 +3723,17 @@ abstract class AppLocalizations {
   /// **'Mute / Unmute'**
   String get muteUnmute;
 
-  /// No description provided for @previousEpisode2.
+  /// No description provided for @previousEpisodeShortcut.
   ///
   /// In en, this message translates to:
   /// **'Previous Episode'**
-  String get previousEpisode2;
+  String get previousEpisodeShortcut;
 
-  /// No description provided for @nextEpisode2.
+  /// No description provided for @nextEpisodeShortcut.
   ///
   /// In en, this message translates to:
   /// **'Next Episode'**
-  String get nextEpisode2;
+  String get nextEpisodeShortcut;
 
   /// No description provided for @decreaseSpeed.
   ///
@@ -3903,23 +3789,23 @@ abstract class AppLocalizations {
   /// **'Custom Seek Step (Seconds)'**
   String get customSeekStepSeconds;
 
-  /// No description provided for @seconds1300.
+  /// No description provided for @secondsRangeHint.
   ///
   /// In en, this message translates to:
   /// **'Seconds (1–300)'**
-  String get seconds1300;
+  String get secondsRangeHint;
 
-  /// No description provided for @auto2.
+  /// No description provided for @autoShort.
   ///
   /// In en, this message translates to:
   /// **'Auto'**
-  String get auto2;
+  String get autoShort;
 
   /// No description provided for @noteIsAlsoAssignedTo.
   ///
   /// In en, this message translates to:
-  /// **'Note: \"{p0}\" is also assigned to \"{p1}\"'**
-  String noteIsAlsoAssignedTo(Object p0, Object p1);
+  /// **'Note: \"{shortcut}\" is also assigned to \"{action}\"'**
+  String noteIsAlsoAssignedTo(String shortcut, String action);
 
   /// No description provided for @chooseAppCacheDirectory.
   ///
@@ -3966,20 +3852,20 @@ abstract class AppLocalizations {
   /// No description provided for @unifiedCacheForExternalApp.
   ///
   /// In en, this message translates to:
-  /// **'Unified cache for external-app staging, thumbnails & preview temp files: {p0}'**
-  String unifiedCacheForExternalApp(Object p0);
+  /// **'Unified cache for external-app staging, thumbnails & preview temp files: {path}'**
+  String unifiedCacheForExternalApp(String path);
 
   /// No description provided for @stagedFiles.
   ///
   /// In en, this message translates to:
-  /// **'{p0} staged files'**
-  String stagedFiles(Object p0);
+  /// **'{count} staged files'**
+  String stagedFiles(int count);
 
   /// No description provided for @dirCaches.
   ///
   /// In en, this message translates to:
-  /// **'{p0} dir caches'**
-  String dirCaches(Object p0);
+  /// **'{count} dir caches'**
+  String dirCaches(int count);
 
   /// No description provided for @artworkCache.
   ///
@@ -3990,14 +3876,14 @@ abstract class AppLocalizations {
   /// No description provided for @archiveIndexes.
   ///
   /// In en, this message translates to:
-  /// **'{p0} archive indexes'**
-  String archiveIndexes(Object p0);
+  /// **'{count} archive indexes'**
+  String archiveIndexes(int count);
 
   /// No description provided for @cleared.
   ///
   /// In en, this message translates to:
-  /// **'Cleared: {p0}'**
-  String cleared(Object p0);
+  /// **'Cleared: {summary}'**
+  String cleared(String summary);
 
   /// No description provided for @manageAppCache.
   ///
@@ -4017,11 +3903,11 @@ abstract class AppLocalizations {
   /// **'External-Open & Preview Staging'**
   String get externalOpenPreviewStaging;
 
-  /// No description provided for @files3.
+  /// No description provided for @filesSummaryCount.
   ///
   /// In en, this message translates to:
-  /// **'{p0} files · {p1}'**
-  String files3(Object p0, Object p1);
+  /// **'{count} files · {size}'**
+  String filesSummaryCount(int count, String size);
 
   /// No description provided for @directoryListingCache.
   ///
@@ -4032,8 +3918,8 @@ abstract class AppLocalizations {
   /// No description provided for @cachedDirs.
   ///
   /// In en, this message translates to:
-  /// **'{p0} cached dirs · {p1}'**
-  String cachedDirs(Object p0, Object p1);
+  /// **'{count} cached dirs · {entries}'**
+  String cachedDirs(int count, String entries);
 
   /// No description provided for @imageCoverThumbnailCache.
   ///
@@ -4044,8 +3930,13 @@ abstract class AppLocalizations {
   /// No description provided for @ramImgsCoversDisk.
   ///
   /// In en, this message translates to:
-  /// **'RAM {p0} imgs ({p1}) · {p2} covers · Disk {p3}'**
-  String ramImgsCoversDisk(Object p0, Object p1, Object p2, Object p3);
+  /// **'RAM {imageCount} imgs ({imageSize}) · {coverCount} covers · Disk {diskSize}'**
+  String ramImgsCoversDisk(
+    int imageCount,
+    String imageSize,
+    int coverCount,
+    String diskSize,
+  );
 
   /// No description provided for @archiveIndexCache.
   ///
@@ -4056,8 +3947,8 @@ abstract class AppLocalizations {
   /// No description provided for @parsedArchiveCentralDirectories.
   ///
   /// In en, this message translates to:
-  /// **'{p0} parsed archive central directories'**
-  String parsedArchiveCentralDirectories(Object p0);
+  /// **'{count} parsed archive central directories'**
+  String parsedArchiveCentralDirectories(int count);
 
   /// No description provided for @clearAll.
   ///
@@ -4095,12 +3986,6 @@ abstract class AppLocalizations {
   /// **'Browsing & Look'**
   String get browsingLook;
 
-  /// No description provided for @pressOkToCycleAuto.
-  ///
-  /// In en, this message translates to:
-  /// **'Press OK to cycle: Auto / libmpv / Media3'**
-  String get pressOkToCycleAuto;
-
   /// No description provided for @switchToSoftwareDecodeIf.
   ///
   /// In en, this message translates to:
@@ -4124,18 +4009,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Off'**
   String get off;
-
-  /// No description provided for @autoDetectUtf8Gbk.
-  ///
-  /// In en, this message translates to:
-  /// **'Auto-detect UTF-8 / GBK / Big5 to prevent garbled text'**
-  String get autoDetectUtf8Gbk;
-
-  /// No description provided for @fallbackFontForAssSrt.
-  ///
-  /// In en, this message translates to:
-  /// **'Fallback font for ASS / SRT Chinese subtitles'**
-  String get fallbackFontForAssSrt;
 
   /// No description provided for @mediaOnlyFilterVideoAudio.
   ///
@@ -4161,23 +4034,17 @@ abstract class AppLocalizations {
   /// **'Press OK to cycle System / Simplified Chinese / English'**
   String get pressOkToCycleSystem;
 
-  /// No description provided for @darkModeIsRecommendedFor.
-  ///
-  /// In en, this message translates to:
-  /// **'Dark mode is recommended for living-room viewing'**
-  String get darkModeIsRecommendedFor;
-
   /// No description provided for @selectivelyClearDirectoryArtworkStaging.
   ///
   /// In en, this message translates to:
   /// **'Selectively clear directory, artwork, staging & archive caches'**
   String get selectivelyClearDirectoryArtworkStaging;
 
-  /// No description provided for @manage2.
+  /// No description provided for @manageCacheAction.
   ///
   /// In en, this message translates to:
   /// **'Manage'**
-  String get manage2;
+  String get manageCacheAction;
 
   /// No description provided for @generateSyncQrOrImport.
   ///
@@ -4218,14 +4085,14 @@ abstract class AppLocalizations {
   /// No description provided for @submittedCloudOfflineTaskS.
   ///
   /// In en, this message translates to:
-  /// **'Submitted {p0} cloud offline task(s) via {p1}'**
-  String submittedCloudOfflineTaskS(Object p0, Object p1);
+  /// **'{count, plural, =1{Submitted 1 cloud offline task via {tool}} other{Submitted {count} cloud offline tasks via {tool}}}'**
+  String submittedCloudOfflineTaskS(int count, String tool);
 
-  /// No description provided for @addCloudOfflineDownload2.
+  /// No description provided for @addOpenListOfflineDownload.
   ///
   /// In en, this message translates to:
   /// **'Add Cloud Offline Download'**
-  String get addCloudOfflineDownload2;
+  String get addOpenListOfflineDownload;
 
   /// No description provided for @downloadUrlsOnePerLine.
   ///
@@ -4293,11 +4160,11 @@ abstract class AppLocalizations {
   /// **'Pending'**
   String get pending;
 
-  /// No description provided for @running3.
+  /// No description provided for @transferStatusRunning.
   ///
   /// In en, this message translates to:
   /// **'Running'**
-  String get running3;
+  String get transferStatusRunning;
 
   /// No description provided for @completed.
   ///
@@ -4320,26 +4187,26 @@ abstract class AppLocalizations {
   /// No description provided for @sLeft.
   ///
   /// In en, this message translates to:
-  /// **'{p0}s left'**
-  String sLeft(Object p0);
+  /// **'{seconds}s left'**
+  String sLeft(int seconds);
 
   /// No description provided for @mSLeft.
   ///
   /// In en, this message translates to:
-  /// **'{p0}m {p1}s left'**
-  String mSLeft(Object p0, Object p1);
+  /// **'{minutes}m {seconds}s left'**
+  String mSLeft(int minutes, int seconds);
 
   /// No description provided for @hMLeft.
   ///
   /// In en, this message translates to:
-  /// **'{p0}h {p1}m left'**
-  String hMLeft(Object p0, Object p1);
+  /// **'{hours}h {minutes}m left'**
+  String hMLeft(int hours, int minutes);
 
-  /// No description provided for @local3.
+  /// No description provided for @localTransfersTab.
   ///
   /// In en, this message translates to:
   /// **'Local'**
-  String get local3;
+  String get localTransfersTab;
 
   /// No description provided for @offline.
   ///
@@ -4395,11 +4262,11 @@ abstract class AppLocalizations {
   /// **'Canceled'**
   String get canceled;
 
-  /// No description provided for @running4.
+  /// No description provided for @offlineStatusDownloading.
   ///
   /// In en, this message translates to:
   /// **'Running'**
-  String get running4;
+  String get offlineStatusDownloading;
 
   /// No description provided for @retrying.
   ///
@@ -4416,14 +4283,14 @@ abstract class AppLocalizations {
   /// No description provided for @couldNotOpen.
   ///
   /// In en, this message translates to:
-  /// **'Could not open: {p0}'**
-  String couldNotOpen(Object p0);
+  /// **'Could not open: {name}'**
+  String couldNotOpen(String name);
 
   /// No description provided for @location.
   ///
   /// In en, this message translates to:
-  /// **'Location: {p0}'**
-  String location(Object p0);
+  /// **'Location: {path}'**
+  String location(String path);
 
   /// No description provided for @pause.
   ///
@@ -4515,11 +4382,11 @@ abstract class AppLocalizations {
   /// **'Next: Connect Server'**
   String get nextConnectServer;
 
-  /// No description provided for @back2.
+  /// No description provided for @wizardStepBack.
   ///
   /// In en, this message translates to:
   /// **'Back'**
-  String get back2;
+  String get wizardStepBack;
 
   /// No description provided for @connectYourFirstSite.
   ///
@@ -4548,32 +4415,20 @@ abstract class AppLocalizations {
   /// No description provided for @connectedPasswordStoredInOs.
   ///
   /// In en, this message translates to:
-  /// **'Connected: {p0} (password stored in OS Keychain)'**
-  String connectedPasswordStoredInOs(Object p0);
+  /// **'Connected: {name} (password stored in OS Keychain)'**
+  String connectedPasswordStoredInOs(String name);
 
   /// No description provided for @connectedPasswordInSessionMemory.
   ///
   /// In en, this message translates to:
-  /// **'Connected: {p0} (protected in session memory; OS keyring unavailable)'**
-  String connectedPasswordInSessionMemory(Object p0);
+  /// **'Connected: {name} (protected in session memory; OS keyring unavailable)'**
+  String connectedPasswordInSessionMemory(String name);
 
   /// No description provided for @youCanAddOpenlistOr.
   ///
   /// In en, this message translates to:
   /// **'You can add OpenList or WebDAV servers anytime.'**
   String get youCanAddOpenlistOr;
-
-  /// No description provided for @auto3.
-  ///
-  /// In en, this message translates to:
-  /// **'Auto'**
-  String get auto3;
-
-  /// No description provided for @media3ExcelsAt4kHdr.
-  ///
-  /// In en, this message translates to:
-  /// **'Media3 excels at 4K HDR hardware decoding; libmpv supports complex ASS subtitle styling.'**
-  String get media3ExcelsAt4kHdr;
 
   /// No description provided for @balanced.
   ///
@@ -4605,23 +4460,17 @@ abstract class AppLocalizations {
   /// **'Start Using Orbis'**
   String get startUsingOrbis;
 
-  /// No description provided for @setupWizardStepOf3.
+  /// No description provided for @setupWizardStepProgress.
   ///
   /// In en, this message translates to:
-  /// **'Setup Wizard · Step {p0} of 3'**
-  String setupWizardStepOf3(Object p0);
+  /// **'Setup Wizard · Step {step} of 3'**
+  String setupWizardStepProgress(int step);
 
-  /// No description provided for @skip2.
+  /// No description provided for @skipWizard.
   ///
   /// In en, this message translates to:
   /// **'Skip'**
-  String get skip2;
-
-  /// No description provided for @autoMedia3HwOnTv.
-  ///
-  /// In en, this message translates to:
-  /// **'Auto (Media3 HW on TV)'**
-  String get autoMedia3HwOnTv;
+  String get skipWizard;
 
   /// No description provided for @welcomeToOrbisTv.
   ///
@@ -4647,23 +4496,17 @@ abstract class AppLocalizations {
   /// **'Press OK to cycle'**
   String get pressOkToCycle;
 
-  /// No description provided for @autoPrefersMedia3HwDecode.
-  ///
-  /// In en, this message translates to:
-  /// **'Auto prefers Media3 HW decode on TV for smooth 4K HDR'**
-  String get autoPrefersMedia3HwDecode;
-
   /// No description provided for @scanWithPhoneToPush.
   ///
   /// In en, this message translates to:
   /// **'Scan with Phone to Push Server Config'**
   String get scanWithPhoneToPush;
 
-  /// No description provided for @msg1ConnectPhoneToThe2.
+  /// No description provided for @tvOnboardingPairingSteps.
   ///
   /// In en, this message translates to:
   /// **'1. Connect phone to the same Wi-Fi\n2. Scan QR or open the URL below\n3. Enter the PIN & submit — TV advances automatically!'**
-  String get msg1ConnectPhoneToThe2;
+  String get tvOnboardingPairingSteps;
 
   /// No description provided for @enterManually.
   ///
@@ -4680,8 +4523,8 @@ abstract class AppLocalizations {
   /// No description provided for @connectedTo.
   ///
   /// In en, this message translates to:
-  /// **'Connected to \"{p0}\"'**
-  String connectedTo(Object p0);
+  /// **'Connected to \"{name}\"'**
+  String connectedTo(String name);
 
   /// No description provided for @orbisTvIsReady.
   ///
@@ -4782,14 +4625,14 @@ abstract class AppLocalizations {
   /// No description provided for @couldNotOpenWithA.
   ///
   /// In en, this message translates to:
-  /// **'Could not open {p0} with a native app'**
-  String couldNotOpenWithA(Object p0);
+  /// **'Could not open {name} with a native app'**
+  String couldNotOpenWithA(String name);
 
   /// No description provided for @launchingExternalPlayerWithDirect.
   ///
   /// In en, this message translates to:
-  /// **'Launching external player with direct link (+{p0} companion tracks)…'**
-  String launchingExternalPlayerWithDirect(Object p0);
+  /// **'Launching external player with direct link (+{count} companion tracks)…'**
+  String launchingExternalPlayerWithDirect(int count);
 
   /// No description provided for @passingDirectStreamLinkTo.
   ///
@@ -4806,8 +4649,8 @@ abstract class AppLocalizations {
   /// No description provided for @thisStreamRequiresAuthenticationRaw.
   ///
   /// In en, this message translates to:
-  /// **'This {p0} stream requires authentication; raw URLs typically return 401 in external players.'**
-  String thisStreamRequiresAuthenticationRaw(Object p0);
+  /// **'This {protocol} stream requires authentication; raw URLs typically return 401 in external players.'**
+  String thisStreamRequiresAuthenticationRaw(String protocol);
 
   /// No description provided for @thisStreamRequiresCustomHttp.
   ///
@@ -4824,8 +4667,8 @@ abstract class AppLocalizations {
   /// No description provided for @isNonStreamingFilesMust.
   ///
   /// In en, this message translates to:
-  /// **'\"{p0}\" is {p1}. Non-streaming files must be downloaded into local cache before opening in a native app. Continue?'**
-  String isNonStreamingFilesMust(Object p0, Object p1);
+  /// **'\"{name}\" is {size}. Non-streaming files must be downloaded into local cache before opening in a native app. Continue?'**
+  String isNonStreamingFilesMust(String name, String size);
 
   /// No description provided for @copyLink.
   ///
@@ -4869,11 +4712,11 @@ abstract class AppLocalizations {
   /// **'Try Direct Anyway'**
   String get tryDirectAnyway;
 
-  /// No description provided for @downloadOpen2.
+  /// No description provided for @downloadAndOpenWithSize.
   ///
   /// In en, this message translates to:
-  /// **'Download & Open{p0}'**
-  String downloadOpen2(Object p0);
+  /// **'Download & Open{sizeSuffix}'**
+  String downloadAndOpenWithSize(String sizeSuffix);
 
   /// No description provided for @couldNotLaunchExternalPlayer.
   ///
@@ -4881,23 +4724,23 @@ abstract class AppLocalizations {
   /// **'Could not launch external player'**
   String get couldNotLaunchExternalPlayer;
 
-  /// No description provided for @couldNotLaunchExternalPlayer2.
+  /// No description provided for @couldNotLaunchExternalPlayerShort.
   ///
   /// In en, this message translates to:
   /// **'Could not launch external player'**
-  String get couldNotLaunchExternalPlayer2;
+  String get couldNotLaunchExternalPlayerShort;
 
   /// No description provided for @cachingSeeTransfersWillOpen.
   ///
   /// In en, this message translates to:
-  /// **'Caching {p0} (see Transfers), will open when ready…'**
-  String cachingSeeTransfersWillOpen(Object p0);
+  /// **'Caching {name} (see Transfers), will open when ready…'**
+  String cachingSeeTransfersWillOpen(String name);
 
   /// No description provided for @couldNotOpenInA.
   ///
   /// In en, this message translates to:
-  /// **'Could not open {p0} in a native app'**
-  String couldNotOpenInA(Object p0);
+  /// **'Could not open {name} in a native app'**
+  String couldNotOpenInA(String name);
 
   /// No description provided for @seekBackwardSeconds.
   ///
@@ -5187,12 +5030,6 @@ abstract class AppLocalizations {
   /// **'Apply this choice to all {count} remaining conflicts'**
   String conflictApplyToRemaining(Object count);
 
-  /// No description provided for @conflictSkip.
-  ///
-  /// In en, this message translates to:
-  /// **'Skip'**
-  String get conflictSkip;
-
   /// No description provided for @conflictKeepBoth.
   ///
   /// In en, this message translates to:
@@ -5214,8 +5051,8 @@ abstract class AppLocalizations {
   /// No description provided for @conflictAllSkipped.
   ///
   /// In en, this message translates to:
-  /// **'Skipped all {count} conflicting item(s)'**
-  String conflictAllSkipped(Object count);
+  /// **'{count, plural, =1{Skipped 1 conflicting item} other{Skipped all {count} conflicting items}}'**
+  String conflictAllSkipped(int count);
 
   /// No description provided for @moveRight.
   ///
@@ -5613,18 +5450,6 @@ abstract class AppLocalizations {
   /// **'Descending'**
   String get sortDescending;
 
-  /// No description provided for @retryAction.
-  ///
-  /// In en, this message translates to:
-  /// **'Retry'**
-  String get retryAction;
-
-  /// No description provided for @unlockFolderAction.
-  ///
-  /// In en, this message translates to:
-  /// **'Unlock Folder'**
-  String get unlockFolderAction;
-
   /// No description provided for @verifyTwoFactorAction.
   ///
   /// In en, this message translates to:
@@ -5766,14 +5591,14 @@ abstract class AppLocalizations {
   /// No description provided for @dragMoveItemsTo.
   ///
   /// In en, this message translates to:
-  /// **'Move {count} item(s) to {target}'**
-  String dragMoveItemsTo(int count, Object target);
+  /// **'{count, plural, =1{Move 1 item to {target}} other{Move {count} items to {target}}}'**
+  String dragMoveItemsTo(int count, String target);
 
   /// No description provided for @dragCopyItemsTo.
   ///
   /// In en, this message translates to:
-  /// **'Copy {count} item(s) to {target}'**
-  String dragCopyItemsTo(int count, Object target);
+  /// **'{count, plural, =1{Copy 1 item to {target}} other{Copy {count} items to {target}}}'**
+  String dragCopyItemsTo(int count, String target);
 
   /// No description provided for @dragMoveSingleTo.
   ///
@@ -5793,24 +5618,6 @@ abstract class AppLocalizations {
   /// **'Move'**
   String get dragMoveLabel;
 
-  /// No description provided for @dragCopyLabel.
-  ///
-  /// In en, this message translates to:
-  /// **'Copy'**
-  String get dragCopyLabel;
-
-  /// No description provided for @dragHoldCtrlToCopy.
-  ///
-  /// In en, this message translates to:
-  /// **'Hold Ctrl to copy'**
-  String get dragHoldCtrlToCopy;
-
-  /// No description provided for @dragHoldOptionToCopy.
-  ///
-  /// In en, this message translates to:
-  /// **'Hold Option to copy'**
-  String get dragHoldOptionToCopy;
-
   /// No description provided for @dragCannotDropHere.
   ///
   /// In en, this message translates to:
@@ -5822,12 +5629,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Site actions'**
   String get siteActionsTooltip;
-
-  /// No description provided for @localRootActionsTooltip.
-  ///
-  /// In en, this message translates to:
-  /// **'Location actions'**
-  String get localRootActionsTooltip;
 
   /// No description provided for @downloadDirectoryTitle.
   ///
@@ -6015,12 +5816,6 @@ abstract class AppLocalizations {
   /// **'Hold Option to copy · Esc / right-click to cancel'**
   String get dragHoldOptionWithCancelHint;
 
-  /// No description provided for @dragRejectedReadOnly.
-  ///
-  /// In en, this message translates to:
-  /// **'Read-only'**
-  String get dragRejectedReadOnly;
-
   /// No description provided for @dragRejectedSelfOrDescendant.
   ///
   /// In en, this message translates to:
@@ -6176,6 +5971,204 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Redo failed: {error}'**
   String redoFailedGeneric(Object error);
+
+  /// No description provided for @trayShowOrbis.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Orbis'**
+  String get trayShowOrbis;
+
+  /// No description provided for @trayQuitOrbis.
+  ///
+  /// In en, this message translates to:
+  /// **'Quit Orbis'**
+  String get trayQuitOrbis;
+
+  /// No description provided for @transferNotificationMultiTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Orbis · 1 active transfer} other{Orbis · {count} active transfers}}'**
+  String transferNotificationMultiTitle(int count);
+
+  /// No description provided for @transferNotificationProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 transfer in progress · {percent}%} other{{count} transfers in progress · {percent}%}}'**
+  String transferNotificationProgress(int count, int percent);
+
+  /// No description provided for @transferNotificationRunning.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 transfer in progress…} other{{count} transfers in progress…}}'**
+  String transferNotificationRunning(int count);
+
+  /// No description provided for @operationCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Operation cancelled.'**
+  String get operationCancelled;
+
+  /// No description provided for @upstreamServerError.
+  ///
+  /// In en, this message translates to:
+  /// **'Server returned HTTP {status}: {detail}'**
+  String upstreamServerError(int status, String detail);
+
+  /// No description provided for @rateLimitedRetryAfter.
+  ///
+  /// In en, this message translates to:
+  /// **'Rate limited by server (HTTP 429). Retry after {seconds}s.'**
+  String rateLimitedRetryAfter(int seconds);
+
+  /// No description provided for @databaseError.
+  ///
+  /// In en, this message translates to:
+  /// **'Local database error. Please retry or restart Orbis.'**
+  String get databaseError;
+
+  /// No description provided for @ioError.
+  ///
+  /// In en, this message translates to:
+  /// **'Local file I/O error: {detail}'**
+  String ioError(String detail);
+
+  /// No description provided for @credentialVaultHardware.
+  ///
+  /// In en, this message translates to:
+  /// **'OS Keychain (Hardware-backed)'**
+  String get credentialVaultHardware;
+
+  /// No description provided for @credentialVaultSession.
+  ///
+  /// In en, this message translates to:
+  /// **'Session Memory Vault (Keychain fallback)'**
+  String get credentialVaultSession;
+
+  /// No description provided for @localRootHome.
+  ///
+  /// In en, this message translates to:
+  /// **'Home Folder'**
+  String get localRootHome;
+
+  /// No description provided for @localRootDesktop.
+  ///
+  /// In en, this message translates to:
+  /// **'Desktop'**
+  String get localRootDesktop;
+
+  /// No description provided for @localRootDownloads.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloads'**
+  String get localRootDownloads;
+
+  /// No description provided for @localRootDocuments.
+  ///
+  /// In en, this message translates to:
+  /// **'Documents'**
+  String get localRootDocuments;
+
+  /// No description provided for @localRootInternalStorage.
+  ///
+  /// In en, this message translates to:
+  /// **'Internal Storage'**
+  String get localRootInternalStorage;
+
+  /// No description provided for @localRootDcim.
+  ///
+  /// In en, this message translates to:
+  /// **'DCIM'**
+  String get localRootDcim;
+
+  /// No description provided for @localRootMovies.
+  ///
+  /// In en, this message translates to:
+  /// **'Movies'**
+  String get localRootMovies;
+
+  /// No description provided for @localRootFilesystem.
+  ///
+  /// In en, this message translates to:
+  /// **'/'**
+  String get localRootFilesystem;
+
+  /// No description provided for @fileTypeVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Video'**
+  String get fileTypeVideo;
+
+  /// No description provided for @fileTypeAudio.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio'**
+  String get fileTypeAudio;
+
+  /// No description provided for @fileTypeImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Image'**
+  String get fileTypeImage;
+
+  /// No description provided for @fileTypeEpub.
+  ///
+  /// In en, this message translates to:
+  /// **'EPUB eBook'**
+  String get fileTypeEpub;
+
+  /// No description provided for @fileTypeArchive.
+  ///
+  /// In en, this message translates to:
+  /// **'Archive'**
+  String get fileTypeArchive;
+
+  /// No description provided for @fileTypeText.
+  ///
+  /// In en, this message translates to:
+  /// **'Text'**
+  String get fileTypeText;
+
+  /// No description provided for @fileTypeOther.
+  ///
+  /// In en, this message translates to:
+  /// **'File'**
+  String get fileTypeOther;
+
+  /// No description provided for @capServerSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Server search'**
+  String get capServerSearch;
+
+  /// No description provided for @capThumbnails.
+  ///
+  /// In en, this message translates to:
+  /// **'Thumbnails'**
+  String get capThumbnails;
+
+  /// No description provided for @capPagination.
+  ///
+  /// In en, this message translates to:
+  /// **'Pagination'**
+  String get capPagination;
+
+  /// No description provided for @connectionReadyWebDav.
+  ///
+  /// In en, this message translates to:
+  /// **'Standard WebDAV ready'**
+  String get connectionReadyWebDav;
+
+  /// No description provided for @connectionSupportsFeatures.
+  ///
+  /// In en, this message translates to:
+  /// **'Supports {features}'**
+  String connectionSupportsFeatures(String features);
+
+  /// No description provided for @connectionSuccessSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected ({ms} ms) · {summary}'**
+  String connectionSuccessSummary(int ms, String summary);
 }
 
 class _AppLocalizationsDelegate

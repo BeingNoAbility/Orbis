@@ -1,29 +1,14 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/core/platform/local_root_meta.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
-import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/src/rust/models.dart';
 
-/// Returns the localized display label for a host [LocalRootEntry].
-String localRootLabel(LocalRootEntry root, {required bool isZh}) {
-  if (!isZh) {
-    return root.name == 'Home' ? 'Home Folder' : root.name;
-  }
-  return switch (root.name) {
-    'Home' => '主目录',
-    'Desktop' => '桌面',
-    'Downloads' || 'Download' => '下载',
-    'Documents' => '文档',
-    'Internal Storage' => '本机内部存储',
-    'DCIM' => '相册 (DCIM)',
-    'Movies' => '视频',
-    '/' => '根目录 (/)',
-    _ => root.name,
-  };
-}
+export 'package:orbis/core/platform/local_root_meta.dart';
 
 /// Removes a managed local root from both Sidebar and All Locations Hub
 /// (hiding OS defaults so they can be restored later; deleting custom pins).
@@ -43,13 +28,13 @@ Future<void> showManageLocalRootsMenu(
   WidgetRef ref,
   Offset position,
 ) async {
-  final strings = ref.read(appStringsProvider);
+  final l10n = ref.read(appLocalizationsProvider);
   final hiddenDefaults = ref.read(hiddenDefaultLocalRootsProvider);
   final entries = <OrbisMenuEntry>[
     OrbisMenuAction(
       OrbisMenuItem(
         id: 'add_custom',
-        label: strings.l10n.pinLocalFolder,
+        label: l10n.pinLocalFolder,
         icon: Icons.create_new_folder_outlined,
       ),
     ),
@@ -59,9 +44,7 @@ Future<void> showManageLocalRootsMenu(
         OrbisMenuAction(
           OrbisMenuItem(
             id: 'restore:${hidden.path}',
-            label: strings.l10n.restore(
-              localRootLabel(hidden, isZh: strings.isZh),
-            ),
+            label: l10n.restore(localRootLabel(hidden, l10n)),
             icon: Icons.restore_rounded,
           ),
         ),
@@ -70,7 +53,7 @@ Future<void> showManageLocalRootsMenu(
         OrbisMenuAction(
           OrbisMenuItem(
             id: 'restore_all',
-            label: strings.l10n.restoreAllDefaults,
+            label: l10n.restoreAllDefaults,
             icon: Icons.settings_backup_restore_rounded,
           ),
         ),
@@ -88,7 +71,7 @@ Future<void> showManageLocalRootsMenu(
   final notifier = ref.read(appSettingsProvider.notifier);
   if (action == 'add_custom') {
     final picked = await NativeFileBridge.pickDirectoryPath(
-      title: strings.l10n.chooseFolderToPin,
+      title: l10n.chooseFolderToPin,
     );
     if (picked != null && picked.trim().isNotEmpty) {
       notifier.addCustomLocalRoot(picked);

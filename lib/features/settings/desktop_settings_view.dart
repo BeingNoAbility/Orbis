@@ -14,6 +14,8 @@ import 'package:orbis/features/servers/config_sync_dialog.dart';
 import 'package:orbis/features/servers/local_openlist_dialog.dart';
 import 'package:orbis/features/settings/settings_shared.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/core/l10n/locale_autonyms.dart';
 
 /// Desktop-dedicated Settings view:
 /// - Top 2 essential cards always visible (Appearance & Display, Browsing & Desktop).
@@ -30,7 +32,7 @@ class DesktopSettingsView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(appSettingsProvider);
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final secretStore = ref.watch(secretStoreProvider);
     final library = ref.watch(libraryProvider);
     final appVersion = ref.watch(appVersionLabelProvider);
@@ -53,15 +55,15 @@ class DesktopSettingsView extends ConsumerWidget {
     final sidecarSummary = sidecarStatus == null
         ? ''
         : sidecarStatus.phase == SidecarPhase.running
-        ? (strings.l10n.running2(
+        ? (strings.sidecarRunningSummary(
             sidecarStatus.localUrl,
             sidecarStatus.installedVersion.isNotEmpty
                 ? ' · ${sidecarStatus.installedVersion}'
                 : '',
           ))
         : sidecarStatus.installed
-        ? (strings.l10n.installedStopped)
-        : (strings.l10n.notInstalledOnDemand40);
+        ? (strings.installedStopped)
+        : (strings.notInstalledOnDemand40);
 
     return Center(
       child: ConstrainedBox(
@@ -108,15 +110,15 @@ class DesktopSettingsView extends ConsumerWidget {
                     options: <OrbisSegmentOption<AppLanguagePreference>>[
                       OrbisSegmentOption<AppLanguagePreference>(
                         value: AppLanguagePreference.system,
-                        label: strings.languageSystem,
+                        label: strings.themeSystem,
                       ),
                       const OrbisSegmentOption<AppLanguagePreference>(
                         value: AppLanguagePreference.en,
-                        label: 'English',
+                        label: LocaleAutonyms.en,
                       ),
                       const OrbisSegmentOption<AppLanguagePreference>(
                         value: AppLanguagePreference.zh,
-                        label: '简体中文',
+                        label: LocaleAutonyms.zh,
                       ),
                     ],
                     onChanged: settingsNotifier.setLanguagePreference,
@@ -155,7 +157,7 @@ class DesktopSettingsView extends ConsumerWidget {
             // 2. Browsing & Desktop Essentials (always open)
             SettingsGroupCard(
               title: capabilities.isTouchPrimary
-                  ? strings.l10n.browsing
+                  ? strings.browsing
                   : strings.browsingSection,
               children: [
                 SwitchListTile(
@@ -188,23 +190,23 @@ class DesktopSettingsView extends ConsumerWidget {
                 sidecarStatus != null) ...[
               CollapsibleSettingsCard(
                 icon: Icons.hub_rounded,
-                title: strings.l10n.localCloudAggregationService2,
+                title: strings.localCloudServiceSubtitle,
                 subtitle: sidecarSummary,
                 children: [
                   const Divider(height: 1),
                   ListTile(
                     leading: const Icon(Icons.tune_rounded),
-                    title: Text(strings.l10n.manageLocalService),
-                    subtitle: Text(strings.l10n.mount40CloudDrivesLocally),
+                    title: Text(strings.manageLocalService),
+                    subtitle: Text(strings.mount40CloudDrivesLocally),
                     trailing: FilledButton.tonal(
                       onPressed: () => LocalOpenListDialog.show(context),
-                      child: Text(strings.l10n.manage),
+                      child: Text(strings.manage),
                     ),
                   ),
                   const Divider(height: 1),
                   SwitchListTile(
                     secondary: const Icon(Icons.power_settings_new_rounded),
-                    title: Text(strings.l10n.autoStartWithOrbis),
+                    title: Text(strings.autoStartWithOrbis),
                     value: sidecarStatus.installed && sidecarStatus.autoStart,
                     onChanged: sidecarStatus.installed
                         ? (v) => ref
@@ -215,7 +217,7 @@ class DesktopSettingsView extends ConsumerWidget {
                   const Divider(height: 1),
                   SwitchListTile(
                     secondary: const Icon(Icons.wifi_tethering_rounded),
-                    title: Text(strings.l10n.allowLanAccessMobileTv),
+                    title: Text(strings.allowLanAccessMobileTv),
                     value: sidecarStatus.bindLan,
                     onChanged: (v) => ref
                         .read(localOpenListProvider.notifier)
@@ -231,13 +233,13 @@ class DesktopSettingsView extends ConsumerWidget {
             if (capabilities.isTouchPrimary) ...[
               CollapsibleSettingsCard(
                 icon: Icons.touch_app_outlined,
-                title: strings.l10n.playerTouchGestures,
-                subtitle: strings.l10n.brightnessVolumeSwipesDoubleTap,
+                title: strings.playerTouchGestures,
+                subtitle: strings.brightnessVolumeSwipesDoubleTap,
                 children: [
                   const Divider(height: 1),
                   InlineAccordionSelector<PlayerVerticalSwipeAction>(
                     icon: Icons.brightness_6_outlined,
-                    title: strings.l10n.leftVerticalSwipe,
+                    title: strings.leftVerticalSwipe,
                     currentLabel: verticalSwipeActionLabel(
                       settings.playerLeftSwipeAction,
                       strings,
@@ -254,7 +256,7 @@ class DesktopSettingsView extends ConsumerWidget {
                   const Divider(height: 1),
                   InlineAccordionSelector<PlayerVerticalSwipeAction>(
                     icon: Icons.volume_up_outlined,
-                    title: strings.l10n.rightVerticalSwipe,
+                    title: strings.rightVerticalSwipe,
                     currentLabel: verticalSwipeActionLabel(
                       settings.playerRightSwipeAction,
                       strings,
@@ -271,14 +273,14 @@ class DesktopSettingsView extends ConsumerWidget {
                   const Divider(height: 1),
                   SwitchListTile(
                     secondary: const Icon(Icons.touch_app_outlined),
-                    title: Text(strings.l10n.doubleTapSidesToSeek),
+                    title: Text(strings.doubleTapSidesToSeek),
                     value: settings.playerDoubleTapSidesSeek,
                     onChanged: settingsNotifier.setPlayerDoubleTapSidesSeek,
                   ),
                   const Divider(height: 1),
                   InlineAccordionSelector<double>(
                     icon: Icons.speed_rounded,
-                    title: strings.l10n.longPressSpeedBoost,
+                    title: strings.longPressSpeedBoost,
                     currentLabel: '${settings.playerLongPressRate}x',
                     selectedValue: settings.playerLongPressRate,
                     options: const <(double, String, String?)>[
@@ -299,7 +301,7 @@ class DesktopSettingsView extends ConsumerWidget {
             // (capabilities.supportsMedia3Engine) show unified Media3 + NextLib options.
             CollapsibleSettingsCard(
               icon: Icons.video_settings_outlined,
-              title: strings.l10n.playbackVideoEngineTuning,
+              title: strings.playbackVideoEngineTuning,
               subtitle: isMedia3Only
                   ? 'Media3 · ${androidHwdecModeLabel(normalizedAndroidHwdec, strings)} · ${settings.playerBufferMb.clamp(16, 48)} MB'
                   : 'libmpv · ${hwdecModeLabel(settings.hwdecMode, strings)} · ${videoQualityLabel(settings.videoQualityProfile, strings)} · ${settings.playerBufferMb} MB',
@@ -307,17 +309,17 @@ class DesktopSettingsView extends ConsumerWidget {
                 const Divider(height: 1),
                 InlineAccordionSelector<int>(
                   icon: Icons.fast_forward_rounded,
-                  title: strings.l10n.seekForwardBackStep,
-                  subtitle: strings.l10n.stepUsedBySeekButtons,
+                  title: strings.seekForwardBackStep,
+                  subtitle: strings.stepUsedBySeekButtons,
                   currentLabel: '${settings.playerSeekSeconds}s',
                   selectedValue: settings.playerSeekSeconds,
                   options: <(int, String, String?)>[
-                    (5, strings.l10n.msg5Seconds, null),
-                    (10, strings.l10n.msg10SecondsDefault, null),
-                    (15, strings.l10n.msg15Seconds, null),
-                    (30, strings.l10n.msg30Seconds, null),
-                    (60, strings.l10n.msg60Seconds, null),
-                    (-1, strings.l10n.customSeconds, null),
+                    (5, strings.msg5Seconds, null),
+                    (10, strings.msg10SecondsDefault, null),
+                    (15, strings.msg15Seconds, null),
+                    (30, strings.msg30Seconds, null),
+                    (60, strings.msg60Seconds, null),
+                    (-1, strings.customSeconds, null),
                   ],
                   onSelected: (v) {
                     if (v < 0) {
@@ -345,16 +347,8 @@ class DesktopSettingsView extends ConsumerWidget {
                       : settings.hwdecMode,
                   options: isMedia3Only
                       ? <(HwdecMode, String, String?)>[
-                          (
-                            HwdecMode.autoSafe,
-                            strings.l10n.media3HwdecAuto,
-                            null,
-                          ),
-                          (
-                            HwdecMode.disabled,
-                            strings.l10n.media3HwdecSw,
-                            null,
-                          ),
+                          (HwdecMode.autoSafe, strings.media3HwdecAuto, null),
+                          (HwdecMode.disabled, strings.media3HwdecSw, null),
                         ]
                       : HwdecMode.values
                             .map((m) => (m, hwdecModeLabel(m, strings), null))
@@ -376,10 +370,8 @@ class DesktopSettingsView extends ConsumerWidget {
                   const Divider(height: 1),
                   SwitchListTile(
                     secondary: const Icon(Icons.open_in_new_rounded),
-                    title: Text(strings.l10n.externalPlayerSyncProgressTitle),
-                    subtitle: Text(
-                      strings.l10n.externalPlayerSyncProgressSubtitle,
-                    ),
+                    title: Text(strings.externalPlayerSyncProgressTitle),
+                    subtitle: Text(strings.externalPlayerSyncProgressSubtitle),
                     value: settings.externalPlayerSyncProgress,
                     onChanged: settingsNotifier.setExternalPlayerSyncProgress,
                   ),
@@ -390,10 +382,10 @@ class DesktopSettingsView extends ConsumerWidget {
                   const Divider(height: 1),
                   ListTile(
                     leading: const Icon(Icons.open_in_new_rounded),
-                    title: Text(strings.l10n.externalPlayerDirectStream),
+                    title: Text(strings.externalPlayerDirectStream),
                     subtitle: Text(
                       settings.externalPlayerPath.trim().isEmpty
-                          ? (strings.l10n.autoDetectIinaPotplayerMpv)
+                          ? (strings.autoDetectIinaPotplayerMpv)
                           : settings.externalPlayerPath.trim(),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -405,19 +397,19 @@ class DesktopSettingsView extends ConsumerWidget {
                           TextButton(
                             onPressed: () =>
                                 settingsNotifier.setExternalPlayerPath(''),
-                            child: Text(strings.l10n.auto),
+                            child: Text(strings.auto),
                           ),
                         OutlinedButton(
                           onPressed: () async {
                             final picked =
                                 await NativeFileBridge.pickOpenFilePath(
-                                  title: strings.l10n.selectExternalMediaPlayer,
+                                  title: strings.selectExternalMediaPlayer,
                                 );
                             if (picked != null && picked.isNotEmpty) {
                               settingsNotifier.setExternalPlayerPath(picked);
                             }
                           },
-                          child: Text(strings.l10n.choose),
+                          child: Text(strings.choose),
                         ),
                       ],
                     ),
@@ -453,18 +445,18 @@ class DesktopSettingsView extends ConsumerWidget {
             CollapsibleSettingsCard(
               icon: Icons.subtitles_outlined,
               title: isMedia3Only
-                  ? strings.l10n.subtitleAppearanceTitle
-                  : strings.l10n.subtitlesAntiGarble,
+                  ? strings.subtitleAppearanceTitle
+                  : strings.subtitlesAntiGarble,
               subtitle: isMedia3Only
                   ? '${(settings.subtitleScale * 100).round()}% · ${settings.subtitlePos}%'
-                  : '${subCodepage.localizedLabel(strings)} · ${subFont.isEmpty ? (strings.l10n.system) : subFont}',
+                  : '${subCodepage.localizedLabel(strings)} · ${subFont.isEmpty ? (strings.system) : subFont}',
               children: [
                 if (isMedia3Only) ...[
                   const Divider(height: 1),
                   ListTile(
                     leading: const Icon(Icons.info_outline_rounded, size: 20),
                     title: Text(
-                      strings.l10n.subtitleTextOnlyNote,
+                      strings.subtitleTextOnlyNote,
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),
@@ -489,13 +481,13 @@ class DesktopSettingsView extends ConsumerWidget {
                     title: strings.subtitleFontTitle,
                     subtitle: strings.subtitleFontSubtitle,
                     currentLabel: subFont.isEmpty
-                        ? (strings.l10n.systemDefault)
+                        ? (strings.systemDefault)
                         : subFont,
                     selectedValue: subFont,
                     options: <(String, String, String?)>[
                       ('Noto Sans CJK SC', 'Noto Sans CJK SC', null),
                       ('Source Han Sans SC', 'Source Han Sans SC', null),
-                      ('', strings.l10n.systemDefault, null),
+                      ('', strings.systemDefault, null),
                     ],
                     onSelected: (v) =>
                         ref.read(subtitleFontProvider.notifier).select(v),
@@ -506,7 +498,7 @@ class DesktopSettingsView extends ConsumerWidget {
                   icon: Icons.format_size_outlined,
                   title: strings.subtitleScaleTitle,
                   subtitle: isMedia3Only
-                      ? strings.l10n.androidSubtitlesAutoHint
+                      ? strings.androidSubtitlesAutoHint
                       : null,
                   currentLabel: '${(settings.subtitleScale * 100).round()}%',
                   selectedValue: settings.subtitleScale,
@@ -551,7 +543,7 @@ class DesktopSettingsView extends ConsumerWidget {
               CollapsibleSettingsCard(
                 icon: Icons.keyboard_outlined,
                 title: strings.shortcutsSection,
-                subtitle: strings.l10n.shortcutsCountSummary(
+                subtitle: strings.shortcutsCountSummary(
                   fileManagerShortcuts.length,
                   playerShortcuts.length,
                 ),
@@ -559,7 +551,7 @@ class DesktopSettingsView extends ConsumerWidget {
                   const Divider(height: 1),
                   ListTile(
                     leading: const Icon(Icons.mouse_outlined),
-                    title: Text(strings.l10n.mouseGestures),
+                    title: Text(strings.mouseGestures),
                     subtitle: Text(strings.mouseShortcutsSummary),
                   ),
                   const Divider(height: 1),
@@ -568,7 +560,7 @@ class DesktopSettingsView extends ConsumerWidget {
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        strings.l10n.fileManagerShortcuts,
+                        strings.fileManagerShortcuts,
                         style: Theme.of(context).textTheme.labelMedium
                             ?.copyWith(
                               color: Theme.of(context).colorScheme.primary,
@@ -612,7 +604,7 @@ class DesktopSettingsView extends ConsumerWidget {
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        strings.l10n.playerShortcuts,
+                        strings.playerShortcuts,
                         style: Theme.of(context).textTheme.labelMedium
                             ?.copyWith(
                               color: Theme.of(context).colorScheme.primary,
@@ -664,9 +656,9 @@ class DesktopSettingsView extends ConsumerWidget {
             // 6. Collapsible: Privacy, Security & About
             CollapsibleSettingsCard(
               icon: Icons.shield_outlined,
-              title: strings.l10n.privacySecurityAbout,
+              title: strings.privacySecurityAbout,
               subtitle:
-                  'Orbis $appVersion · ${secretStore.localizedBackendLabel(isZh: strings.isZh)}',
+                  'Orbis $appVersion · ${secretStore.localizedBackendLabel(strings)}',
               children: [
                 const Divider(height: 1),
                 SwitchListTile(
@@ -695,9 +687,7 @@ class DesktopSettingsView extends ConsumerWidget {
                 ListTile(
                   leading: const Icon(Icons.key_outlined),
                   title: Text(strings.credentialStorageTitle),
-                  subtitle: Text(
-                    secretStore.localizedBackendLabel(isZh: strings.isZh),
-                  ),
+                  subtitle: Text(secretStore.localizedBackendLabel(strings)),
                 ),
                 const Divider(height: 1),
                 ListTile(
@@ -708,16 +698,16 @@ class DesktopSettingsView extends ConsumerWidget {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.sync_alt_rounded),
-                  title: Text(strings.l10n.crossDeviceConfigSyncImport),
-                  subtitle: Text(strings.l10n.exportQrJsonSiteBundle),
+                  title: Text(strings.crossDeviceConfigSyncImport),
+                  subtitle: Text(strings.exportQrJsonSiteBundle),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => showConfigSyncDialog(context),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.auto_awesome_outlined),
-                  title: Text(strings.l10n.runSetupWizardAgain),
-                  subtitle: Text(strings.l10n.walkThroughThemeSiteSetup),
+                  title: Text(strings.runSetupWizardAgain),
+                  subtitle: Text(strings.walkThroughThemeSiteSetup),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => context.push('/onboarding'),
                 ),

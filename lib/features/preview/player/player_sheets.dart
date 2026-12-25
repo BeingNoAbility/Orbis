@@ -2,13 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/preview/player/player_chrome.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/preview/sidecar_subtitle_matcher.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Standard playback speed presets shown in the player speed sheet.
 const List<double> kPlayerSpeedPresets = <double>[
@@ -47,8 +47,7 @@ Widget _cinemaSheetShell({
 
 /// Formats raw Media3/FFmpeg codec MIME identifiers (`APPLICATION/PGS`,
 /// `TEXT/X-SSA`, `AUDIO/VND.DTS`, etc.) into human-friendly track labels.
-String friendlyTrackLabel(MediaTrackInfo track, {required bool isZh}) {
-  final l10n = AppStrings.l10nFor(isZh);
+String friendlyTrackLabel(MediaTrackInfo track, AppLocalizations l10n) {
   var label = track.localizedDisplayLabel(l10n);
   final replacements = <RegExp, String>{
     RegExp(r'\bAPPLICATION/PGS\b', caseSensitive: false): l10n.bluRayPgs,
@@ -180,7 +179,7 @@ class _CinemaOptionTile extends StatelessWidget {
 /// Subtitle track, delay stepper, and sidecar file picker modal sheet.
 Future<void> showPlayerSubtitleSheet({
   required BuildContext context,
-  required AppStrings strings,
+  required AppLocalizations strings,
   required PlayerBackend backend,
   required PlaybackStatus status,
   required List<SidecarSubtitleCandidate> sidecarSubtitles,
@@ -263,7 +262,7 @@ Future<void> showPlayerSubtitleSheet({
                       activeSidecarPath == null &&
                       status.activeSubtitleTrackId == track.id,
                   icon: Icons.closed_caption_outlined,
-                  title: friendlyTrackLabel(track, isZh: strings.isZh),
+                  title: friendlyTrackLabel(track, strings),
                   selected:
                       activeSidecarPath == null &&
                       status.activeSubtitleTrackId == track.id,
@@ -302,7 +301,7 @@ Future<void> showPlayerSubtitleSheet({
 /// Embedded audio track picker modal sheet.
 Future<void> showPlayerAudioSheet({
   required BuildContext context,
-  required AppStrings strings,
+  required AppLocalizations strings,
   required PlayerBackend backend,
   required PlaybackStatus status,
   required ValueChanged<String> onShowHud,
@@ -331,7 +330,7 @@ Future<void> showPlayerAudioSheet({
                 isTv: isTv,
                 autofocus: true,
                 icon: Icons.graphic_eq_rounded,
-                title: strings.l10n.defaultAudioStream,
+                title: strings.defaultAudioStream,
                 selected: true,
                 onTap: () => Navigator.of(sheetCtx).pop(),
               )
@@ -344,12 +343,12 @@ Future<void> showPlayerAudioSheet({
                       (status.activeAudioTrackId == null &&
                           track == status.audioTracks.first),
                   icon: Icons.graphic_eq_rounded,
-                  title: friendlyTrackLabel(track, isZh: strings.isZh),
+                  title: friendlyTrackLabel(track, strings),
                   selected: status.activeAudioTrackId == track.id,
                   onTap: () {
                     unawaited(backend.setAudioTrack(track.id));
                     Navigator.of(sheetCtx).pop();
-                    onShowHud(friendlyTrackLabel(track, isZh: strings.isZh));
+                    onShowHud(friendlyTrackLabel(track, strings));
                   },
                 ),
           ],
@@ -363,7 +362,7 @@ Future<void> showPlayerAudioSheet({
 /// deterministic TV D-pad focus containment.
 Future<void> showPlayerSpeedSheet({
   required BuildContext context,
-  required AppStrings strings,
+  required AppLocalizations strings,
   required PlayerBackend backend,
   required PlaybackStatus status,
   required ValueChanged<String> onShowHud,
@@ -397,7 +396,7 @@ class _PlayerSpeedSheetBody extends StatefulWidget {
     required this.onSelect,
   });
 
-  final AppStrings strings;
+  final AppLocalizations strings;
   final double currentRate;
   final ValueChanged<double> onSelect;
 
@@ -475,7 +474,7 @@ class _PlayerSpeedSheetBodyState extends State<_PlayerSpeedSheetBody> {
 /// Sibling-episode playlist drawer/sheet with auto-next toggle.
 Future<void> showPlayerPlaylistSheet({
   required BuildContext context,
-  required AppStrings strings,
+  required AppLocalizations strings,
   required List<FileEntry> playlist,
   required int playlistIndex,
   required bool autoNextEnabled,
@@ -569,7 +568,7 @@ Future<void> showPlayerPlaylistSheet({
 /// pressing Down never wakes up or leaks focus into background player controls.
 Future<void> showPlayerMoreSheet({
   required BuildContext context,
-  required AppStrings strings,
+  required AppLocalizations strings,
   required PlaybackStatus status,
   required bool isAudio,
   required int seekSeconds,
@@ -656,7 +655,7 @@ class _PlayerMoreSheetBody extends StatefulWidget {
     this.onHotSwitchEngine,
   });
 
-  final AppStrings strings;
+  final AppLocalizations strings;
   final int seekSeconds;
   final bool isAudio;
   final String fitLabel;
@@ -714,14 +713,14 @@ class _PlayerMoreSheetBodyState extends State<_PlayerMoreSheetBody> {
         _MoreActionSpec(
           key: 'fit',
           icon: Icons.aspect_ratio_rounded,
-          title: strings.l10n.aspectRatio,
+          title: strings.aspectRatio,
           trailingLabel: widget.fitLabel,
           onTap: widget.onCycleFitMode,
         ),
       _MoreActionSpec(
         key: 'hwdec',
         icon: Icons.memory_rounded,
-        title: strings.l10n.hardwareDecoding,
+        title: strings.hardwareDecoding,
         trailingLabel: widget.hardwareDecode ? 'HW' : 'SW',
         onTap: widget.onToggleHwdec,
       ),
@@ -729,7 +728,7 @@ class _PlayerMoreSheetBodyState extends State<_PlayerMoreSheetBody> {
         _MoreActionSpec(
           key: 'engine',
           icon: Icons.swap_horiz_rounded,
-          title: strings.l10n.hotSwitchEngine,
+          title: strings.hotSwitchEngine,
           trailingLabel: widget.switchingEngine
               ? '…'
               : widget.activeEngineLabel!,
@@ -746,7 +745,7 @@ class _PlayerMoreSheetBodyState extends State<_PlayerMoreSheetBody> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            strings.l10n.playbackOptions,
+            strings.playbackOptions,
             style: const TextStyle(
               color: Colors.white,
               fontSize: 16,
@@ -755,7 +754,7 @@ class _PlayerMoreSheetBodyState extends State<_PlayerMoreSheetBody> {
           ),
           const SizedBox(height: 12),
           Text(
-            strings.l10n.seekForwardBackStep,
+            strings.seekForwardBackStep,
             style: const TextStyle(
               color: AppTheme.focusRing,
               fontSize: 13,

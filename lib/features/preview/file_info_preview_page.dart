@@ -1,14 +1,15 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
-import 'package:orbis/core/platform/smart_external_opener.dart';
+import 'package:orbis/features/browser/controllers/smart_external_opener.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// 2B Modern Frosted file card for formats without inline rendering (PDF, EPUB,
 /// non-ZIP archives, or arbitrary binary files) — prevents garbled text dumps
@@ -55,18 +56,18 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
     _ => FileType.other,
   };
 
-  String _formatLabel(AppStrings strings) => switch (_resolvedType) {
-    FileType.pdf => strings.l10n.formatPdfDocument,
-    FileType.epub => strings.l10n.formatEpubEbook,
-    FileType.archive => strings.l10n.formatArchiveNonZip,
-    _ => strings.l10n.formatBinaryFile,
+  String _formatLabel(AppLocalizations strings) => switch (_resolvedType) {
+    FileType.pdf => strings.formatPdfDocument,
+    FileType.epub => strings.formatEpubEbook,
+    FileType.archive => strings.formatArchiveNonZip,
+    _ => strings.formatBinaryFile,
   };
 
   Future<(String?, Object?)> _ensureDirectLink() async {
     if (_proxyUrl != null) return (_proxyUrl, null);
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
-      return (null, ref.read(appStringsProvider).l10n.noServerSelectedError);
+      return (null, ref.read(appLocalizationsProvider).noServerSelectedError);
     }
     setState(() => _resolving = true);
     try {
@@ -112,7 +113,7 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
   }
 
   Future<void> _copyLink() async {
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final (url, error) = await _ensureDirectLink();
     if (!mounted) return;
     if (url == null) {
@@ -123,7 +124,7 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
             content: Text(
               error != null
                   ? formatCoreError(error, strings)
-                  : strings.l10n.operationFailedPleaseRetry,
+                  : strings.operationFailedPleaseRetry,
             ),
           ),
         );
@@ -138,7 +139,7 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
 
   @override
   Widget build(BuildContext context) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final theme = Theme.of(context);
     final title = widget.displayName.isEmpty
         ? widget.remotePath

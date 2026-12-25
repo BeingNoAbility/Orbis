@@ -7,7 +7,7 @@ enum _TvSiteManagerResult { closed, switched, scanToPair }
 extension _TvShellDialogs on _TvShellState {
   Future<void> _openSearchDialog(
     BuildContext context,
-    AppStrings strings,
+    AppLocalizations strings,
     BrowserState state,
   ) async {
     final keyword = await showDialog<String>(
@@ -39,7 +39,7 @@ extension _TvShellDialogs on _TvShellState {
 
   Future<void> _openPairingDialog(
     BuildContext context,
-    AppStrings strings,
+    AppLocalizations strings,
   ) async {
     final repository = ref.read(coreRepositoryProvider);
     var pairingStarted = false;
@@ -47,13 +47,16 @@ extension _TvShellDialogs on _TvShellState {
       final session = await repository.startTvPairing();
       pairingStarted = true;
       if (!context.mounted) return;
-      final pairingUrl = localizedTvPairingUrl(session.url, isZh: strings.isZh);
+      final pairingUrl = localizedTvPairingUrl(
+        session.url,
+        locale: Locale(strings.localeName),
+      );
       var paired = await showDialog<ServerConfig>(
         context: context,
         builder: (_) => TvQrPairingDialog(
           pairingUrl: pairingUrl,
           pin: session.pin,
-          isZh: strings.isZh,
+          l10n: strings,
           pollPairedServer: repository.takePairedTvServer,
         ),
       );
@@ -79,7 +82,7 @@ extension _TvShellDialogs on _TvShellState {
     } catch (error) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(strings.l10n.couldNotStartPairingServer(error))),
+        SnackBar(content: Text(strings.couldNotStartPairingServer(error))),
       );
     } finally {
       if (pairingStarted) {
@@ -92,7 +95,7 @@ extension _TvShellDialogs on _TvShellState {
     BuildContext context,
     List<ServerConfig> servers,
     String? activeId,
-    AppStrings strings,
+    AppLocalizations strings,
   ) async {
     if (servers.isEmpty) {
       await _openPairingDialog(context, strings);
@@ -120,7 +123,7 @@ extension _TvShellDialogs on _TvShellState {
 
   Future<void> _openFavoritesDialog(
     BuildContext context, {
-    required AppStrings strings,
+    required AppLocalizations strings,
     required BrowserState state,
     required FileEntry? focusedEntry,
   }) async {
@@ -147,7 +150,7 @@ extension _TvShellDialogs on _TvShellState {
 
   Future<void> _openCardActionDialog(
     BuildContext context, {
-    required AppStrings strings,
+    required AppLocalizations strings,
     required String serverId,
     required FileEntry entry,
     required FocusNode restoreNode,
@@ -194,7 +197,7 @@ extension _TvShellDialogs on _TvShellState {
 class _TvSiteManagerDialog extends ConsumerStatefulWidget {
   const _TvSiteManagerDialog({required this.strings});
 
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   ConsumerState<_TvSiteManagerDialog> createState() =>
@@ -400,7 +403,7 @@ class _TvSiteManagerDialogState extends ConsumerState<_TvSiteManagerDialog> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            strings.l10n.switchMediaServer,
+                            strings.switchMediaServer,
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 20,
@@ -409,7 +412,7 @@ class _TvSiteManagerDialogState extends ConsumerState<_TvSiteManagerDialog> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            strings.l10n.tvManageSitesSubtitle,
+                            strings.tvManageSitesSubtitle,
                             style: const TextStyle(
                               color: Colors.white60,
                               fontSize: 12.5,
@@ -426,7 +429,7 @@ class _TvSiteManagerDialogState extends ConsumerState<_TvSiteManagerDialog> {
                     padding: const EdgeInsets.symmetric(vertical: 28),
                     child: Center(
                       child: Text(
-                        strings.l10n.useScanToPairAbove,
+                        strings.useScanToPairAbove,
                         style: const TextStyle(
                           color: Colors.white70,
                           fontSize: 15,
@@ -640,7 +643,7 @@ class _TvSiteManagerDialogState extends ConsumerState<_TvSiteManagerDialog> {
                                               ),
                                               const SizedBox(height: 2),
                                               Text(
-                                                strings.l10n.editAction,
+                                                strings.editAction,
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
@@ -786,7 +789,7 @@ class _TvSiteManagerDialogState extends ConsumerState<_TvSiteManagerDialog> {
                             const SizedBox(width: 7),
                             Flexible(
                               child: Text(
-                                strings.l10n.scanQrToAddSite,
+                                strings.scanQrToAddSite,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -841,7 +844,7 @@ class _TvSiteManagerDialogState extends ConsumerState<_TvSiteManagerDialog> {
                             const SizedBox(width: 6),
                             Flexible(
                               child: Text(
-                                strings.l10n.tvAddSiteManually,
+                                strings.tvAddSiteManually,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -886,7 +889,7 @@ class _TvSiteManagerDialogState extends ConsumerState<_TvSiteManagerDialog> {
                               .pop(_TvSiteManagerResult.closed),
                       builder: (_, focused) => Center(
                         child: Text(
-                          strings.l10n.close,
+                          strings.close,
                           style: TextStyle(
                             color: focused ? Colors.white : Colors.white70,
                             fontWeight: FontWeight.w700,
@@ -915,7 +918,7 @@ class _TvConfirmDeleteSiteDialog extends StatefulWidget {
   });
 
   final String serverName;
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   @override
   State<_TvConfirmDeleteSiteDialog> createState() =>
@@ -971,7 +974,7 @@ class _TvConfirmDeleteSiteDialogState
                     ),
                     const SizedBox(width: 10),
                     Text(
-                      strings.l10n.tvConfirmDeleteSiteTitle,
+                      strings.tvConfirmDeleteSiteTitle,
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 19,
@@ -982,7 +985,7 @@ class _TvConfirmDeleteSiteDialogState
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  strings.l10n.tvConfirmDeleteSiteBody(widget.serverName),
+                  strings.tvConfirmDeleteSiteBody(widget.serverName),
                   style: const TextStyle(
                     color: Colors.white70,
                     fontSize: 14.5,
@@ -1078,7 +1081,7 @@ class _TvFavoritesDialog extends ConsumerStatefulWidget {
     required this.focusedEntry,
   });
 
-  final AppStrings strings;
+  final AppLocalizations strings;
   final String currentPath;
   final bool isAtRoot;
   final FileEntry? focusedEntry;
@@ -1294,12 +1297,8 @@ class _TvFavoritesDialogState extends ConsumerState<_TvFavoritesDialog> {
                         Expanded(
                           child: Text(
                             focusedIsFav
-                                ? strings.l10n.tvUnpinFocusedItem(
-                                    focusedEntry.name,
-                                  )
-                                : strings.l10n.tvPinFocusedItem(
-                                    focusedEntry.name,
-                                  ),
+                                ? strings.tvUnpinFocusedItem(focusedEntry.name)
+                                : strings.tvPinFocusedItem(focusedEntry.name),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -1369,12 +1368,8 @@ class _TvFavoritesDialogState extends ConsumerState<_TvFavoritesDialog> {
                         Expanded(
                           child: Text(
                             folderIsFav
-                                ? strings.l10n.tvUnpinCurrentFolder(
-                                    currentDirName,
-                                  )
-                                : strings.l10n.tvPinCurrentFolder(
-                                    currentDirName,
-                                  ),
+                                ? strings.tvUnpinCurrentFolder(currentDirName)
+                                : strings.tvPinCurrentFolder(currentDirName),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -1411,7 +1406,7 @@ class _TvFavoritesDialogState extends ConsumerState<_TvFavoritesDialog> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          strings.l10n.tvFavoritesEmptyHint,
+                          strings.tvFavoritesEmptyHint,
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             color: Colors.white60,
@@ -1442,7 +1437,7 @@ class _TvFavoritesDialogState extends ConsumerState<_TvFavoritesDialog> {
                                 final siteName = resolveLibrarySiteLabel(
                                   servers,
                                   fav.serverId,
-                                  isZh: strings.isZh,
+                                  l10n: strings,
                                   compactLocal: true,
                                 );
                                 return IntrinsicHeight(
@@ -1558,7 +1553,7 @@ class _TvFavoritesDialogState extends ConsumerState<_TvFavoritesDialog> {
                                         ),
                                         child: TvFocusableSurface(
                                           focusNode: row[1],
-                                          tooltip: strings.l10n.removeFavorite,
+                                          tooltip: strings.removeFavorite,
                                           width: 64,
                                           borderRadius: 14,
                                           borderWidth: 2,
@@ -1668,7 +1663,7 @@ class _TvFavoritesDialogState extends ConsumerState<_TvFavoritesDialog> {
                     onPressed: () => Navigator.of(context).pop(),
                     builder: (_, focused) => Center(
                       child: Text(
-                        strings.l10n.close,
+                        strings.close,
                         style: TextStyle(
                           color: focused ? Colors.white : Colors.white70,
                           fontWeight: FontWeight.w700,
@@ -1695,7 +1690,7 @@ class _TvCardActionDialog extends StatefulWidget {
     required this.isFavorite,
   });
 
-  final AppStrings strings;
+  final AppLocalizations strings;
   final FileEntry entry;
   final bool isFavorite;
 
@@ -1735,9 +1730,7 @@ class _TvCardActionDialogState extends State<_TvCardActionDialog> {
         _favNode,
         widget.isFavorite ? Icons.star_rounded : Icons.star_outline_rounded,
         const Color(0xFFF5B731),
-        widget.isFavorite
-            ? strings.l10n.removeFavorite
-            : strings.l10n.pinToQuickAccess,
+        widget.isFavorite ? strings.removeFavorite : strings.pinToQuickAccess,
         'favorite',
       ),
       (
@@ -1746,14 +1739,14 @@ class _TvCardActionDialogState extends State<_TvCardActionDialog> {
             ? Icons.folder_open_rounded
             : Icons.play_arrow_rounded,
         AppTheme.focusRing,
-        widget.entry.isDir ? strings.l10n.open2 : strings.l10n.playView,
+        widget.entry.isDir ? strings.openCardHint : strings.playView,
         'open',
       ),
       (
         _refreshNode,
         Icons.refresh_rounded,
         Colors.white70,
-        strings.l10n.tvRefreshFolderAndCovers,
+        strings.tvRefreshFolderAndCovers,
         'refresh',
       ),
       (_cancelNode, Icons.close_rounded, Colors.white60, strings.cancel, null),
@@ -1852,7 +1845,7 @@ class _TvSearchDialog extends StatefulWidget {
     required this.isSearching,
   });
 
-  final AppStrings strings;
+  final AppLocalizations strings;
   final String initialKeyword;
   final bool isSearching;
 
@@ -1886,7 +1879,7 @@ class _TvSearchDialogState extends State<_TvSearchDialog> {
   @override
   Widget build(BuildContext context) {
     final strings = widget.strings;
-    final l10n = strings.l10n;
+    final l10n = strings;
     final buttons = <FocusNode>[
       if (widget.isSearching) _clearNode,
       _cancelNode,
@@ -1963,7 +1956,7 @@ class _TvSearchDialogState extends State<_TvSearchDialog> {
                     controller: _controller,
                     focusNode: _fieldNode,
                     autofocus: true,
-                    label: l10n.search2,
+                    label: l10n.searchAction,
                     hintText: l10n.typeMovieOrAnimeTitle,
                     icon: Icons.search_rounded,
                     editHint: l10n.tvPressOkToEdit,
@@ -2015,7 +2008,7 @@ class _TvSearchDialogState extends State<_TvSearchDialog> {
                           onPressed: () => Navigator.of(context).pop(''),
                           builder: (_, focused) => Center(
                             child: Text(
-                              l10n.clear2,
+                              l10n.clearSearchButton,
                               style: TextStyle(
                                 color: focused
                                     ? Colors.white
@@ -2104,7 +2097,7 @@ class _TvSearchDialogState extends State<_TvSearchDialog> {
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              l10n.search2,
+                              l10n.searchAction,
                               style: TextStyle(
                                 color: focused
                                     ? const Color(0xFF07111F)
@@ -2133,7 +2126,7 @@ class TvQrPairingDialog extends StatefulWidget {
   const TvQrPairingDialog({
     required this.pairingUrl,
     required this.pin,
-    this.isZh = false,
+    this.l10n,
     this.pollPairedServer,
     super.key,
   });
@@ -2144,8 +2137,8 @@ class TvQrPairingDialog extends StatefulWidget {
   /// One-time 6-digit PIN verified by `PairingServer`.
   final String pin;
 
-  /// Whether to render Simplified Chinese copy.
-  final bool isZh;
+  /// Optional explicit localizations bundle (falls back to `context.l10n`).
+  final AppLocalizations? l10n;
 
   /// Optional poller returning the newly pushed site so the dialog closes
   /// automatically once pairing completes on the phone.
@@ -2197,7 +2190,7 @@ class _TvQrPairingDialogState extends State<TvQrPairingDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final isZh = widget.isZh;
+    final l10n = widget.l10n ?? context.l10n;
     final pin = widget.pin;
     final pairingUrl = widget.pairingUrl;
     final theme = AppTheme.dark();
@@ -2221,7 +2214,7 @@ class _TvQrPairingDialogState extends State<TvQrPairingDialog> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                AppStrings.l10nFor(isZh).scanToPairWithPhone,
+                l10n.scanToPairWithPhone,
                 style: const TextStyle(
                   color: Colors.white,
                   fontWeight: FontWeight.w700,
@@ -2242,7 +2235,7 @@ class _TvQrPairingDialogState extends State<TvQrPairingDialog> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      AppStrings.l10nFor(isZh).msg1ConnectPhoneToThe,
+                      l10n.msg1ConnectPhoneToThe,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: const Color(0xFFCBD5E1),
                         height: 1.55,
@@ -2250,7 +2243,7 @@ class _TvQrPairingDialogState extends State<TvQrPairingDialog> {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      AppStrings.l10nFor(isZh).oneTimePin,
+                      l10n.oneTimePin,
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: const Color(0xFFCBD5E1),
                         letterSpacing: 1.2,
@@ -2297,7 +2290,7 @@ class _TvQrPairingDialogState extends State<TvQrPairingDialog> {
             onPressed: () => Navigator.of(context).pop(),
             builder: (_, focused) => Center(
               child: Text(
-                AppStrings.l10nFor(isZh).close,
+                l10n.close,
                 style: TextStyle(
                   color: focused ? const Color(0xFF07111F) : Colors.white,
                   fontWeight: FontWeight.w800,

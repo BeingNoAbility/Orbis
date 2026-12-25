@@ -16,6 +16,9 @@ import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
 
+import 'package:orbis/features/preview/player_providers.dart';
+import 'package:orbis/core/security/secret_store.dart';
+
 class _RecordingPlayerBackend implements PlayerBackend {
   final StreamController<PlaybackStatus> _controller =
       StreamController<PlaybackStatus>.broadcast();
@@ -149,7 +152,10 @@ void main() {
       tree: <String, List<FileEntry>>{'/': manyFiles},
     );
     final container = ProviderContainer(
-      overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+      overrides: [
+        coreRepositoryProvider.overrideWithValue(fake),
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
+      ],
     );
     addTearDown(() async {
       container.dispose();
@@ -179,7 +185,10 @@ void main() {
     () async {
       final fake = FakeCoreRepository();
       final container = ProviderContainer(
-        overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        ],
       );
       addTearDown(() async {
         container.dispose();
@@ -248,7 +257,10 @@ void main() {
       addTearDown(fake.dispose);
 
       final container = ProviderContainer(
-        overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        ],
       );
       addTearDown(container.dispose);
 
@@ -295,7 +307,10 @@ void main() {
     addTearDown(fake.dispose);
 
     final container = ProviderContainer(
-      overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+      overrides: [
+        coreRepositoryProvider.overrideWithValue(fake),
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
+      ],
     );
     addTearDown(container.dispose);
     container.read(activeServerIdProvider.notifier).select('srv-openlist');
@@ -344,6 +359,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         coreRepositoryProvider.overrideWithValue(fake),
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
         playerBackendFactoryProvider.overrideWithValue(() => backend),
       ],
     );
@@ -393,7 +409,10 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+          overrides: [
+            coreRepositoryProvider.overrideWithValue(fake),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+          ],
           child: MaterialApp(home: TvShell(onOpenEntry: (_) {})),
         ),
       );

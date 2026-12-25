@@ -5,7 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
@@ -32,6 +32,7 @@ import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/features/browser/widgets/orbis_share_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:path/path.dart' as p;
+import 'package:orbis/l10n/app_localizations.dart';
 
 final _secondaryPaneProvider = directoryPaneProvider(BrowserPaneId.secondary);
 final _secondaryPermsProvider = paneDirectoryPermissionsProvider(
@@ -552,14 +553,14 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
           entries: targets,
           isCut: isCut,
         );
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             isCut
-                ? strings.l10n.cutItemSPressCtrl(targets.length)
-                : strings.l10n.copiedItemSPressCtrl(targets.length),
+                ? strings.cutItemSPressCtrl(targets.length)
+                : strings.copiedItemSPressCtrl(targets.length),
           ),
         ),
       );
@@ -613,14 +614,14 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
               outcome: outcome,
             );
             if (outcome.hasError || !mounted) return;
-            final strings = ref.read(appStringsProvider);
+            final strings = ref.read(appLocalizationsProvider);
             final crossSite = srcServerId != dstServerId;
             _showTransferOutcomeSnackBar(
               message: crossSite || outcome.queuedTasks > 0
-                  ? strings.l10n.queuedItemSForTransfer(outcome.executedCount)
+                  ? strings.queuedItemSForTransfer(outcome.executedCount)
                   : isMove
-                  ? strings.l10n.movedItemSHere(outcome.executedCount)
-                  : strings.l10n.copiedItemSHere(outcome.executedCount),
+                  ? strings.movedItemSHere(outcome.executedCount)
+                  : strings.copiedItemSHere(outcome.executedCount),
               undoAction: undoAction,
             );
           },
@@ -631,14 +632,14 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
   }
 
   Future<void> _promptNewFolder() async {
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
     final repo = ref.read(coreRepositoryProvider);
     final name = await showOrbisTextDialog(
       context: context,
       strings: strings,
       title: strings.newFolder,
-      label: strings.l10n.folderName,
+      label: strings.folderName,
     );
     final trimmed = name?.trim() ?? '';
     if (trimmed.isEmpty || !mounted) return;
@@ -674,7 +675,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         );
         if (mounted) {
           _showTransferOutcomeSnackBar(
-            message: strings.l10n.createdFolderToast(trimmed),
+            message: strings.createdFolderToast(trimmed),
             undoAction: action,
           );
         }
@@ -688,13 +689,13 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
   }
 
   Future<void> _promptRename(FileEntry entry) async {
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
     final nextName = await showOrbisTextDialog(
       context: context,
       strings: strings,
       title: strings.rename,
-      label: strings.l10n.newName,
+      label: strings.newName,
       initial: entry.name,
     );
     final trimmed = nextName?.trim() ?? '';
@@ -721,7 +722,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       );
       if (mounted) {
         _showTransferOutcomeSnackBar(
-          message: strings.l10n.renamedItemToast(trimmed),
+          message: strings.renamedItemToast(trimmed),
           undoAction: action,
         );
       }
@@ -731,7 +732,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
   Future<void> _confirmAndDelete(List<FileEntry> entries) async {
     if (entries.isEmpty) return;
     final sid = _serverId;
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
     final messenger = ScaffoldMessenger.maybeOf(context);
     final confirmed = await confirmDeleteEntries(
@@ -797,20 +798,17 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
               outcome: outcome,
             );
             if (outcome.hasError || !mounted) return;
-            final strings = ref.read(appStringsProvider);
+            final strings = ref.read(appLocalizationsProvider);
             _showTransferOutcomeSnackBar(
               message: outcome.queuedTasks > 0
-                  ? strings.l10n.queuedTransferS(
-                      outcome.queuedTasks,
-                      dstServerName,
-                    )
+                  ? strings.queuedTransferS(outcome.queuedTasks, dstServerName)
                   : isMove
-                  ? strings.l10n.movedItemSTo(
+                  ? strings.movedItemSTo(
                       outcome.executedCount,
                       dstServerName,
                       dstDir,
                     )
-                  : strings.l10n.copiedItemSTo(
+                  : strings.copiedItemSTo(
                       outcome.executedCount,
                       dstServerName,
                       dstDir,
@@ -967,10 +965,10 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       _clearSelection();
     }
     if (!mounted) return;
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
       _showTransferOutcomeSnackBar(
-        message: strings.l10n.conflictAllSkipped(outcome.skippedCount),
+        message: strings.conflictAllSkipped(outcome.skippedCount),
       );
       return;
     }
@@ -978,30 +976,28 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       final fromSelf = payload.sourcePane == BrowserPaneId.secondary;
       _showTransferOutcomeSnackBar(
         message: outcome.queuedTasks > 0
-            ? strings.l10n.queuedFileSForTransfer(outcome.queuedTasks)
+            ? strings.queuedFileSForTransfer(outcome.queuedTasks)
             : isMove
             ? (fromSelf
-                  ? strings.l10n.movedItemSHere(outcome.executedCount)
-                  : strings.l10n.movedItemSToRight(outcome.executedCount))
+                  ? strings.movedItemSHere(outcome.executedCount)
+                  : strings.movedItemSToRight(outcome.executedCount))
             : (fromSelf
-                  ? strings.l10n.copiedItemSHere(outcome.executedCount)
-                  : strings.l10n.copiedItemSToRight(outcome.executedCount)),
+                  ? strings.copiedItemSHere(outcome.executedCount)
+                  : strings.copiedItemSToRight(outcome.executedCount)),
         undoAction: undoAction,
       );
     }
   }
 
   Future<void> _copyStreamLink(FileEntry entry) async {
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final url = await ref
         .read(coreRepositoryProvider)
         .resolvePlaybackUrl(serverId: _serverId, path: entry.path);
     await Clipboard.setData(ClipboardData(text: url));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(strings.l10n.copiedLocalProxyStreamUrl(entry.name)),
-      ),
+      SnackBar(content: Text(strings.copiedLocalProxyStreamUrl(entry.name))),
     );
   }
 
@@ -1016,7 +1012,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     _viewportFocus.requestFocus();
     _lastEntryMenuAt = DateTime.now();
     final sid = _serverId;
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final action = await showDesktopEntryContextMenu(
       context: context,
       ref: ref,
@@ -1027,8 +1023,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       showInspect: false,
       canCopyToOtherPane: canCopyLeft,
       canMoveToOtherPane: canMoveLeft,
-      copyToOtherLabel: strings.l10n.copyToLeftPane,
-      moveToOtherLabel: strings.l10n.moveToLeftPane,
+      copyToOtherLabel: strings.copyToLeftPane,
+      moveToOtherLabel: strings.moveToLeftPane,
     );
     if (!context.mounted || action == null) return;
     final state = ref.read(_secondaryPaneProvider);
@@ -1286,7 +1282,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
 
   Future<void> _showGridSortMenu(
     BuildContext btnCtx,
-    AppStrings strings,
+    AppLocalizations strings,
     BrowserState state,
   ) async {
     final box = btnCtx.findRenderObject() as RenderBox?;
@@ -1329,7 +1325,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
 
   Future<void> _showPaneOverflowMenu(
     BuildContext btnCtx,
-    AppStrings strings, {
+    AppLocalizations strings, {
     required String serverId,
     required BrowserState state,
     required AccountPermissions secondaryPerms,
@@ -1346,8 +1342,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
           OrbisMenuItem(
             id: 'toggle_hidden',
             label: _showHiddenFiles
-                ? strings.l10n.hideDotfiles
-                : strings.l10n.showHiddenDotfiles,
+                ? strings.hideDotfiles
+                : strings.showHiddenDotfiles,
             icon: _showHiddenFiles
                 ? Icons.visibility_outlined
                 : Icons.visibility_off_outlined,
@@ -1377,7 +1373,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         OrbisMenuAction(
           OrbisMenuItem(
             id: 'upload_folder',
-            label: strings.l10n.uploadFolder,
+            label: strings.uploadFolder,
             icon: Icons.drive_folder_upload_outlined,
             enabled: secondaryPerms.canWrite,
           ),
@@ -1525,7 +1521,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
 
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final state = ref.watch(_secondaryPaneProvider);
     final notifier = ref.read(_secondaryPaneProvider.notifier);
     final serverId = ref.watch(secondaryPaneServerIdProvider) ?? kLocalServerId;
@@ -1591,8 +1587,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     final supportsDeepSearch =
         isLocal || activeCfg?.serverType == ServerType.openList;
     final rootCrumbLabel = isLocal
-        ? strings.l10n.local
-        : (activeCfg?.name ?? strings.l10n.home);
+        ? strings.local
+        : (activeCfg?.name ?? strings.home);
     final visible = _visibleEntries(state, serverId);
     final selected = _selectedEntries(state, serverId);
     final selectedBytes = selected.fold<int>(
@@ -1700,7 +1696,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                                 ),
                               ),
                               child: Text(
-                                strings.l10n.readOnly,
+                                strings.readOnly,
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   color: scheme.onSecondaryContainer,
                                   fontWeight: FontWeight.w600,
@@ -1713,7 +1709,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                           if (compactActions)
                             Builder(
                               builder: (btnCtx) => IconButton(
-                                tooltip: strings.l10n.more,
+                                tooltip: strings.more,
                                 visualDensity: density,
                                 iconSize: 17,
                                 onPressed: () => unawaited(
@@ -1733,8 +1729,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                             if (isLocal)
                               IconButton(
                                 tooltip: _showHiddenFiles
-                                    ? strings.l10n.hideDotfiles
-                                    : strings.l10n.showHiddenDotfiles,
+                                    ? strings.hideDotfiles
+                                    : strings.showHiddenDotfiles,
                                 visualDensity: density,
                                 iconSize: 17,
                                 onPressed: () {
@@ -1773,7 +1769,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                               IconButton(
                                 tooltip: secondaryPerms.canWrite
                                     ? strings.uploadFile
-                                    : strings.l10n.readOnlyAccount,
+                                    : strings.readOnlyAccount,
                                 visualDensity: density,
                                 iconSize: 17,
                                 onPressed: secondaryPerms.canWrite
@@ -1793,8 +1789,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                             if (!isLocal && !caps.isTouchPrimary)
                               IconButton(
                                 tooltip: secondaryPerms.canWrite
-                                    ? strings.l10n.uploadFolder
-                                    : strings.l10n.readOnlyAccount,
+                                    ? strings.uploadFolder
+                                    : strings.readOnlyAccount,
                                 visualDensity: density,
                                 iconSize: 17,
                                 onPressed: secondaryPerms.canWrite
@@ -1815,7 +1811,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                             IconButton(
                               tooltip: secondaryPerms.canWrite
                                   ? strings.newFolder
-                                  : strings.l10n.readOnlyAccount2,
+                                  : strings.readOnlyCannotCreateFolder,
                               visualDensity: density,
                               iconSize: 17,
                               onPressed: secondaryPerms.canWrite
@@ -1827,7 +1823,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                             ),
                           ],
                           IconButton(
-                            tooltip: strings.l10n.closeSplitView2,
+                            tooltip: strings.closeSplitPane,
                             visualDensity: density,
                             iconSize: 16,
                             onPressed: widget.onClose,
@@ -1859,8 +1855,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                         style: theme.textTheme.bodySmall,
                         decoration: InputDecoration(
                           hintText: supportsDeepSearch
-                              ? strings.l10n.filterPageEnterToSearch
-                              : strings.l10n.filterCurrentFolder,
+                              ? strings.filterPageEnterToSearch
+                              : strings.filterCurrentFolder,
                           prefixIcon: Icon(
                             state.isSearching
                                 ? Icons.travel_explore
@@ -1876,7 +1872,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                                   _localFilter.isNotEmpty ||
                                   showNarrowSearchOnly)
                               ? IconButton(
-                                  tooltip: strings.l10n.clearSearch,
+                                  tooltip: strings.clearSearch,
                                   iconSize: 15,
                                   visualDensity: VisualDensity.compact,
                                   onPressed: () {
@@ -1915,7 +1911,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                             ),
                             Builder(
                               builder: (btnCtx) => IconButton(
-                                tooltip: strings.l10n.sortOrderTooltip,
+                                tooltip: strings.sortOrderTooltip,
                                 visualDensity: density,
                                 iconSize: 17,
                                 onPressed: () =>
@@ -1929,7 +1925,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                       return Row(
                         children: [
                           IconButton(
-                            tooltip: strings.l10n.backAltLeft,
+                            tooltip: strings.backAltLeft,
                             visualDensity: density,
                             iconSize: 17,
                             onPressed:
@@ -1940,7 +1936,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                           ),
                           if (!narrowBar)
                             IconButton(
-                              tooltip: strings.l10n.forwardAltRight,
+                              tooltip: strings.forwardAltRight,
                               visualDensity: density,
                               iconSize: 17,
                               onPressed: _forwardStack.isNotEmpty
@@ -1986,7 +1982,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                           ),
                           if (narrowBar)
                             IconButton(
-                              tooltip: strings.l10n.search2,
+                              tooltip: strings.searchAction,
                               visualDensity: density,
                               iconSize: 17,
                               onPressed: () {
@@ -2015,7 +2011,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                           ],
                           Builder(
                             builder: (btnCtx) => IconButton(
-                              tooltip: strings.l10n.sortOrderTooltip,
+                              tooltip: strings.sortOrderTooltip,
                               visualDensity: density,
                               iconSize: 17,
                               onPressed: () =>
@@ -2034,6 +2030,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                     state.errorMessage != null)
                   BrowserErrorBanner(
                     paneId: BrowserPaneId.secondary,
+                    error: state.error,
                     rawError: state.errorMessage!,
                     requiresPassword: state.requiresPassword,
                     requires2fa: state.requires2fa,
@@ -2135,8 +2132,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                         ? () =>
                               unawaited(_transferToLeft(selected, isMove: true))
                         : null,
-                    copyToSplitLabel: strings.l10n.copyLeft,
-                    moveToSplitLabel: strings.l10n.moveLeft,
+                    copyToSplitLabel: strings.copyLeft,
+                    moveToSplitLabel: strings.moveLeft,
                     copyToSplitIcon: Icons.arrow_back_rounded,
                     onDownload: () => unawaited(
                       BrowserEntryActions.downloadEntries(
@@ -2165,11 +2162,11 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                       Flexible(
                         child: Text(
                           effectiveTotal > state.entries.length
-                              ? strings.l10n.loadedOf(
+                              ? strings.loadedOf(
                                   state.entries.length,
                                   effectiveTotal,
                                 )
-                              : strings.l10n.items(visible.length),
+                              : strings.items(visible.length),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.labelSmall?.copyWith(
@@ -2181,7 +2178,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                         const SizedBox(width: 10),
                         Flexible(
                           child: Text(
-                            strings.l10n.selected2(
+                            strings.selectedItemsWithDetail(
                               selected.length,
                               selectedBytes > 0
                                   ? ' (${formatFileSize(selectedBytes)})'

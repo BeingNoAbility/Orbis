@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Lifecycle-safe bilingual single-line text prompt shared across Desktop & Mobile.
 ///
@@ -9,7 +9,7 @@ import 'package:orbis/src/rust/models.dart';
 /// animations can NEVER trigger "TextEditingController was used after being disposed".
 Future<String?> showOrbisTextDialog({
   required BuildContext context,
-  required AppStrings strings,
+  required AppLocalizations strings,
   required String title,
   required String label,
   String initial = '',
@@ -45,7 +45,7 @@ class _OrbisTextDialog extends StatefulWidget {
     this.keyboardType,
   });
 
-  final AppStrings strings;
+  final AppLocalizations strings;
   final String title;
   final String label;
   final String initial;
@@ -119,30 +119,23 @@ class _OrbisTextDialogState extends State<_OrbisTextDialog> {
 /// Mobile delete triggers (context menu, batch bar, inspector, keyboard Delete).
 Future<bool> confirmDeleteEntries({
   required BuildContext context,
-  required AppStrings strings,
+  required AppLocalizations strings,
   required List<FileEntry> entries,
   bool isLocal = false,
 }) async {
   if (entries.isEmpty) return false;
   final dirCount = entries.where((e) => e.isDir).length;
-  final title = strings.l10n.confirmPermanentDelete;
+  final title = strings.confirmPermanentDelete;
   final String body;
   if (entries.length == 1) {
     final target = entries.first;
-    final kind = target.isDir
-        ? (strings.l10n.folderAndAllOfIts)
-        : (strings.l10n.file);
+    final kind = target.isDir ? (strings.folderAndAllOfIts) : (strings.file);
     body = isLocal
-        ? (strings.l10n.permanentlyDeleteLocalThisCannot(kind, target.name))
-        : (strings.l10n.permanentlyDeleteThisCannotBe(kind, target.name));
+        ? (strings.permanentlyDeleteLocalThisCannot(kind, target.name))
+        : (strings.permanentlyDeleteThisCannotBe(kind, target.name));
   } else {
-    final dirNote = dirCount > 0
-        ? (strings.l10n.includingFolderS(dirCount))
-        : '';
-    body = strings.l10n.permanentlyDeleteSelectedItemsThis(
-      entries.length,
-      dirNote,
-    );
+    final dirNote = dirCount > 0 ? (strings.includingFolderS(dirCount)) : '';
+    body = strings.permanentlyDeleteSelectedItemsThis(entries.length, dirNote);
   }
 
   final confirmed = await showDialog<bool>(

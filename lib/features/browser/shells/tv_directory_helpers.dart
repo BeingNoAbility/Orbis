@@ -1,5 +1,6 @@
+import 'dart:ui';
+
 import 'package:orbis/src/rust/models.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
 
 /// Quick-filter / jump buckets displayed in the TV large-directory index strip.
 ///
@@ -117,11 +118,11 @@ List<FileEntry> filterTvMediaEntries(
 
 /// Appends the UI language query parameter (`?lang=zh` or `?lang=en`) to a
 /// pairing URL so mobile browsers immediately match the TV's language.
-String localizedTvPairingUrl(String rawUrl, {required bool isZh}) {
+String localizedTvPairingUrl(String rawUrl, {required Locale locale}) {
   final uri = Uri.tryParse(rawUrl);
   if (uri == null || !uri.hasScheme) return rawUrl;
   final params = Map<String, String>.from(uri.queryParameters);
-  params['lang'] = AppStrings.l10nFor(isZh).en;
+  params['lang'] = locale.languageCode == 'zh' ? 'zh' : 'en';
   return uri.replace(queryParameters: params).toString();
 }
 

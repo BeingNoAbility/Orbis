@@ -2,12 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
-import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Displays the Option A unified anchored frosted-glass context menu for a file
 /// or folder row/card and returns the chosen action identifier.
@@ -24,7 +24,7 @@ Future<String?> showDesktopEntryContextMenu({
   String? copyToOtherLabel,
   String? moveToOtherLabel,
 }) {
-  final strings = ref.read(appStringsProvider);
+  final strings = ref.read(appLocalizationsProvider);
   final shortcuts = ref.read(appSettingsProvider).shortcuts;
   final activeServerId = serverIdOverride ?? ref.read(activeServerIdProvider);
   final AccountPermissions perms =
@@ -63,7 +63,7 @@ Future<String?> showDesktopEntryContextMenu({
     OrbisMenuAction(
       OrbisMenuItem(
         id: 'remote_copy',
-        label: strings.l10n.copy2,
+        label: strings.copy,
         icon: Icons.copy_rounded,
         trailingHint: hint('copy') ?? 'Ctrl+C',
       ),
@@ -72,7 +72,7 @@ Future<String?> showDesktopEntryContextMenu({
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'remote_cut',
-          label: strings.l10n.cut,
+          label: strings.cut,
           icon: Icons.content_cut_rounded,
           trailingHint: hint('cut') ?? 'Ctrl+X',
         ),
@@ -82,8 +82,8 @@ Future<String?> showDesktopEntryContextMenu({
         OrbisMenuItem(
           id: 'remote_paste',
           label: clip.isCut
-              ? (strings.l10n.pasteHereMove(clip.names.length))
-              : (strings.l10n.pasteHereCopy(clip.names.length)),
+              ? (strings.pasteHereMove(clip.names.length))
+              : (strings.pasteHereCopy(clip.names.length)),
           icon: Icons.content_paste_rounded,
           trailingHint: hint('paste') ?? 'Ctrl+V',
         ),
@@ -91,7 +91,7 @@ Future<String?> showDesktopEntryContextMenu({
     OrbisMenuAction(
       OrbisMenuItem(
         id: 'remote_copy_to',
-        label: strings.l10n.copyTo,
+        label: strings.copyTo,
         icon: Icons.file_copy_outlined,
       ),
     ),
@@ -99,7 +99,7 @@ Future<String?> showDesktopEntryContextMenu({
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'remote_move',
-          label: strings.l10n.moveTo,
+          label: strings.moveTo,
           icon: Icons.drive_file_move_outlined,
         ),
       ),
@@ -107,7 +107,7 @@ Future<String?> showDesktopEntryContextMenu({
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'copy_to_other_pane',
-          label: copyToOtherLabel ?? strings.l10n.copyToRightPane,
+          label: copyToOtherLabel ?? strings.copyToRightPane,
           icon: Icons.compare_arrows_rounded,
         ),
       ),
@@ -115,7 +115,7 @@ Future<String?> showDesktopEntryContextMenu({
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'move_to_other_pane',
-          label: moveToOtherLabel ?? strings.l10n.moveToRightPane,
+          label: moveToOtherLabel ?? strings.moveToRightPane,
           icon: Icons.drive_file_move_rounded,
         ),
       ),
@@ -124,7 +124,7 @@ Future<String?> showDesktopEntryContextMenu({
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'download',
-          label: strings.l10n.downloadTo,
+          label: strings.downloadTo,
           icon: Icons.download_outlined,
         ),
       ),
@@ -132,7 +132,7 @@ Future<String?> showDesktopEntryContextMenu({
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'share_link',
-          label: strings.l10n.shareLinkQr,
+          label: strings.shareLinkQr,
           icon: Icons.share_outlined,
         ),
       ),
@@ -148,8 +148,8 @@ Future<String?> showDesktopEntryContextMenu({
       OrbisMenuItem(
         id: 'pin',
         label: isStarred
-            ? (strings.l10n.removeFromFavorites)
-            : (strings.l10n.addToFavorites),
+            ? (strings.removeFromFavorites)
+            : (strings.addToFavorites),
         icon: isStarred ? Icons.star_rounded : Icons.star_border_rounded,
       ),
     ),
@@ -205,7 +205,7 @@ Future<String?> showDesktopBlankContextMenu({
   String? serverIdOverride,
   AccountPermissions? permissionsOverride,
 }) {
-  final strings = ref.read(appStringsProvider);
+  final strings = ref.read(appLocalizationsProvider);
   final settings = ref.read(appSettingsProvider);
   final shortcuts = settings.shortcuts;
   final AccountPermissions perms =
@@ -232,8 +232,8 @@ Future<String?> showDesktopBlankContextMenu({
         OrbisMenuItem(
           id: 'remote_paste',
           label: clip.isCut
-              ? (strings.l10n.pasteHereMove(clip.names.length))
-              : (strings.l10n.pasteHereCopy(clip.names.length)),
+              ? (strings.pasteHereMove(clip.names.length))
+              : (strings.pasteHereCopy(clip.names.length)),
           icon: Icons.content_paste_rounded,
           trailingHint: shortcuts['paste'] ?? 'Ctrl+V',
         ),
@@ -259,7 +259,7 @@ Future<String?> showDesktopBlankContextMenu({
         OrbisMenuAction(
           OrbisMenuItem(
             id: 'upload_folder',
-            label: strings.l10n.uploadFolder,
+            label: strings.uploadFolder,
             icon: Icons.drive_folder_upload_outlined,
           ),
         ),
@@ -268,7 +268,7 @@ Future<String?> showDesktopBlankContextMenu({
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'offline_download',
-          label: strings.l10n.addCloudOfflineDownload,
+          label: strings.addCloudOfflineDownload,
           icon: Icons.cloud_download_outlined,
         ),
       ),

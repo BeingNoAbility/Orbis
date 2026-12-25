@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:orbis/core/bridge/core_repository.dart';
+import 'package:orbis/core/platform/path_normalizer.dart';
+import 'package:orbis/src/rust/error.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// Pure in-memory [CoreRepository] used by every headless test.
@@ -119,6 +121,15 @@ class FakeCoreRepository implements CoreRepository {
   final Map<String, List<FileEntry>> _tree;
   final Map<String, PlaybackProgress> _progress = <String, PlaybackProgress>{};
   final List<TransferTask> _transfers = <TransferTask>[];
+  int _clockMs = 1714650000000;
+
+  int _nextTimestampMs() {
+    _clockMs += 1000;
+    return _clockMs;
+  }
+
+  /// Counts invocations of [shutdownCore] for lifecycle assertions.
+  int shutdownCoreCalls = 0;
 
   /// Seeds sample transfer rows for widget and screenshot tests.
   void seedTransfers(Iterable<TransferTask> items) {
@@ -204,6 +215,11 @@ class FakeCoreRepository implements CoreRepository {
 
   @override
   Future<void> initCore(String dataDir) async {}
+
+  @override
+  Future<void> shutdownCore() async {
+    shutdownCoreCalls += 1;
+  }
 
   @override
   Future<List<ServerConfig>> listServers() async {
@@ -295,7 +311,10 @@ class FakeCoreRepository implements CoreRepository {
   }) async {
     _guard();
     if (otpCode.trim() != expected2faCode) {
-      throw Exception('[TWO_FACTOR_REQUIRED] invalid 2fa code');
+      throw const CoreFfiError(
+        code: CoreErrorCode.twoFactorRequired,
+        message: 'invalid 2fa code',
+      );
     }
     serversRequiring2fa.remove(serverId);
     final token = 'jwt-$serverId-${otpCode.trim()}';
@@ -356,7 +375,10 @@ class FakeCoreRepository implements CoreRepository {
         config.serverType == ServerType.openList &&
         (totpSecret == null || totpSecret.trim().isEmpty)) {
       if (otpCode == null || otpCode.trim() != expected2faCode) {
-        throw Exception('[TWO_FACTOR_REQUIRED] invalid 2fa code');
+        throw const CoreFfiError(
+          code: CoreErrorCode.twoFactorRequired,
+          message: 'invalid 2fa code',
+        );
       }
       return ServerConnectionTestResult(
         capabilities: await testServerConnection(config),
@@ -387,7 +409,7 @@ class FakeCoreRepository implements CoreRepository {
     required String sortBy,
     required bool ascending,
     String? locale,
-  }) async => sortFileEntries(
+  }) async => _sortEntries(
     entries: entries,
     sortBy: sortBy,
     ascending: ascending,
@@ -396,10 +418,9 @@ class FakeCoreRepository implements CoreRepository {
 
   @override
   Future<List<String>> classifyEntryBucketsAsync(List<String> names) async =>
-      classifyEntryBuckets(names);
+      names.map(_fakeBucketForName).toList(growable: false);
 
-  @override
-  List<FileEntry> sortFileEntries({
+  List<FileEntry> _sortEntries({
     required List<FileEntry> entries,
     required String sortBy,
     required bool ascending,
@@ -424,11 +445,6 @@ class FakeCoreRepository implements CoreRepository {
       return ascending ? cmp : -cmp;
     });
     return List<FileEntry>.unmodifiable(sorted);
-  }
-
-  @override
-  List<String> classifyEntryBuckets(List<String> names) {
-    return names.map(_fakeBucketForName).toList(growable: false);
   }
 
   static String _fakeBucketForName(String raw) {
@@ -527,11 +543,14 @@ class FakeCoreRepository implements CoreRepository {
     _guard();
     listDirectoryCalls += 1;
     if (serversRequiring2fa.contains(serverId)) {
-      throw Exception('[TWO_FACTOR_REQUIRED] 2FA code required');
+      throw const CoreFfiError(
+        code: CoreErrorCode.twoFactorRequired,
+        message: '2FA code required',
+      );
     }
     if (lockedDirectories.contains(path) &&
         (password == null || password.isEmpty)) {
-      throw Exception('[PASSWORD_REQUIRED] $path');
+      throw CoreFfiError(code: CoreErrorCode.passwordRequired, message: path);
     }
     final all = _tree[path] ?? const <FileEntry>[];
     final safePage = page < 1 ? 1 : page;
@@ -612,6 +631,45 @@ class FakeCoreRepository implements CoreRepository {
     _tree.putIfAbsent(path, () => const <FileEntry>[]);
   }
 
+  void _rewriteSubtree({
+    required String oldPrefix,
+    required String newPrefix,
+    required bool removeOld,
+  }) {
+    final normOld = _normPath(oldPrefix);
+    final normNew = _normPath(newPrefix);
+    if (normOld == normNew) return;
+    final matchingKeys = _tree.keys
+        .where((k) => k == normOld || k.startsWith('$normOld/'))
+        .toList(growable: false);
+    for (final key in matchingKeys) {
+      final suffix = key.substring(normOld.length);
+      final targetKey = '$normNew$suffix';
+      final oldEntries = _tree[key] ?? const <FileEntry>[];
+      _tree[targetKey] = oldEntries
+          .map((e) {
+            final childPath = e.path.startsWith('$normOld/')
+                ? '$normNew${e.path.substring(normOld.length)}'
+                : (targetKey == '/' ? '/${e.name}' : '$targetKey/${e.name}');
+            return FileEntry(
+              name: e.name,
+              path: childPath,
+              isDir: e.isDir,
+              size: e.size,
+              modifiedAt: e.modifiedAt,
+              fileType: e.fileType,
+              thumbUrl: e.thumbUrl,
+              etag: e.etag,
+              sign: e.sign,
+            );
+          })
+          .toList(growable: false);
+      if (removeOld) {
+        _tree.remove(key);
+      }
+    }
+  }
+
   @override
   Future<void> renameItem({
     required String serverId,
@@ -619,25 +677,34 @@ class FakeCoreRepository implements CoreRepository {
     required String newName,
   }) async {
     _guard();
-    final parent = _parentOf(path);
+    final normPath = _normPath(path);
+    final parent = _parentOf(normPath);
+    final newPath = parent == '/' ? '/$newName' : '$parent/$newName';
     final entries = _tree[parent] ?? const <FileEntry>[];
+    var renamedDir = false;
     _tree[parent] = <FileEntry>[
       for (final entry in entries)
-        if (entry.path == path)
-          FileEntry(
-            name: newName,
-            path: parent == '/' ? '/$newName' : '$parent/$newName',
-            isDir: entry.isDir,
-            size: entry.size,
-            modifiedAt: entry.modifiedAt,
-            fileType: entry.fileType,
-            thumbUrl: entry.thumbUrl,
-            etag: entry.etag,
-            sign: entry.sign,
-          )
+        if (entry.path == normPath)
+          () {
+            if (entry.isDir) renamedDir = true;
+            return FileEntry(
+              name: newName,
+              path: newPath,
+              isDir: entry.isDir,
+              size: entry.size,
+              modifiedAt: entry.modifiedAt,
+              fileType: entry.fileType,
+              thumbUrl: entry.thumbUrl,
+              etag: entry.etag,
+              sign: entry.sign,
+            );
+          }()
         else
           entry,
     ];
+    if (renamedDir) {
+      _rewriteSubtree(oldPrefix: normPath, newPrefix: newPath, removeOld: true);
+    }
   }
 
   @override
@@ -648,12 +715,14 @@ class FakeCoreRepository implements CoreRepository {
     required List<String> names,
   }) async {
     _guard();
-    final srcList = _tree[srcDir] ?? const <FileEntry>[];
-    final dstList = List<FileEntry>.of(_tree[dstDir] ?? const <FileEntry>[]);
+    final normSrc = _normPath(srcDir);
+    final normDst = _normPath(dstDir);
+    final srcList = _tree[normSrc] ?? const <FileEntry>[];
+    final dstList = List<FileEntry>.of(_tree[normDst] ?? const <FileEntry>[]);
     for (final name in names) {
       final found = srcList.where((e) => e.name == name).firstOrNull;
       if (found != null) {
-        final newPath = dstDir == '/' ? '/$name' : '$dstDir/$name';
+        final newPath = normDst == '/' ? '/$name' : '$normDst/$name';
         dstList.removeWhere((e) => e.name == name);
         dstList.add(
           FileEntry(
@@ -668,9 +737,16 @@ class FakeCoreRepository implements CoreRepository {
             sign: found.sign,
           ),
         );
+        if (found.isDir) {
+          _rewriteSubtree(
+            oldPrefix: found.path,
+            newPrefix: newPath,
+            removeOld: false,
+          );
+        }
       }
     }
-    _tree[dstDir] = dstList;
+    _tree[normDst] = dstList;
   }
 
   @override
@@ -686,7 +762,7 @@ class FakeCoreRepository implements CoreRepository {
       dstDir: dstDir,
       names: names,
     );
-    if (srcDir != dstDir) {
+    if (_normPath(srcDir) != _normPath(dstDir)) {
       await deleteItems(serverId: serverId, dirPath: srcDir, names: names);
     }
   }
@@ -702,9 +778,17 @@ class FakeCoreRepository implements CoreRepository {
     required List<String> names,
   }) async {
     _guard();
+    final normDir = _normPath(dirPath);
     deleteCalls.add((dirPath: dirPath, names: List<String>.of(names)));
-    _tree[dirPath] = <FileEntry>[
-      for (final entry in _tree[dirPath] ?? const <FileEntry>[])
+    final current = _tree[normDir] ?? const <FileEntry>[];
+    for (final entry in current) {
+      if (entry.isDir && names.contains(entry.name)) {
+        final prefix = _normPath(entry.path);
+        _tree.removeWhere((k, _) => k == prefix || k.startsWith('$prefix/'));
+      }
+    }
+    _tree[normDir] = <FileEntry>[
+      for (final entry in current)
         if (!names.contains(entry.name)) entry,
     ];
   }
@@ -963,6 +1047,7 @@ class FakeCoreRepository implements CoreRepository {
         transferredBytes: task.transferredBytes,
         status: status,
         errorMessage: task.errorMessage,
+        errorCode: task.errorCode,
         etag: task.etag,
         createdAt: task.createdAt,
         updatedAt: task.updatedAt,
@@ -1149,7 +1234,7 @@ class FakeCoreRepository implements CoreRepository {
   ];
 
   @override
-  List<LocalRootEntry> listLocalRoots() =>
+  Future<List<LocalRootEntry>> listLocalRoots() async =>
       List<LocalRootEntry>.from(localRoots);
 
   /// Records the last resolved items passed to [transferItemsResolved] (for tests).
@@ -1177,14 +1262,7 @@ class FakeCoreRepository implements CoreRepository {
     return '$stem (copy)$ext';
   }
 
-  static String _normPath(String raw) {
-    final trimmed = raw.trim().replaceAll('\\', '/');
-    if (trimmed.isEmpty || trimmed == '/') return '/';
-    final cleaned = trimmed.endsWith('/')
-        ? trimmed.substring(0, trimmed.length - 1)
-        : trimmed;
-    return cleaned.startsWith('/') ? cleaned : '/$cleaned';
-  }
+  static String _normPath(String raw) => normalizeVirtualPath(raw);
 
   @override
   Future<List<TransferConflictInfo>> probeTransferConflicts({
@@ -1266,7 +1344,10 @@ class FakeCoreRepository implements CoreRepository {
         final existingIdx = dstList.indexWhere((e) => e.name == item.dstName);
         if (existingIdx >= 0) {
           if (!item.overwrite) {
-            throw StateError('[CONFLICT] file [${item.dstName}] exists');
+            throw CoreFfiError(
+              code: CoreErrorCode.conflict,
+              message: 'file [${item.dstName}] exists',
+            );
           }
           dstList.removeAt(existingIdx);
         }
@@ -1283,6 +1364,13 @@ class FakeCoreRepository implements CoreRepository {
             sign: srcEntry.sign,
           ),
         );
+        if (srcEntry.isDir) {
+          _rewriteSubtree(
+            oldPrefix: srcEntry.path,
+            newPrefix: targetPath,
+            removeOld: isMove,
+          );
+        }
         if (isMove) {
           srcList.removeWhere((e) => e.name == item.srcName);
         }
@@ -1301,6 +1389,7 @@ class FakeCoreRepository implements CoreRepository {
           : (srcServerId == '__local__'
                 ? TransferDirection.upload
                 : TransferDirection.relay);
+      final ts = _nextTimestampMs();
       final task = TransferTask(
         id: 'tx-${_transfers.length + 1}',
         serverId: dstServerId == '__local__' ? srcServerId : dstServerId,
@@ -1314,9 +1403,10 @@ class FakeCoreRepository implements CoreRepository {
         transferredBytes: 1024,
         status: TransferStatus.completed,
         errorMessage: null,
+        errorCode: null,
         etag: null,
-        createdAt: DateTime.now().millisecondsSinceEpoch,
-        updatedAt: DateTime.now().millisecondsSinceEpoch,
+        createdAt: ts,
+        updatedAt: ts,
       );
       _transfers.insert(0, task);
       tasks.add(task);
@@ -1360,6 +1450,7 @@ class FakeCoreRepository implements CoreRepository {
           : (srcServerId == '__local__'
                 ? TransferDirection.upload
                 : TransferDirection.relay);
+      final ts = _nextTimestampMs();
       final task = TransferTask(
         id: 'tx-${_transfers.length + 1}',
         serverId: dstServerId == '__local__' ? srcServerId : dstServerId,
@@ -1371,9 +1462,10 @@ class FakeCoreRepository implements CoreRepository {
         transferredBytes: 1024,
         status: TransferStatus.completed,
         errorMessage: null,
+        errorCode: null,
         etag: null,
-        createdAt: DateTime.now().millisecondsSinceEpoch,
-        updatedAt: DateTime.now().millisecondsSinceEpoch,
+        createdAt: ts,
+        updatedAt: ts,
       );
       _transfers.insert(0, task);
       tasks.add(task);
@@ -1714,7 +1806,10 @@ class FakeCoreRepository implements CoreRepository {
 
   void _guard() {
     if (failEverything) {
-      throw Exception('[ERROR] fake failure');
+      throw const CoreFfiError(
+        code: CoreErrorCode.upstream,
+        message: 'fake failure',
+      );
     }
   }
 

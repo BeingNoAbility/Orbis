@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/android_platform_bridge.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -118,6 +119,7 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
                 : t.transferredBytes,
             status: buffered.status,
             errorMessage: buffered.errorMessage ?? t.errorMessage,
+            errorCode: buffered.errorCode ?? t.errorCode,
             etag: t.etag,
             createdAt: t.createdAt,
             updatedAt: t.updatedAt,
@@ -268,6 +270,7 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
         transferredBytes: buffered.transferredBytes,
         status: buffered.status,
         errorMessage: buffered.errorMessage ?? task.errorMessage,
+        errorCode: buffered.errorCode ?? task.errorCode,
         etag: task.etag,
         createdAt: task.createdAt,
         updatedAt: task.updatedAt,
@@ -307,6 +310,7 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
             transferredBytes: task.transferredBytes,
             status: status,
             errorMessage: task.errorMessage,
+            errorCode: task.errorCode,
             etag: task.etag,
             createdAt: task.createdAt,
             updatedAt: task.updatedAt,
@@ -357,6 +361,7 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
               transferredBytes: event.transferredBytes,
               status: event.status,
               errorMessage: event.errorMessage ?? task.errorMessage,
+              errorCode: event.errorCode ?? task.errorCode,
               etag: task.etag,
               createdAt: task.createdAt,
               updatedAt: task.updatedAt,
@@ -418,9 +423,13 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
     final progress = totalBytes > 0
         ? ((transferredBytes * 100) ~/ totalBytes).clamp(0, 100)
         : -1;
+    final l10n = ref.read(appLocalizationsProvider);
     final title = active.length == 1
         ? active.first.fileName
-        : 'Orbis · ${active.length} active transfers';
+        : l10n.transferNotificationMultiTitle(active.length);
+    final subtitle = progress >= 0
+        ? l10n.transferNotificationProgress(active.length, progress)
+        : l10n.transferNotificationRunning(active.length);
 
     _fgsActive = true;
     _lastFgsActiveCount = active.length;
@@ -428,6 +437,7 @@ class TransferListNotifier extends AsyncNotifier<List<TransferTask>> {
     unawaited(
       AndroidPlatformBridge.updateTransferNotification(
         title: title,
+        subtitle: subtitle,
         activeCount: active.length,
         progress: progress,
       ),

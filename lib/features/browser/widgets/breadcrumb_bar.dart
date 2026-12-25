@@ -1,6 +1,6 @@
 import 'dart:ui';
 
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -272,7 +272,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isZh = Localizations.maybeLocaleOf(context)?.languageCode == 'zh';
+    final l10n = context.l10n;
     final useTouchTargets =
         widget.touchTargets ??
         (!widget.compact &&
@@ -297,7 +297,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
               prefixIcon: const Icon(Icons.folder_open, size: 16),
               contentPadding: const EdgeInsets.symmetric(vertical: 4),
               suffixIcon: IconButton(
-                tooltip: AppStrings.l10nFor(isZh).cancel,
+                tooltip: l10n.cancel,
                 iconSize: 16,
                 onPressed: () => setState(() => _editing = false),
                 icon: const Icon(Icons.close),
@@ -451,9 +451,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
                 ),
                 tooltip:
                     widget.favoriteTooltip ??
-                    (starred
-                        ? (AppStrings.l10nFor(isZh).removeFromFavorites)
-                        : (AppStrings.l10nFor(isZh).favoriteFolder)),
+                    (starred ? l10n.removeFromFavorites : l10n.favoriteFolder),
                 padding: EdgeInsets.zero,
                 constraints: btnConstraints,
                 visualDensity: btnDensity,
@@ -465,7 +463,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
                   Icons.edit_outlined,
                   size: useTouchTargets ? 18 : 15,
                 ),
-                tooltip: AppStrings.l10nFor(isZh).editPath,
+                tooltip: l10n.editPath,
                 padding: EdgeInsets.zero,
                 constraints: btnConstraints,
                 visualDensity: btnDensity,
@@ -474,7 +472,7 @@ class _BreadcrumbBarState extends State<BreadcrumbBar> {
               IconButton(
                 onPressed: widget.onRefresh,
                 icon: Icon(Icons.refresh, size: useTouchTargets ? 20 : 17),
-                tooltip: AppStrings.l10nFor(isZh).refresh,
+                tooltip: l10n.refresh,
                 padding: EdgeInsets.zero,
                 constraints: btnConstraints,
                 visualDensity: btnDensity,

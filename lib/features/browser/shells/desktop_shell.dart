@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
@@ -39,6 +39,7 @@ import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/features/transfers/offline_download_dialog.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Wide-window 2B Modern Frosted / Fluent Mica Explorer shell:
 /// - Ambient Mica gradient canvas with floating frosted-glass panels
@@ -406,18 +407,17 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                     const <ServerConfig>[];
                 final localRootsList = ref.watch(localRootsProvider);
                 final libraryState = ref.watch(libraryProvider);
-                final strings = ref.watch(appStringsProvider);
+                final strings = ref.watch(appLocalizationsProvider);
                 final statusCustomSummary = switch (_section) {
                   DesktopContentSection.files => null,
-                  DesktopContentSection.hub =>
-                    strings.l10n.cloudSitesLocalLocations(
-                      serversList.length,
-                      localRootsList.length,
-                    ),
-                  DesktopContentSection.favorites => strings.l10n.favorites(
+                  DesktopContentSection.hub => strings.cloudSitesLocalLocations(
+                    serversList.length,
+                    localRootsList.length,
+                  ),
+                  DesktopContentSection.favorites => strings.favorites(
                     libraryState.favorites.length,
                   ),
-                  DesktopContentSection.history => strings.l10n.recentItems(
+                  DesktopContentSection.history => strings.recentItems(
                     libraryState.history.length,
                   ),
                 };
@@ -523,6 +523,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                       if (inFiles && state.errorMessage != null)
                                         BrowserErrorBanner(
                                           paneId: BrowserPaneId.primary,
+                                          error: state.error,
                                           rawError: state.errorMessage!,
                                           requiresPassword:
                                               state.requiresPassword,
@@ -683,8 +684,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                     if (showSplit) ...[
                                       DesktopSplitResizeHandle(
                                         width: handleW,
-                                        tooltip:
-                                            strings.l10n.dragToResizeSplitPanes,
+                                        tooltip: strings.dragToResizeSplitPanes,
                                         onDragDelta: (dx) => _resizeSplitRatio(
                                           dx: dx,
                                           splitTotalWidth: splitTotalWidth,

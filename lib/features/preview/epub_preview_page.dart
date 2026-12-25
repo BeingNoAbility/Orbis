@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 import 'dart:collection';
 import 'dart:convert';
@@ -14,6 +14,7 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/features/preview/epub_parser.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Maximum number of parsed EPUB chapters retained in RAM at once.
 const int kEpubChapterCacheLimit = 8;
@@ -178,7 +179,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
       setState(() {
-        _error = ref.read(appStringsProvider).l10n.noServerSelectedError;
+        _error = ref.read(appLocalizationsProvider).noServerSelectedError;
         _loadingBook = false;
       });
       return;
@@ -443,7 +444,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
   Future<void> _showTocSheet(BuildContext context, EpubReaderTheme palette) {
     final book = _book;
     if (book == null) return Future<void>.value();
-    final zh = ref.read(appStringsProvider).isZh;
+    final l10n = ref.read(appLocalizationsProvider);
     return showModalBottomSheet<void>(
       context: context,
       backgroundColor: palette.panel,
@@ -483,8 +484,8 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                           ),
                           Text(
                             book.author.isNotEmpty
-                                ? '${book.author} · ${book.chapters.length} ${AppStrings.l10nFor(zh).chapters}'
-                                : '${book.chapters.length} ${AppStrings.l10nFor(zh).chapters}',
+                                ? '${book.author} · ${book.chapters.length} ${l10n.chapters}'
+                                : '${book.chapters.length} ${l10n.chapters}',
                             style: TextStyle(
                               color: palette.muted,
                               fontSize: 12,
@@ -494,7 +495,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                       ),
                     ),
                     IconButton(
-                      tooltip: ref.read(appStringsProvider).l10n.close,
+                      tooltip: ref.read(appLocalizationsProvider).close,
                       onPressed: () => Navigator.of(sheetCtx).pop(),
                       icon: Icon(Icons.close_rounded, color: palette.muted),
                     ),
@@ -555,7 +556,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
 
   @override
   Widget build(BuildContext context) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final palette = _effectiveTheme(context);
     final book = _book;
     final bookTitle = (book != null && book.title.isNotEmpty)
@@ -569,9 +570,9 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
         : '';
 
     final themeName = switch (palette) {
-      EpubReaderTheme.light => strings.l10n.light,
-      EpubReaderTheme.sepia => strings.l10n.sepia,
-      EpubReaderTheme.dark => strings.l10n.dark,
+      EpubReaderTheme.light => strings.light,
+      EpubReaderTheme.sepia => strings.sepia,
+      EpubReaderTheme.dark => strings.dark,
     };
 
     return CallbackShortcuts(
@@ -621,14 +622,14 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
             ),
             actions: [
               IconButton(
-                tooltip: strings.l10n.decreaseFontSize,
+                tooltip: strings.decreaseFontSize,
                 onPressed: _fontSize > 15.0
                     ? () => _adjustFontSize(-1.5)
                     : null,
                 icon: const Icon(Icons.text_decrease_rounded, size: 20),
               ),
               IconButton(
-                tooltip: strings.l10n.increaseFontSize,
+                tooltip: strings.increaseFontSize,
                 onPressed: _fontSize < 26.0 ? () => _adjustFontSize(1.5) : null,
                 icon: const Icon(Icons.text_increase_rounded, size: 20),
               ),
@@ -648,22 +649,26 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
               ),
               if (book != null)
                 IconButton(
-                  tooltip: strings.l10n.tableOfContents,
+                  tooltip: strings.tableOfContents,
                   onPressed: () => unawaited(_showTocSheet(context, palette)),
                   icon: const Icon(Icons.menu_book_rounded, size: 20),
                 ),
             ],
           ),
-          body: _buildBody(context, palette, strings.isZh),
+          body: _buildBody(context, palette, strings),
           bottomNavigationBar: book == null
               ? null
-              : _buildBottomBar(context, palette, book, strings.isZh),
+              : _buildBottomBar(context, palette, book, strings),
         ),
       ),
     );
   }
 
-  Widget _buildBody(BuildContext context, EpubReaderTheme palette, bool zh) {
+  Widget _buildBody(
+    BuildContext context,
+    EpubReaderTheme palette,
+    AppLocalizations l10n,
+  ) {
     if (_loadingBook) {
       return Center(
         child: Column(
@@ -672,7 +677,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
             const CircularProgressIndicator(),
             const SizedBox(height: 14),
             Text(
-              AppStrings.l10nFor(zh).streamingEpubIndexViaHttp,
+              l10n.streamingEpubIndexViaHttp,
               style: TextStyle(color: palette.muted, fontSize: 13),
             ),
           ],
@@ -708,7 +713,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                   }
                 },
                 icon: const Icon(Icons.refresh_rounded, size: 18),
-                label: Text(AppStrings.l10nFor(zh).retry),
+                label: Text(l10n.retry),
               ),
             ],
           ),
@@ -724,7 +729,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
     if (blocks.isEmpty) {
       return Center(
         child: Text(
-          AppStrings.l10nFor(zh).thisChapterContainsNoReadable,
+          l10n.thisChapterContainsNoReadable,
           style: TextStyle(color: palette.muted),
         ),
       );
@@ -808,7 +813,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
     BuildContext context,
     EpubReaderTheme palette,
     EpubBookMetadata book,
-    bool zh,
+    AppLocalizations l10n,
   ) {
     final total = book.chapters.length;
     final progress = total > 0 ? (_chapterIndex + 1) / total : 0.0;
@@ -841,7 +846,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                     ),
                     onPressed: hasPrev ? _goPrevChapter : null,
                     icon: const Icon(Icons.chevron_left_rounded, size: 20),
-                    label: Text(AppStrings.l10nFor(zh).previous),
+                    label: Text(l10n.previous),
                   ),
                   Expanded(
                     child: InkWell(
@@ -850,9 +855,11 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 6),
                         child: Text(
-                          AppStrings.l10nFor(
-                            zh,
-                          ).chPx(_chapterIndex + 1, total, _fontSize.round()),
+                          l10n.chPx(
+                            _chapterIndex + 1,
+                            total,
+                            _fontSize.round(),
+                          ),
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             color: palette.muted,
@@ -872,7 +879,7 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
                     ),
                     onPressed: hasNext ? _goNextChapter : null,
                     icon: const Icon(Icons.chevron_right_rounded, size: 20),
-                    label: Text(AppStrings.l10nFor(zh).next),
+                    label: Text(l10n.next),
                   ),
                 ],
               ),

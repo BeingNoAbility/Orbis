@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/window_control_bridge.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
@@ -47,6 +48,7 @@ class OrbisApp extends ConsumerWidget {
       AppLanguagePreference.en => const Locale('en'),
       AppLanguagePreference.system => null,
     };
+    final l10n = ref.watch(appLocalizationsProvider);
     return MaterialApp.router(
       title: 'Orbis',
       debugShowCheckedModeBanner: false,
@@ -67,6 +69,8 @@ class OrbisApp extends ConsumerWidget {
         );
         return _TitleBarThemeSync(
           isDark: isDark,
+          showTrayLabel: l10n.trayShowOrbis,
+          quitTrayLabel: l10n.trayQuitOrbis,
           child: MediaQuery(
             data: mq.copyWith(textScaler: TextScaler.linear(combinedScale)),
             child: child ?? const SizedBox.shrink(),
@@ -78,9 +82,16 @@ class OrbisApp extends ConsumerWidget {
 }
 
 class _TitleBarThemeSync extends ConsumerStatefulWidget {
-  const _TitleBarThemeSync({required this.isDark, required this.child});
+  const _TitleBarThemeSync({
+    required this.isDark,
+    required this.showTrayLabel,
+    required this.quitTrayLabel,
+    required this.child,
+  });
 
   final bool isDark;
+  final String showTrayLabel;
+  final String quitTrayLabel;
   final Widget child;
 
   @override
@@ -89,25 +100,35 @@ class _TitleBarThemeSync extends ConsumerStatefulWidget {
 
 class _TitleBarThemeSyncState extends ConsumerState<_TitleBarThemeSync> {
   bool? _lastSyncedDark;
+  String? _lastShowTrayLabel;
+  String? _lastQuitTrayLabel;
   AppLifecycleListener? _lifecycleListener;
 
   @override
   void initState() {
     super.initState();
-    _sync();
+    _syncTheme();
+    _syncTrayLabels();
     if (!kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.windows ||
             defaultTargetPlatform == TargetPlatform.macOS ||
             defaultTargetPlatform == TargetPlatform.linux)) {
       _lifecycleListener = AppLifecycleListener(
         onExitRequested: () async {
+          final repo = ref.read(coreRepositoryProvider);
           try {
-            await ref
-                .read(coreRepositoryProvider)
-                .stopLocalOpenList()
-                .timeout(const Duration(seconds: 2));
-          } catch (_) {
-            // Best-effort graceful shutdown; OS guard also ensures zero orphans.
+            await repo.stopLocalOpenList().timeout(const Duration(seconds: 2));
+          } catch (error) {
+            if (kDebugMode) {
+              debugPrint('OrbisApp exit stopLocalOpenList: $error');
+            }
+          }
+          try {
+            await repo.shutdownCore().timeout(const Duration(seconds: 2));
+          } catch (error) {
+            if (kDebugMode) {
+              debugPrint('OrbisApp exit shutdownCore: $error');
+            }
           }
           return AppExitResponse.exit;
         },
@@ -125,11 +146,15 @@ class _TitleBarThemeSyncState extends ConsumerState<_TitleBarThemeSync> {
   void didUpdateWidget(covariant _TitleBarThemeSync oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.isDark != widget.isDark) {
-      _sync();
+      _syncTheme();
+    }
+    if (oldWidget.showTrayLabel != widget.showTrayLabel ||
+        oldWidget.quitTrayLabel != widget.quitTrayLabel) {
+      _syncTrayLabels();
     }
   }
 
-  void _sync() {
+  void _syncTheme() {
     if (_lastSyncedDark == widget.isDark) return;
     _lastSyncedDark = widget.isDark;
     unawaited(
@@ -142,6 +167,21 @@ class _TitleBarThemeSyncState extends ConsumerState<_TitleBarThemeSync> {
     unawaited(
       WindowControlBridge.setCloseToTray(
         enabled: ref.read(appSettingsProvider).closeToTray,
+      ),
+    );
+  }
+
+  void _syncTrayLabels() {
+    if (_lastShowTrayLabel == widget.showTrayLabel &&
+        _lastQuitTrayLabel == widget.quitTrayLabel) {
+      return;
+    }
+    _lastShowTrayLabel = widget.showTrayLabel;
+    _lastQuitTrayLabel = widget.quitTrayLabel;
+    unawaited(
+      WindowControlBridge.setTrayLabels(
+        showLabel: widget.showTrayLabel,
+        quitLabel: widget.quitTrayLabel,
       ),
     );
   }

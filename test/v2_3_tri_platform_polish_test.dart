@@ -5,10 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/platform/shortcut_matcher.dart';
+import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -36,6 +37,8 @@ import 'package:orbis/features/settings/tv_settings_view.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+
+import 'package:orbis/features/preview/player_providers.dart';
 
 class _TestPlayerBackend implements PlayerBackend {
   final StreamController<PlaybackStatus> _controller =
@@ -227,8 +230,12 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            cacheDirectoryOpsProvider.overrideWithValue(
+              const MemoryCacheDirectoryOps(),
+            ),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           ],
@@ -313,8 +320,8 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
@@ -423,8 +430,8 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             secretStoreProvider.overrideWithValue(MemorySecretStore()),
           ],
@@ -484,8 +491,8 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             secretStoreProvider.overrideWithValue(MemorySecretStore()),
           ],
@@ -549,8 +556,9 @@ void main() {
           final container = ProviderContainer(
             overrides: [
               coreRepositoryProvider.overrideWithValue(repo),
-              appStringsProvider.overrideWithValue(
-                const AppStrings(AppLanguage.zh),
+              secretStoreProvider.overrideWithValue(MemorySecretStore()),
+              appLocalizationsProvider.overrideWithValue(
+                l10nForLocale(const Locale('zh')),
               ),
               settingsStorageProvider.overrideWithValue(storage),
               playerBackendFactoryProvider.overrideWithValue(() => backend),
@@ -626,8 +634,8 @@ void main() {
         (tester) async {
           final container = ProviderContainer(
             overrides: [
-              appStringsProvider.overrideWithValue(
-                const AppStrings(AppLanguage.zh),
+              appLocalizationsProvider.overrideWithValue(
+                l10nForLocale(const Locale('zh')),
               ),
               settingsStorageProvider.overrideWithValue(
                 MemorySettingsStorage(),
@@ -736,8 +744,8 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
@@ -877,8 +885,12 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            cacheDirectoryOpsProvider.overrideWithValue(
+              const MemoryCacheDirectoryOps(),
+            ),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           ],

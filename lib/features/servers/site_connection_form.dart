@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/src/rust/error.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/security/secret_store.dart';
@@ -11,6 +13,7 @@ import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Reusable OpenList / WebDAV site connection form shared by [ServerFormDialog]
 /// and the first-run [OnboardingWizardPage].
@@ -288,57 +291,60 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
     );
   }
 
-  String _friendlyError(Object error, AppStrings strings) {
-    final raw = error.toString();
-    final lower = raw.toLowerCase();
-    if (raw.contains('[TWO_FACTOR_REQUIRED]')) {
+  String _friendlyError(Object error, AppLocalizations strings) {
+    if (isCoreErrorCode(error, CoreErrorCode.twoFactorRequired)) {
       return _otpCode.text.trim().isNotEmpty
-          ? strings.l10n.twoFactorInvalidCode
-          : strings.l10n.twoFactorFormPrompt;
+          ? strings.twoFactorInvalidCode
+          : strings.twoFactorFormPrompt;
     }
-    if (lower.contains('401') ||
+    final raw = error is CoreFfiError ? error.message : error.toString();
+    final lower = raw.toLowerCase();
+    if (isCoreErrorCode(error, CoreErrorCode.auth) ||
+        lower.contains('401') ||
         lower.contains('unauthorized') ||
         lower.contains('auth')) {
-      return strings.l10n.authenticationFailedCheckUsernameAnd;
+      return strings.authenticationFailedCheckUsernameAnd;
     }
-    if (lower.contains('404') || lower.contains('not_found')) {
-      return strings.l10n.endpointReturned404VerifySubpath;
+    if (isCoreErrorCode(error, CoreErrorCode.notFound) ||
+        lower.contains('404') ||
+        lower.contains('not_found')) {
+      return strings.endpointReturned404VerifySubpath;
     }
     if (lower.contains('certificate') ||
         lower.contains('tls') ||
         lower.contains('ssl') ||
         lower.contains('handshake')) {
-      return strings.l10n.tlsHandshakeFailedEnableAllow;
+      return strings.tlsHandshakeFailedEnableAllow;
     }
     if (lower.contains('builder error') ||
         lower.contains('relative url without a base') ||
         lower.contains('empty host') ||
         lower.contains('invalid url') ||
         lower.contains('invalid port number')) {
-      return strings.l10n.invalidServerUrl;
+      return strings.invalidServerUrl;
     }
     if (lower.contains('timed out') ||
         lower.contains('timeout') ||
         lower.contains('connection refused') ||
         lower.contains('dns')) {
-      return strings.l10n.couldNotReachServerCheck;
+      return strings.couldNotReachServerCheck;
     }
     return raw;
   }
 
   Future<void> _testConnection() async {
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     if (_baseUrl.text.trim().isEmpty) {
       setState(() {
         _testSucceeded = false;
-        _testMessage = strings.l10n.pleaseEnterAServerUrl;
+        _testMessage = strings.pleaseEnterAServerUrl;
       });
       return;
     }
     if (!isValidServerUrl(_baseUrl.text)) {
       setState(() {
         _testSucceeded = false;
-        _testMessage = strings.l10n.invalidServerUrl;
+        _testMessage = strings.invalidServerUrl;
       });
       return;
     }
@@ -368,25 +374,19 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
       setState(() {
         _verifiedAuthToken = result.authToken;
         _testSucceeded = true;
-        if (strings.isZh) {
-          final features = <String>[
-            if (caps.supportsServerSearch) '服务端搜索',
-            if (caps.supportsThumbnails) '缩略图',
-            if (caps.supportsPagination) '分页',
-          ];
-          final suffix = features.isEmpty
-              ? '通用 WebDAV 就绪'
-              : '支持${features.join(' / ')}';
-          _testMessage = '连接成功（$ms ms）· $suffix';
-        } else {
-          _testMessage =
-              'Connected ($ms ms) · Search: ${caps.supportsServerSearch ? 'yes' : 'no'}, '
-              'thumbnails: ${caps.supportsThumbnails ? 'yes' : 'no'}';
-        }
+        final features = <String>[
+          if (caps.supportsServerSearch) strings.capServerSearch,
+          if (caps.supportsThumbnails) strings.capThumbnails,
+          if (caps.supportsPagination) strings.capPagination,
+        ];
+        final suffix = features.isEmpty
+            ? strings.connectionReadyWebDav
+            : strings.connectionSupportsFeatures(features.join(' / '));
+        _testMessage = strings.connectionSuccessSummary(ms, suffix);
       });
     } catch (error) {
       if (!mounted) return;
-      final needs2fa = error.toString().contains('[TWO_FACTOR_REQUIRED]');
+      final needs2fa = isCoreErrorCode(error, CoreErrorCode.twoFactorRequired);
       setState(() {
         _verifiedAuthToken = null;
         if (needs2fa && _type == ServerType.openList) {
@@ -411,18 +411,18 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
   }
 
   Future<void> _save() async {
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     if (_baseUrl.text.trim().isEmpty) {
       setState(() {
         _testSucceeded = false;
-        _testMessage = strings.l10n.serverUrlIsRequired;
+        _testMessage = strings.serverUrlIsRequired;
       });
       return;
     }
     if (!isValidServerUrl(_baseUrl.text)) {
       setState(() {
         _testSucceeded = false;
-        _testMessage = strings.l10n.invalidServerUrl;
+        _testMessage = strings.invalidServerUrl;
       });
       return;
     }
@@ -473,7 +473,7 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
       widget.onSaved(stored);
     } catch (error) {
       if (!mounted) return;
-      final needs2fa = error.toString().contains('[TWO_FACTOR_REQUIRED]');
+      final needs2fa = isCoreErrorCode(error, CoreErrorCode.twoFactorRequired);
       setState(() {
         if (needs2fa && _type == ServerType.openList) {
           _showOtpField = true;
@@ -521,8 +521,8 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
     }
   }
 
-  Widget _buildTvForm(BuildContext context, AppStrings strings) {
-    final l10n = strings.l10n;
+  Widget _buildTvForm(BuildContext context, AppLocalizations strings) {
+    final l10n = strings;
     final editHint = l10n.tvPressOkToEdit;
     final editingHint = l10n.tvPressBackWhenDone;
     final showDavHint = _type == ServerType.openList && _looksLikeWebDavUrl;
@@ -1290,7 +1290,7 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
 
   @override
   Widget build(BuildContext context) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     if (widget.tvMode) {
       return _buildTvForm(context, strings);
     }
@@ -1313,7 +1313,7 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
             isDense: widget.compact,
             contentPadding: fieldPadding,
             labelText: strings.displayName,
-            hintText: strings.l10n.autoFilledFromHostIf,
+            hintText: strings.autoFilledFromHostIf,
             prefixIcon: const Icon(Icons.label_outline_rounded, size: 19),
           ),
         ),
@@ -1345,8 +1345,8 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
         const SizedBox(height: 6),
         Text(
           _type == ServerType.openList
-              ? (strings.l10n.recommendedNativeServerSearchPagination)
-              : (strings.l10n.universalCompatibleWithOpenlistDav),
+              ? (strings.recommendedNativeServerSearchPagination)
+              : (strings.universalCompatibleWithOpenlistDav),
           style: theme.textTheme.bodySmall?.copyWith(
             color: scheme.onSurfaceVariant,
           ),
@@ -1379,7 +1379,7 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
                 color: scheme.primary,
               ),
               label: Text(
-                strings.l10n.detectedDavPathSwitchTo,
+                strings.detectedDavPathSwitchTo,
                 style: theme.textTheme.labelMedium,
               ),
               onPressed: () {
@@ -1405,7 +1405,7 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
             isDense: widget.compact,
             contentPadding: fieldPadding,
             labelText: strings.username,
-            hintText: strings.l10n.optionalForPublicSites,
+            hintText: strings.optionalForPublicSites,
             prefixIcon: const Icon(Icons.person_outline_rounded, size: 19),
           ),
         ),
@@ -1429,8 +1429,8 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
             prefixIcon: const Icon(Icons.lock_outline_rounded, size: 19),
             suffixIcon: IconButton(
               tooltip: _obscurePassword
-                  ? (strings.l10n.showPassword)
-                  : (strings.l10n.hidePassword),
+                  ? (strings.showPassword)
+                  : (strings.hidePassword),
               icon: Icon(
                 _obscurePassword
                     ? Icons.visibility_outlined
@@ -1457,8 +1457,8 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
             decoration: InputDecoration(
               isDense: widget.compact,
               contentPadding: fieldPadding,
-              labelText: strings.l10n.twoFactorCodeLabel,
-              hintText: strings.l10n.twoFactorCodeHint,
+              labelText: strings.twoFactorCodeLabel,
+              hintText: strings.twoFactorCodeHint,
               prefixIcon: const Icon(Icons.verified_user_outlined, size: 19),
             ),
           ),
@@ -1489,7 +1489,7 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
               size: 18,
             ),
             label: Text(
-              strings.l10n.advancedRootPath,
+              strings.advancedRootPath,
               style: theme.textTheme.labelMedium,
             ),
           ),
@@ -1499,7 +1499,7 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
           TextField(
             controller: _rootPath,
             decoration: InputDecoration(
-              labelText: strings.l10n.startingRootPath,
+              labelText: strings.startingRootPath,
               hintText: '/',
               prefixIcon: const Icon(Icons.folder_open_outlined, size: 19),
             ),
@@ -1516,13 +1516,13 @@ class _SiteConnectionFormState extends ConsumerState<SiteConnectionForm> {
               decoration: InputDecoration(
                 isDense: widget.compact,
                 contentPadding: fieldPadding,
-                labelText: strings.l10n.twoFactorTotpSecretLabel,
-                hintText: strings.l10n.twoFactorTotpSecretHint,
+                labelText: strings.twoFactorTotpSecretLabel,
+                hintText: strings.twoFactorTotpSecretHint,
                 prefixIcon: const Icon(Icons.key_outlined, size: 19),
                 suffixIcon: IconButton(
                   tooltip: _obscureTotpSecret
-                      ? strings.l10n.showPassword
-                      : strings.l10n.hidePassword,
+                      ? strings.showPassword
+                      : strings.hidePassword,
                   icon: Icon(
                     _obscureTotpSecret
                         ? Icons.visibility_outlined

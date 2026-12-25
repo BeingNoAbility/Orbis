@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
@@ -24,6 +24,7 @@ import 'package:orbis/features/browser/widgets/library_lists.dart';
 import 'package:orbis/features/browser/widgets/scannable_qr_code.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 part 'tv/tv_shell_focus.dart';
 part 'tv/tv_shell_dialogs.dart';
@@ -237,11 +238,11 @@ class _TvShellState extends ConsumerState<TvShell> {
           !next.requires2fa &&
           (prev?.errorMessage != next.errorMessage ||
               prev?.pendingTargetPath != next.pendingTargetPath)) {
-        final rawError = next.errorMessage!;
+        final rawError = next.error ?? next.errorMessage!;
         final failedPath = next.pendingTargetPath;
         final currentPath = next.path;
         final serverType = ref.read(activeServerProvider)?.serverType;
-        final strings = ref.read(appStringsProvider);
+        final strings = ref.read(appLocalizationsProvider);
         final baseMsg = formatCoreError(
           rawError,
           strings,
@@ -281,7 +282,7 @@ class _TvShellState extends ConsumerState<TvShell> {
     final mediaOnly = ref.watch(
       appSettingsProvider.select((s) => s.tvMediaOnlyFilter),
     );
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final servers =
         ref.watch(serverListProvider).value ?? const <ServerConfig>[];
     final library = ref.watch(libraryProvider);
@@ -438,8 +439,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                               focusNode: _sitePillNode,
                               compact: !isExtraWideTv,
                               icon: Icons.cloud_outlined,
-                              label:
-                                  activeServer?.name ?? (strings.l10n.noServer),
+                              label: activeServer?.name ?? (strings.noServer),
                               highlighted: activeServer != null,
                               maxLabelWidth: isExtraWideTv
                                   ? 156
@@ -465,9 +465,9 @@ class _TvShellState extends ConsumerState<TvShell> {
                             Expanded(
                               child: Text(
                                 state.isSearching
-                                    ? (strings.l10n.search(state.searchKeyword))
+                                    ? (strings.search(state.searchKeyword))
                                     : state.path == '/'
-                                    ? (strings.l10n.home)
+                                    ? (strings.home)
                                     : formatMiddleEllipsisPath(
                                         state.path,
                                         maxChars: isWideTv ? 44 : 26,
@@ -537,12 +537,12 @@ class _TvShellState extends ConsumerState<TvShell> {
                                     : Icons.folder_copy_outlined,
                                 label: mediaOnly
                                     ? (isWideTv
-                                          ? (strings.l10n.media)
-                                          : (strings.l10n.media2))
-                                    : (strings.l10n.all),
+                                          ? (strings.media)
+                                          : (strings.mediaTabLabel))
+                                    : (strings.all),
                                 tooltip: mediaOnly
-                                    ? (strings.l10n.mediaOnlyFilterOnClick)
-                                    : (strings.l10n.showingAllFilesClickFor),
+                                    ? (strings.mediaOnlyFilterOnClick)
+                                    : (strings.showingAllFilesClickFor),
                                 highlighted: mediaOnly,
                                 onDirectionalKey: (e) => _handleHeaderKeyEvent(
                                   current: _mediaFilterPillNode,
@@ -567,10 +567,10 @@ class _TvShellState extends ConsumerState<TvShell> {
                                     : Icons.search_rounded,
                                 label: isWideTv
                                     ? (state.isSearching
-                                          ? (strings.l10n.clear)
-                                          : (strings.l10n.search2))
+                                          ? (strings.clear)
+                                          : (strings.searchAction))
                                     : '',
-                                tooltip: strings.l10n.search3,
+                                tooltip: strings.searchLibraryAction,
                                 highlighted: state.isSearching,
                                 onDirectionalKey: (e) => _handleHeaderKeyEvent(
                                   current: _searchPillNode,
@@ -604,7 +604,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                               focusNode: _pairPillNode,
                               compact: !isExtraWideTv,
                               icon: Icons.qr_code_2_rounded,
-                              label: strings.l10n.scanToPair,
+                              label: strings.scanToPair,
                               onDirectionalKey: (e) => _handleHeaderKeyEvent(
                                 current: _pairPillNode,
                                 headerNodes: activeHeaderNodes,
@@ -622,8 +622,8 @@ class _TvShellState extends ConsumerState<TvShell> {
                               focusNode: _settingsPillNode,
                               compact: !isExtraWideTv,
                               icon: Icons.settings_outlined,
-                              label: isWideTv ? strings.settingsTitle : '',
-                              tooltip: strings.settingsTitle,
+                              label: isWideTv ? strings.settings : '',
+                              tooltip: strings.settings,
                               onDirectionalKey: (e) => _handleHeaderKeyEvent(
                                 current: _settingsPillNode,
                                 headerNodes: activeHeaderNodes,
@@ -681,7 +681,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                                       focusedEntry.fileType == FileType.video
                                   ? siblingCoverPath
                                   : null,
-                              isZh: strings.isZh,
+                              l10n: strings,
                             );
                           },
                         ),
@@ -694,7 +694,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                         favoriteItems: validFavorites,
                         servers: servers,
                         nodes: _homeShelfNodes,
-                        isZh: strings.isZh,
+                        l10n: strings,
                         onMoveUp: () => _sitePillNode.requestFocus(),
                         onMoveDown: () {
                           if (showIndexStrip) {
@@ -725,7 +725,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                         selectedBucket: _selectedBucket,
                         populatedBuckets: populatedBuckets,
                         hasMore: state.hasMore,
-                        isZh: strings.isZh,
+                        l10n: strings,
                         nodes: _bucketNodes,
                         onSelect: _selectBucket,
                         onMoveUp: () {
@@ -788,7 +788,7 @@ class _TvShellState extends ConsumerState<TvShell> {
                         const SizedBox(width: 14),
                         Expanded(
                           child: Text(
-                            strings.l10n.dPadToMoveOk,
+                            strings.dPadToMoveOk,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.labelMedium?.copyWith(

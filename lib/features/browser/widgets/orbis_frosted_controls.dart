@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +9,7 @@ import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Descriptor for one option inside [OrbisSegmentedPill].
 class OrbisSegmentOption<T> {
@@ -369,7 +370,7 @@ class OrbisStorageSelector extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final servers =
         ref.watch(serverListProvider).value ?? const <ServerConfig>[];
     final isLocal = activeServerId == kLocalServerId;
@@ -377,7 +378,7 @@ class OrbisStorageSelector extends ConsumerWidget {
         .where((s) => s.id == activeServerId)
         .firstOrNull;
     final label = isLocal
-        ? (strings.l10n.localStorage)
+        ? (strings.localStorage)
         : (activeServer?.name ??
               (servers.isEmpty ? strings.addSite : strings.sitesTooltip));
     final leadingIcon = isLocal
@@ -394,7 +395,7 @@ class OrbisStorageSelector extends ConsumerWidget {
     return Semantics(
       button: true,
       label: strings.sitesTooltip,
-      value: isReadOnly ? '$label, ${strings.l10n.readOnly}' : label,
+      value: isReadOnly ? '$label, ${strings.readOnly}' : label,
       child: Builder(
         builder: (btnCtx) => Material(
           color: pillStyle
@@ -469,7 +470,7 @@ class OrbisStorageSelector extends ConsumerWidget {
                             ),
                           ),
                           child: Text(
-                            strings.l10n.readOnly,
+                            strings.readOnly,
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: scheme.onSecondaryContainer,
                               fontWeight: FontWeight.w700,
@@ -501,19 +502,19 @@ class OrbisStorageSelector extends ConsumerWidget {
     required WidgetRef ref,
     required List<ServerConfig> servers,
   }) async {
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final box = buttonContext.findRenderObject() as RenderBox?;
     final anchor = box != null
         ? box.localToGlobal(Offset(0, box.size.height + 6))
         : const Offset(14, 62);
 
     final entries = <OrbisMenuEntry>[
-      OrbisMenuHeader(strings.l10n.cloudSites),
+      OrbisMenuHeader(strings.cloudSites),
       if (servers.isEmpty)
         OrbisMenuAction(
           OrbisMenuItem(
             id: _addActionId,
-            label: strings.l10n.noSitesYetAddSite,
+            label: strings.noSitesYetAddSite,
             icon: Icons.add_circle_outline_rounded,
           ),
         )
@@ -523,7 +524,7 @@ class OrbisStorageSelector extends ConsumerWidget {
             OrbisMenuItem(
               id: s.id,
               label: s.name,
-              subtitle: _siteSubtitle(ref, s, strings.isZh),
+              subtitle: _siteSubtitle(ref, s, strings),
               icon: s.serverType == ServerType.openList
                   ? Icons.cloud_outlined
                   : Icons.dns_outlined,
@@ -531,12 +532,12 @@ class OrbisStorageSelector extends ConsumerWidget {
             ),
           ),
       const OrbisMenuDivider(),
-      OrbisMenuHeader(strings.l10n.thisDevice),
+      OrbisMenuHeader(strings.thisDevice),
       OrbisMenuAction(
         OrbisMenuItem(
           id: kLocalServerId,
-          label: strings.l10n.localStorage,
-          subtitle: strings.l10n.browseLocalDrivesFolders,
+          label: strings.localStorage,
+          subtitle: strings.browseLocalDrivesFolders,
           icon: Icons.storage_rounded,
           checked: activeServerId == kLocalServerId,
         ),
@@ -568,11 +569,15 @@ class OrbisStorageSelector extends ConsumerWidget {
     }
   }
 
-  static String _siteSubtitle(WidgetRef ref, ServerConfig s, bool isZh) {
+  static String _siteSubtitle(
+    WidgetRef ref,
+    ServerConfig s,
+    AppLocalizations l10n,
+  ) {
     final proto = s.serverType == ServerType.openList ? 'OpenList' : 'WebDAV';
     final perms = ref.read(serverPermissionsProvider(s.id)).value;
     if (perms != null && perms.isReadOnly) {
-      return '$proto · ${AppStrings.l10nFor(isZh).readOnly}';
+      return '$proto · ${l10n.readOnly}';
     }
     return proto;
   }

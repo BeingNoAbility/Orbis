@@ -5,13 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/core/bridge/rust_core_repository.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/platform/form_factor.dart';
+import 'package:orbis/core/player/player_engine_config.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/security/secret_store.dart';
-import 'package:orbis/features/preview/media3_backend.dart';
-import 'package:orbis/features/preview/media_kit_backend.dart';
-import 'package:orbis/features/preview/player_backend.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 /// Subtitle text encoding fallback used by `libmpv` to prevent CJK mojibake.
@@ -40,8 +38,8 @@ enum SubtitleCodepagePreference {
   final String label;
 
   /// Localized label shown in Settings.
-  String localizedLabel(AppStrings strings) =>
-      this == auto ? strings.l10n.subtitleCodepageAuto : label;
+  String localizedLabel(AppLocalizations l10n) =>
+      this == auto ? l10n.subtitleCodepageAuto : label;
 }
 
 /// Monotonic counter bumped whenever playback progress is saved to SQLite,
@@ -109,7 +107,10 @@ final appVersionProvider = FutureProvider<String>((ref) async {
   final reader = ref.watch(packageVersionReaderProvider);
   try {
     return formatAppVersionLabel(await reader());
-  } catch (_) {
+  } catch (error) {
+    if (kDebugMode) {
+      debugPrint('appVersionProvider fallback: $error');
+    }
     return 'v$kAppFallbackVersion';
   }
 });
@@ -135,34 +136,6 @@ class ThemeModeNotifier extends Notifier<ThemeMode> {
 /// Global theme mode provider consumed by [OrbisApp].
 final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
   ThemeModeNotifier.new,
-);
-
-/// Resolved UI language proxy (delegates to [appSettingsProvider], auto-follows OS locale).
-class AppLanguageNotifier extends Notifier<AppLanguage> {
-  @override
-  AppLanguage build() =>
-      ref.watch(appSettingsProvider.select((s) => s.resolveLanguage()));
-
-  /// Forces Simplified Chinese or English and persists to disk.
-  void select(AppLanguage language) {
-    ref
-        .read(appSettingsProvider.notifier)
-        .setLanguagePreference(
-          language == AppLanguage.zh
-              ? AppLanguagePreference.zh
-              : AppLanguagePreference.en,
-        );
-  }
-}
-
-/// Global resolved UI language provider.
-final appLanguageProvider = NotifierProvider<AppLanguageNotifier, AppLanguage>(
-  AppLanguageNotifier.new,
-);
-
-/// Convenience provider returning the active [AppStrings] bundle.
-final appStringsProvider = Provider<AppStrings>(
-  (ref) => AppStrings(ref.watch(appLanguageProvider)),
 );
 
 /// User-selected media playback engine preference.
@@ -227,72 +200,4 @@ class SubtitleFontNotifier extends Notifier<String> {
 /// Active subtitle fallback font family.
 final subtitleFontProvider = NotifierProvider<SubtitleFontNotifier, String>(
   SubtitleFontNotifier.new,
-);
-
-/// Resolves whether the player should instantiate AndroidX Media3 rather than `libmpv`.
-///
-/// On Android (TV, Phone, and Tablet), Orbis unifies onto the single complete
-/// **Media3 + NextLib** engine (4K HDR10 HWC + TrueHD 7.1 Atmos + native `libass`
-/// styled `.ass` subtitles + real-time subtitle delay). Desktop/iOS use `libmpv`.
-bool shouldUseMedia3Backend({
-  required PlayerEnginePreference preference,
-  required bool isAndroidTv,
-  bool? isAndroid,
-}) {
-  final android = isAndroid ?? (!kIsWeb && Platform.isAndroid);
-  if (android || isAndroidTv) return true;
-  return preference == PlayerEnginePreference.media3;
-}
-
-/// Decides whether to select AndroidX Media3 or `libmpv` for a given media file.
-///
-/// - On Android (TV / Phone / Tablet): always returns `true` — Media3 + NextLib
-///   natively handles 4K HDR10 HWC, lossless TrueHD/DTS, and `libass 0.17.5`
-///   styled `.ass`/`.ssa` subtitles (including MKV embedded fonts), eliminating
-///   dual-engine switching and Android `libmpv.so` ABI bloat.
-/// - On Desktop / iOS: returns `false` (`MediaKitBackend` / `libmpv`), unless
-///   explicitly forced via [PlayerEnginePreference.media3] in tests.
-bool resolveSmartUseMedia3({
-  required PlayerEnginePreference preference,
-  required bool isAndroidTv,
-  bool? isAndroid,
-  String fileName = '',
-  bool hasAssSidecar = false,
-}) {
-  final android = isAndroid ?? (!kIsWeb && Platform.isAndroid);
-  if (android || isAndroidTv) return true;
-  return preference == PlayerEnginePreference.media3;
-}
-
-/// Optional smart engine factory override (`useMedia3 -> PlayerBackend`) for
-/// deterministic engine routing & live HUD hot-switch tests.
-final smartPlayerBackendFactoryProvider =
-    Provider<PlayerBackend Function(bool useMedia3)?>((ref) => null);
-
-/// Internal default factory provider used to detect whether a test overrode
-/// [playerBackendFactoryProvider].
-final defaultPlayerBackendFactoryProvider = Provider<PlayerBackendFactory>((
-  ref,
-) {
-  final pref = ref.watch(playerEnginePreferenceProvider);
-  final isAndroidTv = ref.watch(nativeAndroidTvProvider);
-  final codepage = ref.watch(subtitleCodepageProvider);
-  final font = ref.watch(subtitleFontProvider);
-  final engineConfig = ref.watch(
-    appSettingsProvider.select((s) => s.playerEngineConfig),
-  );
-  if (shouldUseMedia3Backend(preference: pref, isAndroidTv: isAndroidTv)) {
-    return () => Media3Backend(engineConfig: engineConfig);
-  }
-  return () => MediaKitBackend(
-    subtitleCodepage: codepage.mpvValue,
-    subtitleFont: font,
-    engineConfig: engineConfig,
-  );
-});
-
-/// Creates the media player backend according to [playerEnginePreferenceProvider]
-/// and the persisted [PlayerEngineConfig] tunables in [appSettingsProvider].
-final playerBackendFactoryProvider = Provider<PlayerBackendFactory>(
-  (ref) => ref.watch(defaultPlayerBackendFactoryProvider),
 );

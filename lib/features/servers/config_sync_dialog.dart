@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 import 'dart:convert';
 import 'dart:io';
@@ -18,6 +18,7 @@ import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/browser/widgets/scannable_qr_code.dart';
 import 'package:orbis/features/servers/config_sync_service.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Opens the cross-device site & preference sync modal dialog (Export / Import).
 Future<void> showConfigSyncDialog(BuildContext context) {
@@ -147,29 +148,29 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
   Future<void> _copyExport() async {
     await Clipboard.setData(ClipboardData(text: _exportJson));
     if (!mounted) return;
-    final zh = ref.read(appStringsProvider).isZh;
+    final l10n = ref.read(appLocalizationsProvider);
     setState(() {
-      _exportNotice = AppStrings.l10nFor(zh).copiedJsonBundleToClipboard;
+      _exportNotice = l10n.copiedJsonBundleToClipboard;
     });
   }
 
   Future<void> _saveExportFile() async {
-    final zh = ref.read(appStringsProvider).isZh;
+    final l10n = ref.read(appLocalizationsProvider);
     final path = await NativeFileBridge.pickSaveFilePath(
       suggestedName: 'orbis-config-sync.json',
-      title: AppStrings.l10nFor(zh).exportOrbisConfiguration,
+      title: l10n.exportOrbisConfiguration,
     );
     if (path == null || !mounted) return;
     try {
       await File(path).writeAsString(_exportJson, flush: true);
       if (!mounted) return;
       setState(() {
-        _exportNotice = AppStrings.l10nFor(zh).savedTo(path);
+        _exportNotice = l10n.savedTo(path);
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _exportNotice = AppStrings.l10nFor(zh).saveFailed(error);
+        _exportNotice = l10n.saveFailed(error);
       });
     }
   }
@@ -187,9 +188,9 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
   }
 
   Future<void> _loadImportFile() async {
-    final zh = ref.read(appStringsProvider).isZh;
+    final l10n = ref.read(appLocalizationsProvider);
     final path = await NativeFileBridge.pickOpenFilePath(
-      title: AppStrings.l10nFor(zh).selectOrbisSyncConfigJson,
+      title: l10n.selectOrbisSyncConfigJson,
     );
     if (path == null || !mounted) return;
     try {
@@ -197,13 +198,13 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
       if (!mounted) return;
       _importController.text = raw;
       setState(() {
-        _importFeedback = AppStrings.l10nFor(zh).loadedFileClickImportBelow;
+        _importFeedback = l10n.loadedFileClickImportBelow;
         _importIsError = false;
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _importFeedback = AppStrings.l10nFor(zh).failedToReadFile(error);
+        _importFeedback = l10n.failedToReadFile(error);
         _importIsError = true;
       });
     }
@@ -211,7 +212,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
 
   Future<void> _runImport() async {
     if (_importing) return;
-    final zh = ref.read(appStringsProvider).isZh;
+    final l10n = ref.read(appLocalizationsProvider);
     setState(() {
       _importing = true;
       _importFeedback = null;
@@ -230,17 +231,17 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
       );
       if (!mounted) return;
       final parts = <String>[
-        AppStrings.l10nFor(zh).added(result.added),
-        AppStrings.l10nFor(zh).updated(result.updated),
-        if (result.skipped > 0) AppStrings.l10nFor(zh).skipped(result.skipped),
+        l10n.added(result.added),
+        l10n.updated(result.updated),
+        if (result.skipped > 0) l10n.skipped(result.skipped),
       ];
       setState(() {
         _importing = false;
         _importIsError = false;
-        final summary = parts.join(AppStrings.l10nFor(zh).msgText);
+        final summary = parts.join(l10n.msgText);
         _importFeedback = result.settingsApplied
-            ? (AppStrings.l10nFor(zh).importedPreferencesApplied(summary))
-            : (AppStrings.l10nFor(zh).imported(summary));
+            ? (l10n.importedPreferencesApplied(summary))
+            : (l10n.imported(summary));
       });
       unawaited(_rebuildExport());
     } catch (error) {
@@ -248,23 +249,22 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
       setState(() {
         _importing = false;
         _importIsError = true;
-        _importFeedback = AppStrings.l10nFor(zh)
-            .importFailedInvalidBundle(error);
+        _importFeedback = l10n.importFailedInvalidBundle(error);
       });
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final isTv =
         const bool.fromEnvironment('ORBIS_FORCE_TV') ||
         ref.watch(nativeAndroidTvProvider);
-    final zh = strings.isZh;
+    final l10n = strings;
     final scheme = Theme.of(context).colorScheme;
 
     if (isTv) {
-      return _buildTvDialog(context, strings, zh);
+      return _buildTvDialog(context, strings, l10n);
     }
 
     return AlertDialog(
@@ -274,7 +274,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              AppStrings.l10nFor(zh).crossDeviceConfigSync,
+              l10n.crossDeviceConfigSync,
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
             ),
           ),
@@ -292,12 +292,12 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
                   ButtonSegment<int>(
                     value: 0,
                     icon: const Icon(Icons.qr_code_2_rounded, size: 18),
-                    label: Text(AppStrings.l10nFor(zh).l10nExport),
+                    label: Text(l10n.l10nExport),
                   ),
                   ButtonSegment<int>(
                     value: 1,
                     icon: const Icon(Icons.download_rounded, size: 18),
-                    label: Text(AppStrings.l10nFor(zh).l10nImport),
+                    label: Text(l10n.l10nImport),
                   ),
                 ],
                 selected: <int>{_tabIndex},
@@ -306,9 +306,9 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
               ),
               const SizedBox(height: 16),
               if (_tabIndex == 0)
-                _buildExportTab(context, zh, scheme)
+                _buildExportTab(context, l10n, scheme)
               else
-                _buildImportTab(context, zh, scheme),
+                _buildImportTab(context, l10n, scheme),
             ],
           ),
         ),
@@ -316,13 +316,17 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(AppStrings.l10nFor(zh).close),
+          child: Text(l10n.close),
         ),
       ],
     );
   }
 
-  Widget _buildExportTab(BuildContext context, bool zh, ColorScheme scheme) {
+  Widget _buildExportTab(
+    BuildContext context,
+    AppLocalizations l10n,
+    ColorScheme scheme,
+  ) {
     final canQr =
         !_buildingExport &&
         _exportJson.isNotEmpty &&
@@ -336,11 +340,11 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
           dense: true,
           contentPadding: EdgeInsets.zero,
           title: Text(
-            AppStrings.l10nFor(zh).includeSitePasswordsOffBy,
+            l10n.includeSitePasswordsOffBy,
             style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
           ),
           subtitle: Text(
-            AppStrings.l10nFor(zh).enableOnlyBetweenYourOwn,
+            l10n.enableOnlyBetweenYourOwn,
             style: const TextStyle(fontSize: 12),
           ),
           value: _includePasswords,
@@ -382,8 +386,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        AppStrings.l10nFor(zh)
-                            .exportBundleCurrentlyContainsPlaintext,
+                        l10n.exportBundleCurrentlyContainsPlaintext,
                         style: const TextStyle(fontSize: 12),
                       ),
                     ),
@@ -396,7 +399,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
           dense: true,
           contentPadding: EdgeInsets.zero,
           title: Text(
-            AppStrings.l10nFor(zh).includeAppearancePlaybackSettings,
+            l10n.includeAppearancePlaybackSettings,
             style: const TextStyle(fontSize: 13),
           ),
           value: _includeSettings,
@@ -420,10 +423,8 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
             Expanded(
               child: Text(
                 canQr
-                    ? (AppStrings.l10nFor(zh)
-                          .payloadSizeBytesQrScan(_exportBytes))
-                    : (AppStrings.l10nFor(zh)
-                          .payloadSizeBytesOver1(_exportBytes)),
+                    ? (l10n.payloadSizeBytesQrScan(_exportBytes))
+                    : (l10n.payloadSizeBytesOverLimit(_exportBytes)),
                 style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: scheme.onSurfaceVariant),
               ),
@@ -470,7 +471,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
                   ? null
                   : () => unawaited(_copyExport()),
               icon: const Icon(Icons.copy_rounded, size: 16),
-              label: Text(AppStrings.l10nFor(zh).copyJson),
+              label: Text(l10n.copyJson),
             ),
             if (_isDesktopFilePickerSupported)
               OutlinedButton.icon(
@@ -478,7 +479,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
                     ? null
                     : () => unawaited(_saveExportFile()),
                 icon: const Icon(Icons.save_alt_rounded, size: 16),
-                label: Text(AppStrings.l10nFor(zh).saveJsonFile),
+                label: Text(l10n.saveJsonFile),
               ),
           ],
         ),
@@ -493,7 +494,11 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
     );
   }
 
-  Widget _buildImportTab(BuildContext context, bool zh, ColorScheme scheme) {
+  Widget _buildImportTab(
+    BuildContext context,
+    AppLocalizations l10n,
+    ColorScheme scheme,
+  ) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -504,7 +509,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
           maxLines: 7,
           style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
           decoration: InputDecoration(
-            labelText: AppStrings.l10nFor(zh).pasteOrbisSyncV1Json,
+            labelText: l10n.pasteOrbisSyncV1Json,
             hintText: '{"format":"orbis_sync_v1","version":1,"servers":[...]}',
             border: const OutlineInputBorder(),
             alignLabelWithHint: true,
@@ -515,7 +520,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
           dense: true,
           contentPadding: EdgeInsets.zero,
           title: Text(
-            AppStrings.l10nFor(zh).applyAppearancePlaybackSettings,
+            l10n.applyAppearancePlaybackSettings,
             style: const TextStyle(fontSize: 13),
           ),
           value: _applySettings,
@@ -529,13 +534,13 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
             OutlinedButton.icon(
               onPressed: () => unawaited(_pasteClipboard()),
               icon: const Icon(Icons.content_paste_rounded, size: 16),
-              label: Text(AppStrings.l10nFor(zh).pasteClipboard),
+              label: Text(l10n.pasteClipboard),
             ),
             if (_isDesktopFilePickerSupported)
               OutlinedButton.icon(
                 onPressed: () => unawaited(_loadImportFile()),
                 icon: const Icon(Icons.folder_open_rounded, size: 16),
-                label: Text(AppStrings.l10nFor(zh).loadJsonFile),
+                label: Text(l10n.loadJsonFile),
               ),
             FilledButton.icon(
               onPressed: _importing ? null : () => unawaited(_runImport()),
@@ -546,7 +551,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.check_circle_outline_rounded, size: 16),
-              label: Text(AppStrings.l10nFor(zh).parseImport),
+              label: Text(l10n.parseImport),
             ),
           ],
         ),
@@ -573,8 +578,11 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
     );
   }
 
-  Widget _buildTvDialog(BuildContext context, AppStrings strings, bool zh) {
-    final l10n = AppStrings.l10nFor(zh);
+  Widget _buildTvDialog(
+    BuildContext context,
+    AppLocalizations strings,
+    AppLocalizations l10n,
+  ) {
     final tabNodes = <FocusNode>[_tvTabExportNode, _tvTabImportNode];
     final canQr =
         !_buildingExport &&
@@ -875,7 +883,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
                                     ),
                                     child: Center(
                                       child: Text(
-                                        l10n.payloadSizeBytesOver1(
+                                        l10n.payloadSizeBytesOverLimit(
                                           _exportBytes,
                                         ),
                                         textAlign: TextAlign.center,
@@ -944,7 +952,7 @@ class _ConfigSyncDialogState extends ConsumerState<ConfigSyncDialog> {
                                             ? l10n.payloadSizeBytesQrScan(
                                                 _exportBytes,
                                               )
-                                            : l10n.payloadSizeBytesOver1(
+                                            : l10n.payloadSizeBytesOverLimit(
                                                 _exportBytes,
                                               ),
                                         style: const TextStyle(

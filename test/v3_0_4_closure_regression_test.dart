@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
@@ -699,9 +699,10 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -809,6 +810,7 @@ void main() {
           final container = ProviderContainer(
             overrides: [
               coreRepositoryProvider.overrideWithValue(repo),
+              secretStoreProvider.overrideWithValue(MemorySecretStore()),
               settingsStorageProvider.overrideWithValue(
                 MemorySettingsStorage(),
               ),

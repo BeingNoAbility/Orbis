@@ -6,11 +6,11 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/preview/markdown_document.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Maximum distinct relative/local images resolved through the loopback proxy
 /// for a single Markdown document (protects Rust's passthrough session table).
@@ -283,7 +283,7 @@ class OrbisMarkdownView extends StatefulWidget {
   final bool isTv;
 
   /// Active localized strings bundle.
-  final AppStrings strings;
+  final AppLocalizations strings;
 
   /// Resolves a sandbox-approved relative virtual path into a loopback proxy
   /// stream URL.
@@ -478,7 +478,7 @@ class _OrbisMarkdownViewState extends State<OrbisMarkdownView> {
             clampRight: true,
             onPressed: _loadRemoteImages,
             builder: (context, focused) => Text(
-              widget.strings.l10n.markdownLoadRemoteImages,
+              widget.strings.markdownLoadRemoteImages,
               style: theme.textTheme.labelLarge?.copyWith(
                 color: focused ? Colors.white : scheme.onSurface,
                 fontWeight: FontWeight.w700,
@@ -492,7 +492,7 @@ class _OrbisMarkdownViewState extends State<OrbisMarkdownView> {
               visualDensity: VisualDensity.compact,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             ),
-            child: Text(widget.strings.l10n.markdownLoadRemoteImages),
+            child: Text(widget.strings.markdownLoadRemoteImages),
           );
     return SelectionContainer.disabled(
       child: Container(
@@ -519,7 +519,7 @@ class _OrbisMarkdownViewState extends State<OrbisMarkdownView> {
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
-                    widget.strings.l10n.markdownRemoteImagesBanner(
+                    widget.strings.markdownRemoteImagesBanner(
                       widget.document.remoteRasterImageCount,
                     ),
                     style: theme.textTheme.bodyMedium?.copyWith(
@@ -946,7 +946,7 @@ class _OrbisMarkdownViewState extends State<OrbisMarkdownView> {
                         ),
                       ),
                       icon: const Icon(Icons.copy_rounded, size: 15),
-                      label: Text(widget.strings.l10n.markdownCopyCode),
+                      label: Text(widget.strings.markdownCopyCode),
                     ),
                   ],
                 ),
@@ -988,7 +988,7 @@ class _OrbisMarkdownViewState extends State<OrbisMarkdownView> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(content: Text(widget.strings.l10n.markdownCodeCopied)),
+        SnackBar(content: Text(widget.strings.markdownCodeCopied)),
       );
   }
 

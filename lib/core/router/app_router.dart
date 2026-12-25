@@ -13,7 +13,7 @@ import 'package:orbis/features/settings/settings_page.dart';
 
 /// The application router.
 final appRouterProvider = Provider<GoRouter>((ref) {
-  return GoRouter(
+  final router = GoRouter(
     initialLocation: '/',
     routes: <RouteBase>[
       GoRoute(
@@ -91,4 +91,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+  ref.onDispose(router.dispose);
+  return router;
 });

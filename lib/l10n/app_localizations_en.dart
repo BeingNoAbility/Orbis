@@ -63,9 +63,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get back => 'Back';
 
   @override
-  String get forward => 'Forward';
-
-  @override
   String get folder => 'Folder';
 
   @override
@@ -168,9 +165,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get colModified => 'Modified';
 
   @override
-  String get settingsTitle => 'Settings';
-
-  @override
   String get appearanceSection => 'Appearance & Display';
 
   @override
@@ -187,9 +181,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get languageLabel => 'Language';
-
-  @override
-  String get languageSystem => 'System';
 
   @override
   String get fontSizeLabel => 'UI Font Size';
@@ -247,9 +238,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get subtitleFontSubtitle =>
       'Fallback font for libass/libmpv; custom .ttf/.otf also loaded from app fonts/ folder';
-
-  @override
-  String get playerEngineTitle => 'Player Engine';
 
   @override
   String get hwdecModeTitle => 'Hardware Decode Mode';
@@ -352,7 +340,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get resetShortcuts => 'Reset Defaults';
 
   @override
-  String get pressNewKeyHint => 'Press a new key...';
+  String get pressNewKeyHint => 'Press a new key…';
 
   @override
   String get credentialStorageTitle => 'Credential Storage';
@@ -370,9 +358,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get transfersTitle => 'Transfers';
-
-  @override
-  String get libraryTitle => 'Library';
 
   @override
   String get favoritesTitle => 'Favorites';
@@ -455,13 +440,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get exportOrbisConfiguration => 'Export Orbis Configuration';
 
   @override
-  String savedTo(Object p0) {
-    return 'Saved to $p0';
+  String savedTo(String path) {
+    return 'Saved to $path';
   }
 
   @override
-  String saveFailed(Object p0) {
-    return 'Save failed: $p0';
+  String saveFailed(Object error) {
+    return 'Save failed: $error';
   }
 
   @override
@@ -471,41 +456,41 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loadedFileClickImportBelow => 'Loaded file — click Import below';
 
   @override
-  String failedToReadFile(Object p0) {
-    return 'Failed to read file: $p0';
+  String failedToReadFile(Object error) {
+    return 'Failed to read file: $error';
   }
 
   @override
-  String added(Object p0) {
-    return '$p0 added';
+  String added(int count) {
+    return '$count added';
   }
 
   @override
-  String updated(Object p0) {
-    return '$p0 updated';
+  String updated(int count) {
+    return '$count updated';
   }
 
   @override
-  String skipped(Object p0) {
-    return '$p0 skipped';
+  String skipped(int count) {
+    return '$count skipped';
   }
 
   @override
   String get msgText => ', ';
 
   @override
-  String importedPreferencesApplied(Object p0) {
-    return 'Imported: $p0 · preferences applied';
+  String importedPreferencesApplied(String summary) {
+    return 'Imported: $summary · preferences applied';
   }
 
   @override
-  String imported(Object p0) {
-    return 'Imported: $p0';
+  String imported(String summary) {
+    return 'Imported: $summary';
   }
 
   @override
-  String importFailedInvalidBundle(Object p0) {
-    return 'Import failed: invalid bundle ($p0)';
+  String importFailedInvalidBundle(Object error) {
+    return 'Import failed: invalid bundle ($error)';
   }
 
   @override
@@ -537,13 +522,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'Include appearance & playback settings';
 
   @override
-  String payloadSizeBytesQrScan(Object p0) {
-    return 'Payload size: $p0 bytes · QR scan ready';
+  String payloadSizeBytesQrScan(int bytes) {
+    return 'Payload size: $bytes bytes · QR scan ready';
   }
 
   @override
-  String payloadSizeBytesOver1(Object p0) {
-    return 'Payload size: $p0 bytes · Over 1,800 B — use Copy or Save JSON';
+  String payloadSizeBytesOverLimit(int bytes) {
+    return 'Payload size: $bytes bytes · Over 1,800 B — use Copy or Save JSON';
   }
 
   @override
@@ -569,8 +554,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get parseImport => 'Parse & Import';
 
   @override
-  String couldNotLaunchBrowserOpen(Object p0) {
-    return 'Could not launch browser — open $p0 manually';
+  String couldNotLaunchBrowserOpen(String url) {
+    return 'Could not launch browser — open $url manually';
   }
 
   @override
@@ -708,8 +693,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get includeAdminPasswordInQr => 'Include admin password in QR';
 
   @override
-  String copiedLanUrl(Object p0) {
-    return 'Copied LAN URL: $p0';
+  String copiedLanUrl(String url) {
+    return 'Copied LAN URL: $url';
   }
 
   @override
@@ -737,15 +722,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get resetAdminPassword => 'Reset Admin Password';
 
   @override
-  String recentLogs(Object p0) {
-    return 'Recent Logs ($p0)';
+  String recentLogs(int count) {
+    return 'Recent Logs ($count)';
   }
 
   @override
   String get copiedLogs => 'Copied logs';
 
   @override
-  String get copy => 'Copy';
+  String get copyLogs => 'Copy';
 
   @override
   String get alsoDeleteOpenlistDataDirectory =>
@@ -881,7 +866,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get readOnly => 'Read-only';
 
   @override
-  String get local2 => 'Local';
+  String get localShortLabel => 'Local';
 
   @override
   String get current => 'Current';
@@ -914,23 +899,29 @@ class AppLocalizationsEn extends AppLocalizations {
   String get file => 'file';
 
   @override
-  String permanentlyDeleteLocalThisCannot(Object p0, Object p1) {
-    return 'Permanently delete local $p0 \"$p1\"? This cannot be undone.';
+  String permanentlyDeleteLocalThisCannot(String itemType, String name) {
+    return 'Permanently delete local $itemType \"$name\"? This cannot be undone.';
   }
 
   @override
-  String permanentlyDeleteThisCannotBe(Object p0, Object p1) {
-    return 'Permanently delete $p0 \"$p1\"? This cannot be undone.';
+  String permanentlyDeleteThisCannotBe(String itemType, String name) {
+    return 'Permanently delete $itemType \"$name\"? This cannot be undone.';
   }
 
   @override
-  String includingFolderS(Object p0) {
-    return ' (including $p0 folder(s))';
+  String includingFolderS(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: ' (including $count folders)',
+      one: ' (including 1 folder)',
+    );
+    return '$_temp0';
   }
 
   @override
-  String permanentlyDeleteSelectedItemsThis(Object p0, Object p1) {
-    return 'Permanently delete $p0 selected items$p1? This cannot be undone.';
+  String permanentlyDeleteSelectedItemsThis(int count, String folderNote) {
+    return 'Permanently delete $count selected items$folderNote? This cannot be undone.';
   }
 
   @override
@@ -941,9 +932,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get browseLocalDrivesFolders => 'Browse local drives & folders';
-
-  @override
-  String get manageSites => 'Manage Sites…';
 
   @override
   String get couldNotOpenSystemShare => 'Could not open system share sheet';
@@ -969,7 +957,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get shareLink => 'Share Link';
 
   @override
-  String get shareFile2 => 'Share File';
+  String get downloadAndShareFile => 'Share File';
 
   @override
   String get folderName => 'Folder name';
@@ -978,18 +966,36 @@ class AppLocalizationsEn extends AppLocalizations {
   String get newName => 'New name';
 
   @override
-  String queuedTransferS(Object p0, Object p1) {
-    return 'Queued $p0 transfer(s) -> $p1';
+  String queuedTransferS(int count, String destination) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Queued $count transfers -> $destination',
+      one: 'Queued 1 transfer -> $destination',
+    );
+    return '$_temp0';
   }
 
   @override
-  String copiedItemSTo(Object p0, Object p1, Object p2) {
-    return 'Copied $p0 item(s) to $p1 · $p2';
+  String copiedItemSTo(int count, String destination, String target) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Copied $count items to $destination · $target',
+      one: 'Copied 1 item to $destination · $target',
+    );
+    return '$_temp0';
   }
 
   @override
-  String movedItemSTo(Object p0, Object p1, Object p2) {
-    return 'Moved $p0 item(s) to $p1 · $p2';
+  String movedItemSTo(int count, String destination, String target) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Moved $count items to $destination · $target',
+      one: 'Moved 1 item to $destination · $target',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -999,26 +1005,32 @@ class AppLocalizationsEn extends AppLocalizations {
   String get localFilePath => 'Local file path';
 
   @override
-  String queuedFileSForUpload(Object p0) {
-    return 'Queued $p0 file(s) for upload';
+  String queuedFileSForUpload(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Queued $count files for upload',
+      one: 'Queued 1 file for upload',
+    );
+    return '$_temp0';
   }
 
   @override
-  String get unlock2 => 'Unlock';
+  String get unlockWithPassword => 'Unlock';
 
   @override
-  String cloudSitesLocalLocations(Object p0, Object p1) {
-    return '$p0 cloud sites · $p1 local locations';
+  String cloudSitesLocalLocations(int cloudCount, int localCount) {
+    return '$cloudCount cloud sites · $localCount local locations';
   }
 
   @override
-  String favorites(Object p0) {
-    return '$p0 favorites';
+  String favorites(int count) {
+    return '$count favorites';
   }
 
   @override
-  String recentItems(Object p0) {
-    return '$p0 recent items';
+  String recentItems(int count) {
+    return '$count recent items';
   }
 
   @override
@@ -1031,8 +1043,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get l10nLibrary => 'Library';
 
   @override
-  String selected(Object p0) {
-    return '$p0 selected';
+  String selected(int count) {
+    return '$count selected';
   }
 
   @override
@@ -1046,9 +1058,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get clearFinishedTasks => 'Clear finished tasks';
-
-  @override
-  String get sitesLocalStorage => 'Sites & Local Storage';
 
   @override
   String get sort => 'Sort';
@@ -1073,21 +1082,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get grantAllFilesAccess => 'Grant All Files Access';
 
   @override
-  String get en => 'en';
-
-  @override
   String get noServer => 'No Server';
 
   @override
-  String search(Object p0) {
-    return 'Search: $p0';
+  String search(String query) {
+    return 'Search: $query';
   }
 
   @override
   String get media => 'Media';
 
   @override
-  String get media2 => 'Media';
+  String get mediaTabLabel => 'Media';
 
   @override
   String get all => 'All';
@@ -1104,10 +1110,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get clear => 'Clear';
 
   @override
-  String get search2 => 'Search';
+  String get searchAction => 'Search';
 
   @override
-  String get search3 => 'Search';
+  String get searchLibraryAction => 'Search';
 
   @override
   String get scanToPair => 'Scan to pair';
@@ -1131,7 +1137,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Drag to resize Size/Modified (double-click to reset)';
 
   @override
-  String get copy2 => 'Copy';
+  String get copy => 'Copy';
 
   @override
   String get copyTo => 'Copy to…';
@@ -1155,31 +1161,31 @@ class AppLocalizationsEn extends AppLocalizations {
   String get speedUnlimited => 'Speed: Unlimited';
 
   @override
-  String capS(Object p0) {
-    return 'Cap: $p0/s';
+  String capS(String speed) {
+    return 'Cap: $speed/s';
   }
 
   @override
-  String loadedOf(Object p0, Object p1) {
-    return '$p0 loaded of $p1';
+  String loadedOf(int loaded, int total) {
+    return '$loaded loaded of $total';
   }
 
   @override
-  String items(Object p0) {
-    return '$p0 items';
+  String items(int count) {
+    return '$count items';
   }
 
   @override
-  String selected2(Object p0, Object p1) {
-    return '$p0 selected$p1';
+  String selectedItemsWithDetail(int count, String detail) {
+    return '$count selected$detail';
   }
 
   @override
   String get swrCache => 'SWR cache';
 
   @override
-  String active(Object p0) {
-    return '$p0 active';
+  String active(int count) {
+    return '$count active';
   }
 
   @override
@@ -1192,13 +1198,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get customSpeed => 'Custom speed…';
 
   @override
-  String pasteHereMove(Object p0) {
-    return 'Paste Here (Move $p0)';
+  String pasteHereMove(int count) {
+    return 'Paste Here (Move $count)';
   }
 
   @override
-  String pasteHereCopy(Object p0) {
-    return 'Paste Here (Copy $p0)';
+  String pasteHereCopy(int count) {
+    return 'Paste Here (Copy $count)';
   }
 
   @override
@@ -1218,8 +1224,8 @@ class AppLocalizationsEn extends AppLocalizations {
       'Browse all connected cloud sites and local drives in one place';
 
   @override
-  String cloudSites2(Object p0) {
-    return 'Cloud Sites ($p0)';
+  String cloudSitesCount(int count) {
+    return 'Cloud Sites ($count)';
   }
 
   @override
@@ -1230,28 +1236,28 @@ class AppLocalizationsEn extends AppLocalizations {
   String get localCloudAggregationService => 'Local Cloud Aggregation Service';
 
   @override
-  String localDrives2(Object p0) {
-    return 'Local Drives ($p0)';
+  String localDrivesCountHeader(int count) {
+    return 'Local Drives ($count)';
   }
 
   @override
   String get ro => 'RO';
 
   @override
-  String favorites2(Object p0) {
-    return 'Favorites ($p0)';
+  String favoritesCountHeader(int count) {
+    return 'Favorites ($count)';
   }
 
   @override
-  String history(Object p0) {
-    return 'History ($p0)';
+  String history(int count) {
+    return 'History ($count)';
   }
 
   @override
-  String get pauseHistory2 => 'Pause History';
+  String get pauseHistoryShort => 'Pause History';
 
   @override
-  String get resumeHistory2 => 'Resume History';
+  String get resumeHistoryShort => 'Resume History';
 
   @override
   String get clearHistory => 'Clear History';
@@ -1279,15 +1285,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get openFolder => 'Open Folder';
 
   @override
-  String get shareLink2 => 'Share Link';
+  String get shareDirectLink => 'Share Link';
 
   @override
-  String itemsSelected(Object p0) {
-    return '$p0 items selected';
+  String itemsSelected(int count) {
+    return '$count items selected';
   }
 
   @override
-  String get files2 => 'Files';
+  String get fileCountColumn => 'Files';
 
   @override
   String get folders => 'Folders';
@@ -1296,21 +1302,27 @@ class AppLocalizationsEn extends AppLocalizations {
   String get totalSize => 'Total size';
 
   @override
-  String download2(Object p0) {
-    return 'Download ($p0)';
+  String batchDownloadCount(int count) {
+    return 'Download ($count)';
   }
 
   @override
-  String delete2(Object p0) {
-    return 'Delete ($p0)';
+  String batchDeleteCount(int count) {
+    return 'Delete ($count)';
   }
 
   @override
   String get chooseDownloadFolder => 'Choose Download Folder';
 
   @override
-  String queuedFileSForDownload(Object p0) {
-    return 'Queued $p0 file(s) for download';
+  String queuedFileSForDownload(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Queued $count files for download',
+      one: 'Queued 1 file for download',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -1323,48 +1335,96 @@ class AppLocalizationsEn extends AppLocalizations {
   String get destinationPath => 'Destination path';
 
   @override
-  String queuedDownload(Object p0, Object p1) {
-    return 'Queued download: $p0 -> $p1';
+  String queuedDownload(String name, String destination) {
+    return 'Queued download: $name -> $destination';
   }
 
   @override
-  String cutItemSPressCtrl(Object p0) {
-    return 'Cut $p0 item(s) — press Ctrl+V or paste in destination';
+  String cutItemSPressCtrl(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Cut $count items — press Ctrl+V or paste in destination',
+      one: 'Cut 1 item — press Ctrl+V or paste in destination',
+    );
+    return '$_temp0';
   }
 
   @override
-  String copiedItemSPressCtrl(Object p0) {
-    return 'Copied $p0 item(s) — press Ctrl+V or paste in destination';
+  String copiedItemSPressCtrl(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Copied $count items — press Ctrl+V or paste in destination',
+      one: 'Copied 1 item — press Ctrl+V or paste in destination',
+    );
+    return '$_temp0';
   }
 
   @override
-  String queuedItemSForTransfer(Object p0) {
-    return 'Queued $p0 item(s) for transfer';
+  String queuedItemSForTransfer(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Queued $count items for transfer',
+      one: 'Queued 1 item for transfer',
+    );
+    return '$_temp0';
   }
 
   @override
-  String movedItemSHere(Object p0) {
-    return 'Moved $p0 item(s) here';
+  String movedItemSHere(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Moved $count items here',
+      one: 'Moved 1 item here',
+    );
+    return '$_temp0';
   }
 
   @override
-  String copiedItemSHere(Object p0) {
-    return 'Copied $p0 item(s) here';
+  String copiedItemSHere(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Copied $count items here',
+      one: 'Copied 1 item here',
+    );
+    return '$_temp0';
   }
 
   @override
-  String queuedFileSForTransfer(Object p0) {
-    return 'Queued $p0 file(s) for transfer';
+  String queuedFileSForTransfer(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Queued $count files for transfer',
+      one: 'Queued 1 file for transfer',
+    );
+    return '$_temp0';
   }
 
   @override
-  String movedItemSToRight(Object p0) {
-    return 'Moved $p0 item(s) to right pane';
+  String movedItemSToRight(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Moved $count items to right pane',
+      one: 'Moved 1 item to right pane',
+    );
+    return '$_temp0';
   }
 
   @override
-  String copiedItemSToRight(Object p0) {
-    return 'Copied $p0 item(s) to right pane';
+  String copiedItemSToRight(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Copied $count items to right pane',
+      one: 'Copied 1 item to right pane',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -1374,8 +1434,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get limitInMbS0 => 'Limit in MB/s (0 = unlimited)';
 
   @override
-  String copiedLocalProxyStreamUrl(Object p0) {
-    return 'Copied local proxy stream URL: $p0';
+  String copiedLocalProxyStreamUrl(String name) {
+    return 'Copied local proxy stream URL: $name';
   }
 
   @override
@@ -1405,16 +1465,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get forwardAltRight => 'Forward (Alt+Right)';
 
   @override
-  String get allLocations2 => 'All Locations';
+  String get backToAllLocations => 'All Locations';
 
   @override
-  String get all2 => 'All';
+  String get allLocationsShort => 'All';
 
   @override
-  String get addFolderToFavorites2 => 'Add folder to Favorites';
+  String get addCurrentFolderToFavorites => 'Add folder to Favorites';
 
   @override
-  String get favorites3 => 'Favorites';
+  String get favoritesNavLabel => 'Favorites';
 
   @override
   String get recentHistory => 'Recent History';
@@ -1444,13 +1504,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get readOnlyAccount => 'Read-only account';
 
   @override
-  String get readOnlyAccount2 => 'Read-only account';
+  String get readOnlyCannotCreateFolder => 'Read-only account';
 
   @override
   String get noCloudSitesYet => 'No cloud sites yet';
 
   @override
-  String get localDrives3 => 'Local Drives';
+  String get localLocationsLabel => 'Local Drives';
 
   @override
   String get addOrRestoreLocalFolders => 'Add or restore local folders';
@@ -1477,20 +1537,20 @@ class AppLocalizationsEn extends AppLocalizations {
   String get startLocalEngine => 'Start Local Engine';
 
   @override
-  String get openWebuiAdmin2 => 'Open WebUI Admin';
+  String get openWebuiAdminConsole => 'Open WebUI Admin';
 
   @override
   String get localEngineConsole => 'Local Engine Console…';
 
   @override
-  String get removeFromSidebar2 => 'Remove from Sidebar';
+  String get removeFromSidebarTitle => 'Remove from Sidebar';
 
   @override
   String get pinLocalFolder => 'Pin Local Folder…';
 
   @override
-  String restore(Object p0) {
-    return 'Restore $p0';
+  String restore(String label) {
+    return 'Restore $label';
   }
 
   @override
@@ -1500,10 +1560,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chooseFolderToPin => 'Choose folder to pin';
 
   @override
-  String get closeSplitView2 => 'Close Split View';
-
-  @override
-  String get unselect => 'Unselect';
+  String get closeSplitPane => 'Close Split View';
 
   @override
   String get select => 'Select';
@@ -1522,21 +1579,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Re-enable history recording from the top bar';
 
   @override
-  String get fullLocalStorageAccessCopy =>
-      'Full local storage access · Copy/Move with cloud sites';
-
-  @override
   String get tapToGrantFullStorage => 'Tap to grant full storage access';
 
   @override
-  String get configuredSites => 'Configured Sites';
-
-  @override
   String get welcomeToOrbis => 'Welcome to Orbis';
-
-  @override
-  String get addYourOpenlistOrWebdav =>
-      'Add your OpenList or WebDAV server to start browsing and streaming.';
 
   @override
   String get addYourFirstSite => 'Add your first site';
@@ -1548,31 +1594,33 @@ class AppLocalizationsEn extends AppLocalizations {
   String get l10nExternal => 'External';
 
   @override
-  String cutItemS(Object p0) {
-    return 'Cut $p0 item(s)';
+  String cutItemS(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Cut $count items',
+      one: 'Cut 1 item',
+    );
+    return '$_temp0';
   }
 
   @override
-  String copiedItemS(Object p0) {
-    return 'Copied $p0 item(s)';
-  }
-
-  @override
-  String movedItemSHere2(Object p0) {
-    return 'Moved $p0 item(s) here';
-  }
-
-  @override
-  String copiedItemSHere2(Object p0) {
-    return 'Copied $p0 item(s) here';
+  String copiedItemS(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Copied $count items',
+      one: 'Copied 1 item',
+    );
+    return '$_temp0';
   }
 
   @override
   String get paste => 'Paste';
 
   @override
-  String active2(Object p0, Object p1) {
-    return '$p0 active · $p1';
+  String activeTransfersDetail(int count, String detail) {
+    return '$count active · $detail';
   }
 
   @override
@@ -1583,11 +1631,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Type movie or anime title and press Enter';
 
   @override
-  String get clear2 => 'Clear';
+  String get clearSearchButton => 'Clear';
 
   @override
-  String couldNotStartPairingServer(Object p0) {
-    return 'Could not start pairing server: $p0';
+  String couldNotStartPairingServer(Object error) {
+    return 'Could not start pairing server: $error';
   }
 
   @override
@@ -1604,7 +1652,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get oneTimePin => 'ONE-TIME PIN';
 
   @override
-  String get pressBackAgainToExit2 => 'Press BACK again to exit Orbis';
+  String get pressBackAgainToExitTv => 'Press BACK again to exit Orbis';
 
   @override
   String get useScanToPairAbove =>
@@ -1614,13 +1662,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loadingFullDirectoryIndex => 'Loading full directory index…';
 
   @override
-  String noMediaFilesHereNon(Object p0) {
-    return 'No media files here ($p0 non-media files hidden)';
+  String noMediaFilesHereNon(int count) {
+    return 'No media files here ($count non-media files hidden)';
   }
 
   @override
-  String noItemsInThisFolder(Object p0) {
-    return 'No \"$p0\" items in this folder';
+  String noItemsInThisFolder(String bucket) {
+    return 'No \"$bucket\" items in this folder';
   }
 
   @override
@@ -1636,10 +1684,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get goUp => 'Go Up';
 
   @override
-  String get folder2 => 'FOLDER';
+  String get folderBadge => 'FOLDER';
 
   @override
-  String get open2 => 'OPEN';
+  String get openCardHint => 'OPEN';
 
   @override
   String get playView => 'PLAY / VIEW';
@@ -1657,26 +1705,26 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deflated => 'Deflated';
 
   @override
-  String method(Object p0) {
-    return 'Method $p0';
+  String method(int methodId) {
+    return 'Method $methodId';
   }
 
   @override
   String get noServerSelected => 'No server selected';
 
   @override
-  String extractFailed(Object p0) {
-    return 'Extract failed: $p0';
+  String extractFailed(Object error) {
+    return 'Extract failed: $error';
   }
 
   @override
-  String extractedImagePreviewUnavailable(Object p0) {
-    return 'Extracted $p0 (image preview unavailable)';
+  String extractedImagePreviewUnavailable(String size) {
+    return 'Extracted $size (image preview unavailable)';
   }
 
   @override
-  String showingFirst256KbOf(Object p0) {
-    return 'Showing first 256 KB of $p0';
+  String showingFirst256KbOf(String size) {
+    return 'Showing first 256 KB of $size';
   }
 
   @override
@@ -1686,26 +1734,26 @@ class AppLocalizationsEn extends AppLocalizations {
   String get retry => 'Retry';
 
   @override
-  String page(Object p0, Object p1, Object p2) {
-    return 'Page $p0: $p1 ($p2)';
+  String page(int pageNumber, String name, String size) {
+    return 'Page $pageNumber: $name ($size)';
   }
 
   @override
-  String localArchiveFiles(Object p0, Object p1) {
-    return 'Local Archive · $p0 files · $p1';
+  String localArchiveFiles(int count, String size) {
+    return 'Local Archive · $count files · $size';
   }
 
   @override
-  String onlinePeekFiles(Object p0, Object p1) {
-    return 'Online Peek · $p0 files · $p1';
+  String onlinePeekFiles(int count, String size) {
+    return 'Online Peek · $count files · $size';
   }
 
   @override
   String get comicMode => 'Comic Mode';
 
   @override
-  String directoryIndexedUsingOnlyBandwidth(Object p0, Object p1) {
-    return 'Directory indexed using only $p0 ($p1% bandwidth saved — no full download).';
+  String directoryIndexedUsingOnlyBandwidth(String size, String percent) {
+    return 'Directory indexed using only $size ($percent% bandwidth saved — no full download).';
   }
 
   @override
@@ -1747,8 +1795,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get previous => 'Previous';
 
   @override
-  String chPx(Object p0, Object p1, Object p2) {
-    return 'Ch $p0 / $p1 · ${p2}px';
+  String chPx(int current, int total, int fontSize) {
+    return 'Ch $current / $total · ${fontSize}px';
   }
 
   @override
@@ -1786,11 +1834,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Switched to libmpv Subtitle Engine';
 
   @override
-  String switchedToCompatibleAudio(Object p0) {
-    return 'Switched to compatible audio: $p0';
-  }
-
-  @override
   String get muted => 'Muted';
 
   @override
@@ -1812,15 +1855,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get switchingEngineResuming => 'Switching engine & resuming…';
 
   @override
-  String seekStepS(Object p0) {
-    return 'Seek step: ${p0}s';
+  String seekStepS(int seconds) {
+    return 'Seek step: ${seconds}s';
   }
 
   @override
   String get playbackError => 'Playback error';
 
   @override
-  String get retry2 => 'Retry';
+  String get retryPlayback => 'Retry';
 
   @override
   String get more => 'More';
@@ -1829,13 +1872,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get previousEpisode => 'Previous episode';
 
   @override
-  String seekBackS(Object p0) {
-    return 'Seek back ${p0}s';
+  String seekBackS(int seconds) {
+    return 'Seek back ${seconds}s';
   }
 
   @override
-  String seekForwardS(Object p0) {
-    return 'Seek forward ${p0}s';
+  String seekForwardS(int seconds) {
+    return 'Seek forward ${seconds}s';
   }
 
   @override
@@ -1864,9 +1907,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get assSsa => 'ASS/SSA';
 
   @override
-  String get offsetRequiresLibmpv => 'Offset requires libmpv';
-
-  @override
   String get defaultAudioStream => 'Default audio stream';
 
   @override
@@ -1885,8 +1925,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get seekForwardBackStep => 'Seek Forward / Back Step';
 
   @override
-  String running2(Object p0, Object p1) {
-    return 'Running · $p0$p1';
+  String sidecarRunningSummary(String url, String extra) {
+    return 'Running · $url$extra';
   }
 
   @override
@@ -1897,7 +1937,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Not installed · On-demand 40+ cloud & protocol engine';
 
   @override
-  String get localCloudAggregationService2 => 'Local Cloud Aggregation Service';
+  String get localCloudServiceSubtitle => 'Local Cloud Aggregation Service';
 
   @override
   String get manageLocalService => 'Manage Local Service';
@@ -2017,17 +2057,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get browsing => 'Browsing';
 
   @override
-  String get recommendedBalanceOfHwDecode =>
-      'Recommended balance of HW decode & subtitles';
-
-  @override
-  String get bestAssSubtitleCodecCompatibility =>
-      'Best ASS subtitle & codec compatibility';
-
-  @override
-  String get nativeAndroidHwDecodeLow => 'Native Android HW decode, low power';
-
-  @override
   String get msg5s => '5s';
 
   @override
@@ -2049,15 +2078,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get playerGestures => 'Player Gestures';
 
   @override
-  String doubleTapLeftRightThird(Object p0) {
-    return 'Double-tap left/right third to seek ±${p0}s';
+  String doubleTapLeftRightThird(int seconds) {
+    return 'Double-tap left/right third to seek ±${seconds}s';
   }
 
   @override
   String get advancedPlaybackTuning => 'Advanced Playback Tuning';
 
   @override
-  String get crossDeviceConfigSync2 => 'Cross-Device Config Sync';
+  String get crossDeviceConfigSyncDetail => 'Cross-Device Config Sync';
 
   @override
   String get newTab => 'New Tab';
@@ -2075,7 +2104,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get goToParentFolder => 'Go to Parent Folder';
 
   @override
-  String get newFolder2 => 'New Folder';
+  String get newFolderButton => 'New Folder';
 
   @override
   String get copySelection => 'Copy Selection';
@@ -2090,13 +2119,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deleteSelection => 'Delete Selection';
 
   @override
-  String get selectAll2 => 'Select All';
+  String get selectAllInFolder => 'Select All';
 
   @override
   String get toggleListGridView => 'Toggle List / Grid View';
 
   @override
-  String get toggleSplitView2 => 'Toggle Split View';
+  String get toggleSplitViewTooltip => 'Toggle Split View';
 
   @override
   String get toggleTransferQueue => 'Toggle Transfer Queue';
@@ -2126,10 +2155,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get muteUnmute => 'Mute / Unmute';
 
   @override
-  String get previousEpisode2 => 'Previous Episode';
+  String get previousEpisodeShortcut => 'Previous Episode';
 
   @override
-  String get nextEpisode2 => 'Next Episode';
+  String get nextEpisodeShortcut => 'Next Episode';
 
   @override
   String get decreaseSpeed => 'Decrease Speed';
@@ -2159,14 +2188,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get customSeekStepSeconds => 'Custom Seek Step (Seconds)';
 
   @override
-  String get seconds1300 => 'Seconds (1–300)';
+  String get secondsRangeHint => 'Seconds (1–300)';
 
   @override
-  String get auto2 => 'Auto';
+  String get autoShort => 'Auto';
 
   @override
-  String noteIsAlsoAssignedTo(Object p0, Object p1) {
-    return 'Note: \"$p0\" is also assigned to \"$p1\"';
+  String noteIsAlsoAssignedTo(String shortcut, String action) {
+    return 'Note: \"$shortcut\" is also assigned to \"$action\"';
   }
 
   @override
@@ -2191,31 +2220,31 @@ class AppLocalizationsEn extends AppLocalizations {
   String get appCacheDirectory => 'App Cache Directory';
 
   @override
-  String unifiedCacheForExternalApp(Object p0) {
-    return 'Unified cache for external-app staging, thumbnails & preview temp files: $p0';
+  String unifiedCacheForExternalApp(String path) {
+    return 'Unified cache for external-app staging, thumbnails & preview temp files: $path';
   }
 
   @override
-  String stagedFiles(Object p0) {
-    return '$p0 staged files';
+  String stagedFiles(int count) {
+    return '$count staged files';
   }
 
   @override
-  String dirCaches(Object p0) {
-    return '$p0 dir caches';
+  String dirCaches(int count) {
+    return '$count dir caches';
   }
 
   @override
   String get artworkCache => 'artwork cache';
 
   @override
-  String archiveIndexes(Object p0) {
-    return '$p0 archive indexes';
+  String archiveIndexes(int count) {
+    return '$count archive indexes';
   }
 
   @override
-  String cleared(Object p0) {
-    return 'Cleared: $p0';
+  String cleared(String summary) {
+    return 'Cleared: $summary';
   }
 
   @override
@@ -2229,32 +2258,37 @@ class AppLocalizationsEn extends AppLocalizations {
   String get externalOpenPreviewStaging => 'External-Open & Preview Staging';
 
   @override
-  String files3(Object p0, Object p1) {
-    return '$p0 files · $p1';
+  String filesSummaryCount(int count, String size) {
+    return '$count files · $size';
   }
 
   @override
   String get directoryListingCache => 'Directory Listing Cache';
 
   @override
-  String cachedDirs(Object p0, Object p1) {
-    return '$p0 cached dirs · $p1';
+  String cachedDirs(int count, String entries) {
+    return '$count cached dirs · $entries';
   }
 
   @override
   String get imageCoverThumbnailCache => 'Image & Cover Thumbnail Cache';
 
   @override
-  String ramImgsCoversDisk(Object p0, Object p1, Object p2, Object p3) {
-    return 'RAM $p0 imgs ($p1) · $p2 covers · Disk $p3';
+  String ramImgsCoversDisk(
+    int imageCount,
+    String imageSize,
+    int coverCount,
+    String diskSize,
+  ) {
+    return 'RAM $imageCount imgs ($imageSize) · $coverCount covers · Disk $diskSize';
   }
 
   @override
   String get archiveIndexCache => 'Archive & Index Cache';
 
   @override
-  String parsedArchiveCentralDirectories(Object p0) {
-    return '$p0 parsed archive central directories';
+  String parsedArchiveCentralDirectories(int count) {
+    return '$count parsed archive central directories';
   }
 
   @override
@@ -2276,9 +2310,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get browsingLook => 'Browsing & Look';
 
   @override
-  String get pressOkToCycleAuto => 'Press OK to cycle: Auto / libmpv / Media3';
-
-  @override
   String get switchToSoftwareDecodeIf =>
       'Switch to software decode if a video exhibits artifacts';
 
@@ -2291,14 +2322,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get off => 'Off';
-
-  @override
-  String get autoDetectUtf8Gbk =>
-      'Auto-detect UTF-8 / GBK / Big5 to prevent garbled text';
-
-  @override
-  String get fallbackFontForAssSrt =>
-      'Fallback font for ASS / SRT Chinese subtitles';
 
   @override
   String get mediaOnlyFilterVideoAudio =>
@@ -2316,15 +2339,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Press OK to cycle System / Simplified Chinese / English';
 
   @override
-  String get darkModeIsRecommendedFor =>
-      'Dark mode is recommended for living-room viewing';
-
-  @override
   String get selectivelyClearDirectoryArtworkStaging =>
       'Selectively clear directory, artwork, staging & archive caches';
 
   @override
-  String get manage2 => 'Manage';
+  String get manageCacheAction => 'Manage';
 
   @override
   String get generateSyncQrOrImport =>
@@ -2349,12 +2368,18 @@ class AppLocalizationsEn extends AppLocalizations {
       'No offline download tools are enabled on this OpenList server.';
 
   @override
-  String submittedCloudOfflineTaskS(Object p0, Object p1) {
-    return 'Submitted $p0 cloud offline task(s) via $p1';
+  String submittedCloudOfflineTaskS(int count, String tool) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Submitted $count cloud offline tasks via $tool',
+      one: 'Submitted 1 cloud offline task via $tool',
+    );
+    return '$_temp0';
   }
 
   @override
-  String get addCloudOfflineDownload2 => 'Add Cloud Offline Download';
+  String get addOpenListOfflineDownload => 'Add Cloud Offline Download';
 
   @override
   String get downloadUrlsOnePerLine =>
@@ -2391,7 +2416,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pending => 'Pending';
 
   @override
-  String get running3 => 'Running';
+  String get transferStatusRunning => 'Running';
 
   @override
   String get completed => 'Completed';
@@ -2403,22 +2428,22 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cancelled => 'Cancelled';
 
   @override
-  String sLeft(Object p0) {
-    return '${p0}s left';
+  String sLeft(int seconds) {
+    return '${seconds}s left';
   }
 
   @override
-  String mSLeft(Object p0, Object p1) {
-    return '${p0}m ${p1}s left';
+  String mSLeft(int minutes, int seconds) {
+    return '${minutes}m ${seconds}s left';
   }
 
   @override
-  String hMLeft(Object p0, Object p1) {
-    return '${p0}h ${p1}m left';
+  String hMLeft(int hours, int minutes) {
+    return '${hours}h ${minutes}m left';
   }
 
   @override
-  String get local3 => 'Local';
+  String get localTransfersTab => 'Local';
 
   @override
   String get offline => 'Offline';
@@ -2451,7 +2476,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get canceled => 'Canceled';
 
   @override
-  String get running4 => 'Running';
+  String get offlineStatusDownloading => 'Running';
 
   @override
   String get retrying => 'Retrying';
@@ -2460,13 +2485,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get remove => 'Remove';
 
   @override
-  String couldNotOpen(Object p0) {
-    return 'Could not open: $p0';
+  String couldNotOpen(String name) {
+    return 'Could not open: $name';
   }
 
   @override
-  String location(Object p0) {
-    return 'Location: $p0';
+  String location(String path) {
+    return 'Location: $path';
   }
 
   @override
@@ -2517,7 +2542,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get nextConnectServer => 'Next: Connect Server';
 
   @override
-  String get back2 => 'Back';
+  String get wizardStepBack => 'Back';
 
   @override
   String get connectYourFirstSite => 'Connect Your First Site';
@@ -2532,25 +2557,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get youReAllSet => 'You’re All Set!';
 
   @override
-  String connectedPasswordStoredInOs(Object p0) {
-    return 'Connected: $p0 (password stored in OS Keychain)';
+  String connectedPasswordStoredInOs(String name) {
+    return 'Connected: $name (password stored in OS Keychain)';
   }
 
   @override
-  String connectedPasswordInSessionMemory(Object p0) {
-    return 'Connected: $p0 (protected in session memory; OS keyring unavailable)';
+  String connectedPasswordInSessionMemory(String name) {
+    return 'Connected: $name (protected in session memory; OS keyring unavailable)';
   }
 
   @override
   String get youCanAddOpenlistOr =>
       'You can add OpenList or WebDAV servers anytime.';
-
-  @override
-  String get auto3 => 'Auto';
-
-  @override
-  String get media3ExcelsAt4kHdr =>
-      'Media3 excels at 4K HDR hardware decoding; libmpv supports complex ASS subtitle styling.';
 
   @override
   String get balanced => 'Balanced';
@@ -2569,15 +2587,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get startUsingOrbis => 'Start Using Orbis';
 
   @override
-  String setupWizardStepOf3(Object p0) {
-    return 'Setup Wizard · Step $p0 of 3';
+  String setupWizardStepProgress(int step) {
+    return 'Setup Wizard · Step $step of 3';
   }
 
   @override
-  String get skip2 => 'Skip';
-
-  @override
-  String get autoMedia3HwOnTv => 'Auto (Media3 HW on TV)';
+  String get skipWizard => 'Skip';
 
   @override
   String get welcomeToOrbisTv => 'Welcome to Orbis TV';
@@ -2593,14 +2608,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pressOkToCycle => 'Press OK to cycle';
 
   @override
-  String get autoPrefersMedia3HwDecode =>
-      'Auto prefers Media3 HW decode on TV for smooth 4K HDR';
-
-  @override
   String get scanWithPhoneToPush => 'Scan with Phone to Push Server Config';
 
   @override
-  String get msg1ConnectPhoneToThe2 =>
+  String get tvOnboardingPairingSteps =>
       '1. Connect phone to the same Wi-Fi\n2. Scan QR or open the URL below\n3. Enter the PIN & submit — TV advances automatically!';
 
   @override
@@ -2610,8 +2621,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pairLater => 'Pair Later';
 
   @override
-  String connectedTo(Object p0) {
-    return 'Connected to \"$p0\"';
+  String connectedTo(String name) {
+    return 'Connected to \"$name\"';
   }
 
   @override
@@ -2675,13 +2686,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get operationFailedPleaseRetry => 'Operation failed. Please retry.';
 
   @override
-  String couldNotOpenWithA(Object p0) {
-    return 'Could not open $p0 with a native app';
+  String couldNotOpenWithA(String name) {
+    return 'Could not open $name with a native app';
   }
 
   @override
-  String launchingExternalPlayerWithDirect(Object p0) {
-    return 'Launching external player with direct link (+$p0 companion tracks)…';
+  String launchingExternalPlayerWithDirect(int count) {
+    return 'Launching external player with direct link (+$count companion tracks)…';
   }
 
   @override
@@ -2693,8 +2704,8 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not launch an external player automatically. Copy the direct link or pick an option below.';
 
   @override
-  String thisStreamRequiresAuthenticationRaw(Object p0) {
-    return 'This $p0 stream requires authentication; raw URLs typically return 401 in external players.';
+  String thisStreamRequiresAuthenticationRaw(String protocol) {
+    return 'This $protocol stream requires authentication; raw URLs typically return 401 in external players.';
   }
 
   @override
@@ -2705,8 +2716,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get largeFileExternalOpen => 'Large File External Open';
 
   @override
-  String isNonStreamingFilesMust(Object p0, Object p1) {
-    return '\"$p0\" is $p1. Non-streaming files must be downloaded into local cache before opening in a native app. Continue?';
+  String isNonStreamingFilesMust(String name, String size) {
+    return '\"$name\" is $size. Non-streaming files must be downloaded into local cache before opening in a native app. Continue?';
   }
 
   @override
@@ -2732,25 +2743,25 @@ class AppLocalizationsEn extends AppLocalizations {
   String get tryDirectAnyway => 'Try Direct Anyway';
 
   @override
-  String downloadOpen2(Object p0) {
-    return 'Download & Open$p0';
+  String downloadAndOpenWithSize(String sizeSuffix) {
+    return 'Download & Open$sizeSuffix';
   }
 
   @override
   String get couldNotLaunchExternalPlayer => 'Could not launch external player';
 
   @override
-  String get couldNotLaunchExternalPlayer2 =>
+  String get couldNotLaunchExternalPlayerShort =>
       'Could not launch external player';
 
   @override
-  String cachingSeeTransfersWillOpen(Object p0) {
-    return 'Caching $p0 (see Transfers), will open when ready…';
+  String cachingSeeTransfersWillOpen(String name) {
+    return 'Caching $name (see Transfers), will open when ready…';
   }
 
   @override
-  String couldNotOpenInA(Object p0) {
-    return 'Could not open $p0 in a native app';
+  String couldNotOpenInA(String name) {
+    return 'Could not open $name in a native app';
   }
 
   @override
@@ -2937,9 +2948,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get conflictSkip => 'Skip';
-
-  @override
   String get conflictKeepBoth => 'Keep both';
 
   @override
@@ -2949,8 +2957,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get conflictReplaceFolder => 'Replace folder';
 
   @override
-  String conflictAllSkipped(Object count) {
-    return 'Skipped all $count conflicting item(s)';
+  String conflictAllSkipped(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Skipped all $count conflicting items',
+      one: 'Skipped 1 conflicting item',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -3189,12 +3203,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sortDescending => 'Descending';
 
   @override
-  String get retryAction => 'Retry';
-
-  @override
-  String get unlockFolderAction => 'Unlock Folder';
-
-  @override
   String get verifyTwoFactorAction => 'Verify 2FA';
 
   @override
@@ -3277,13 +3285,25 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String dragMoveItemsTo(int count, Object target) {
-    return 'Move $count item(s) to $target';
+  String dragMoveItemsTo(int count, String target) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Move $count items to $target',
+      one: 'Move 1 item to $target',
+    );
+    return '$_temp0';
   }
 
   @override
-  String dragCopyItemsTo(int count, Object target) {
-    return 'Copy $count item(s) to $target';
+  String dragCopyItemsTo(int count, String target) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Copy $count items to $target',
+      one: 'Copy 1 item to $target',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -3300,22 +3320,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get dragMoveLabel => 'Move';
 
   @override
-  String get dragCopyLabel => 'Copy';
-
-  @override
-  String get dragHoldCtrlToCopy => 'Hold Ctrl to copy';
-
-  @override
-  String get dragHoldOptionToCopy => 'Hold Option to copy';
-
-  @override
   String get dragCannotDropHere => 'Cannot drop here';
 
   @override
   String get siteActionsTooltip => 'Site actions';
-
-  @override
-  String get localRootActionsTooltip => 'Location actions';
 
   @override
   String get downloadDirectoryTitle => 'Default Download Directory';
@@ -3429,9 +3437,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get dragHoldOptionWithCancelHint =>
       'Hold Option to copy · Esc / right-click to cancel';
-
-  @override
-  String get dragRejectedReadOnly => 'Read-only';
 
   @override
   String get dragRejectedSelfOrDescendant => 'Cannot move into itself';
@@ -3563,5 +3568,140 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String redoFailedGeneric(Object error) {
     return 'Redo failed: $error';
+  }
+
+  @override
+  String get trayShowOrbis => 'Open Orbis';
+
+  @override
+  String get trayQuitOrbis => 'Quit Orbis';
+
+  @override
+  String transferNotificationMultiTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Orbis · $count active transfers',
+      one: 'Orbis · 1 active transfer',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String transferNotificationProgress(int count, int percent) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count transfers in progress · $percent%',
+      one: '1 transfer in progress · $percent%',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String transferNotificationRunning(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count transfers in progress…',
+      one: '1 transfer in progress…',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get operationCancelled => 'Operation cancelled.';
+
+  @override
+  String upstreamServerError(int status, String detail) {
+    return 'Server returned HTTP $status: $detail';
+  }
+
+  @override
+  String rateLimitedRetryAfter(int seconds) {
+    return 'Rate limited by server (HTTP 429). Retry after ${seconds}s.';
+  }
+
+  @override
+  String get databaseError =>
+      'Local database error. Please retry or restart Orbis.';
+
+  @override
+  String ioError(String detail) {
+    return 'Local file I/O error: $detail';
+  }
+
+  @override
+  String get credentialVaultHardware => 'OS Keychain (Hardware-backed)';
+
+  @override
+  String get credentialVaultSession =>
+      'Session Memory Vault (Keychain fallback)';
+
+  @override
+  String get localRootHome => 'Home Folder';
+
+  @override
+  String get localRootDesktop => 'Desktop';
+
+  @override
+  String get localRootDownloads => 'Downloads';
+
+  @override
+  String get localRootDocuments => 'Documents';
+
+  @override
+  String get localRootInternalStorage => 'Internal Storage';
+
+  @override
+  String get localRootDcim => 'DCIM';
+
+  @override
+  String get localRootMovies => 'Movies';
+
+  @override
+  String get localRootFilesystem => '/';
+
+  @override
+  String get fileTypeVideo => 'Video';
+
+  @override
+  String get fileTypeAudio => 'Audio';
+
+  @override
+  String get fileTypeImage => 'Image';
+
+  @override
+  String get fileTypeEpub => 'EPUB eBook';
+
+  @override
+  String get fileTypeArchive => 'Archive';
+
+  @override
+  String get fileTypeText => 'Text';
+
+  @override
+  String get fileTypeOther => 'File';
+
+  @override
+  String get capServerSearch => 'Server search';
+
+  @override
+  String get capThumbnails => 'Thumbnails';
+
+  @override
+  String get capPagination => 'Pagination';
+
+  @override
+  String get connectionReadyWebDav => 'Standard WebDAV ready';
+
+  @override
+  String connectionSupportsFeatures(String features) {
+    return 'Supports $features';
+  }
+
+  @override
+  String connectionSuccessSummary(int ms, String summary) {
+    return 'Connected ($ms ms) · $summary';
   }
 }

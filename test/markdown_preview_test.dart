@@ -8,7 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -21,6 +21,8 @@ import 'package:orbis/features/preview/text_preview_page.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+
+import 'package:orbis/core/security/secret_store.dart';
 
 /// 1x1 transparent PNG bytes used when mocking network images in widget tests.
 final Uint8List _kTransparentPng = base64Decode(
@@ -51,7 +53,7 @@ class _TrackingImageRepository extends FakeCoreRepository {
       <({String serverId, String path})>[];
 
   @override
-  List<LocalRootEntry> listLocalRoots() => _roots;
+  Future<List<LocalRootEntry>> listLocalRoots() async => _roots;
 
   @override
   Future<String> resolvePassthroughUrl({
@@ -599,9 +601,10 @@ A **bold** paragraph with `inline_code`.
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -725,9 +728,10 @@ final superLongLine = "${'x' * 160}";
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -826,9 +830,10 @@ final superLongLine = "${'x' * 160}";
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -900,9 +905,10 @@ final superLongLine = "${'x' * 160}";
         final capContainer = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(capRepo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -984,7 +990,7 @@ final superLongLine = "${'x' * 160}";
               localRoots: const <LocalRootEntry>[],
               isAndroid: false,
               isTv: isTv,
-              strings: const AppStrings(AppLanguage.en),
+              strings: l10nForLocale(const Locale('en')),
               resolvePassthroughUrl: (p) =>
                   repo.resolvePassthroughUrl(serverId: 'srv-openlist', path: p),
               onLinkTap: (_) async {},
@@ -1031,10 +1037,11 @@ final superLongLine = "${'x' * 160}";
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             nativeAndroidTvProvider.overrideWithValue(true),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -1169,7 +1176,7 @@ final superLongLine = "${'x' * 160}";
                 localRoots: const <LocalRootEntry>[],
                 isAndroid: false,
                 isTv: false,
-                strings: const AppStrings(AppLanguage.en),
+                strings: l10nForLocale(const Locale('en')),
                 resolvePassthroughUrl: (p) async => 'http://127.0.0.1/$p',
                 onLinkTap: (href) async => tappedLinks.add(href),
               ),
@@ -1241,9 +1248,10 @@ final superLongLine = "${'x' * 160}";
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -1316,7 +1324,7 @@ final superLongLine = "${'x' * 160}";
                 localRoots: const <LocalRootEntry>[],
                 isAndroid: false,
                 isTv: false,
-                strings: const AppStrings(AppLanguage.en),
+                strings: l10nForLocale(const Locale('en')),
                 resolvePassthroughUrl: (p) async => 'http://127.0.0.1/$p',
                 onLinkTap: (href) async => tapped.add(href),
               ),
@@ -1366,9 +1374,10 @@ final superLongLine = "${'x' * 160}";
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -1410,9 +1419,10 @@ final superLongLine = "${'x' * 160}";
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -1464,9 +1474,10 @@ final superLongLine = "${'x' * 160}";
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
           ],
         );
@@ -1728,7 +1739,7 @@ Unterminated comment cut off at preview limit
               localRoots: roots,
               isAndroid: false,
               isTv: false,
-              strings: const AppStrings(AppLanguage.en),
+              strings: l10nForLocale(const Locale('en')),
               resolvePassthroughUrl: (p) async {
                 resolvedPaths.add(p);
                 return 'http://127.0.0.1:45123$p';
@@ -1841,9 +1852,10 @@ final ok = true;
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -1980,9 +1992,10 @@ final ok = true;
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -2131,9 +2144,10 @@ ${List<String>.generate(25, (i) => 'Trailing paragraph $i to ensure vertical scr
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -2398,10 +2412,11 @@ ${List<String>.generate(25, (i) => 'Trailing paragraph $i to ensure vertical scr
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             formFactorOverrideProvider.overrideWithValue(AppFormFactor.tv),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -2583,10 +2598,11 @@ ${List<String>.generate(25, (i) => 'Trailing paragraph $i to ensure vertical scr
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             nativeAndroidTvProvider.overrideWithValue(true),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -2857,10 +2873,11 @@ ${List<String>.generate(25, (i) => 'Trailing paragraph $i to ensure vertical scr
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             nativeAndroidTvProvider.overrideWithValue(true),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -2965,7 +2982,7 @@ ${List<String>.generate(30, (i) => 'Trailing paragraph $i for vertical wheel scr
                 localRoots: const <LocalRootEntry>[],
                 isAndroid: false,
                 isTv: false,
-                strings: const AppStrings(AppLanguage.en),
+                strings: l10nForLocale(const Locale('en')),
                 resolvePassthroughUrl: (p) async => 'http://127.0.0.1/$p',
                 onLinkTap: (_) async {},
               ),
@@ -3061,7 +3078,7 @@ ${List<String>.generate(30, (i) => 'Trailing paragraph $i for vertical wheel scr
                 localRoots: const <LocalRootEntry>[],
                 isAndroid: true,
                 isTv: false,
-                strings: const AppStrings(AppLanguage.en),
+                strings: l10nForLocale(const Locale('en')),
                 resolvePassthroughUrl: (p) async => 'http://127.0.0.1/$p',
                 onLinkTap: (_) async {},
               ),
@@ -3150,7 +3167,7 @@ ${List<String>.generate(30, (i) => 'Trailing paragraph $i for vertical wheel scr
                                 localRoots: const <LocalRootEntry>[],
                                 isAndroid: true,
                                 isTv: true,
-                                strings: const AppStrings(AppLanguage.en),
+                                strings: l10nForLocale(const Locale('en')),
                                 horizontalRegistry: activeReg,
                                 resolvePassthroughUrl: (p) async =>
                                     'http://127.0.0.1/$p',
@@ -3245,10 +3262,11 @@ ${List<String>.generate(30, (i) => 'Trailing paragraph $i for vertical wheel scr
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             nativeAndroidTvProvider.overrideWithValue(true),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );

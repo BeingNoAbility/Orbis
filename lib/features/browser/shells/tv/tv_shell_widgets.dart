@@ -3,23 +3,21 @@ part of '../tv_shell.dart';
 class _TvHeroBanner extends StatelessWidget {
   const _TvHeroBanner({
     required this.entry,
-    required this.isZh,
+    required this.l10n,
     this.fallbackCoverPath,
   });
 
   final FileEntry entry;
-  final bool isZh;
+  final AppLocalizations l10n;
   final String? fallbackCoverPath;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final typeBadge = entry.isDir
-        ? (AppStrings.l10nFor(isZh).folder2)
+        ? l10n.folderBadge
         : entry.fileType.name.toUpperCase();
-    final actionText = entry.isDir
-        ? (AppStrings.l10nFor(isZh).open2)
-        : (AppStrings.l10nFor(isZh).playView);
+    final actionText = entry.isDir ? l10n.openCardHint : l10n.playView;
 
     return Container(
       constraints: const BoxConstraints(minHeight: 108),
@@ -95,7 +93,7 @@ class _TvHeroBanner extends StatelessWidget {
                     Expanded(
                       child: Text(
                         entry.isDir
-                            ? (AppStrings.l10nFor(isZh).enterFolderToBrowse)
+                            ? l10n.enterFolderToBrowse
                             : '${formatFileSize(entry.size)}  ·  ${formatModifiedAt(entry.modifiedAt)}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -232,7 +230,7 @@ class _TvHeaderPill extends StatelessWidget {
 class _TvCard extends StatelessWidget {
   const _TvCard({
     required this.entry,
-    required this.isZh,
+    required this.l10n,
     required this.onSelect,
     required this.onFocused,
     this.onLongPress,
@@ -243,7 +241,7 @@ class _TvCard extends StatelessWidget {
   });
 
   final FileEntry entry;
-  final bool isZh;
+  final AppLocalizations l10n;
   final VoidCallback onSelect;
   final VoidCallback onFocused;
   final VoidCallback? onLongPress;
@@ -333,7 +331,7 @@ class _TvCard extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Text(
               entry.isDir
-                  ? (AppStrings.l10nFor(isZh).folder)
+                  ? l10n.folder
                   : '${formatFileSize(entry.size)}  ·  '
                         '${formatModifiedAt(entry.modifiedAt)}',
               maxLines: 1,
@@ -355,7 +353,7 @@ class _TvAlphabetStrip extends StatelessWidget {
     required this.selectedBucket,
     required this.populatedBuckets,
     required this.hasMore,
-    required this.isZh,
+    required this.l10n,
     required this.nodes,
     required this.onSelect,
     required this.onMoveUp,
@@ -365,14 +363,14 @@ class _TvAlphabetStrip extends StatelessWidget {
   final String selectedBucket;
   final Set<String> populatedBuckets;
   final bool hasMore;
-  final bool isZh;
+  final AppLocalizations l10n;
   final List<FocusNode> nodes;
   final ValueChanged<String> onSelect;
   final VoidCallback onMoveUp;
   final VoidCallback onMoveDown;
 
   String _labelFor(String bucket) {
-    if (bucket == 'ALL') return AppStrings.l10nFor(isZh).all;
+    if (bucket == 'ALL') return l10n.all;
     return bucket;
   }
 
@@ -468,7 +466,7 @@ class _TvHomeShelf extends StatelessWidget {
     required this.favoriteItems,
     required this.servers,
     required this.nodes,
-    required this.isZh,
+    required this.l10n,
     required this.onMoveUp,
     required this.onMoveDown,
     required this.onSelectContinue,
@@ -479,7 +477,7 @@ class _TvHomeShelf extends StatelessWidget {
   final List<FavoriteItem> favoriteItems;
   final List<ServerConfig> servers;
   final List<FocusNode> nodes;
-  final bool isZh;
+  final AppLocalizations l10n;
   final VoidCallback onMoveUp;
   final VoidCallback onMoveDown;
   final ValueChanged<PlaybackProgress> onSelectContinue;
@@ -495,14 +493,13 @@ class _TvHomeShelf extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppStrings.l10nFor(isZh);
     final hasContinue = continueItems.isNotEmpty;
     final hasFavs = favoriteItems.isNotEmpty;
     final headerTitle = hasContinue && hasFavs
         ? l10n.tvContinueAndFavorites
         : hasContinue
         ? l10n.continueWatching
-        : AppStrings(isZh ? AppLanguage.zh : AppLanguage.en).favoritesTitle;
+        : l10n.favoritesTitle;
     final headerIcon = hasContinue ? Icons.history_rounded : Icons.star_rounded;
     final headerIconColor = hasContinue
         ? AppTheme.focusRing
@@ -640,7 +637,7 @@ class _TvHomeShelf extends StatelessWidget {
                 final siteName = resolveLibrarySiteLabel(
                   servers,
                   fav.serverId,
-                  isZh: isZh,
+                  l10n: l10n,
                   compactLocal: true,
                 );
                 return SizedBox(

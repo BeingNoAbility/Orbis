@@ -24,6 +24,8 @@ import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
 
+import 'package:orbis/features/preview/player_providers.dart';
+
 class _ControllableListRepo extends FakeCoreRepository {
   _ControllableListRepo();
 
@@ -188,7 +190,10 @@ void main() {
       repo.pendingListByPath['/Slow'] = slowCompleter;
 
       final container = ProviderContainer(
-        overrides: [coreRepositoryProvider.overrideWithValue(repo)],
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        ],
       );
       addTearDown(() async {
         container.dispose();
@@ -240,7 +245,10 @@ void main() {
   test('BrowserNotifier keeps Cut clipboard intact when moveItems fails and clears on success', () async {
     final repo = _ControllableListRepo()..failMoveItems = true;
     final container = ProviderContainer(
-      overrides: [coreRepositoryProvider.overrideWithValue(repo)],
+      overrides: [
+        coreRepositoryProvider.overrideWithValue(repo),
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
+      ],
     );
     addTearDown(() async {
       container.dispose();
@@ -343,6 +351,7 @@ void main() {
         ProviderScope(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           ],
           child: MaterialApp(

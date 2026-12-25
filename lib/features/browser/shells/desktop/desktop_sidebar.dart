@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
-import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/local_openlist_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
@@ -20,6 +19,7 @@ import 'package:orbis/features/servers/local_openlist_dialog.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Left frosted sidebar listing top navigation (All Locations, Favorites,
 /// Recent History, Transfer Queue), configured Cloud Sites, Local Drives,
@@ -86,10 +86,9 @@ class DesktopSiteSidebar extends ConsumerWidget {
     final visibleLocalRoots = ref.watch(visibleLocalRootsProvider);
     final library = ref.watch(libraryProvider);
     final runningTransfers = ref.watch(runningTransferCountProvider);
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
 
-    String localLabel(LocalRootEntry root) =>
-        localRootLabel(root, isZh: strings.isZh);
+    String localLabel(LocalRootEntry root) => localRootLabel(root, strings);
 
     Widget navRow({
       required IconData icon,
@@ -208,13 +207,13 @@ class DesktopSiteSidebar extends ConsumerWidget {
                   if (onSelectSection != null) ...[
                     navRow(
                       icon: Icons.apps_rounded,
-                      label: strings.l10n.allLocations,
+                      label: strings.allLocations,
                       selected: section == DesktopContentSection.hub,
                       onTap: () => onSelectSection!(DesktopContentSection.hub),
                     ),
                     navRow(
                       icon: Icons.star_outline_rounded,
-                      label: strings.l10n.favorites3,
+                      label: strings.favoritesNavLabel,
                       selected: section == DesktopContentSection.favorites,
                       count: library.favorites.length,
                       onTap: () =>
@@ -222,7 +221,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                     ),
                     navRow(
                       icon: Icons.history_rounded,
-                      label: strings.l10n.recentHistory,
+                      label: strings.recentHistory,
                       selected: section == DesktopContentSection.history,
                       count: library.history.length,
                       onTap: () =>
@@ -232,7 +231,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                   if (onToggleTransfers != null)
                     navRow(
                       icon: Icons.swap_vert_rounded,
-                      label: strings.l10n.transfersTitle,
+                      label: strings.transfersTitle,
                       selected: transfersOpen,
                       count: runningTransfers,
                       accentCount: true,
@@ -248,7 +247,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
                   child: Text(
-                    strings.l10n.cloudSites,
+                    strings.cloudSites,
                     style: theme.textTheme.labelMedium?.copyWith(
                       color: scheme.primary,
                       fontWeight: FontWeight.w700,
@@ -274,7 +273,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                       return Padding(
                         padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
                         child: Text(
-                          strings.l10n.noCloudSitesYet,
+                          strings.noCloudSitesYet,
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: scheme.onSurfaceVariant,
                           ),
@@ -310,7 +309,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                       children: [
                         Expanded(
                           child: Text(
-                            strings.l10n.localDrives3,
+                            strings.localLocationsLabel,
                             style: theme.textTheme.labelMedium?.copyWith(
                               color: scheme.primary,
                               fontWeight: FontWeight.w700,
@@ -319,7 +318,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                         ),
                         Builder(
                           builder: (btnCtx) => IconButton(
-                            tooltip: strings.l10n.addOrRestoreLocalFolders,
+                            tooltip: strings.addOrRestoreLocalFolders,
                             visualDensity: VisualDensity.compact,
                             padding: EdgeInsets.zero,
                             constraints: const BoxConstraints(
@@ -358,7 +357,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                             section == DesktopContentSection.files &&
                             activeId == kLocalServerId &&
                             currentPath == item.root.path,
-                        removeTooltip: strings.l10n.removeFromSidebar,
+                        removeTooltip: strings.removeFromSidebar,
                         onTap: () {
                           if (onOpenLocation != null) {
                             onOpenLocation!(kLocalServerId, item.root.path);
@@ -408,7 +407,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
                 trailing: IconButton(
-                  tooltip: strings.l10n.unpin,
+                  tooltip: strings.unpin,
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.close_rounded, size: 15),
                   onPressed: () {
@@ -487,7 +486,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
   }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final perms = ref.watch(serverPermissionsProvider(server.id)).value;
     final isLocalSidecar = server.id == kLocalOpenListServerId;
     final sidecarState = isLocalSidecar
@@ -510,11 +509,11 @@ class DesktopSiteSidebar extends ConsumerWidget {
               : const Color(0xFF475569));
     final subtitleText = isLocalSidecar && sidecarState != null
         ? (sidecarState.isRunning
-              ? (strings.l10n.localEngineRunning)
+              ? (strings.localEngineRunning)
               : sidecarState.isTransitioning
-              ? (strings.l10n.localEngineStarting)
-              : (strings.l10n.localEngineStopped))
-        : (isReadOnly ? '$proto · ${strings.l10n.ro}' : proto);
+              ? (strings.localEngineStarting)
+              : (strings.localEngineStopped))
+        : (isReadOnly ? '$proto · ${strings.ro}' : proto);
 
     return _wrapSidebarLocationTarget(
       dstServerId: server.id,
@@ -526,7 +525,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
         sidecarState: sidecarState,
         sidecarDotColor: sidecarDotColor,
         subtitleText: subtitleText,
-        actionsTooltip: strings.l10n.siteActionsTooltip,
+        actionsTooltip: strings.siteActionsTooltip,
         onTap: () {
           if (onOpenLocation != null) {
             onOpenLocation!(server.id, '/');
@@ -547,7 +546,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
     Offset position,
     ServerConfig server,
   ) async {
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final isLocalSidecar = server.id == kLocalOpenListServerId;
     final sidecarState = isLocalSidecar
         ? ref.read(localOpenListProvider)
@@ -561,8 +560,8 @@ class DesktopSiteSidebar extends ConsumerWidget {
             OrbisMenuItem(
               id: sidecarState.isRunning ? 'sidecar_stop' : 'sidecar_start',
               label: sidecarState.isRunning
-                  ? (strings.l10n.stopLocalEngine)
-                  : (strings.l10n.startLocalEngine),
+                  ? (strings.stopLocalEngine)
+                  : (strings.startLocalEngine),
               icon: sidecarState.isRunning
                   ? Icons.stop_circle_outlined
                   : Icons.play_arrow_rounded,
@@ -572,14 +571,14 @@ class DesktopSiteSidebar extends ConsumerWidget {
             OrbisMenuAction(
               OrbisMenuItem(
                 id: 'sidecar_webui',
-                label: strings.l10n.openWebuiAdmin2,
+                label: strings.openWebuiAdminConsole,
                 icon: Icons.open_in_browser_rounded,
               ),
             ),
           OrbisMenuAction(
             OrbisMenuItem(
               id: 'sidecar_console',
-              label: strings.l10n.localEngineConsole,
+              label: strings.localEngineConsole,
               icon: Icons.hub_rounded,
             ),
           ),
@@ -672,7 +671,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
     Offset position,
     ManagedLocalRootEntry item,
   ) async {
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final action = await showOrbisFrostedMenu(
       context: context,
       anchorPosition: position,
@@ -680,7 +679,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
         OrbisMenuAction(
           OrbisMenuItem(
             id: 'remove',
-            label: strings.l10n.removeFromSidebar2,
+            label: strings.removeFromSidebarTitle,
             icon: Icons.close_rounded,
           ),
         ),

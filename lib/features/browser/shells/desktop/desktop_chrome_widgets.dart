@@ -2,7 +2,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
-import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
@@ -11,6 +10,7 @@ import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Multi-tab strip across the top of the Desktop file pane.
 class DesktopTabStrip extends ConsumerWidget {
@@ -51,11 +51,11 @@ class DesktopTabStrip extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final servers =
         ref.watch(serverListProvider).value ?? const <ServerConfig>[];
     final serverNameById = <String, String>{
-      kLocalServerId: strings.l10n.localStorage,
+      kLocalServerId: strings.localStorage,
       for (final s in servers) s.id: s.name,
     };
     return Container(
@@ -122,7 +122,7 @@ class DesktopTabStrip extends ConsumerWidget {
                               Flexible(
                                 child: Text(
                                   tab.displayLabel(
-                                    isZh: strings.isZh,
+                                    l10n: strings,
                                     serverName: tab.serverId == null
                                         ? null
                                         : serverNameById[tab.serverId!],
@@ -140,10 +140,10 @@ class DesktopTabStrip extends ConsumerWidget {
                                 const SizedBox(width: 4),
                                 Semantics(
                                   button: true,
-                                  label: strings.l10n.closeTab,
+                                  label: strings.closeTab,
                                   excludeSemantics: true,
                                   child: Tooltip(
-                                    message: strings.l10n.closeTab,
+                                    message: strings.closeTab,
                                     child: InkWell(
                                       borderRadius: BorderRadius.circular(
                                         AppTheme.radiusSm,
@@ -174,8 +174,8 @@ class DesktopTabStrip extends ConsumerWidget {
           if (onToggleSplitView != null)
             IconButton(
               tooltip: splitViewOpen
-                  ? (strings.l10n.closeSplitView)
-                  : (strings.l10n.toggleSplitView),
+                  ? (strings.closeSplitView)
+                  : (strings.toggleSplitView),
               visualDensity: VisualDensity.compact,
               iconSize: 16,
               onPressed: onToggleSplitView,
@@ -240,7 +240,7 @@ class DesktopSortHeader extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
 
     Widget headerCell(
       String label,
@@ -249,7 +249,7 @@ class DesktopSortHeader extends ConsumerWidget {
     }) {
       final active = field == target;
       final sortSemanticLabel = active
-          ? '$label, ${ascending ? strings.l10n.sortAscending : strings.l10n.sortDescending}'
+          ? '$label, ${ascending ? strings.sortAscending : strings.sortDescending}'
           : label;
       return Semantics(
         button: true,
@@ -303,7 +303,7 @@ class DesktopSortHeader extends ConsumerWidget {
         children: [
           Expanded(child: headerCell(strings.colName, SortField.name)),
           _ColumnResizeHandle(
-            tooltip: strings.l10n.dragToResizeNameSize,
+            tooltip: strings.dragToResizeNameSize,
             onDragDelta: onResizeSize,
             onReset: onResetColumnWidths,
           ),
@@ -316,7 +316,7 @@ class DesktopSortHeader extends ConsumerWidget {
             ),
           ),
           _ColumnResizeHandle(
-            tooltip: strings.l10n.dragToResizeSizeModified,
+            tooltip: strings.dragToResizeSizeModified,
             onDragDelta: onResizeModified,
             onReset: onResetColumnWidths,
           ),
@@ -675,7 +675,7 @@ class DesktopGridFileCard extends ConsumerWidget {
                         const SizedBox(height: 2),
                         Text(
                           entry.isDir
-                              ? ref.watch(appStringsProvider).folder
+                              ? ref.watch(appLocalizationsProvider).folder
                               : formatFileSize(entry.size),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -725,7 +725,7 @@ class DesktopLoadMoreRow extends ConsumerWidget {
               )
             : TextButton(
                 onPressed: onLoadMore,
-                child: Text(ref.watch(appStringsProvider).l10n.loadMore),
+                child: Text(ref.watch(appLocalizationsProvider).loadMore),
               ),
       ),
     );
@@ -815,7 +815,7 @@ class DesktopSelectionBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final bool isLocal =
         isLocalOverride ?? ref.watch(isLocalStorageActiveProvider);
     final canDownload = !isLocal && selected.isNotEmpty;
@@ -827,7 +827,7 @@ class DesktopSelectionBar extends ConsumerWidget {
       child: Row(
         children: [
           Text(
-            strings.l10n.selected(selected.length),
+            strings.selected(selected.length),
             style: theme.textTheme.labelMedium?.copyWith(
               fontWeight: FontWeight.w700,
               color: scheme.primary,
@@ -845,31 +845,31 @@ class DesktopSelectionBar extends ConsumerWidget {
                     TextButton.icon(
                       onPressed: onCopy,
                       icon: const Icon(Icons.copy_rounded, size: 15),
-                      label: Text(strings.l10n.copy2),
+                      label: Text(strings.copy),
                     ),
                   if (onCopyTo != null)
                     TextButton.icon(
                       onPressed: onCopyTo,
                       icon: const Icon(Icons.file_copy_outlined, size: 15),
-                      label: Text(strings.l10n.copyTo),
+                      label: Text(strings.copyTo),
                     ),
                   if (onCut != null && canMove)
                     TextButton.icon(
                       onPressed: onCut,
                       icon: const Icon(Icons.content_cut_rounded, size: 15),
-                      label: Text(strings.l10n.cut),
+                      label: Text(strings.cut),
                     ),
                   if (onCopyToSplit != null)
                     TextButton.icon(
                       onPressed: onCopyToSplit,
                       icon: Icon(copyToSplitIcon, size: 15),
-                      label: Text(copyToSplitLabel ?? strings.l10n.copyRight),
+                      label: Text(copyToSplitLabel ?? strings.copyRight),
                     ),
                   if (onMoveToSplit != null && canMove)
                     TextButton.icon(
                       onPressed: onMoveToSplit,
                       icon: const Icon(Icons.drive_file_move_rounded, size: 15),
-                      label: Text(moveToSplitLabel ?? strings.l10n.moveRight),
+                      label: Text(moveToSplitLabel ?? strings.moveRight),
                     ),
                   if (onMoveTo != null && canMove)
                     TextButton.icon(
@@ -878,7 +878,7 @@ class DesktopSelectionBar extends ConsumerWidget {
                         Icons.drive_file_move_outlined,
                         size: 15,
                       ),
-                      label: Text(strings.l10n.moveTo),
+                      label: Text(strings.moveTo),
                     ),
                   if (onDownload != null && canDownload)
                     TextButton.icon(
@@ -893,7 +893,7 @@ class DesktopSelectionBar extends ConsumerWidget {
                         Icons.drive_file_rename_outline,
                         size: 15,
                       ),
-                      label: Text(strings.l10n.renameF2),
+                      label: Text(strings.renameF2),
                     ),
                   if (canDelete)
                     TextButton.icon(
@@ -909,7 +909,7 @@ class DesktopSelectionBar extends ConsumerWidget {
             ),
           ),
           IconButton(
-            tooltip: strings.l10n.clearSelectionEsc,
+            tooltip: strings.clearSelectionEsc,
             visualDensity: VisualDensity.compact,
             onPressed: onClear,
             icon: const Icon(Icons.close, size: 16),
@@ -961,10 +961,10 @@ class DesktopStatusBar extends ConsumerWidget {
       0,
       (sum, e) => sum + (e.isDir ? 0 : e.size),
     );
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final speedLabel = speedLimitBps <= 0
-        ? (strings.l10n.speedUnlimited)
-        : (strings.l10n.capS(formatFileSize(speedLimitBps)));
+        ? (strings.speedUnlimited)
+        : (strings.capS(formatFileSize(speedLimitBps)));
 
     return Container(
       height: 32,
@@ -994,11 +994,11 @@ class DesktopStatusBar extends ConsumerWidget {
                       Flexible(
                         child: Text(
                           state.total > state.entries.length
-                              ? (strings.l10n.loadedOf(
+                              ? (strings.loadedOf(
                                   state.entries.length,
                                   state.total,
                                 ))
-                              : (strings.l10n.items(state.entries.length)),
+                              : (strings.items(state.entries.length)),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.labelSmall?.copyWith(
@@ -1010,7 +1010,7 @@ class DesktopStatusBar extends ConsumerWidget {
                         const SizedBox(width: 8),
                         Flexible(
                           child: Text(
-                            strings.l10n.selected2(
+                            strings.selectedItemsWithDetail(
                               selected.length,
                               totalBytes > 0
                                   ? ' (${formatFileSize(totalBytes)})'
@@ -1040,7 +1040,7 @@ class DesktopStatusBar extends ConsumerWidget {
                               ),
                             ),
                             child: Text(
-                              strings.l10n.swrCache,
+                              strings.swrCache,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.labelSmall?.copyWith(
@@ -1075,7 +1075,7 @@ class DesktopStatusBar extends ConsumerWidget {
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          strings.l10n.active(runningCount),
+                          strings.active(runningCount),
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: scheme.secondary,
                             fontWeight: FontWeight.w700,
@@ -1104,11 +1104,11 @@ class DesktopStatusBar extends ConsumerWidget {
                         minWidth: 176,
                         maxWidth: 220,
                         entries: <OrbisMenuEntry>[
-                          OrbisMenuHeader(strings.l10n.transferSpeedCap),
+                          OrbisMenuHeader(strings.transferSpeedCap),
                           OrbisMenuAction(
                             OrbisMenuItem(
                               id: '0',
-                              label: strings.l10n.unlimited,
+                              label: strings.unlimited,
                               checked: speedLimitBps <= 0,
                             ),
                           ),
@@ -1144,7 +1144,7 @@ class DesktopStatusBar extends ConsumerWidget {
                           OrbisMenuAction(
                             OrbisMenuItem(
                               id: '-1',
-                              label: strings.l10n.customSpeed,
+                              label: strings.customSpeed,
                               icon: Icons.tune_rounded,
                             ),
                           ),

@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
@@ -20,6 +20,8 @@ import 'package:orbis/features/settings/mobile_settings_view.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+
+import 'package:orbis/core/security/secret_store.dart';
 
 void main() {
   group('Phase 2 (v2.5.0) regression tests', () {
@@ -43,9 +45,11 @@ void main() {
         codec: 'AUDIO/VND.DTS',
       );
 
-      expect(friendlyTrackLabel(pgs, isZh: true), contains('蓝光图形字幕 (PGS)'));
-      expect(friendlyTrackLabel(ssa, isZh: true), contains('ASS/SSA 特效字幕'));
-      expect(friendlyTrackLabel(dts, isZh: false), contains('DTS'));
+      final zhL10n = l10nForLocale(const Locale('zh'));
+      final enL10n = l10nForLocale(const Locale('en'));
+      expect(friendlyTrackLabel(pgs, zhL10n), contains('蓝光图形字幕 (PGS)'));
+      expect(friendlyTrackLabel(ssa, zhL10n), contains('ASS/SSA 特效字幕'));
+      expect(friendlyTrackLabel(dts, enL10n), contains('DTS'));
     });
 
     test(
@@ -77,7 +81,7 @@ void main() {
             home: ArchivePreviewPage(
               archiveName: 'book.cbz',
               totalArchiveBytes: 1024 * 1024 * 12,
-              strings: const AppStrings(AppLanguage.zh),
+              strings: l10nForLocale(const Locale('zh')),
               isLocal: true,
               onOpenComicReader: () {},
               entries: const <ArchiveItemView>[
@@ -125,8 +129,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             formFactorOverrideProvider.overrideWithValue(AppFormFactor.mobile),
@@ -189,8 +194,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           ],
@@ -246,8 +252,9 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(fake),
-          appStringsProvider.overrideWithValue(
-            const AppStrings(AppLanguage.zh),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
+          appLocalizationsProvider.overrideWithValue(
+            l10nForLocale(const Locale('zh')),
           ),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
         ],
@@ -292,8 +299,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           ],

@@ -4,7 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/core/l10n/locale_autonyms.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
@@ -19,6 +20,7 @@ import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/features/servers/site_connection_form.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Adaptive tri-form-factor First-Run Onboarding Wizard:
 /// - Desktop: centered frosted-glass split card (Appearance -> Connect Site -> Preset)
@@ -205,13 +207,13 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
   // DESKTOP WIZARD (Frosted Mica Split Card)
   // ---------------------------------------------------------------------------
   Widget _buildDesktopWizard(BuildContext context) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final steps = <(IconData, String)>[
-      (Icons.palette_outlined, strings.l10n.appearance),
-      (Icons.cloud_outlined, strings.l10n.connectServer),
-      (Icons.rocket_launch_outlined, strings.l10n.ready),
+      (Icons.palette_outlined, strings.appearance),
+      (Icons.cloud_outlined, strings.connectServer),
+      (Icons.rocket_launch_outlined, strings.ready),
     ];
 
     return Focus(
@@ -275,7 +277,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                             ),
                             const SizedBox(height: 10),
                             Text(
-                              strings.l10n.highPerformanceOpenlistWebdavMedia,
+                              strings.highPerformanceOpenlistWebdavMedia,
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: scheme.onSurfaceVariant,
                                 height: 1.45,
@@ -299,7 +301,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                                 Icons.skip_next_rounded,
                                 size: 17,
                               ),
-                              label: Text(strings.l10n.skipForNow),
+                              label: Text(strings.skipForNow),
                             ),
                           ],
                         ),
@@ -330,7 +332,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
   // MOBILE / TABLET WIZARD
   // ---------------------------------------------------------------------------
   Widget _buildMobileWizard(BuildContext context) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       body: AppTheme.micaBackdrop(
@@ -358,7 +360,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                     const SizedBox(width: 8),
                     TextButton(
                       onPressed: () => _complete(),
-                      child: Text(strings.l10n.skip),
+                      child: Text(strings.skip),
                     ),
                   ],
                 ),
@@ -402,7 +404,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
     BuildContext context, {
     required bool isMobile,
   }) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final settings = ref.watch(appSettingsProvider);
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
     final theme = Theme.of(context);
@@ -415,14 +417,14 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
         mainAxisSize: isMobile ? MainAxisSize.min : MainAxisSize.max,
         children: [
           Text(
-            strings.l10n.welcomeToOrbis,
+            strings.welcomeToOrbis,
             style: theme.textTheme.headlineSmall?.copyWith(
               fontWeight: FontWeight.w800,
             ),
           ),
           const SizedBox(height: 6),
           Text(
-            strings.l10n.setUpYourAppearanceLanguage,
+            strings.setUpYourAppearanceLanguage,
             style: theme.textTheme.bodyMedium?.copyWith(
               color: scheme.onSurfaceVariant,
             ),
@@ -449,7 +451,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               ButtonSegment<AppLanguagePreference>(
                 value: AppLanguagePreference.system,
                 label: Text(
-                  strings.languageSystem,
+                  strings.themeSystem,
                   maxLines: 1,
                   softWrap: false,
                   overflow: TextOverflow.ellipsis,
@@ -458,7 +460,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               const ButtonSegment<AppLanguagePreference>(
                 value: AppLanguagePreference.zh,
                 label: Text(
-                  '简体中文',
+                  LocaleAutonyms.zh,
                   maxLines: 1,
                   softWrap: false,
                   overflow: TextOverflow.ellipsis,
@@ -467,7 +469,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               const ButtonSegment<AppLanguagePreference>(
                 value: AppLanguagePreference.en,
                 label: Text(
-                  'English',
+                  LocaleAutonyms.en,
                   maxLines: 1,
                   softWrap: false,
                   overflow: TextOverflow.ellipsis,
@@ -545,7 +547,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               FilledButton.icon(
                 onPressed: () => setState(() => _step = 1),
                 icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                label: Text(strings.l10n.nextConnectServer),
+                label: Text(strings.nextConnectServer),
               ),
             ],
           ),
@@ -562,7 +564,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
             Row(
               children: [
                 IconButton(
-                  tooltip: strings.l10n.back2,
+                  tooltip: strings.wizardStepBack,
                   visualDensity: VisualDensity.compact,
                   onPressed: () => setState(() => _step = 0),
                   icon: const Icon(Icons.arrow_back_rounded, size: 20),
@@ -570,7 +572,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
-                    strings.l10n.connectYourFirstSite,
+                    strings.connectYourFirstSite,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style:
@@ -585,14 +587,14 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                 if (!isMobile)
                   TextButton(
                     onPressed: () => setState(() => _step = 2),
-                    child: Text(strings.l10n.later),
+                    child: Text(strings.later),
                   ),
               ],
             ),
             const SizedBox(height: 10),
             SiteConnectionForm(
               compact: true,
-              saveLabel: strings.l10n.connectContinue,
+              saveLabel: strings.connectContinue,
               onSaved: (stored) => setState(() {
                 _connectedSite = stored;
                 _step = 2;
@@ -635,7 +637,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    strings.l10n.youReAllSet,
+                    strings.youReAllSet,
                     style: theme.textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
@@ -643,13 +645,13 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                   Text(
                     _connectedSite != null
                         ? (ref.watch(secretStoreProvider).isPersistent
-                              ? strings.l10n.connectedPasswordStoredInOs(
+                              ? strings.connectedPasswordStoredInOs(
                                   _connectedSite!.name,
                                 )
-                              : strings.l10n.connectedPasswordInSessionMemory(
+                              : strings.connectedPasswordInSessionMemory(
                                   _connectedSite!.name,
                                 ))
-                        : (strings.l10n.youCanAddOpenlistOr),
+                        : (strings.youCanAddOpenlistOr),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
@@ -682,7 +684,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               ButtonSegment<HwdecMode>(
                 value: HwdecMode.autoSafe,
                 label: Text(
-                  strings.l10n.media3HwdecAuto,
+                  strings.media3HwdecAuto,
                   maxLines: 1,
                   softWrap: false,
                   overflow: TextOverflow.ellipsis,
@@ -691,7 +693,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               ButtonSegment<HwdecMode>(
                 value: HwdecMode.disabled,
                 label: Text(
-                  strings.l10n.media3HwdecSw,
+                  strings.media3HwdecSw,
                   maxLines: 1,
                   softWrap: false,
                   overflow: TextOverflow.ellipsis,
@@ -704,7 +706,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
           ),
           const SizedBox(height: 8),
           Text(
-            strings.l10n.media3EngineSummary,
+            strings.media3EngineSummary,
             style: theme.textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
             ),
@@ -721,15 +723,15 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
             segments: <ButtonSegment<VideoQualityProfile>>[
               ButtonSegment<VideoQualityProfile>(
                 value: VideoQualityProfile.fast,
-                label: Text(strings.l10n.qualityFast),
+                label: Text(strings.qualityFast),
               ),
               ButtonSegment<VideoQualityProfile>(
                 value: VideoQualityProfile.balanced,
-                label: Text(strings.l10n.balanced),
+                label: Text(strings.balanced),
               ),
               ButtonSegment<VideoQualityProfile>(
                 value: VideoQualityProfile.high,
-                label: Text(strings.l10n.high),
+                label: Text(strings.high),
               ),
             ],
             selected: <VideoQualityProfile>{settings.videoQualityProfile},
@@ -747,14 +749,14 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  strings.l10n.desktopQuickShortcuts,
+                  strings.desktopQuickShortcuts,
                   style: theme.textTheme.labelMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  strings.l10n.ctrlTNewTabCtrl,
+                  strings.ctrlTNewTabCtrl,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
@@ -770,12 +772,12 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
             TextButton.icon(
               onPressed: () => setState(() => _step = 1),
               icon: const Icon(Icons.arrow_back_rounded, size: 17),
-              label: Text(strings.l10n.back2),
+              label: Text(strings.wizardStepBack),
             ),
             FilledButton.icon(
               onPressed: () => _complete(loadRoot: _connectedSite != null),
               icon: const Icon(Icons.play_arrow_rounded, size: 19),
-              label: Text(strings.l10n.startUsingOrbis),
+              label: Text(strings.startUsingOrbis),
             ),
           ],
         ),
@@ -787,7 +789,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
   // 10-FOOT ANDROID TV DARK CINEMA WIZARD (D-pad First)
   // ---------------------------------------------------------------------------
   Widget _buildTvWizard(BuildContext context) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final settings = ref.watch(appSettingsProvider);
 
     return Theme(
@@ -854,7 +856,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                               ),
                             ),
                             child: Text(
-                              strings.l10n.setupWizardStepOf3(_step + 1),
+                              strings.setupWizardStepProgress(_step + 1),
                               style: const TextStyle(
                                 color: AppTheme.focusRing,
                                 fontSize: 13,
@@ -865,7 +867,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                           const Spacer(),
                           _TvWizardButton(
                             focusNode: _tvSkipNode,
-                            label: strings.l10n.skip2,
+                            label: strings.skipWizard,
                             clampUp: true,
                             clampLeft: true,
                             clampRight: true,
@@ -900,15 +902,15 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
     );
   }
 
-  Widget _buildTvStep0(AppStrings strings, AppSettingsState settings) {
+  Widget _buildTvStep0(AppLocalizations strings, AppSettingsState settings) {
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
     final hwdecLabel = settings.hwdecMode == HwdecMode.disabled
-        ? strings.l10n.media3HwdecSw
-        : strings.l10n.media3HwdecAuto;
+        ? strings.media3HwdecSw
+        : strings.media3HwdecAuto;
     final langLabel = switch (settings.languagePreference) {
-      AppLanguagePreference.system => strings.languageSystem,
-      AppLanguagePreference.zh => '简体中文',
-      AppLanguagePreference.en => 'English',
+      AppLanguagePreference.system => strings.themeSystem,
+      AppLanguagePreference.zh => LocaleAutonyms.zh,
+      AppLanguagePreference.en => LocaleAutonyms.en,
     };
 
     return Row(
@@ -920,7 +922,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                strings.l10n.welcomeToOrbisTv,
+                strings.welcomeToOrbisTv,
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 34,
@@ -930,7 +932,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               ),
               const SizedBox(height: 14),
               Text(
-                strings.l10n.streamDirectlyFromOpenlistWebdav,
+                strings.streamDirectlyFromOpenlistWebdav,
                 style: const TextStyle(
                   color: Colors.white70,
                   fontSize: 16,
@@ -940,7 +942,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               const SizedBox(height: 28),
               _TvWizardButton(
                 focusNode: _tvStep0CtaNode,
-                label: strings.l10n.nextPairWithPhone,
+                label: strings.nextPairWithPhone,
                 primary: true,
                 autofocus: true,
                 icon: Icons.qr_code_scanner_rounded,
@@ -966,7 +968,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                 focusNode: _tvStep0LangNode,
                 icon: Icons.translate_rounded,
                 title: strings.languageLabel,
-                subtitle: strings.l10n.pressOkToCycle,
+                subtitle: strings.pressOkToCycle,
                 value: langLabel,
                 clampRight: true,
                 onMoveUp: () => _tvSkipNode.requestFocus(),
@@ -985,7 +987,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                 focusNode: _tvStep0EngineNode,
                 icon: Icons.memory_rounded,
                 title: strings.hwdecModeTitle,
-                subtitle: strings.l10n.media3EngineSummary,
+                subtitle: strings.media3EngineSummary,
                 value: hwdecLabel,
                 clampRight: true,
                 clampDown: true,
@@ -1005,11 +1007,14 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
     );
   }
 
-  Widget _buildTvStep1Pairing(AppStrings strings) {
+  Widget _buildTvStep1Pairing(AppLocalizations strings) {
     final session = _tvPairingSession;
     final pairingUrl = session == null
         ? null
-        : localizedTvPairingUrl(session.url, isZh: strings.isZh);
+        : localizedTvPairingUrl(
+            session.url,
+            locale: Locale(strings.localeName),
+          );
     final formattedPin = session != null && session.pin.length == 6
         ? '${session.pin.substring(0, 3)} ${session.pin.substring(3)}'
         : (session?.pin ?? '------');
@@ -1050,7 +1055,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  strings.l10n.scanWithPhoneToPush,
+                  strings.scanWithPhoneToPush,
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 23,
@@ -1068,7 +1073,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                   )
                 else ...[
                   Text(
-                    strings.l10n.msg1ConnectPhoneToThe2,
+                    strings.tvOnboardingPairingSteps,
                     style: const TextStyle(
                       color: Colors.white70,
                       fontSize: 14,
@@ -1110,7 +1115,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                   children: [
                     _TvWizardButton(
                       focusNode: _tvStep1BackNode,
-                      label: strings.l10n.back2,
+                      label: strings.wizardStepBack,
                       clampLeft: true,
                       clampDown: true,
                       onMoveUp: () => _tvSkipNode.requestFocus(),
@@ -1124,7 +1129,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                     if (_tvPairingError != null)
                       _TvWizardButton(
                         focusNode: _tvStep1RetryNode,
-                        label: strings.l10n.retryAction,
+                        label: strings.retry,
                         icon: Icons.refresh_rounded,
                         clampDown: true,
                         onMoveUp: () => _tvSkipNode.requestFocus(),
@@ -1137,7 +1142,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                       ),
                     _TvWizardButton(
                       focusNode: _tvStep1ManualNode,
-                      label: strings.l10n.enterManually,
+                      label: strings.enterManually,
                       autofocus: true,
                       icon: Icons.keyboard_outlined,
                       clampDown: true,
@@ -1162,7 +1167,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
                     ),
                     _TvWizardButton(
                       focusNode: _tvStep1LaterNode,
-                      label: strings.l10n.pairLater,
+                      label: strings.pairLater,
                       clampRight: true,
                       clampDown: true,
                       onMoveUp: () => _tvSkipNode.requestFocus(),
@@ -1179,7 +1184,7 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
     );
   }
 
-  Widget _buildTvStep2Ready(AppStrings strings) {
+  Widget _buildTvStep2Ready(AppLocalizations strings) {
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 680),
@@ -1203,8 +1208,8 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               const SizedBox(height: 14),
               Text(
                 _connectedSite != null
-                    ? (strings.l10n.connectedTo(_connectedSite!.name))
-                    : (strings.l10n.orbisTvIsReady),
+                    ? (strings.connectedTo(_connectedSite!.name))
+                    : (strings.orbisTvIsReady),
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                   color: Colors.white,
@@ -1214,14 +1219,14 @@ class _OnboardingWizardPageState extends ConsumerState<OnboardingWizardPage> {
               ),
               const SizedBox(height: 10),
               Text(
-                strings.l10n.dPadToBrowseOk,
+                strings.dPadToBrowseOk,
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.white70, fontSize: 15),
               ),
               const SizedBox(height: 26),
               _TvWizardButton(
                 focusNode: _tvStep2LaunchNode,
-                label: strings.l10n.launchMediaLibrary,
+                label: strings.launchMediaLibrary,
                 primary: true,
                 autofocus: true,
                 icon: Icons.play_arrow_rounded,

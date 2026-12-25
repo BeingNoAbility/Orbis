@@ -12,6 +12,7 @@ import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/scannable_qr_code.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Displays a real cross-device Share dialog:
 /// - Resolves OpenList signed direct link (`raw_url`) with scannable QR code.
@@ -64,7 +65,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
       });
     } catch (err) {
       if (!mounted) return;
-      final strings = ref.read(appStringsProvider);
+      final strings = ref.read(appLocalizationsProvider);
       final serverType = ref
           .read(serverListProvider)
           .value
@@ -86,7 +87,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
 
   Future<void> _shareFileNative() async {
     if (_sharingFile) return;
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     setState(() => _sharingFile = true);
     try {
       final isLocal = widget.serverId == kLocalServerId;
@@ -100,7 +101,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
       final ok = await NativeFileBridge.shareFile(localPath: localPath);
       if (!ok && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.l10n.couldNotOpenSystemShare)),
+          SnackBar(content: Text(strings.couldNotOpenSystemShare)),
         );
       }
     } catch (err) {
@@ -118,7 +119,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final isAndroid = !kIsWeb && Platform.isAndroid;
     final isLocal = widget.serverId == kLocalServerId;
 
@@ -135,7 +136,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  strings.l10n.shareFile,
+                  strings.shareFile,
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
@@ -239,16 +240,13 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
                               Expanded(
                                 child: Text(
                                   isLocal
-                                      ? strings.l10n.localFilePathLabel
+                                      ? strings.localFilePathLabel
                                       : _info!.requiresAuth
                                       ? (strings
-                                            .l10n
                                             .webdavLinksRequireServerCredentials)
                                       : hasHeaderWarning
                                       ? _info!.warning!
-                                      : (strings
-                                            .l10n
-                                            .openlistSignedDirectLinkWorks),
+                                      : (strings.openlistSignedDirectLinkWorks),
                                   style: theme.textTheme.labelSmall?.copyWith(
                                     color: fg,
                                   ),
@@ -267,10 +265,10 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
                         FilledButton.icon(
                           onPressed: () => _copy(
                             _info!.url,
-                            strings.l10n.copiedShareableDirectLink,
+                            strings.copiedShareableDirectLink,
                           ),
                           icon: const Icon(Icons.copy_rounded, size: 16),
-                          label: Text(strings.l10n.copyDirectLink),
+                          label: Text(strings.copyDirectLink),
                         ),
                         if (isAndroid)
                           OutlinedButton.icon(
@@ -279,7 +277,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
                               subject: widget.entry.name,
                             ),
                             icon: const Icon(Icons.share_rounded, size: 16),
-                            label: Text(strings.l10n.shareLink),
+                            label: Text(strings.shareLink),
                           ),
                         if (isAndroid)
                           OutlinedButton.icon(
@@ -296,7 +294,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
                                     Icons.attach_file_rounded,
                                     size: 16,
                                   ),
-                            label: Text(strings.l10n.shareFile2),
+                            label: Text(strings.downloadAndShareFile),
                           ),
                       ],
                     ),
@@ -307,7 +305,7 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(strings.l10n.close),
+          child: Text(strings.close),
         ),
       ],
     );

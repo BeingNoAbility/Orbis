@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
-import 'package:orbis/core/platform/smart_external_opener.dart';
+import 'package:orbis/features/browser/controllers/smart_external_opener.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/local_openlist_provider.dart';
@@ -27,6 +27,8 @@ import 'package:orbis/features/settings/tv_settings_view.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+
+import 'package:orbis/features/preview/player_providers.dart';
 
 class _TestPlayerBackend implements PlayerBackend {
   final StreamController<PlaybackStatus> _controller =

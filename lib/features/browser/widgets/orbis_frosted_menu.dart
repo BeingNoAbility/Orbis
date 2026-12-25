@@ -3,10 +3,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Single selectable action item rendered inside [showOrbisFrostedMenu] or
 /// [showOrbisEntryPopover].
@@ -399,7 +399,7 @@ Future<String?> showOrbisEntryPopover({
   required BuildContext context,
   required Offset anchorPosition,
   required FileEntry entry,
-  required AppStrings strings,
+  required AppLocalizations strings,
   required List<OrbisQuickTile> primaryTiles,
   required List<OrbisMenuItem> secondaryItems,
   OrbisMenuItem? dangerItem,

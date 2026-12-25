@@ -18,6 +18,8 @@ import 'package:orbis/features/transfers/transfers_panel.dart';
 
 import 'fakes/fake_core_repository.dart';
 
+import 'package:orbis/core/security/secret_store.dart';
+
 /// Wraps [child] in the same providers/theme the real app uses.
 Widget _harness(
   FakeCoreRepository repository, {
@@ -27,6 +29,7 @@ Widget _harness(
   return ProviderScope(
     overrides: [
       coreRepositoryProvider.overrideWithValue(repository),
+      secretStoreProvider.overrideWithValue(MemorySecretStore()),
       formFactorOverrideProvider.overrideWithValue(formFactor),
     ],
     child: MaterialApp(theme: AppTheme.light(), home: child),
@@ -55,6 +58,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repository),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           initialAppSettingsProvider.overrideWithValue(
             const AppSettingsState(
@@ -118,6 +122,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repository),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           initialAppSettingsProvider.overrideWithValue(
             const AppSettingsState(
@@ -169,6 +174,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repository),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           initialAppSettingsProvider.overrideWithValue(
             const AppSettingsState(
@@ -216,6 +222,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repository),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           initialAppSettingsProvider.overrideWithValue(
             const AppSettingsState(
@@ -267,6 +274,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repository),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           formFactorOverrideProvider.overrideWithValue(formFactor),
         ],
       );
@@ -301,7 +309,10 @@ void main() {
 
   testWidgets('the transfer drawer state provider toggles', (tester) async {
     final container = ProviderContainer(
-      overrides: [coreRepositoryProvider.overrideWithValue(repository)],
+      overrides: [
+        coreRepositoryProvider.overrideWithValue(repository),
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
+      ],
     );
     addTearDown(container.dispose);
     expect(container.read(transferDrawerProvider), isFalse);
@@ -322,6 +333,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repository),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           initialAppSettingsProvider.overrideWithValue(
             const AppSettingsState(
@@ -382,6 +394,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repository),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           initialAppSettingsProvider.overrideWithValue(
             const AppSettingsState(

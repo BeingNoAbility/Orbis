@@ -1,9 +1,9 @@
 import 'dart:async';
 
-import 'package:orbis/core/l10n/app_strings.dart';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/src/rust/models.dart';
@@ -113,12 +113,16 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
             clearError: snap.lastError == null,
           );
         },
-        onError: (_) {
-          // Ignore stream errors in stub/headless hosts.
+        onError: (Object error) {
+          if (kDebugMode) {
+            debugPrint('LocalOpenListNotifier event stream error: $error');
+          }
         },
       );
-    } catch (_) {
-      // Non-fatal in headless tests.
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('LocalOpenListNotifier._attachEventStream: $error');
+      }
     }
   }
 
@@ -136,7 +140,10 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
         clearError: snap.lastError == null,
       );
       return snap;
-    } catch (_) {
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('LocalOpenListNotifier.refresh: $error');
+      }
       return null;
     }
   }
@@ -190,7 +197,10 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
-      state = state.copyWith(busy: false, error: error.toString());
+      state = state.copyWith(
+        busy: false,
+        error: formatCoreError(error, ref.l10n),
+      );
       return false;
     }
   }
@@ -213,7 +223,10 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
-      state = state.copyWith(busy: false, error: error.toString());
+      state = state.copyWith(
+        busy: false,
+        error: formatCoreError(error, ref.l10n),
+      );
       return false;
     }
   }
@@ -241,7 +254,10 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
-      state = state.copyWith(busy: false, error: error.toString());
+      state = state.copyWith(
+        busy: false,
+        error: formatCoreError(error, ref.l10n),
+      );
       return false;
     }
   }
@@ -262,7 +278,10 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
-      state = state.copyWith(busy: false, error: error.toString());
+      state = state.copyWith(
+        busy: false,
+        error: formatCoreError(error, ref.l10n),
+      );
       return false;
     }
   }
@@ -308,7 +327,10 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
-      state = state.copyWith(busy: false, error: error.toString());
+      state = state.copyWith(
+        busy: false,
+        error: formatCoreError(error, ref.l10n),
+      );
       return false;
     }
   }
@@ -341,7 +363,10 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
       return newPassword;
     } catch (error) {
       if (!ref.mounted) return null;
-      state = state.copyWith(busy: false, error: error.toString());
+      state = state.copyWith(
+        busy: false,
+        error: formatCoreError(error, ref.l10n),
+      );
       return null;
     }
   }
@@ -365,7 +390,10 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
         List<ServerConfig> servers;
         try {
           servers = await ref.read(serverListProvider.future);
-        } catch (_) {
+        } catch (error) {
+          if (kDebugMode) {
+            debugPrint('LocalOpenListNotifier.uninstall serverList: $error');
+          }
           servers =
               ref.read(serverListProvider).value ?? const <ServerConfig>[];
         }
@@ -379,7 +407,10 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
-      state = state.copyWith(busy: false, error: error.toString());
+      state = state.copyWith(
+        busy: false,
+        error: formatCoreError(error, ref.l10n),
+      );
       return false;
     }
   }
@@ -390,7 +421,10 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
       return await ref
           .read(secretStoreProvider)
           .readPassword(kLocalOpenListServerId);
-    } catch (_) {
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('LocalOpenListNotifier.readManagedAdminPassword: $error');
+      }
       return null;
     }
   }
@@ -401,11 +435,14 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
     bool selectSite = true,
   }) async {
     if (!ref.mounted) return;
-    final zh = ref.read(appStringsProvider).isZh;
+    final l10n = ref.read(appLocalizationsProvider);
     List<ServerConfig> servers;
     try {
       servers = await ref.read(serverListProvider.future);
-    } catch (_) {
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('LocalOpenListNotifier._syncManagedSite serverList: $error');
+      }
       servers = ref.read(serverListProvider).value ?? const <ServerConfig>[];
     }
     if (!ref.mounted) return;
@@ -418,7 +455,10 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
     if (newAdminPassword == null || newAdminPassword.isEmpty) {
       try {
         storedPwd = await secretStore.readPassword(kLocalOpenListServerId);
-      } catch (_) {
+      } catch (error) {
+        if (kDebugMode) {
+          debugPrint('LocalOpenListNotifier._syncManagedSite readPwd: $error');
+        }
         passwordReadFailed = true;
         storedPwd = null;
       }
@@ -433,7 +473,7 @@ class LocalOpenListNotifier extends Notifier<LocalOpenListState> {
       id: kLocalOpenListServerId,
       name: existing?.name.isNotEmpty == true
           ? existing!.name
-          : (AppStrings.l10nFor(zh).localOpenlist),
+          : l10n.localOpenlist,
       serverType: ServerType.openList,
       baseUrl: snap.localUrl,
       username: existing?.username.isNotEmpty == true

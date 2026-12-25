@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/app.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
@@ -34,6 +34,8 @@ import 'package:orbis/features/settings/settings_shared.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+
+import 'package:orbis/features/preview/player_providers.dart';
 
 FileEntry _dir(String path) => FileEntry(
   name: path.split('/').last,
@@ -103,6 +105,9 @@ void main() {
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
             secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            cacheDirectoryOpsProvider.overrideWithValue(
+              const MemoryCacheDirectoryOps(),
+            ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           ],
         );
@@ -157,7 +162,7 @@ void main() {
       },
     );
 
-    test('NativeFileBridge.isStagedFileFresh detects remote modifiedAt updates even when byte size is unchanged', () {
+    test('NativeFileBridge.isStagedFileFresh detects remote modifiedAt updates even when byte size is unchanged', () async {
       final tmpDir = Directory.systemTemp.createTempSync('orbis_stage_test_');
       addTearDown(() => tmpDir.deleteSync(recursive: true));
 
@@ -183,9 +188,9 @@ void main() {
         fileType: FileType.text,
       );
 
-      expect(NativeFileBridge.isStagedFileFresh(file, sameEntry), isTrue);
+      expect(await NativeFileBridge.isStagedFileFresh(file, sameEntry), isTrue);
       expect(
-        NativeFileBridge.isStagedFileFresh(file, updatedSameSizeEntry),
+        await NativeFileBridge.isStagedFileFresh(file, updatedSameSizeEntry),
         isFalse,
       );
     });
@@ -235,9 +240,12 @@ void main() {
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
             secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            cacheDirectoryOpsProvider.overrideWithValue(
+              const MemoryCacheDirectoryOps(),
+            ),
             libraryStorageProvider.overrideWithValue(storage),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
           ],
         );
@@ -260,7 +268,7 @@ void main() {
               theme: AppTheme.light(),
               home: Scaffold(
                 body: MobileLibraryTab(
-                  strings: const AppStrings(AppLanguage.zh),
+                  strings: l10nForLocale(const Locale('zh')),
                   onJumpToFilesTab: () {},
                   onOpenEntry: (_, _) {},
                 ),
@@ -309,11 +317,14 @@ void main() {
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
             secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            cacheDirectoryOpsProvider.overrideWithValue(
+              const MemoryCacheDirectoryOps(),
+            ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
             nativeAndroidTvProvider.overrideWithValue(true),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
           ],
         );
@@ -411,11 +422,14 @@ void main() {
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
             secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            cacheDirectoryOpsProvider.overrideWithValue(
+              const MemoryCacheDirectoryOps(),
+            ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
             nativeAndroidTvProvider.overrideWithValue(true),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
           ],
         );
@@ -531,11 +545,14 @@ void main() {
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
             secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            cacheDirectoryOpsProvider.overrideWithValue(
+              const MemoryCacheDirectoryOps(),
+            ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             libraryStorageProvider.overrideWithValue(storage),
             nativeAndroidTvProvider.overrideWithValue(true),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
           ],
         );
@@ -619,11 +636,14 @@ void main() {
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
             secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            cacheDirectoryOpsProvider.overrideWithValue(
+              const MemoryCacheDirectoryOps(),
+            ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
             nativeAndroidTvProvider.overrideWithValue(true),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
           ],
         );
@@ -741,11 +761,14 @@ void main() {
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
             secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            cacheDirectoryOpsProvider.overrideWithValue(
+              const MemoryCacheDirectoryOps(),
+            ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
             nativeAndroidTvProvider.overrideWithValue(true),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
           ],
         );
@@ -991,7 +1014,7 @@ void main() {
           FolderPasswordDialog.show(
             ctx,
             path: '/Private',
-            strings: const AppStrings(AppLanguage.zh),
+            strings: l10nForLocale(const Locale('zh')),
           ).then((v) => unlockedPwd = v),
         );
         await tester.pumpAndSettle();
@@ -1094,6 +1117,9 @@ void main() {
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
             secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            cacheDirectoryOpsProvider.overrideWithValue(
+              const MemoryCacheDirectoryOps(),
+            ),
             settingsStorageProvider.overrideWithValue(settingsStorage),
             nativeAndroidTvProvider.overrideWithValue(true),
             formFactorOverrideProvider.overrideWithValue(AppFormFactor.tv),
@@ -1343,8 +1369,8 @@ void main() {
                 MemorySettingsStorage(),
               ),
               libraryStorageProvider.overrideWithValue(libraryStorage),
-              appStringsProvider.overrideWithValue(
-                const AppStrings(AppLanguage.zh),
+              appLocalizationsProvider.overrideWithValue(
+                l10nForLocale(const Locale('zh')),
               ),
             ],
           );
@@ -1565,8 +1591,8 @@ void main() {
                 MemorySettingsStorage(),
               ),
               libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
-              appStringsProvider.overrideWithValue(
-                const AppStrings(AppLanguage.zh),
+              appLocalizationsProvider.overrideWithValue(
+                l10nForLocale(const Locale('zh')),
               ),
             ],
           );
@@ -1621,8 +1647,8 @@ void main() {
                 MemorySettingsStorage(),
               ),
               libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
-              appStringsProvider.overrideWithValue(
-                const AppStrings(AppLanguage.zh),
+              appLocalizationsProvider.overrideWithValue(
+                l10nForLocale(const Locale('zh')),
               ),
             ],
           );
@@ -1676,8 +1702,8 @@ void main() {
               ),
               libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
               nativeAndroidTvProvider.overrideWithValue(true),
-              appStringsProvider.overrideWithValue(
-                const AppStrings(AppLanguage.zh),
+              appLocalizationsProvider.overrideWithValue(
+                l10nForLocale(const Locale('zh')),
               ),
               playerBackendFactoryProvider.overrideWithValue(() => backend),
             ],
@@ -1765,6 +1791,7 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             allFilesPermissionProvider.overrideWith(() => permNotifier),
           ],
         );

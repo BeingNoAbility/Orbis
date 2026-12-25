@@ -342,15 +342,15 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
         }
       }
       if (!mounted) return;
-      final zh = ref.read(appStringsProvider).isZh;
+      final l10n = ref.read(appLocalizationsProvider);
       _updateState(() {
         _proxyUrl = url;
         _switchingEngine = false;
       });
       _showHud(
         nextUseMedia3
-            ? (AppStrings.l10nFor(zh).switchedToMedia3HwEngine)
-            : (AppStrings.l10nFor(zh).switchedToLibmpvSubtitleEngine),
+            ? l10n.switchedToMedia3HwEngine
+            : l10n.switchedToLibmpvSubtitleEngine,
       );
       _scheduleAutoHide();
     } catch (error) {
@@ -379,7 +379,7 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
     } else {
       await WindowControlBridge.setFullscreen(enabled: next);
     }
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     _showHud(next ? strings.fullscreen : strings.exitFullscreen);
   }
 
@@ -387,7 +387,7 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
       _updateState(() {
-        _error = ref.read(appStringsProvider).l10n.noServerSelectedError;
+        _error = ref.read(appLocalizationsProvider).noServerSelectedError;
         _loading = false;
       });
       return;
@@ -611,12 +611,12 @@ extension _MediaPlayerEngine on _MediaPlayerPageState {
       _updateState(() => _activeSidecarPath = candidate.entry.path);
       if (!silent) {
         _showHud(
-          '${ref.read(appStringsProvider).subtitles}: ${candidate.entry.name}',
+          '${ref.read(appLocalizationsProvider).subtitles}: ${candidate.entry.name}',
         );
       }
     } catch (_) {
       if (!silent && mounted && epoch == _mediaEpoch) {
-        _showHud(ref.read(appStringsProvider).l10n.failedToLoadSubtitle);
+        _showHud(ref.read(appLocalizationsProvider).failedToLoadSubtitle);
       }
     }
   }

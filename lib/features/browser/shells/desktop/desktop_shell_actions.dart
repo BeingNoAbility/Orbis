@@ -74,7 +74,7 @@ extension _DesktopShellActions on _DesktopShellState {
     final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
     final browserNotifier = ref.read(browserProvider.notifier);
     final messenger = ScaffoldMessenger.maybeOf(context);
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final confirmed = await confirmDeleteEntries(
       context: context,
       strings: strings,
@@ -253,11 +253,11 @@ extension _DesktopShellActions on _DesktopShellState {
       _clearSelection();
     }
     if (!context.mounted) return;
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
       _showTransferOutcomeSnackBar(
         context,
-        message: strings.l10n.conflictAllSkipped(outcome.skippedCount),
+        message: strings.conflictAllSkipped(outcome.skippedCount),
       );
       return;
     }
@@ -265,10 +265,10 @@ extension _DesktopShellActions on _DesktopShellState {
       _showTransferOutcomeSnackBar(
         context,
         message: outcome.queuedTasks > 0
-            ? strings.l10n.queuedFileSForTransfer(outcome.queuedTasks)
+            ? strings.queuedFileSForTransfer(outcome.queuedTasks)
             : isMove
-            ? strings.l10n.movedItemSHere(outcome.executedCount)
-            : strings.l10n.copiedItemSHere(outcome.executedCount),
+            ? strings.movedItemSHere(outcome.executedCount)
+            : strings.copiedItemSHere(outcome.executedCount),
         undoAction: undoAction,
       );
     }
@@ -329,11 +329,11 @@ extension _DesktopShellActions on _DesktopShellState {
       _clearSelection();
     }
     if (!context.mounted) return;
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
       _showTransferOutcomeSnackBar(
         context,
-        message: strings.l10n.conflictAllSkipped(outcome.skippedCount),
+        message: strings.conflictAllSkipped(outcome.skippedCount),
       );
       return;
     }
@@ -341,7 +341,7 @@ extension _DesktopShellActions on _DesktopShellState {
       final servers =
           ref.read(serverListProvider).value ?? const <ServerConfig>[];
       final dstName = dstServerId == kLocalServerId
-          ? strings.l10n.localStorage
+          ? strings.localStorage
           : servers
                     .where((s) => s.id == dstServerId)
                     .map((s) => s.name)
@@ -350,14 +350,10 @@ extension _DesktopShellActions on _DesktopShellState {
       _showTransferOutcomeSnackBar(
         context,
         message: outcome.queuedTasks > 0
-            ? strings.l10n.queuedTransferS(outcome.queuedTasks, dstName)
+            ? strings.queuedTransferS(outcome.queuedTasks, dstName)
             : isMove
-            ? strings.l10n.movedItemSTo(outcome.executedCount, dstName, dstDir)
-            : strings.l10n.copiedItemSTo(
-                outcome.executedCount,
-                dstName,
-                dstDir,
-              ),
+            ? strings.movedItemSTo(outcome.executedCount, dstName, dstDir)
+            : strings.copiedItemSTo(outcome.executedCount, dstName, dstDir),
         undoAction: undoAction,
       );
     }
@@ -378,14 +374,14 @@ extension _DesktopShellActions on _DesktopShellState {
           entries: targets,
           isCut: isCut,
         );
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             isCut
-                ? (strings.l10n.cutItemSPressCtrl(targets.length))
-                : (strings.l10n.copiedItemSPressCtrl(targets.length)),
+                ? (strings.cutItemSPressCtrl(targets.length))
+                : (strings.copiedItemSPressCtrl(targets.length)),
           ),
         ),
       );
@@ -427,15 +423,15 @@ extension _DesktopShellActions on _DesktopShellState {
               outcome: outcome,
             );
             if (outcome.hasError || !context.mounted) return;
-            final strings = ref.read(appStringsProvider);
+            final strings = ref.read(appLocalizationsProvider);
             final crossSite = srcServerId != dstServerId;
             _showTransferOutcomeSnackBar(
               context,
               message: crossSite || outcome.queuedTasks > 0
-                  ? strings.l10n.queuedItemSForTransfer(outcome.executedCount)
+                  ? strings.queuedItemSForTransfer(outcome.executedCount)
                   : isMove
-                  ? strings.l10n.movedItemSHere(outcome.executedCount)
-                  : strings.l10n.copiedItemSHere(outcome.executedCount),
+                  ? strings.movedItemSHere(outcome.executedCount)
+                  : strings.copiedItemSHere(outcome.executedCount),
               undoAction: undoAction,
             );
           },
@@ -454,7 +450,7 @@ extension _DesktopShellActions on _DesktopShellState {
         .path;
     if (srcSid == null || splitServerId == null || targets.isEmpty) return;
     final state = ref.read(browserProvider);
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final grouped = BrowserEntryActions.groupEntriesByParentDir(
       targets,
       fallbackDir: state.path,
@@ -505,17 +501,17 @@ extension _DesktopShellActions on _DesktopShellState {
     if (executedCount == 0 && skippedCount > 0) {
       _showTransferOutcomeSnackBar(
         context,
-        message: strings.l10n.conflictAllSkipped(skippedCount),
+        message: strings.conflictAllSkipped(skippedCount),
       );
       return;
     }
     _showTransferOutcomeSnackBar(
       context,
       message: queuedTasks > 0
-          ? strings.l10n.queuedFileSForTransfer(queuedTasks)
+          ? strings.queuedFileSForTransfer(queuedTasks)
           : isMove
-          ? strings.l10n.movedItemSToRight(executedCount)
-          : strings.l10n.copiedItemSToRight(executedCount),
+          ? strings.movedItemSToRight(executedCount)
+          : strings.copiedItemSToRight(executedCount),
       undoAction: undoAction,
     );
   }
@@ -564,20 +560,20 @@ extension _DesktopShellActions on _DesktopShellState {
       return false;
     }
     if (context.mounted) {
-      final s = ref.read(appStringsProvider);
+      final s = ref.read(appLocalizationsProvider);
       if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
         _showTransferOutcomeSnackBar(
           context,
-          message: s.l10n.conflictAllSkipped(outcome.skippedCount),
+          message: s.conflictAllSkipped(outcome.skippedCount),
         );
       } else if (outcome.executedCount > 0) {
         _showTransferOutcomeSnackBar(
           context,
           message: outcome.queuedTasks > 0
-              ? s.l10n.queuedFileSForTransfer(outcome.queuedTasks)
+              ? s.queuedFileSForTransfer(outcome.queuedTasks)
               : isMove
-              ? s.l10n.movedItemSHere(outcome.executedCount)
-              : s.l10n.copiedItemSHere(outcome.executedCount),
+              ? s.movedItemSHere(outcome.executedCount)
+              : s.copiedItemSHere(outcome.executedCount),
           undoAction: undoAction,
         );
       }
@@ -624,21 +620,18 @@ extension _DesktopShellActions on _DesktopShellState {
               outcome: outcome,
             );
             if (outcome.hasError || !context.mounted) return;
-            final strings = ref.read(appStringsProvider);
+            final strings = ref.read(appLocalizationsProvider);
             _showTransferOutcomeSnackBar(
               context,
               message: outcome.queuedTasks > 0
-                  ? strings.l10n.queuedTransferS(
-                      outcome.queuedTasks,
-                      dstServerName,
-                    )
+                  ? strings.queuedTransferS(outcome.queuedTasks, dstServerName)
                   : isMove
-                  ? strings.l10n.movedItemSTo(
+                  ? strings.movedItemSTo(
                       outcome.executedCount,
                       dstServerName,
                       dstDir,
                     )
-                  : strings.l10n.copiedItemSTo(
+                  : strings.copiedItemSTo(
                       outcome.executedCount,
                       dstServerName,
                       dstDir,
@@ -650,15 +643,15 @@ extension _DesktopShellActions on _DesktopShellState {
   }
 
   Future<void> _promptCustomSpeedLimit(BuildContext context) async {
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final currentMb = _speedLimitBps > 0
         ? (_speedLimitBps / (1024 * 1024)).toStringAsFixed(1)
         : '';
     final raw = await showOrbisTextDialog(
       context: context,
       strings: strings,
-      title: strings.l10n.customTransferSpeedLimit,
-      label: strings.l10n.limitInMbS0,
+      title: strings.customTransferSpeedLimit,
+      label: strings.limitInMbS0,
       initial: currentMb,
     );
     if (raw == null) return;
@@ -687,16 +680,14 @@ extension _DesktopShellActions on _DesktopShellState {
   ) async {
     final serverId = ref.read(activeServerIdProvider);
     if (serverId == null) return;
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final url = await ref
         .read(coreRepositoryProvider)
         .resolvePlaybackUrl(serverId: serverId, path: entry.path);
     await Clipboard.setData(ClipboardData(text: url));
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(strings.l10n.copiedLocalProxyStreamUrl(entry.name)),
-      ),
+      SnackBar(content: Text(strings.copiedLocalProxyStreamUrl(entry.name))),
     );
   }
 
@@ -739,10 +730,10 @@ extension _DesktopShellActions on _DesktopShellState {
         folderName: created.folderName,
       );
       if (context.mounted) {
-        final strings = ref.read(appStringsProvider);
+        final strings = ref.read(appLocalizationsProvider);
         _showTransferOutcomeSnackBar(
           context,
-          message: strings.l10n.createdFolderToast(created.folderName),
+          message: strings.createdFolderToast(created.folderName),
           undoAction: action,
         );
       }
@@ -769,10 +760,10 @@ extension _DesktopShellActions on _DesktopShellState {
       newName: renamed.newName,
     );
     if (context.mounted) {
-      final strings = ref.read(appStringsProvider);
+      final strings = ref.read(appLocalizationsProvider);
       _showTransferOutcomeSnackBar(
         context,
-        message: strings.l10n.renamedItemToast(renamed.newName),
+        message: strings.renamedItemToast(renamed.newName),
         undoAction: action,
       );
     }

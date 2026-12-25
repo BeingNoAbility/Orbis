@@ -128,7 +128,10 @@ void main() {
 
       final repo = FakeCoreRepository();
       final container = ProviderContainer(
-        overrides: [coreRepositoryProvider.overrideWithValue(repo)],
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        ],
       );
       addTearDown(container.dispose);
       container.read(activeServerIdProvider.notifier).select('srv-openlist');

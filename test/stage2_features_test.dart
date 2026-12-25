@@ -15,6 +15,8 @@ import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
 
+import 'package:orbis/features/preview/player_providers.dart';
+
 void main() {
   test('ServerListNotifier syncs passwords with OS Keychain SecretStore on save and remove', () async {
     final repo = FakeCoreRepository();
@@ -86,7 +88,10 @@ void main() {
 
     final repo = FakeCoreRepository();
     final container = ProviderContainer(
-      overrides: [coreRepositoryProvider.overrideWithValue(repo)],
+      overrides: [
+        coreRepositoryProvider.overrideWithValue(repo),
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
+      ],
     );
     addTearDown(container.dispose);
     container.read(activeServerIdProvider.notifier).select('srv-openlist');
@@ -183,11 +188,11 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
-        find.text('OS Keychain (Test Vault)'),
+        find.text('OS Keychain (Hardware-backed)'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('OS Keychain (Test Vault)'), findsOneWidget);
+      expect(find.text('OS Keychain (Hardware-backed)'), findsOneWidget);
       // Android unified onto Media3 + NextLib: dual-engine selector is retired.
       expect(find.text('Player Engine'), findsNothing);
       await tester.scrollUntilVisible(

@@ -1,6 +1,9 @@
 import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/theme/orbis_palettes.dart';
+
+export 'package:orbis/core/theme/orbis_palettes.dart';
 
 /// Orbis design system:
 /// - Desktop & Mobile (2B Modern Frosted / Fluent Mica):
@@ -13,13 +16,13 @@ import 'package:material_ui/material_ui.dart';
 ///   (zero `BackdropFilter`, zero heavy blur shadows) for locked 60fps on ARM TV boxes.
 abstract final class AppTheme {
   /// Primary Fluent azure-blue seed colour.
-  static const Color seed = Color(0xFF137CF5);
+  static const Color seed = OrbisPalettes.brandSeed;
 
   /// Secondary teal accent for active transfers and progress indicators.
-  static const Color accent = Color(0xFF0EA5E9);
+  static const Color accent = OrbisPalettes.brandAccent;
 
   /// High-visibility focus ring colour for 10-foot TV UI.
-  static const Color focusRing = Color(0xFF38BDF8);
+  static const Color focusRing = OrbisPalettes.focusRingDark;
 
   /// Unified Orbis brand emblem shared across Desktop, Mobile, and TV.
   static Widget brandLogo({double size = 32}) {
@@ -41,9 +44,6 @@ abstract final class AppTheme {
   static const double desktopRowHeight = 48;
 
   /// Unified CJK/Latin font fallback chain shared across all component themes.
-  /// Latin uses bundled variable `OrbisRounded` (Nunito); CJK falls back to
-  /// native OS multi-weight sans-serif fonts (restoring authentic Bold/Medium/
-  /// Regular visual hierarchy while saving ~6.3 MB APK & ~7.7 MB font mmap).
   static const List<String> roundedFontFallback = <String>[
     'PingFang SC',
     'HarmonyOS Sans SC',
@@ -66,13 +66,13 @@ abstract final class AppTheme {
   static const double radiusXl = 18;
 
   /// TV cinema deep stage background.
-  static const Color tvCanvas = Color(0xFF080C14);
+  static const Color tvCanvas = TvPalette.canvas;
 
   /// TV cinema card surface.
-  static const Color tvCard = Color(0xFF131A27);
+  static const Color tvCard = TvPalette.card;
 
   /// TV cinema focused card surface.
-  static const Color tvCardFocused = Color(0xFF1B2940);
+  static const Color tvCardFocused = TvPalette.cardFocused;
 
   /// Static Mica ambient mesh backdrop (painted once inside a RepaintBoundary).
   static Widget micaBackdrop(BuildContext context, {required Widget child}) {
@@ -87,22 +87,13 @@ abstract final class AppTheme {
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: isDark
-                    ? const <Color>[
-                        Color(0xFF0B1324),
-                        Color(0xFF0E1B2A),
-                        Color(0xFF15172B),
-                      ]
-                    : const <Color>[
-                        Color(0xFFD6E6FA),
-                        Color(0xFFE3F2F1),
-                        Color(0xFFECE8FA),
-                      ],
+                    ? MicaPalette.darkGradient
+                    : MicaPalette.lightGradient,
               ),
             ),
             child: Stack(
               fit: StackFit.expand,
               children: [
-                // Subtle ambient glow blobs to make frosted-glass refraction visible.
                 Positioned(
                   top: -120,
                   left: -80,
@@ -114,11 +105,15 @@ abstract final class AppTheme {
                       gradient: RadialGradient(
                         colors: isDark
                             ? <Color>[
-                                const Color(0xFF2563EB).withValues(alpha: 0.24),
+                                MicaPalette.darkBlobPrimary.withValues(
+                                  alpha: 0.24,
+                                ),
                                 Colors.transparent,
                               ]
                             : <Color>[
-                                const Color(0xFF60A5FA).withValues(alpha: 0.34),
+                                MicaPalette.lightBlobPrimary.withValues(
+                                  alpha: 0.34,
+                                ),
                                 Colors.transparent,
                               ],
                       ),
@@ -136,11 +131,11 @@ abstract final class AppTheme {
                       gradient: RadialGradient(
                         colors: isDark
                             ? <Color>[
-                                const Color(0xFF14B8A6).withValues(alpha: 0.2),
+                                OrbisPalettes.tealAccent.withValues(alpha: 0.2),
                                 Colors.transparent,
                               ]
                             : <Color>[
-                                const Color(0xFF2DD4BF).withValues(alpha: 0.28),
+                                OrbisPalettes.tealLight.withValues(alpha: 0.28),
                                 Colors.transparent,
                               ],
                       ),
@@ -157,11 +152,6 @@ abstract final class AppTheme {
   }
 
   /// Floating frosted-glass shell panel.
-  ///
-  /// Static outer Desktop Mica panes pass `enableBlur: false` (since [micaBackdrop]
-  /// is already a smooth ambient mesh, skipping 4 full-window GPU `saveLayer`
-  /// passes with visually identical translucent depth), while floating popups,
-  /// context menus, and dialogs keep `enableBlur: true` over real content.
   static Widget frostedPanel(
     BuildContext context, {
     required Widget child,
@@ -174,15 +164,15 @@ abstract final class AppTheme {
     final fill = enableBlur
         ? (isDark
               ? (elevated
-                    ? const Color(0xFF182232).withValues(alpha: 0.78)
-                    : const Color(0xFF141C29).withValues(alpha: 0.72))
+                    ? MicaPalette.darkPanelElevated.withValues(alpha: 0.78)
+                    : MicaPalette.darkPanelBase.withValues(alpha: 0.72))
               : (elevated
                     ? Colors.white.withValues(alpha: 0.80)
                     : Colors.white.withValues(alpha: 0.68)))
         : (isDark
               ? (elevated
-                    ? const Color(0xFF182232).withValues(alpha: 0.88)
-                    : const Color(0xFF141C29).withValues(alpha: 0.82))
+                    ? MicaPalette.darkPanelElevated.withValues(alpha: 0.88)
+                    : MicaPalette.darkPanelBase.withValues(alpha: 0.82))
               : (elevated
                     ? Colors.white.withValues(alpha: 0.88)
                     : Colors.white.withValues(alpha: 0.78)));
@@ -206,7 +196,7 @@ abstract final class AppTheme {
           BoxShadow(
             color: isDark
                 ? Colors.black.withValues(alpha: 0.36)
-                : const Color(0xFF1E3A5F).withValues(alpha: 0.08),
+                : MicaPalette.lightShadowTint.withValues(alpha: 0.08),
             blurRadius: 18,
             offset: const Offset(0, 6),
           ),
@@ -225,9 +215,6 @@ abstract final class AppTheme {
   }
 
   /// Dark obsidian frosted-glass chrome for media/image cinema overlays.
-  ///
-  /// Uses a single-pass blur on floating control bars (never on video frames)
-  /// so the player feels seamlessly unified with Orbis's 2B Modern Frosted aesthetic.
   static Widget cinemaGlass({
     required Widget child,
     double borderRadius = radiusLg,
@@ -237,7 +224,7 @@ abstract final class AppTheme {
   }) {
     final surface = DecoratedBox(
       decoration: BoxDecoration(
-        color: const Color(0xFF0C1322).withValues(alpha: 0.78),
+        color: CinemaPalette.backdrop.withValues(alpha: 0.78),
         borderRadius: BorderRadius.circular(borderRadius),
         border: Border.all(
           color: Colors.white.withValues(alpha: 0.14),
@@ -269,9 +256,6 @@ abstract final class AppTheme {
   }
 
   /// Translucent Fluent toolbar / status bar tint.
-  ///
-  /// Uses a dark obsidian RGB base in Dark Mode (never white RGB with low alpha)
-  /// so dialogs and panes can adjust opacity without accidentally turning white.
   static Color chromeSurface(
     BuildContext context, {
     double lightAlpha = 0.52,
@@ -279,7 +263,7 @@ abstract final class AppTheme {
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return isDark
-        ? const Color(0xFF0E1624).withValues(alpha: darkAlpha)
+        ? MicaPalette.darkChromeSurface.withValues(alpha: darkAlpha)
         : Colors.white.withValues(alpha: lightAlpha);
   }
 
@@ -287,7 +271,7 @@ abstract final class AppTheme {
   static Color panelSurface(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return isDark
-        ? const Color(0xFF1C2636).withValues(alpha: 0.86)
+        ? MicaPalette.darkInnerCard.withValues(alpha: 0.86)
         : Colors.white.withValues(alpha: 0.82);
   }
 
@@ -296,14 +280,13 @@ abstract final class AppTheme {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return isDark
         ? Colors.white.withValues(alpha: 0.10)
-        : const Color(0xFF0F172A).withValues(alpha: 0.08);
+        : MicaPalette.lightInkDark.withValues(alpha: 0.08);
   }
 
-  /// High-contrast keyboard focus outline colour (WCAG 2.1 AA >= 3:1 UI border:
-  /// `#0B5ED7` 6.10:1 on light frosted white, `#38BDF8` 8.06:1 on dark `#182232`).
+  /// High-contrast keyboard focus outline colour (WCAG 2.1 AA >= 3:1 UI border).
   static Color focusBorder(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return isDark ? focusRing : const Color(0xFF0B5ED7);
+    return isDark ? focusRing : OrbisPalettes.focusRingLight;
   }
 
   static final ThemeData _lightTheme = _build(Brightness.light);
@@ -315,37 +298,28 @@ abstract final class AppTheme {
   /// Dark theme (Fluent Obsidian Frosted Dark).
   static ThemeData dark() => _darkTheme;
 
-  static ThemeData _build(Brightness brightness) {
+  static ColorScheme _buildColorScheme(Brightness brightness) {
     final baseScheme = ColorScheme.fromSeed(
       seedColor: seed,
       brightness: brightness,
       secondary: accent,
     );
-    final isDark = brightness == Brightness.dark;
-    // WCAG 2.1 AA contrast calibration: ensure >=4.5:1 text & >=3:1 border contrast
-    // on both frosted light and dark surfaces.
-    final scheme = isDark
-        ? baseScheme.copyWith(
-            onSurfaceVariant: const Color(0xFFB8C4D4),
-            outline: const Color(0xFF8B9BB2),
-          )
-        : baseScheme.copyWith(
-            primary: const Color(0xFF0B5ED7),
-            secondary: const Color(0xFF0369A1),
-            onSecondary: Colors.white,
-            onSurfaceVariant: const Color(0xFF475569),
-            outline: const Color(0xFF64748B),
-          );
-    final base = ThemeData(
-      useMaterial3: true,
-      colorScheme: scheme,
-      brightness: brightness,
-      visualDensity: VisualDensity.standard,
-      splashFactory: InkSparkle.splashFactory,
-      fontFamily: 'OrbisRounded',
-      fontFamilyFallback: roundedFontFallback,
+    if (brightness == Brightness.dark) {
+      return baseScheme.copyWith(
+        onSurfaceVariant: MicaPalette.darkOnSurfaceVariant,
+        outline: MicaPalette.darkOutline,
+      );
+    }
+    return baseScheme.copyWith(
+      primary: OrbisPalettes.focusRingLight,
+      secondary: OrbisPalettes.infoLight,
+      onSecondary: Colors.white,
+      onSurfaceVariant: MicaPalette.lightOnSurfaceVariant,
+      outline: MicaPalette.lightOutline,
     );
-    final baseText = base.textTheme;
+  }
+
+  static TextTheme _buildTextTheme(TextTheme baseText) {
     TextStyle? bump(
       TextStyle? style, {
       required double size,
@@ -360,7 +334,7 @@ abstract final class AppTheme {
       fontWeight: weight,
       letterSpacing: letterSpacing,
     );
-    final roundedTextTheme = baseText.copyWith(
+    return baseText.copyWith(
       headlineMedium: bump(
         baseText.headlineMedium,
         size: 30,
@@ -408,25 +382,106 @@ abstract final class AppTheme {
       ),
       labelSmall: bump(baseText.labelSmall, size: 13, height: 1.28),
     );
+  }
+
+  static SnackBarThemeData _buildSnackBarTheme(
+    bool isDark,
+    TextTheme roundedTextTheme,
+  ) {
+    if (isDark) {
+      return SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFF192438),
+        contentTextStyle: roundedTextTheme.bodyMedium?.copyWith(
+          color: Colors.white,
+          fontWeight: FontWeight.w600,
+        ),
+        actionTextColor: focusRing,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radiusLg),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
+        ),
+        elevation: 8,
+      );
+    }
+    return SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: MicaPalette.lightPopupSurface,
+      contentTextStyle: roundedTextTheme.bodyMedium?.copyWith(
+        color: MicaPalette.lightInkDark,
+        fontWeight: FontWeight.w600,
+      ),
+      actionTextColor: OrbisPalettes.focusRingLight,
+      disabledActionTextColor: MicaPalette.lightOutline,
+      closeIconColor: MicaPalette.lightOnSurfaceVariant,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(radiusLg),
+        side: BorderSide(
+          color: MicaPalette.lightInkDark.withValues(alpha: 0.10),
+        ),
+      ),
+      elevation: 8,
+    );
+  }
+
+  static InputDecorationTheme _buildInputTheme(
+    bool isDark,
+    ColorScheme scheme,
+  ) {
+    return InputDecorationTheme(
+      isDense: true,
+      filled: true,
+      fillColor: isDark
+          ? Colors.white.withValues(alpha: 0.07)
+          : Colors.white.withValues(alpha: 0.78),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(radiusMd)),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(radiusMd),
+        borderSide: BorderSide(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.38)
+              : const Color(0xFF64748B),
+        ),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(radiusMd),
+        borderSide: BorderSide(color: scheme.primary, width: 2),
+      ),
+    );
+  }
+
+  static ThemeData _build(Brightness brightness) {
+    final isDark = brightness == Brightness.dark;
+    final scheme = _buildColorScheme(brightness);
+    final base = ThemeData(
+      useMaterial3: true,
+      colorScheme: scheme,
+      brightness: brightness,
+      visualDensity: VisualDensity.standard,
+      splashFactory: InkSparkle.splashFactory,
+      fontFamily: 'OrbisRounded',
+      fontFamilyFallback: roundedFontFallback,
+    );
+    final roundedTextTheme = _buildTextTheme(base.textTheme);
     return base.copyWith(
       textTheme: roundedTextTheme,
       primaryTextTheme: roundedTextTheme,
       scaffoldBackgroundColor: isDark
-          ? const Color(0xFF0C1322)
-          : const Color(0xFFE6EEF9),
+          ? CinemaPalette.backdrop
+          : MicaPalette.lightScaffoldBg,
       dividerTheme: DividerThemeData(
         space: 1,
         thickness: 1,
         color: isDark
             ? Colors.white.withValues(alpha: 0.09)
-            : const Color(0xFF0F172A).withValues(alpha: 0.07),
+            : MicaPalette.lightInkDark.withValues(alpha: 0.07),
       ),
       appBarTheme: AppBarTheme(
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
         backgroundColor: isDark
-            ? const Color(0xFF141C29).withValues(alpha: 0.88)
+            ? MicaPalette.darkPanelBase.withValues(alpha: 0.88)
             : Colors.white.withValues(alpha: 0.78),
         foregroundColor: scheme.onSurface,
         titleTextStyle: roundedTextTheme.titleMedium?.copyWith(
@@ -448,28 +503,7 @@ abstract final class AppTheme {
           color: scheme.onSurfaceVariant,
         ),
       ),
-      inputDecorationTheme: InputDecorationTheme(
-        isDense: true,
-        filled: true,
-        fillColor: isDark
-            ? Colors.white.withValues(alpha: 0.07)
-            : Colors.white.withValues(alpha: 0.78),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(radiusMd),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(radiusMd),
-          borderSide: BorderSide(
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.38)
-                : const Color(0xFF64748B),
-          ),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(radiusMd),
-          borderSide: BorderSide(color: scheme.primary, width: 2),
-        ),
-      ),
+      inputDecorationTheme: _buildInputTheme(isDark, scheme),
       cardTheme: CardThemeData(
         elevation: 0,
         margin: EdgeInsets.zero,
@@ -497,7 +531,7 @@ abstract final class AppTheme {
         height: 62,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         backgroundColor: isDark
-            ? const Color(0xFF141C29).withValues(alpha: 0.92)
+            ? MicaPalette.darkPanelBase.withValues(alpha: 0.92)
             : Colors.white.withValues(alpha: 0.86),
         indicatorColor: scheme.primary.withValues(alpha: isDark ? 0.24 : 0.14),
       ),
@@ -507,11 +541,11 @@ abstract final class AppTheme {
       ),
       focusColor: isDark
           ? focusRing.withValues(alpha: 0.20)
-          : const Color(0xFF0B5ED7).withValues(alpha: 0.16),
+          : OrbisPalettes.focusRingLight.withValues(alpha: 0.16),
       popupMenuTheme: PopupMenuThemeData(
         color: isDark
-            ? const Color(0xFF172133).withValues(alpha: 0.95)
-            : const Color(0xFFFAFCFF).withValues(alpha: 0.96),
+            ? MicaPalette.darkPopupSurface.withValues(alpha: 0.95)
+            : MicaPalette.lightPopupSurface.withValues(alpha: 0.96),
         elevation: 8,
         shadowColor: Colors.black.withValues(alpha: isDark ? 0.45 : 0.14),
         shape: RoundedRectangleBorder(
@@ -519,43 +553,11 @@ abstract final class AppTheme {
           side: BorderSide(
             color: isDark
                 ? Colors.white.withValues(alpha: 0.14)
-                : const Color(0xFF0F172A).withValues(alpha: 0.09),
+                : MicaPalette.lightInkDark.withValues(alpha: 0.09),
           ),
         ),
       ),
-      snackBarTheme: isDark
-          ? SnackBarThemeData(
-              behavior: SnackBarBehavior.floating,
-              backgroundColor: const Color(0xFF192438),
-              contentTextStyle: roundedTextTheme.bodyMedium?.copyWith(
-                color: Colors.white,
-                fontWeight: FontWeight.w600,
-              ),
-              actionTextColor: focusRing,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(radiusLg),
-                side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
-              ),
-              elevation: 8,
-            )
-          : SnackBarThemeData(
-              behavior: SnackBarBehavior.floating,
-              backgroundColor: const Color(0xFFFAFCFF),
-              contentTextStyle: roundedTextTheme.bodyMedium?.copyWith(
-                color: const Color(0xFF0F172A),
-                fontWeight: FontWeight.w600,
-              ),
-              actionTextColor: const Color(0xFF0B5ED7),
-              disabledActionTextColor: const Color(0xFF64748B),
-              closeIconColor: const Color(0xFF475569),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(radiusLg),
-                side: BorderSide(
-                  color: const Color(0xFF0F172A).withValues(alpha: 0.10),
-                ),
-              ),
-              elevation: 8,
-            ),
+      snackBarTheme: _buildSnackBarTheme(isDark, roundedTextTheme),
       buttonTheme: ButtonThemeData(
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radiusMd),

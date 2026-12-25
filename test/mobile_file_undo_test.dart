@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -19,6 +19,8 @@ import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+
+import 'package:orbis/core/security/secret_store.dart';
 
 FileEntry _file(
   String name, {
@@ -183,18 +185,19 @@ Future<ProviderContainer> _makeMobileContainer(
   bool isAndroid = false,
   String? selectServerId = 'srv-openlist',
   StartupLocationMode startupMode = StartupLocationMode.lastVisited,
-  AppLanguage language = AppLanguage.en,
+  Locale locale = const Locale('en'),
 }) async {
   final container = ProviderContainer(
     overrides: [
       coreRepositoryProvider.overrideWithValue(fake),
+      secretStoreProvider.overrideWithValue(MemorySecretStore()),
       isAndroidHostProvider.overrideWithValue(isAndroid),
       settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
       libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
       initialAppSettingsProvider.overrideWithValue(
         AppSettingsState(startupLocationMode: startupMode),
       ),
-      appStringsProvider.overrideWithValue(AppStrings(language)),
+      appLocalizationsProvider.overrideWithValue(l10nForLocale(locale)),
     ],
   );
   await container.read(serverListProvider.future);
@@ -435,7 +438,7 @@ void main() {
                     final clip = ref.watch(remoteClipboardProvider);
                     if (clip == null) return const SizedBox.shrink();
                     return MobileRemotePasteBar(
-                      strings: const AppStrings(AppLanguage.en),
+                      strings: l10nForLocale(const Locale('en')),
                       clip: clip,
                     );
                   },
@@ -1973,8 +1976,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),

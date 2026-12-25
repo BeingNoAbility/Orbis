@@ -16,6 +16,8 @@ import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
 
+import 'package:orbis/core/security/secret_store.dart';
+
 void main() {
   testWidgets(
     'DesktopShell supports grid toggle, inspector pane, editable breadcrumb, and speed cap',
@@ -29,6 +31,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           initialAppSettingsProvider.overrideWithValue(
             const AppSettingsState(
@@ -106,6 +109,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           initialAppSettingsProvider.overrideWithValue(
             const AppSettingsState(
@@ -150,7 +154,10 @@ void main() {
     final fake = FakeCoreRepository();
     addTearDown(fake.dispose);
     final container = ProviderContainer(
-      overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+      overrides: [
+        coreRepositoryProvider.overrideWithValue(fake),
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
+      ],
     );
     addTearDown(container.dispose);
     await container.read(serverListProvider.future);
@@ -217,6 +224,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           initialAppSettingsProvider.overrideWithValue(
             const AppSettingsState(
@@ -253,6 +261,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           initialAppSettingsProvider.overrideWithValue(
             const AppSettingsState(
@@ -322,7 +331,10 @@ void main() {
     final fake = FakeCoreRepository();
     addTearDown(fake.dispose);
     final container = ProviderContainer(
-      overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+      overrides: [
+        coreRepositoryProvider.overrideWithValue(fake),
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
+      ],
     );
     addTearDown(container.dispose);
     container.read(activeServerIdProvider.notifier).select('srv-openlist');
@@ -380,7 +392,10 @@ void main() {
     );
     addTearDown(fake.dispose);
     final container = ProviderContainer(
-      overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+      overrides: [
+        coreRepositoryProvider.overrideWithValue(fake),
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
+      ],
     );
     addTearDown(container.dispose);
     await container.read(serverListProvider.future);

@@ -1,5 +1,9 @@
-import 'package:orbis/core/l10n/app_strings.dart';
-import 'package:orbis/core/platform/local_path_boundary.dart';
+import 'dart:async';
+import 'dart:io';
+
+import 'package:orbis/core/platform/path_normalizer.dart';
+import 'package:orbis/l10n/app_localizations.dart';
+import 'package:orbis/src/rust/error.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// Extracts a concise display label for a failed target directory path
@@ -15,69 +19,131 @@ String formatFailedTargetLabel(String path) {
   return segs.isEmpty ? norm : segs.last;
 }
 
-/// Translates raw Rust FFI / network exception strings into concise, actionable
-/// end-user messages in Simplified Chinese or English.
-String formatCoreError(
-  Object error,
-  AppStrings strings, {
+/// Returns `true` when [error] is a typed [CoreFfiError] carrying [code].
+bool isCoreErrorCode(Object error, CoreErrorCode code) =>
+    error is CoreFfiError && error.code == code;
+
+/// Returns the typed [CoreErrorCode] for [error], or `null` for non-FFI errors.
+CoreErrorCode? extractCoreErrorCode(Object error) =>
+    error is CoreFfiError ? error.code : null;
+
+/// Translates a typed [CoreErrorCode] into an idiomatic localized end-user message.
+String formatCoreErrorCode(
+  CoreErrorCode code,
+  AppLocalizations l10n, {
+  String? message,
+  int? status,
+  int? retryAfterSecs,
   ServerType? serverType,
 }) {
+  final detail = (message ?? '').trim();
+  return switch (code) {
+    CoreErrorCode.permissionDenied => l10n.permissionDeniedThisAccountDoes,
+    CoreErrorCode.conflict => l10n.anItemWithTheSame,
+    CoreErrorCode.twoFactorRequired => l10n.twoFactorRequiredError,
+    CoreErrorCode.auth => l10n.authenticationFailedOrSessionExpired,
+    CoreErrorCode.passwordRequired => l10n.thisFolderIsPasswordProtected,
+    CoreErrorCode.notFound => l10n.itemNotFoundItMay,
+    CoreErrorCode.rateLimited =>
+      retryAfterSecs != null && retryAfterSecs > 0
+          ? l10n.rateLimitedRetryAfter(retryAfterSecs)
+          : l10n.rateLimitedByServerHttp,
+    CoreErrorCode.unsupported => l10n.thisOperationIsNotSupported,
+    CoreErrorCode.cancelled => l10n.operationCancelled,
+    CoreErrorCode.network =>
+      detail.toLowerCase().contains('builder error')
+          ? l10n.invalidServerUrl
+          : l10n.networkConnectionFailedOrTimed,
+    CoreErrorCode.database => l10n.databaseError,
+    CoreErrorCode.io =>
+      detail.isNotEmpty
+          ? l10n.ioError(detail)
+          : l10n.operationFailedPleaseRetry,
+    CoreErrorCode.invalidArgument =>
+      detail.isNotEmpty ? detail : l10n.invalidServerUrl,
+    CoreErrorCode.upstream => _formatUpstreamError(
+      l10n,
+      status: status,
+      detail: detail,
+      serverType: serverType,
+    ),
+  };
+}
+
+String _formatUpstreamError(
+  AppLocalizations l10n, {
+  required int? status,
+  required String detail,
+  required ServerType? serverType,
+}) {
+  if (status == 413) {
+    return l10n.uploadRejectedFileExceedsServer;
+  }
+  if (status == 524) {
+    return l10n.uploadTimedOutAtReverse;
+  }
+  if (status == 500 && serverType == ServerType.webDav) {
+    return l10n.webdavServerReturnedHttp500;
+  }
+  if (status != null && status > 0) {
+    return l10n.upstreamServerError(
+      status,
+      detail.isNotEmpty ? detail : l10n.operationFailedPleaseRetry,
+    );
+  }
+  return detail.isNotEmpty ? detail : l10n.operationFailedPleaseRetry;
+}
+
+/// Translates typed [CoreFfiError] or Dart platform/network exceptions into
+/// concise, actionable localized end-user messages.
+String formatCoreError(
+  Object error,
+  AppLocalizations l10n, {
+  ServerType? serverType,
+}) {
+  if (error is CoreFfiError) {
+    return formatCoreErrorCode(
+      error.code,
+      l10n,
+      message: error.message,
+      status: error.status,
+      retryAfterSecs: error.retryAfterSecs?.toInt(),
+      serverType: serverType,
+    );
+  }
+  if (error is TimeoutException || error is SocketException) {
+    return l10n.networkConnectionFailedOrTimed;
+  }
   var raw = error.toString().trim();
   if (raw.startsWith('Exception:')) {
     raw = raw.substring('Exception:'.length).trim();
   }
+  if (raw.isEmpty) return l10n.operationFailedPleaseRetry;
   final lower = raw.toLowerCase();
-
-  if (raw.startsWith('[PERMISSION_DENIED]') ||
-      lower.contains('permission denied') ||
-      lower.contains('refresh without permission')) {
-    return strings.l10n.permissionDeniedThisAccountDoes;
-  }
-  if (raw.startsWith('[CONFLICT]') ||
-      lower.contains('already exists') ||
-      (lower.contains('file [') && lower.contains('exists'))) {
-    return strings.l10n.anItemWithTheSame;
-  }
-  if (raw.startsWith('[TWO_FACTOR_REQUIRED]')) {
-    return strings.l10n.twoFactorRequiredError;
-  }
-  if (raw.startsWith('[AUTH]')) {
-    return strings.l10n.authenticationFailedOrSessionExpired;
-  }
-  if (raw.startsWith('[PASSWORD_REQUIRED]')) {
-    return strings.l10n.thisFolderIsPasswordProtected;
-  }
-  if (raw.startsWith('[NOT_FOUND]')) {
-    return strings.l10n.itemNotFoundItMay;
-  }
-  if (raw.startsWith('[RATE_LIMITED]') || lower.contains('http 429')) {
-    return strings.l10n.rateLimitedByServerHttp;
-  }
-  if (raw.startsWith('[UNSUPPORTED]')) {
-    return strings.l10n.thisOperationIsNotSupported;
-  }
-  if (lower.contains('413') || lower.contains('payload too large')) {
-    return strings.l10n.uploadRejectedFileExceedsServer;
-  }
-  if (lower.contains('524')) {
-    return strings.l10n.uploadTimedOutAtReverse;
-  }
-  if ((lower.contains('(500)') || lower.contains('http 500')) &&
-      serverType == ServerType.webDav) {
-    return strings.l10n.webdavServerReturnedHttp500;
-  }
-  if (raw.startsWith('[ERROR]')) {
-    raw = raw.substring('[ERROR]'.length).trim();
-  }
-  if (lower.contains('builder error') ||
-      lower.contains('relative url without a base') ||
-      lower.contains('empty host') ||
-      lower.contains('invalid url') ||
-      lower.contains('invalid port number')) {
-    return strings.l10n.invalidServerUrl;
-  }
   if (lower.contains('connection failed') || lower.contains('timed out')) {
-    return strings.l10n.networkConnectionFailedOrTimed;
+    return l10n.networkConnectionFailedOrTimed;
   }
-  return raw.isEmpty ? (strings.l10n.operationFailedPleaseRetry) : raw;
+  return raw;
+}
+
+/// Formats a persisted or live transfer failure, preferring the typed
+/// [errorCode] when present and falling back to [errorMessage].
+String formatTransferError({
+  required CoreErrorCode? errorCode,
+  required String? errorMessage,
+  required AppLocalizations l10n,
+  ServerType? serverType,
+}) {
+  if (errorCode != null) {
+    return formatCoreErrorCode(
+      errorCode,
+      l10n,
+      message: errorMessage,
+      serverType: serverType,
+    );
+  }
+  if (errorMessage != null && errorMessage.trim().isNotEmpty) {
+    return formatCoreError(errorMessage, l10n, serverType: serverType);
+  }
+  return l10n.operationFailedPleaseRetry;
 }

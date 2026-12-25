@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
@@ -24,6 +24,7 @@ import 'package:orbis/features/browser/shells/tv_shell.dart';
 import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
 import 'package:orbis/features/browser/widgets/folder_password_dialog.dart';
 import 'package:orbis/features/browser/widgets/orbis_destination_picker_dialog.dart';
+import 'package:orbis/src/rust/error.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
@@ -101,6 +102,34 @@ class _CommitNavFakeRepo extends FakeCoreRepository {
   bool failCreateFolder = false;
   String createFolderError = '[PERMISSION_DENIED] cannot create folder';
 
+  static CoreFfiError _parseFakeError(String raw) {
+    if (raw.startsWith('[PERMISSION_DENIED]')) {
+      return CoreFfiError(
+        code: CoreErrorCode.permissionDenied,
+        message: raw.substring('[PERMISSION_DENIED]'.length).trim(),
+      );
+    }
+    if (raw.startsWith('[NOT_FOUND]')) {
+      return CoreFfiError(
+        code: CoreErrorCode.notFound,
+        message: raw.substring('[NOT_FOUND]'.length).trim(),
+      );
+    }
+    if (raw.startsWith('[PASSWORD_REQUIRED]')) {
+      return CoreFfiError(
+        code: CoreErrorCode.passwordRequired,
+        message: raw.substring('[PASSWORD_REQUIRED]'.length).trim(),
+      );
+    }
+    if (raw.startsWith('[TWO_FACTOR_REQUIRED]')) {
+      return CoreFfiError(
+        code: CoreErrorCode.twoFactorRequired,
+        message: raw.substring('[TWO_FACTOR_REQUIRED]'.length).trim(),
+      );
+    }
+    return CoreFfiError(code: CoreErrorCode.network, message: raw);
+  }
+
   @override
   Future<DirPage> listDirectory({
     required String serverId,
@@ -122,21 +151,27 @@ class _CommitNavFakeRepo extends FakeCoreRepository {
       await gate.future;
     }
     if (offlineServers.contains(serverId)) {
-      throw Exception('[ERROR] connection failed: host unreachable');
+      throw const CoreFfiError(
+        code: CoreErrorCode.network,
+        message: 'connection failed: host unreachable',
+      );
     }
     if (serversRequiring2fa.contains(serverId)) {
-      throw Exception('[TWO_FACTOR_REQUIRED] 2FA code required');
+      throw const CoreFfiError(
+        code: CoreErrorCode.twoFactorRequired,
+        message: '2FA code required',
+      );
     }
     final err = listErrors[(serverId, norm)];
     if (err != null) {
-      throw Exception(err);
+      throw _parseFakeError(err);
     }
     final expectedPwd = requiredPasswords[(serverId, norm)];
     if (expectedPwd != null && !unlockedPasswords.contains((serverId, norm))) {
       if (password == expectedPwd) {
         unlockedPasswords.add((serverId, norm));
       } else {
-        throw Exception('[PASSWORD_REQUIRED] $norm');
+        throw CoreFfiError(code: CoreErrorCode.passwordRequired, message: norm);
       }
     }
     final customTree = serverTrees[serverId];
@@ -209,7 +244,7 @@ class _CommitNavFakeRepo extends FakeCoreRepository {
     required String path,
   }) async {
     if (failCreateFolder) {
-      throw Exception(createFolderError);
+      throw _parseFakeError(createFolderError);
     }
     await super.createFolder(serverId: serverId, path: path);
   }
@@ -239,6 +274,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
         ],
       );
@@ -259,7 +295,7 @@ void main() {
       expect(st.entries.length, 3);
       expect(st.pendingTargetPath, '/System Volume Information');
       expect(st.effectiveErrorPath, '/System Volume Information');
-      expect(st.errorMessage, contains('[PERMISSION_DENIED]'));
+      expect(st.error?.code, CoreErrorCode.permissionDenied);
 
       // Not-found target also keeps parent path & entries intact.
       expect(await notifier.navigateTo('/Ghost'), isFalse);
@@ -267,7 +303,7 @@ void main() {
       expect(st.path, '/');
       expect(st.entries.length, 3);
       expect(st.pendingTargetPath, '/Ghost');
-      expect(st.errorMessage, contains('[NOT_FOUND]'));
+      expect(st.error?.code, CoreErrorCode.notFound);
 
       // Enter /Movies, then refresh `/Movies/` with trailing slash -> sameDir,
       // must NOT set pendingTargetPath even when that refresh fails.
@@ -297,6 +333,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
         ],
       );
@@ -361,6 +398,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
         ],
       );
@@ -404,6 +442,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
         ],
       );
@@ -422,7 +461,7 @@ void main() {
       repo.failCreateFolder = true;
       expect(await notifier.createFolder('NewDir'), isFalse);
       final st = container.read(browserProvider);
-      expect(st.errorMessage, contains('[PERMISSION_DENIED]'));
+      expect(st.error?.code, CoreErrorCode.permissionDenied);
       expect(st.pendingTargetPath, isNull);
       expect(st.requiresPassword, isFalse);
       expect(st.requires2fa, isFalse);
@@ -473,6 +512,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
         ],
       );
@@ -504,7 +544,7 @@ void main() {
   group('2. DesktopShell commit-on-success regression tests', () {
     Future<ProviderContainer> makeDesktopContainer(
       _CommitNavFakeRepo repo, {
-      AppLanguage lang = AppLanguage.en,
+      Locale locale = const Locale('en'),
     }) async {
       final container = ProviderContainer(
         overrides: [
@@ -515,7 +555,7 @@ void main() {
           localRootsProvider.overrideWithValue(const <LocalRootEntry>[
             LocalRootEntry(name: 'C:', path: '/C:', kind: 'drive'),
           ]),
-          appStringsProvider.overrideWithValue(AppStrings(lang)),
+          appLocalizationsProvider.overrideWithValue(l10nForLocale(locale)),
         ],
       );
       await container.read(serverListProvider.future);
@@ -1123,8 +1163,8 @@ void main() {
             localRootsProvider.overrideWithValue(const <LocalRootEntry>[
               LocalRootEntry(name: 'Home', path: '/home/demo', kind: 'home'),
             ]),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -1340,8 +1380,8 @@ void main() {
             localRootsProvider.overrideWithValue(const <LocalRootEntry>[
               LocalRootEntry(name: 'Home', path: '/home/demo', kind: 'home'),
             ]),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
           ],
         );
@@ -1466,8 +1506,8 @@ void main() {
             allFilesPermissionProvider.overrideWith(
               () => _AlwaysGrantedAllFiles(),
             ),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -1604,8 +1644,8 @@ void main() {
             allFilesPermissionProvider.overrideWith(
               () => _AlwaysGrantedAllFiles(),
             ),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -1701,8 +1741,8 @@ void main() {
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
             nativeAndroidTvProvider.overrideWithValue(true),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -1806,8 +1846,8 @@ void main() {
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
             nativeAndroidTvProvider.overrideWithValue(true),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -1887,8 +1927,8 @@ void main() {
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
             nativeAndroidTvProvider.overrideWithValue(true),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
           ],
         );
@@ -1964,9 +2004,10 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             pathPermissionsProvider((serverId: 'srv-a', path: '/'))
                 .overrideWith((ref) async => defaultAccountPermissions),

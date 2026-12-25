@@ -59,7 +59,7 @@ class FavoriteItem {
   };
 
   /// Deserializes from JSON map.
-  static FavoriteItem fromJson(Map<String, dynamic> json) => FavoriteItem(
+  static FavoriteItem fromJson(Map<String, Object?> json) => FavoriteItem(
     serverId: json['serverId'] as String? ?? '',
     path: json['path'] as String? ?? '/',
     name: json['name'] as String? ?? '',
@@ -121,7 +121,7 @@ class HistoryItem {
   };
 
   /// Deserializes from JSON map.
-  static HistoryItem fromJson(Map<String, dynamic> json) => HistoryItem(
+  static HistoryItem fromJson(Map<String, Object?> json) => HistoryItem(
     serverId: json['serverId'] as String? ?? '',
     path: json['path'] as String? ?? '/',
     name: json['name'] as String? ?? '',
@@ -197,13 +197,18 @@ class LibraryState {
 
   /// Deserializes from JSON string.
   static LibraryState fromJsonString(String raw) {
-    final map = jsonDecode(raw) as Map<String, dynamic>;
-    final favs = (map['favorites'] as List<dynamic>? ?? const <dynamic>[])
-        .whereType<Map<String, dynamic>>()
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<Object?, Object?>) {
+      return const LibraryState();
+    }
+    final map = <String, Object?>{
+      for (final entry in decoded.entries)
+        if (entry.key is String) entry.key! as String: entry.value,
+    };
+    final favs = _decodeMapList(map['favorites'])
         .map(FavoriteItem.fromJson)
         .toList(growable: false);
-    final hist = (map['history'] as List<dynamic>? ?? const <dynamic>[])
-        .whereType<Map<String, dynamic>>()
+    final hist = _decodeMapList(map['history'])
         .map(HistoryItem.fromJson)
         .toList(growable: false);
     return LibraryState(
@@ -211,6 +216,18 @@ class LibraryState {
       history: hist,
       historyEnabled: map['historyEnabled'] as bool? ?? true,
     );
+  }
+
+  static Iterable<Map<String, Object?>> _decodeMapList(Object? raw) sync* {
+    if (raw is! List<Object?>) return;
+    for (final item in raw) {
+      if (item is Map<Object?, Object?>) {
+        yield <String, Object?>{
+          for (final e in item.entries)
+            if (e.key is String) e.key! as String: e.value,
+        };
+      }
+    }
   }
 }
 
@@ -298,7 +315,10 @@ class LibraryNotifier extends Notifier<LibraryState> {
     final LibraryState? loaded;
     try {
       loaded = await storage.read();
-    } catch (_) {
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('LibraryNotifier._hydrate read failed: $error');
+      }
       // Preserve disk file on unexpected storage read failure instead of
       // allowing default state to overwrite persisted favorites/history.
       return;

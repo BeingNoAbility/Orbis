@@ -229,6 +229,7 @@ void main() {
     // 7. Real Android TransferForegroundService (dataSync) + Multi-thread Rust Download
     await AndroidPlatformBridge.updateTransferNotification(
       title: 'orbis_media3_demo.mp4',
+      subtitle: '1 active · 25%',
       activeCount: 1,
       progress: 25,
     );

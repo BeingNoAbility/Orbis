@@ -13,6 +13,9 @@ import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
 
+import 'package:orbis/features/preview/player_providers.dart';
+import 'package:orbis/core/security/secret_store.dart';
+
 class _FullFakePlayerBackend implements PlayerBackend {
   final StreamController<PlaybackStatus> _controller =
       StreamController<PlaybackStatus>.broadcast();
@@ -199,6 +202,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           playerBackendFactoryProvider.overrideWithValue(() => backend),
         ],
       );

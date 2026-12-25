@@ -6,7 +6,7 @@ extension _TvShellGrid on _TvShellState {
   Widget _buildTvContentArea({
     required BuildContext context,
     required BrowserState state,
-    required AppStrings strings,
+    required AppLocalizations strings,
     required ServerConfig? activeServer,
     required LibraryState library,
     required List<FileEntry> visibleEntries,
@@ -50,15 +50,15 @@ extension _TvShellGrid on _TvShellState {
           ? Icons.lock_open_rounded
           : Icons.refresh_rounded;
       final primaryLabel = state.requires2fa
-          ? strings.l10n.verifyTwoFactorAction
+          ? strings.verifyTwoFactorAction
           : state.requiresPassword
-          ? strings.l10n.unlock
-          : strings.l10n.retry;
-      final formattedError = state.errorMessage != null
-          ? formatCoreError(state.errorMessage!, strings)
+          ? strings.unlock
+          : strings.retry;
+      final formattedError = (state.error != null || state.errorMessage != null)
+          ? formatCoreError(state.error ?? state.errorMessage!, strings)
           : state.requires2fa
-          ? strings.l10n.verifyTwoFactorAction
-          : strings.l10n.unlock;
+          ? strings.verifyTwoFactorAction
+          : strings.unlock;
 
       return Center(
         child: SingleChildScrollView(
@@ -135,8 +135,8 @@ extension _TvShellGrid on _TvShellState {
                           ? Icons.refresh_rounded
                           : Icons.arrow_upward_rounded,
                       label: (state.requires2fa || state.requiresPassword)
-                          ? strings.l10n.retry
-                          : strings.l10n.goUp,
+                          ? strings.retry
+                          : strings.goUp,
                       maxLabelWidth: 240,
                       onDirectionalKey: (e) => TvLinearFocusHelper.handleRowKey(
                         e,
@@ -192,14 +192,14 @@ extension _TvShellGrid on _TvShellState {
             const SizedBox(height: 14),
             Text(
               activeServer == null
-                  ? (strings.l10n.useScanToPairAbove)
+                  ? (strings.useScanToPairAbove)
                   : _selectedBucket != 'ALL' && state.isLoadingMore
-                  ? (strings.l10n.loadingFullDirectoryIndex)
+                  ? (strings.loadingFullDirectoryIndex)
                   : hiddenByMediaFilter
-                  ? (strings.l10n.noMediaFilesHereNon(state.entries.length))
+                  ? (strings.noMediaFilesHereNon(state.entries.length))
                   : _selectedBucket != 'ALL'
-                  ? (strings.l10n.noItemsInThisFolder(_selectedBucket))
-                  : (strings.l10n.thisFolderIsEmpty),
+                  ? (strings.noItemsInThisFolder(_selectedBucket))
+                  : (strings.thisFolderIsEmpty),
               style: const TextStyle(color: Colors.white70, fontSize: 17),
             ),
             if (activeServer == null) ...[
@@ -207,7 +207,7 @@ extension _TvShellGrid on _TvShellState {
               _TvHeaderPill(
                 focusNode: _emptyActionNode,
                 icon: Icons.qr_code_2_rounded,
-                label: strings.l10n.scanQrToAddSite,
+                label: strings.scanQrToAddSite,
                 maxLabelWidth: 360,
                 highlighted: true,
                 autofocus: true,
@@ -234,7 +234,7 @@ extension _TvShellGrid on _TvShellState {
               _TvHeaderPill(
                 focusNode: _emptyActionNode,
                 icon: Icons.folder_copy_outlined,
-                label: strings.l10n.showAllFiles,
+                label: strings.showAllFiles,
                 maxLabelWidth: 360,
                 highlighted: true,
                 autofocus: true,
@@ -268,7 +268,7 @@ extension _TvShellGrid on _TvShellState {
               _TvHeaderPill(
                 focusNode: _emptyActionNode,
                 icon: Icons.arrow_upward_rounded,
-                label: strings.l10n.goUp,
+                label: strings.goUp,
                 maxLabelWidth: 360,
                 highlighted: true,
                 autofocus: true,
@@ -362,7 +362,7 @@ extension _TvShellGrid on _TvShellState {
                       !entry.isDir && entry.fileType == FileType.video
                       ? siblingCoverPath
                       : null,
-                  isZh: strings.isZh,
+                  l10n: strings,
                   isFavorite: isFav,
                   focusNode: node,
                   onDirectionalKey: (event) {

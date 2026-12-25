@@ -4,12 +4,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/src/rust/error.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Frosted 6-digit TOTP verification dialog for OpenList 2FA accounts.
 ///
@@ -71,9 +73,9 @@ class _OpenList2faDialogState extends ConsumerState<OpenList2faDialog> {
 
   Future<void> _submit() async {
     final code = _codeController.text.replaceAll(RegExp(r'\s+'), '');
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     if (code.isEmpty) {
-      setState(() => _errorText = strings.l10n.twoFactorCodeHint);
+      setState(() => _errorText = strings.twoFactorCodeHint);
       return;
     }
     setState(() {
@@ -88,11 +90,10 @@ class _OpenList2faDialogState extends ConsumerState<OpenList2faDialog> {
       Navigator.of(context).pop(true);
     } catch (error) {
       if (!mounted) return;
-      final raw = error.toString();
       setState(() {
         _submitting = false;
-        _errorText = raw.contains('[TWO_FACTOR_REQUIRED]')
-            ? strings.l10n.twoFactorInvalidCode
+        _errorText = isCoreErrorCode(error, CoreErrorCode.twoFactorRequired)
+            ? strings.twoFactorInvalidCode
             : formatCoreError(error, strings, serverType: ServerType.openList);
       });
       // Re-focus the TV code input after error clears `_submitting` because
@@ -107,13 +108,13 @@ class _OpenList2faDialogState extends ConsumerState<OpenList2faDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final isTv =
         const bool.fromEnvironment('ORBIS_FORCE_TV') ||
         ref.watch(nativeAndroidTvProvider);
 
     if (isTv) {
-      final l10n = strings.l10n;
+      final l10n = strings;
       final actions = <FocusNode>[_tvCancelNode, _tvVerifyNode];
       return Theme(
         data: AppTheme.dark(),
@@ -417,7 +418,7 @@ class _OpenList2faDialogState extends ConsumerState<OpenList2faDialog> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    strings.l10n.twoFactorRequiredTitle,
+                    strings.twoFactorRequiredTitle,
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -427,7 +428,7 @@ class _OpenList2faDialogState extends ConsumerState<OpenList2faDialog> {
             ),
             const SizedBox(height: 12),
             Text(
-              strings.l10n.twoFactorEnterCodePrompt(widget.siteName),
+              strings.twoFactorEnterCodePrompt(widget.siteName),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
                 height: 1.45,
@@ -445,8 +446,8 @@ class _OpenList2faDialogState extends ConsumerState<OpenList2faDialog> {
                 LengthLimitingTextInputFormatter(8),
               ],
               decoration: InputDecoration(
-                labelText: strings.l10n.twoFactorCodeLabel,
-                hintText: strings.l10n.twoFactorCodeHint,
+                labelText: strings.twoFactorCodeLabel,
+                hintText: strings.twoFactorCodeHint,
                 prefixIcon: const Icon(Icons.pin_outlined, size: 19),
               ),
               onSubmitted: (_) => _submitting ? null : unawaited(_submit()),
@@ -507,8 +508,8 @@ class _OpenList2faDialogState extends ConsumerState<OpenList2faDialog> {
                       : const Icon(Icons.check_rounded, size: 17),
                   label: Text(
                     _submitting
-                        ? strings.l10n.twoFactorVerifying
-                        : strings.l10n.twoFactorVerify,
+                        ? strings.twoFactorVerifying
+                        : strings.twoFactorVerify,
                   ),
                 ),
               ],

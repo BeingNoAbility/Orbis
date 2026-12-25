@@ -2,11 +2,10 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
-import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/offline_download_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
@@ -16,10 +15,11 @@ import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/features/transfers/offline_download_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 Future<void> _runTransferAction(
   BuildContext context,
-  AppStrings strings,
+  AppLocalizations strings,
   Future<void> Function() action,
 ) async {
   try {
@@ -33,11 +33,11 @@ Future<void> _runTransferAction(
 }
 
 /// Human-readable localized label of a transfer status.
-String transferStatusLabel(TransferStatus status, {AppStrings? strings}) {
-  final l10n = (strings ?? const AppStrings(AppLanguage.en)).l10n;
+String transferStatusLabel(TransferStatus status, {AppLocalizations? strings}) {
+  final l10n = (strings ?? l10nForLocale(const Locale('en')));
   return switch (status) {
     TransferStatus.pending => l10n.pending,
-    TransferStatus.running => l10n.running3,
+    TransferStatus.running => l10n.transferStatusRunning,
     TransferStatus.paused => l10n.paused,
     TransferStatus.completed => l10n.completed,
     TransferStatus.failed => l10n.failed,
@@ -46,18 +46,22 @@ String transferStatusLabel(TransferStatus status, {AppStrings? strings}) {
 }
 
 /// Formats remaining transfer time into a concise human string (`42s`, `3m 12s`).
-String formatTransferEta(int remainingBytes, int speedBps, {bool isZh = true}) {
+String formatTransferEta(
+  int remainingBytes,
+  int speedBps, {
+  required AppLocalizations l10n,
+}) {
   if (remainingBytes <= 0 || speedBps <= 0) return '';
   final secs = (remainingBytes / speedBps).ceil();
-  if (secs < 60) return AppStrings.l10nFor(isZh).sLeft(secs);
+  if (secs < 60) return l10n.sLeft(secs);
   final mins = secs ~/ 60;
   final remS = secs % 60;
   if (mins < 60) {
-    return AppStrings.l10nFor(isZh).mSLeft(mins, remS);
+    return l10n.mSLeft(mins, remS);
   }
   final hrs = mins ~/ 60;
   final remM = mins % 60;
-  return AppStrings.l10nFor(isZh).hMLeft(hrs, remM);
+  return l10n.hMLeft(hrs, remM);
 }
 
 /// Colour of the status badge calibrated to >= 4.5:1 contrast on both themes,
@@ -149,7 +153,7 @@ class _TransfersPanelState extends ConsumerState<TransfersPanel> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final activeServer = ref.watch(activeServerProvider);
     final offlineServer = ref.watch(effectiveOfflineServerProvider);
     final offlinePerms = ref.watch(effectiveOfflinePermissionsProvider);
@@ -218,7 +222,7 @@ class _TransfersPanelState extends ConsumerState<TransfersPanel> {
                     offlineTools.isNotEmpty &&
                     offlinePerms.canOfflineDl)
                   IconButton(
-                    tooltip: strings.l10n.addCloudOfflineDownload,
+                    tooltip: strings.addCloudOfflineDownload,
                     visualDensity: VisualDensity.compact,
                     onPressed: () => showOfflineDownloadDialog(
                       context: context,
@@ -229,7 +233,7 @@ class _TransfersPanelState extends ConsumerState<TransfersPanel> {
                     icon: const Icon(Icons.add_link_rounded, size: 18),
                   ),
                 IconButton(
-                  tooltip: strings.l10n.clearFinishedTasks,
+                  tooltip: strings.clearFinishedTasks,
                   visualDensity: VisualDensity.compact,
                   onPressed: effectiveTab == 0
                       ? (hasClearableLocal
@@ -301,15 +305,15 @@ class _TransfersPanelState extends ConsumerState<TransfersPanel> {
                   value: 0,
                   icon: Icons.swap_vert_rounded,
                   label: localCount > 0
-                      ? '${strings.l10n.local3} ($localCount)'
-                      : (strings.l10n.local3),
+                      ? '${strings.localTransfersTab} ($localCount)'
+                      : (strings.localTransfersTab),
                 ),
                 OrbisSegmentOption<int>(
                   value: 1,
                   icon: Icons.cloud_download_outlined,
                   label: offlineCount > 0
-                      ? '${strings.l10n.offline} ($offlineCount)'
-                      : (strings.l10n.cloudOffline),
+                      ? '${strings.offline} ($offlineCount)'
+                      : (strings.cloudOffline),
                 ),
               ],
               onChanged: _selectSegment,
@@ -367,7 +371,7 @@ class LocalTransfersList extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final transfers = ref.watch(transferListProvider);
 
     return transfers.when(
@@ -404,14 +408,14 @@ class LocalTransfersList extends ConsumerWidget {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    strings.l10n.noTransfersYet,
+                    strings.noTransfersYet,
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    strings.l10n.downloadsUploadsAndCrossSite,
+                    strings.downloadsUploadsAndCrossSite,
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
@@ -460,7 +464,7 @@ class CloudOfflineTransfersList extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final openListSites = ref.watch(openListServersProvider);
     final offlineServer = ref.watch(effectiveOfflineServerProvider);
     final activeServer = ref.watch(activeServerProvider);
@@ -490,14 +494,14 @@ class CloudOfflineTransfersList extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
               Text(
-                strings.l10n.noOpenListSiteYet,
+                strings.noOpenListSiteYet,
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
               ),
               const SizedBox(height: 4),
               Text(
-                strings.l10n.noOpenListSiteOfflineHint,
+                strings.noOpenListSiteOfflineHint,
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
@@ -646,7 +650,7 @@ class _OfflineTasksList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final theme = Theme.of(context);
     return tasksAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -684,10 +688,10 @@ class _OfflineTasksList extends ConsumerWidget {
                   const SizedBox(height: 12),
                   Text(
                     !hasTools
-                        ? (strings.l10n.noOfflineDownloadToolsConfigured)
+                        ? (strings.noOfflineDownloadToolsConfigured)
                         : !canOfflineDl
-                        ? (strings.l10n.accountLacksOfflineDownloadPermission)
-                        : (strings.l10n.noCloudOfflineTasksYet),
+                        ? (strings.accountLacksOfflineDownloadPermission)
+                        : (strings.noCloudOfflineTasksYet),
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
@@ -703,7 +707,7 @@ class _OfflineTasksList extends ConsumerWidget {
                         serverId: serverId,
                       ),
                       icon: const Icon(Icons.add_link_rounded, size: 16),
-                      label: Text(strings.l10n.newOfflineTask),
+                      label: Text(strings.newOfflineTask),
                     ),
                   ],
                 ],
@@ -727,23 +731,23 @@ class _OfflineTaskTile extends ConsumerWidget {
 
   final OfflineDownloadTask task;
 
-  String _stateLabel(AppStrings strings) {
+  String _stateLabel(AppLocalizations strings) {
     if (isOfflineTaskSucceeded(task.state)) {
-      return strings.l10n.completed;
+      return strings.completed;
     }
     if (isOfflineTaskFailed(task.state)) {
-      return strings.l10n.failed;
+      return strings.failed;
     }
     if (task.state == 4) {
-      return strings.l10n.canceled;
+      return strings.canceled;
     }
     if (task.state == 1) {
-      return strings.l10n.running4;
+      return strings.offlineStatusDownloading;
     }
     if (task.state == 8 || task.state == 9) {
-      return strings.l10n.retrying;
+      return strings.retrying;
     }
-    return strings.l10n.pending;
+    return strings.pending;
   }
 
   Color _stateColor(ColorScheme scheme) {
@@ -765,7 +769,7 @@ class _OfflineTaskTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final succeeded = isOfflineTaskSucceeded(task.state);
     final active = isOfflineTaskActive(task.state);
     final failed = isOfflineTaskFailed(task.state);
@@ -889,7 +893,7 @@ class _OfflineTaskTile extends ConsumerWidget {
                 ),
               if (failed)
                 _CompactCardAction(
-                  tooltip: strings.l10n.retry,
+                  tooltip: strings.retry,
                   icon: Icons.refresh_rounded,
                   onPressed: () => unawaited(
                     _runTransferAction(
@@ -903,7 +907,7 @@ class _OfflineTaskTile extends ConsumerWidget {
                 ),
               if (!active)
                 _CompactCardAction(
-                  tooltip: strings.l10n.remove,
+                  tooltip: strings.remove,
                   icon: Icons.delete_outline_rounded,
                   color: scheme.error,
                   onPressed: () => unawaited(
@@ -946,20 +950,20 @@ class _TransferTile extends ConsumerWidget {
     WidgetRef ref,
     String action,
   ) async {
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     switch (action) {
       case 'open_file':
         final ok = await NativeFileBridge.openWithNativeApp(task.localPath);
         if (!ok && context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(strings.l10n.couldNotOpen(task.localPath))),
+            SnackBar(content: Text(strings.couldNotOpen(task.localPath))),
           );
         }
       case 'reveal_folder':
         final ok = await NativeFileBridge.revealInFileManager(task.localPath);
         if (!ok && context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(strings.l10n.location(task.localPath))),
+            SnackBar(content: Text(strings.location(task.localPath))),
           );
         }
       case 'remove':
@@ -975,7 +979,7 @@ class _TransferTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final speedBps = ref.watch(
       transferSpeedsProvider.select((speeds) => speeds[task.id] ?? 0),
     );
@@ -999,7 +1003,7 @@ class _TransferTile extends ConsumerWidget {
         ? formatTransferEta(
             total - task.transferredBytes,
             speedBps,
-            isZh: strings.isZh,
+            l10n: strings,
           )
         : '';
     final statusColor = transferStatusColor(task.status, scheme);
@@ -1117,7 +1121,7 @@ class _TransferTile extends ConsumerWidget {
               const SizedBox(width: 4),
               if (canPause)
                 _CompactCardAction(
-                  tooltip: strings.l10n.pause,
+                  tooltip: strings.pause,
                   icon: Icons.pause_rounded,
                   onPressed: () => unawaited(
                     _runTransferAction(
@@ -1132,8 +1136,8 @@ class _TransferTile extends ConsumerWidget {
               if (canResume)
                 _CompactCardAction(
                   tooltip: task.status == TransferStatus.failed
-                      ? (strings.l10n.retry)
-                      : (strings.l10n.resume),
+                      ? (strings.retry)
+                      : (strings.resume),
                   icon: task.status == TransferStatus.failed
                       ? Icons.refresh_rounded
                       : Icons.play_arrow_rounded,
@@ -1163,7 +1167,7 @@ class _TransferTile extends ConsumerWidget {
                 ),
               Builder(
                 builder: (btnCtx) => _CompactCardAction(
-                  tooltip: strings.l10n.moreActions,
+                  tooltip: strings.moreActions,
                   icon: Icons.more_horiz_rounded,
                   onPressed: () async {
                     final box = btnCtx.findRenderObject() as RenderBox?;
@@ -1183,7 +1187,7 @@ class _TransferTile extends ConsumerWidget {
                           OrbisMenuAction(
                             OrbisMenuItem(
                               id: 'open_file',
-                              label: strings.l10n.openWithSystemApp,
+                              label: strings.openWithSystemApp,
                               icon: Icons.open_in_new_rounded,
                             ),
                           ),
@@ -1191,7 +1195,7 @@ class _TransferTile extends ConsumerWidget {
                           OrbisMenuAction(
                             OrbisMenuItem(
                               id: 'reveal_folder',
-                              label: strings.l10n.showInFolder,
+                              label: strings.showInFolder,
                               icon: Icons.folder_open_rounded,
                             ),
                           ),
@@ -1199,7 +1203,7 @@ class _TransferTile extends ConsumerWidget {
                         OrbisMenuAction(
                           OrbisMenuItem(
                             id: 'remove',
-                            label: strings.l10n.removeRecord,
+                            label: strings.removeRecord,
                             icon: Icons.delete_outline_rounded,
                             destructive: true,
                           ),
@@ -1214,11 +1218,15 @@ class _TransferTile extends ConsumerWidget {
               ),
             ],
           ),
-          if (task.errorMessage != null)
+          if (task.errorCode != null || task.errorMessage != null)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
-                formatCoreError(task.errorMessage!, strings),
+                formatTransferError(
+                  errorCode: task.errorCode,
+                  errorMessage: task.errorMessage,
+                  l10n: strings,
+                ),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelSmall?.copyWith(

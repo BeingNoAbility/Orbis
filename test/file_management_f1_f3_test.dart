@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
@@ -18,26 +18,45 @@ import 'package:orbis/features/browser/widgets/orbis_destination_picker_dialog.d
 import 'package:orbis/features/browser/widgets/orbis_share_dialog.dart';
 import 'package:orbis/features/browser/widgets/scannable_qr_code.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
+import 'package:orbis/src/rust/error.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+
+import 'package:orbis/core/security/secret_store.dart';
 
 void main() {
   test(
     'formatCoreError translates permission, conflict, and WebDAV 500 clearly',
     () {
-      const zh = AppStrings(AppLanguage.zh);
+      final zh = l10nForLocale(const Locale('zh'));
       expect(
-        formatCoreError('[PERMISSION_DENIED] permission denied', zh),
+        formatCoreError(
+          const CoreFfiError(
+            code: CoreErrorCode.permissionDenied,
+            message: 'permission denied',
+          ),
+          zh,
+        ),
         contains('没有执行该操作的权限'),
       );
       expect(
-        formatCoreError('[CONFLICT] file [a.txt] exists', zh),
+        formatCoreError(
+          const CoreFfiError(
+            code: CoreErrorCode.conflict,
+            message: 'file [a.txt] exists',
+          ),
+          zh,
+        ),
         contains('同名文件'),
       );
       expect(
         formatCoreError(
-          '[ERROR] upstream server error (500): Internal Server Error',
+          const CoreFfiError(
+            code: CoreErrorCode.upstream,
+            message: 'Internal Server Error',
+            status: 500,
+          ),
           zh,
           serverType: ServerType.webDav,
         ),
@@ -58,14 +77,15 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           initialAppSettingsProvider.overrideWithValue(
             const AppSettingsState(
               startupLocationMode: StartupLocationMode.lastVisited,
             ),
           ),
-          appStringsProvider.overrideWithValue(
-            const AppStrings(AppLanguage.zh),
+          appLocalizationsProvider.overrideWithValue(
+            l10nForLocale(const Locale('zh')),
           ),
         ],
       );
@@ -137,14 +157,15 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           initialAppSettingsProvider.overrideWithValue(
             const AppSettingsState(
               startupLocationMode: StartupLocationMode.lastVisited,
             ),
           ),
-          appStringsProvider.overrideWithValue(
-            const AppStrings(AppLanguage.zh),
+          appLocalizationsProvider.overrideWithValue(
+            l10nForLocale(const Locale('zh')),
           ),
         ],
       );
@@ -260,14 +281,15 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           initialAppSettingsProvider.overrideWithValue(
             const AppSettingsState(
               startupLocationMode: StartupLocationMode.lastVisited,
             ),
           ),
-          appStringsProvider.overrideWithValue(
-            const AppStrings(AppLanguage.zh),
+          appLocalizationsProvider.overrideWithValue(
+            l10nForLocale(const Locale('zh')),
           ),
         ],
       );
@@ -457,14 +479,15 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
           settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           initialAppSettingsProvider.overrideWithValue(
             const AppSettingsState(
               startupLocationMode: StartupLocationMode.lastVisited,
             ),
           ),
-          appStringsProvider.overrideWithValue(
-            const AppStrings(AppLanguage.zh),
+          appLocalizationsProvider.overrideWithValue(
+            l10nForLocale(const Locale('zh')),
           ),
         ],
       );

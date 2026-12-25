@@ -5,10 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/core/platform/android_platform_bridge.dart';
-import 'package:orbis/core/platform/smart_external_opener.dart';
+import 'package:orbis/features/browser/controllers/smart_external_opener.dart';
 import 'package:orbis/core/platform/shortcut_matcher.dart';
 import 'package:orbis/core/platform/window_control_bridge.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
@@ -23,6 +23,8 @@ import 'package:orbis/features/preview/player/player_sheets.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/preview/sidecar_subtitle_matcher.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/features/preview/player_providers.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Orbis Cinema Player:
 /// - Auto-hiding 2B obsidian frosted top bar & bottom control dock

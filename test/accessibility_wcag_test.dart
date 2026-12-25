@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -26,6 +26,8 @@ import 'package:orbis/features/transfers/transfers_panel.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+
+import 'package:orbis/core/security/secret_store.dart';
 
 void main() {
   group('P3-04 WCAG 2.1 AA Accessibility Suite', () {
@@ -194,8 +196,9 @@ void main() {
           final container = ProviderContainer(
             overrides: [
               coreRepositoryProvider.overrideWithValue(fake),
-              appStringsProvider.overrideWithValue(
-                const AppStrings(AppLanguage.en),
+              secretStoreProvider.overrideWithValue(MemorySecretStore()),
+              appLocalizationsProvider.overrideWithValue(
+                l10nForLocale(const Locale('en')),
               ),
               settingsStorageProvider.overrideWithValue(
                 MemorySettingsStorage(),
@@ -252,8 +255,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           ],
@@ -311,8 +315,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
           ],
@@ -366,8 +371,8 @@ void main() {
 
           final container = ProviderContainer(
             overrides: [
-              appStringsProvider.overrideWithValue(
-                const AppStrings(AppLanguage.en),
+              appLocalizationsProvider.overrideWithValue(
+                l10nForLocale(const Locale('en')),
               ),
             ],
           );
@@ -498,8 +503,9 @@ void main() {
             final container = ProviderContainer(
               overrides: [
                 coreRepositoryProvider.overrideWithValue(fake),
-                appStringsProvider.overrideWithValue(
-                  const AppStrings(AppLanguage.en),
+                secretStoreProvider.overrideWithValue(MemorySecretStore()),
+                appLocalizationsProvider.overrideWithValue(
+                  l10nForLocale(const Locale('en')),
                 ),
                 settingsStorageProvider.overrideWithValue(
                   MemorySettingsStorage(),
@@ -669,8 +675,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             isAndroidHostProvider.overrideWithValue(false),
@@ -800,8 +807,8 @@ void main() {
           // 3. Mobile compact PlayerBottomDock -> >= 48x48dp touch targets & zero overflow
           final container = ProviderContainer(
             overrides: [
-              appStringsProvider.overrideWithValue(
-                const AppStrings(AppLanguage.en),
+              appLocalizationsProvider.overrideWithValue(
+                l10nForLocale(const Locale('en')),
               ),
             ],
           );

@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:qr/qr.dart';
 
 /// Renders a real ISO 18004 scannable QR code using `package:qr` with proper
@@ -37,10 +37,9 @@ class ScannableQrCode extends StatelessWidget {
       errorCorrectLevel: QrErrorCorrectLevel.medium,
     );
     final qrImage = QrImage(qrCode);
-    final isZh = Localizations.maybeLocaleOf(context)?.languageCode == 'zh';
     return Semantics(
       image: true,
-      label: semanticLabel ?? AppStrings.l10nFor(isZh).qrCodeSemanticLabel,
+      label: semanticLabel ?? context.l10n.qrCodeSemanticLabel,
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(

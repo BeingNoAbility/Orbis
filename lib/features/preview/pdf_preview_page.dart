@@ -4,12 +4,13 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/platform/smart_external_opener.dart';
+import 'package:orbis/features/browser/controllers/smart_external_opener.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:pdfrx/pdfrx.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Computes a comfortable initial zoom scale for a PDF page in [viewSize].
 ///
@@ -286,7 +287,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
       setState(() {
-        _error = ref.read(appStringsProvider).l10n.noServerSelectedError;
+        _error = ref.read(appLocalizationsProvider).noServerSelectedError;
         _resolving = false;
       });
       return;
@@ -332,19 +333,19 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
 
   Future<String?> _promptPdfPassword() async {
     if (!mounted) return null;
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final ctrl = TextEditingController();
     try {
       return await showDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text(strings.l10n.pdfPasswordPromptTitle),
+          title: Text(strings.pdfPasswordPromptTitle),
           content: TextField(
             controller: ctrl,
             autofocus: true,
             obscureText: true,
             decoration: InputDecoration(
-              labelText: strings.l10n.pdfPasswordPromptHint,
+              labelText: strings.pdfPasswordPromptHint,
             ),
             onSubmitted: (v) => Navigator.of(ctx).pop(v),
           ),
@@ -355,7 +356,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
             ),
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop(ctrl.text),
-              child: Text(strings.l10n.unlock),
+              child: Text(strings.unlock),
             ),
           ],
         ),
@@ -408,7 +409,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
 
   @override
   Widget build(BuildContext context) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final proxyUrl = _proxyUrl;
     final isNarrow = MediaQuery.sizeOf(context).width < 520;
 
@@ -495,7 +496,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
                     children: [
                       if (proxyUrl != null) ...[
                         IconButton(
-                          tooltip: strings.l10n.zoomOut,
+                          tooltip: strings.zoomOut,
                           onPressed: () {
                             if (_controller.isReady) {
                               unawaited(_controller.zoomDown());
@@ -504,12 +505,12 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
                           icon: const Icon(Icons.zoom_out_rounded, size: 20),
                         ),
                         IconButton(
-                          tooltip: strings.l10n.fitPage,
+                          tooltip: strings.fitPage,
                           onPressed: _fitCurrentPage,
                           icon: const Icon(Icons.fit_screen_rounded, size: 19),
                         ),
                         IconButton(
-                          tooltip: strings.l10n.zoomIn,
+                          tooltip: strings.zoomIn,
                           onPressed: () {
                             if (_controller.isReady) {
                               unawaited(_controller.zoomUp());
@@ -529,7 +530,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
                       ),
                       if (proxyUrl != null && page.total > 1) ...[
                         IconButton(
-                          tooltip: strings.l10n.previousPage,
+                          tooltip: strings.previousPage,
                           onPressed: page.current > 1
                               ? () => unawaited(
                                   _controller.goToPage(
@@ -543,7 +544,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
                           ),
                         ),
                         IconButton(
-                          tooltip: strings.l10n.nextPage,
+                          tooltip: strings.nextPage,
                           onPressed: page.current < page.total
                               ? () => unawaited(
                                   _controller.goToPage(
@@ -655,8 +656,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
                                             children: [
                                               if (page.total > 1)
                                                 IconButton(
-                                                  tooltip:
-                                                      strings.l10n.previousPage,
+                                                  tooltip: strings.previousPage,
                                                   visualDensity:
                                                       VisualDensity.compact,
                                                   onPressed: page.current > 1
@@ -674,7 +674,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
                                                   ),
                                                 ),
                                               IconButton(
-                                                tooltip: strings.l10n.zoomOut,
+                                                tooltip: strings.zoomOut,
                                                 visualDensity:
                                                     VisualDensity.compact,
                                                 onPressed: () {
@@ -690,7 +690,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
                                                 ),
                                               ),
                                               IconButton(
-                                                tooltip: strings.l10n.fitPage,
+                                                tooltip: strings.fitPage,
                                                 visualDensity:
                                                     VisualDensity.compact,
                                                 onPressed: _fitCurrentPage,
@@ -700,7 +700,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
                                                 ),
                                               ),
                                               IconButton(
-                                                tooltip: strings.l10n.zoomIn,
+                                                tooltip: strings.zoomIn,
                                                 visualDensity:
                                                     VisualDensity.compact,
                                                 onPressed: () {
@@ -717,8 +717,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
                                               ),
                                               if (page.total > 1)
                                                 IconButton(
-                                                  tooltip:
-                                                      strings.l10n.nextPage,
+                                                  tooltip: strings.nextPage,
                                                   visualDensity:
                                                       VisualDensity.compact,
                                                   onPressed:
@@ -754,7 +753,7 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
   }
 
   Widget _buildErrorView(BuildContext context, String message) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),

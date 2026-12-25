@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -13,6 +13,7 @@ import 'package:orbis/features/browser/widgets/local_root_meta.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Selected target storage and directory returned by [showOrbisDestinationPickerDialog].
 class OrbisDestinationChoice {
@@ -198,9 +199,9 @@ class _OrbisDestinationPickerDialogState
         .toList(growable: false);
   }
 
-  String _serverLabel(List<ServerConfig> servers, bool isZh) {
+  String _serverLabel(List<ServerConfig> servers, AppLocalizations l10n) {
     if (_targetServerId == kLocalServerId) {
-      return AppStrings.l10nFor(isZh).localStorage;
+      return l10n.localStorage;
     }
     for (final s in servers) {
       if (s.id == _targetServerId) return s.name;
@@ -295,7 +296,7 @@ class _OrbisDestinationPickerDialogState
       }
     } catch (err) {
       if (!mounted || gen != _loadGeneration) return;
-      final strings = ref.read(appStringsProvider);
+      final strings = ref.read(appLocalizationsProvider);
       final baseError = formatCoreError(
         err,
         strings,
@@ -361,12 +362,12 @@ class _OrbisDestinationPickerDialogState
   }
 
   Future<void> _createSubfolder() async {
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final name = await showOrbisTextDialog(
       context: context,
       strings: strings,
       title: strings.newFolder,
-      label: strings.l10n.newFolderName,
+      label: strings.newFolderName,
     );
     final trimmed = name?.trim() ?? '';
     if (trimmed.isEmpty || !mounted) return;
@@ -393,7 +394,7 @@ class _OrbisDestinationPickerDialogState
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final servers =
         ref.watch(serverListProvider).value ?? const <ServerConfig>[];
     final visibleRoots = ref.watch(visibleLocalRootsProvider);
@@ -402,7 +403,7 @@ class _OrbisDestinationPickerDialogState
         : ref.watch(localRootsProvider);
     final others = _otherRemoteSites(servers);
     final isCurrentLocal = widget.currentServerId == kLocalServerId;
-    final serverName = _serverLabel(servers, strings.isZh);
+    final serverName = _serverLabel(servers, strings);
     final targetPerms =
         ref
             .watch(
@@ -478,8 +479,8 @@ class _OrbisDestinationPickerDialogState
                       Text(
                         widget.titleOverride ??
                             (widget.isMove
-                                ? strings.l10n.moveToDestination
-                                : strings.l10n.copyToDestination),
+                                ? strings.moveToDestination
+                                : strings.copyToDestination),
                         style: theme.textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
@@ -598,7 +599,7 @@ class _OrbisDestinationPickerDialogState
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
-                            '${strings.l10n.target}: $serverName · $_targetPath',
+                            '${strings.target}: $serverName · $_targetPath',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.labelSmall?.copyWith(
@@ -637,9 +638,7 @@ class _OrbisDestinationPickerDialogState
                   ),
                   label: Text(
                     widget.confirmLabelOverride ??
-                        (widget.isMove
-                            ? strings.l10n.moveHere
-                            : strings.l10n.copyHere),
+                        (widget.isMove ? strings.moveHere : strings.copyHere),
                   ),
                 ),
               ],
@@ -652,7 +651,7 @@ class _OrbisDestinationPickerDialogState
 
   Widget _buildWideSourceRail(
     BuildContext context,
-    AppStrings strings,
+    AppLocalizations strings,
     List<ServerConfig> servers,
     List<LocalRootEntry> roots,
   ) {
@@ -671,7 +670,7 @@ class _OrbisDestinationPickerDialogState
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
                 child: Text(
-                  strings.l10n.cloudSites,
+                  strings.cloudSites,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: scheme.primary,
                     fontWeight: FontWeight.w700,
@@ -686,7 +685,7 @@ class _OrbisDestinationPickerDialogState
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
                 child: Text(
-                  strings.l10n.localDrives,
+                  strings.localDrives,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: scheme.primary,
                     fontWeight: FontWeight.w700,
@@ -704,7 +703,7 @@ class _OrbisDestinationPickerDialogState
 
   Widget _buildSiteRailTile(
     BuildContext context,
-    AppStrings strings,
+    AppLocalizations strings,
     ServerConfig server,
   ) {
     final theme = Theme.of(context);
@@ -778,7 +777,7 @@ class _OrbisDestinationPickerDialogState
                                 borderRadius: BorderRadius.circular(4),
                               ),
                               child: Text(
-                                strings.l10n.here,
+                                strings.here,
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   fontSize: 10.5,
                                   color: scheme.primary,
@@ -792,7 +791,7 @@ class _OrbisDestinationPickerDialogState
                       const SizedBox(height: 1),
                       Text(
                         !perms.canWrite
-                            ? '$proto · ${strings.l10n.readOnly}'
+                            ? '$proto · ${strings.readOnly}'
                             : proto,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -816,7 +815,7 @@ class _OrbisDestinationPickerDialogState
 
   Widget _buildLocalRailTile(
     BuildContext context,
-    AppStrings strings,
+    AppLocalizations strings,
     LocalRootEntry root,
   ) {
     final theme = Theme.of(context);
@@ -860,7 +859,7 @@ class _OrbisDestinationPickerDialogState
                 const SizedBox(width: 9),
                 Expanded(
                   child: Text(
-                    localRootLabel(root, isZh: strings.isZh),
+                    localRootLabel(root, strings),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -878,7 +877,7 @@ class _OrbisDestinationPickerDialogState
 
   Widget _buildCompactScopeHeader(
     BuildContext context, {
-    required AppStrings strings,
+    required AppLocalizations strings,
     required List<ServerConfig> servers,
     required List<ServerConfig> others,
     required List<LocalRootEntry> roots,
@@ -891,19 +890,19 @@ class _OrbisDestinationPickerDialogState
             OrbisSegmentOption<int>(
               value: 0,
               icon: Icons.storage_rounded,
-              label: strings.l10n.local2,
+              label: strings.localShortLabel,
             ),
             if (!isCurrentLocal)
               OrbisSegmentOption<int>(
                 value: 1,
                 icon: Icons.cloud_outlined,
-                label: strings.l10n.current,
+                label: strings.current,
               ),
             if (others.isNotEmpty)
               OrbisSegmentOption<int>(
                 value: 2,
                 icon: Icons.swap_horiz_rounded,
-                label: strings.l10n.crossSite,
+                label: strings.crossSite,
               ),
           ];
 
@@ -977,7 +976,7 @@ class _OrbisDestinationPickerDialogState
                             ),
                             const SizedBox(width: 5),
                             Text(
-                              localRootLabel(r, isZh: strings.isZh),
+                              localRootLabel(r, strings),
                               style: Theme.of(context).textTheme.labelSmall
                                   ?.copyWith(
                                     color: active
@@ -1017,9 +1016,7 @@ class _OrbisDestinationPickerDialogState
                     final proto = s.serverType == ServerType.openList
                         ? 'OpenList'
                         : 'WebDAV';
-                    return !p.canWrite
-                        ? '$proto · ${strings.l10n.readOnly}'
-                        : proto;
+                    return !p.canWrite ? '$proto · ${strings.readOnly}' : proto;
                   }(),
                   icon: s.serverType == ServerType.openList
                       ? Icons.cloud_outlined
@@ -1035,7 +1032,7 @@ class _OrbisDestinationPickerDialogState
 
   Widget _buildFolderBrowserPane(
     BuildContext context, {
-    required AppStrings strings,
+    required AppLocalizations strings,
     required String serverName,
     required AccountPermissions targetPerms,
     required bool hasTargetPermission,
@@ -1085,7 +1082,7 @@ class _OrbisDestinationPickerDialogState
                       currentPath: _targetPath,
                       localRoots: ref.watch(localRootsProvider),
                       isAndroid: ref.watch(isAndroidHostProvider),
-                      isZh: strings.isZh,
+                      l10n: strings,
                     );
                     final displayPath = crumbParts.relativeSegments.isEmpty
                         ? '/'
@@ -1127,7 +1124,7 @@ class _OrbisDestinationPickerDialogState
                   IconButton(
                     tooltip: (!_hasLoadedLocation || targetPerms.canWrite)
                         ? strings.newFolder
-                        : (strings.l10n.readOnlyDestination),
+                        : (strings.readOnlyDestination),
                     visualDensity: VisualDensity.compact,
                     iconSize: 18,
                     onPressed: canCreateSubfolder ? _createSubfolder : null,
@@ -1156,10 +1153,10 @@ class _OrbisDestinationPickerDialogState
                   Expanded(
                     child: Text(
                       needsAndroidAllFiles
-                          ? strings.l10n.downloadDirNeedAllFilesNotice
+                          ? strings.downloadDirNeedAllFilesNotice
                           : sameSite && !widget.isMove && !targetPerms.canCopy
-                          ? (strings.l10n.noSameSiteCopyPermission)
-                          : (strings.l10n.destinationIsReadOnlyChoose),
+                          ? (strings.noSameSiteCopyPermission)
+                          : (strings.destinationIsReadOnlyChoose),
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: scheme.onErrorContainer,
                       ),
@@ -1182,7 +1179,7 @@ class _OrbisDestinationPickerDialogState
                         }
                       },
                       child: Text(
-                        strings.l10n.grantAllFilesAccess,
+                        strings.grantAllFilesAccess,
                         style: TextStyle(color: scheme.onErrorContainer),
                       ),
                     ),
@@ -1271,7 +1268,7 @@ class _OrbisDestinationPickerDialogState
                                     Icons.refresh_rounded,
                                     size: 16,
                                   ),
-                                  label: Text(strings.l10n.retry),
+                                  label: Text(strings.retry),
                                 ),
                               ],
                             ),
@@ -1295,7 +1292,7 @@ class _OrbisDestinationPickerDialogState
                                   ),
                                   const SizedBox(height: 8),
                                   Text(
-                                    strings.l10n.noSubfoldersHereYouCan,
+                                    strings.noSubfoldersHereYouCan,
                                     textAlign: TextAlign.center,
                                     style: theme.textTheme.bodySmall?.copyWith(
                                       color: scheme.onSurfaceVariant,

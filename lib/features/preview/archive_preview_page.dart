@@ -5,11 +5,12 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Maximum number of decoded comic pages retained in RAM at once.
 const int kArchiveComicPageCacheLimit = 8;
@@ -67,11 +68,11 @@ class ArchiveItemView {
   };
 
   /// Localized human-readable compression label without ZIP spec jargon.
-  String localizedMethodLabel({required bool isZh}) =>
+  String localizedMethodLabel(AppLocalizations l10n) =>
       switch (compressionMethod) {
-        0 => AppStrings.l10nFor(isZh).stored,
-        8 => AppStrings.l10nFor(isZh).deflated,
-        _ => AppStrings.l10nFor(isZh).method(compressionMethod),
+        0 => l10n.stored,
+        8 => l10n.deflated,
+        _ => l10n.method(compressionMethod),
       };
 }
 
@@ -216,9 +217,9 @@ class _LiveArchivePreviewPageState
   Future<void> _loadEntries({bool clearCache = false}) async {
     final serverId = widget.serverId ?? ref.read(activeServerIdProvider);
     if (serverId == null) {
-      final strings = ref.read(appStringsProvider);
+      final strings = ref.read(appLocalizationsProvider);
       setState(() {
-        _error = strings.l10n.noServerSelected;
+        _error = strings.noServerSelected;
         _loading = false;
       });
       return;
@@ -339,10 +340,9 @@ class _LiveArchivePreviewPageState
       await _showExtractedDialog(item, bytes);
     } catch (error) {
       if (!mounted) return;
-      final strings = ref.read(appStringsProvider);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(strings.l10n.extractFailed(error))),
-      );
+      final strings = ref.read(appLocalizationsProvider);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(strings.extractFailed(error))));
     } finally {
       _extractingEntries.remove(item.name);
     }
@@ -398,7 +398,7 @@ class _LiveArchivePreviewPageState
   }
 
   Future<void> _showExtractedDialog(ArchiveItemView item, Uint8List bytes) {
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final isBinary = !item.isImage && _looksBinaryPayload(bytes);
     final isTruncatedText =
         !item.isImage &&
@@ -424,14 +424,14 @@ class _LiveArchivePreviewPageState
                   fit: BoxFit.contain,
                   semanticLabel: item.name,
                   errorBuilder: (_, _, _) => Text(
-                    strings.l10n.extractedImagePreviewUnavailable(
+                    strings.extractedImagePreviewUnavailable(
                       formatFileSize(bytes.length),
                     ),
                   ),
                 )
               : isBinary
               ? Text(
-                  strings.l10n.archiveBinaryEntryNotice(
+                  strings.archiveBinaryEntryNotice(
                     formatFileSize(bytes.length),
                   ),
                 )
@@ -444,7 +444,7 @@ class _LiveArchivePreviewPageState
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
                           child: Text(
-                            strings.l10n.showingFirst256KbOf(
+                            strings.showingFirst256KbOf(
                               formatFileSize(bytes.length),
                             ),
                             style: Theme.of(context).textTheme.labelSmall,
@@ -458,7 +458,7 @@ class _LiveArchivePreviewPageState
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: Text(strings.l10n.close),
+            child: Text(strings.close),
           ),
         ],
       ),
@@ -467,7 +467,7 @@ class _LiveArchivePreviewPageState
 
   @override
   Widget build(BuildContext context) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final effectiveServerId =
         widget.serverId ?? ref.watch(activeServerIdProvider);
     final isLocal = effectiveServerId == kLocalServerId;
@@ -550,7 +550,7 @@ class _LiveArchivePreviewPageState
                 icon: const Icon(Icons.refresh_rounded),
               ),
               IconButton(
-                tooltip: strings.l10n.archiveListView,
+                tooltip: strings.archiveListView,
                 onPressed: () => setState(() {
                   _comicMode = false;
                   _comicZoomed = false;
@@ -595,7 +595,7 @@ class _LiveArchivePreviewPageState
                           FilledButton(
                             onPressed: () =>
                                 unawaited(_loadComicPage(item.name)),
-                            child: Text(strings.l10n.retry),
+                            child: Text(strings.retry),
                           ),
                         ],
                       ),
@@ -621,7 +621,7 @@ class _LiveArchivePreviewPageState
                         semanticLabel:
                             '${index + 1}/${imagePages.length} ${item.name}',
                         errorBuilder: (_, _, _) => Text(
-                          strings.l10n.page(
+                          strings.page(
                             index + 1,
                             item.name,
                             formatFileSize(bytes.length),
@@ -640,7 +640,7 @@ class _LiveArchivePreviewPageState
                   bottom: 0,
                   child: Center(
                     child: IconButton.filledTonal(
-                      tooltip: strings.l10n.previousPage,
+                      tooltip: strings.previousPage,
                       onPressed: () => _goComicPage(safeIdx - 1, imagePages),
                       icon: const Icon(Icons.chevron_left_rounded),
                     ),
@@ -655,7 +655,7 @@ class _LiveArchivePreviewPageState
                   bottom: 0,
                   child: Center(
                     child: IconButton.filledTonal(
-                      tooltip: strings.l10n.nextPage,
+                      tooltip: strings.nextPage,
                       onPressed: () => _goComicPage(safeIdx + 1, imagePages),
                       icon: const Icon(Icons.chevron_right_rounded),
                     ),
@@ -728,7 +728,7 @@ class ArchivePreviewPage extends StatelessWidget {
   final int tailBytesRead;
 
   /// Optional localized strings (falls back to ambient locale when omitted).
-  final AppStrings? strings;
+  final AppLocalizations? strings;
 
   /// Whether the archive is opened from local disk (hides network savings banner).
   final bool isLocal;
@@ -746,14 +746,7 @@ class ArchivePreviewPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final resolvedStrings =
-        strings ??
-        AppStrings(
-          Localizations.maybeLocaleOf(context)?.languageCode == 'zh'
-              ? AppLanguage.zh
-              : AppLanguage.en,
-        );
-    final isZh = resolvedStrings.isZh;
+    final resolvedStrings = strings ?? context.l10n;
     final fileCount = entries.where((e) => !e.isDir).length;
     final savedRatio = totalArchiveBytes > tailBytesRead
         ? ((1 - (tailBytesRead / totalArchiveBytes)) * 100).clamp(0.0, 99.9)
@@ -770,14 +763,14 @@ class ArchivePreviewPage extends StatelessWidget {
             Text(archiveName, style: theme.textTheme.titleMedium),
             Text(
               isLocal
-                  ? (AppStrings.l10nFor(isZh).localArchiveFiles(
+                  ? resolvedStrings.localArchiveFiles(
                       fileCount,
                       formatFileSize(totalArchiveBytes),
-                    ))
-                  : (AppStrings.l10nFor(isZh).onlinePeekFiles(
+                    )
+                  : resolvedStrings.onlinePeekFiles(
                       fileCount,
                       formatFileSize(totalArchiveBytes),
-                    )),
+                    ),
               style: theme.textTheme.labelSmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
@@ -797,7 +790,7 @@ class ArchivePreviewPage extends StatelessWidget {
               child: TextButton.icon(
                 onPressed: onOpenComicReader,
                 icon: const Icon(Icons.auto_stories_outlined, size: 18),
-                label: Text(AppStrings.l10nFor(isZh).comicMode),
+                label: Text(resolvedStrings.comicMode),
               ),
             ),
         ],
@@ -826,7 +819,7 @@ class ArchivePreviewPage extends StatelessWidget {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              AppStrings.l10nFor(isZh)
+                              resolvedStrings
                                   .directoryIndexedUsingOnlyBandwidth(
                                     formatFileSize(tailBytesRead),
                                     savedPct,
@@ -878,7 +871,7 @@ class ArchivePreviewPage extends StatelessWidget {
                                 ? null
                                 : Text(
                                     '${formatFileSize(item.uncompressedSize)}  ·  '
-                                    '${item.localizedMethodLabel(isZh: isZh)} (${formatFileSize(item.compressedSize)})',
+                                    '${item.localizedMethodLabel(resolvedStrings)} (${formatFileSize(item.compressedSize)})',
                                     style: theme.textTheme.bodySmall?.copyWith(
                                       color: scheme.onSurfaceVariant,
                                     ),
@@ -895,8 +888,8 @@ class ArchivePreviewPage extends StatelessWidget {
                                     ),
                                     label: Text(
                                       isImage
-                                          ? (AppStrings.l10nFor(isZh).peek)
-                                          : (AppStrings.l10nFor(isZh).extract),
+                                          ? resolvedStrings.peek
+                                          : resolvedStrings.extract,
                                     ),
                                   ),
                           ),

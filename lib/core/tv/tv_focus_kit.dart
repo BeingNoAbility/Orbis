@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/theme/app_theme.dart';
@@ -756,7 +757,11 @@ class _TvEditableFieldState extends State<TvEditableField>
         unawaited(
           SystemChannels.textInput
               .invokeMethod<void>('TextInput.hide')
-              .catchError((_) {}),
+              .catchError((Object error) {
+                if (kDebugMode) {
+                  debugPrint('TvEditableField hide IME: $error');
+                }
+              }),
         );
         if (mounted) {
           widget.onEditingChanged?.call(false);
@@ -817,9 +822,13 @@ class _TvEditableFieldState extends State<TvEditableField>
     _sawSoftKeyboardOpen = false;
     _inputEverFocused = false;
     unawaited(
-      SystemChannels.textInput
-          .invokeMethod<void>('TextInput.hide')
-          .catchError((_) {}),
+      SystemChannels.textInput.invokeMethod<void>('TextInput.hide').catchError((
+        Object error,
+      ) {
+        if (kDebugMode) {
+          debugPrint('TvEditableField._exitEditing hide IME: $error');
+        }
+      }),
     );
     setState(() => _editing = false);
     widget.onEditingChanged?.call(false);
@@ -832,163 +841,158 @@ class _TvEditableFieldState extends State<TvEditableField>
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (_editing) {
-      return Focus(
-        canRequestFocus: false,
-        onKeyEvent: (_, event) {
-          // Handle desktop/USB keyboard `Escape` here; Android TV remote BACK
-          // (`LogicalKeyboardKey.goBack`) is handled exclusively by the
-          // enclosing `PopScope` so a single physical BACK press never triggers
-          // both `_exitEditing()` and a trailing route pop.
-          if (event is KeyDownEvent &&
-              event.logicalKey == LogicalKeyboardKey.escape) {
-            _exitEditing();
-            return KeyEventResult.handled;
-          }
-          // Intercept vertical D-pad navigation in edit mode so focus never
-          // leaks out of `_inputNode` while `_editing` remains stuck at `true`.
-          if (event is KeyDownEvent || event is KeyRepeatEvent) {
-            if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-              if (event is KeyDownEvent) {
-                final moveUp = widget.onMoveUp;
-                _exitEditing(restoreFocus: moveUp == null);
-                if (moveUp != null) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted) moveUp();
-                  });
-                }
-              }
-              return KeyEventResult.handled;
-            }
-            if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-              if (event is KeyDownEvent) {
-                final moveDown = widget.onMoveDown;
-                _exitEditing(restoreFocus: moveDown == null);
-                if (moveDown != null) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted) moveDown();
-                  });
-                }
-              }
-              return KeyEventResult.handled;
-            }
-          }
-          return KeyEventResult.ignored;
-        },
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-          decoration: BoxDecoration(
-            color: const Color(0xFF070D19),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: AppTheme.focusRing, width: 2.2),
-            boxShadow: <BoxShadow>[
-              BoxShadow(
-                color: AppTheme.focusRing.withValues(alpha: 0.28),
-                blurRadius: 12,
-              ),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(widget.icon, size: 15, color: AppTheme.focusRing),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      widget.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppTheme.focusRing,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppTheme.focusRing.withValues(alpha: 0.18),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      widget.editingHint,
-                      style: const TextStyle(
-                        color: AppTheme.focusRing,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              TextField(
-                controller: widget.controller,
-                focusNode: _inputNode,
-                autofocus: true,
-                obscureText: widget.obscureText,
-                keyboardType: widget.keyboardType,
-                textInputAction: widget.textInputAction,
-                inputFormatters: widget.inputFormatters,
-                onChanged: widget.onChanged,
-                onSubmitted: (_) => _exitEditing(),
-                onEditingComplete: _exitEditing,
-                cursorColor: AppTheme.focusRing,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                ),
-                decoration: InputDecoration(
-                  isDense: true,
-                  filled: true,
-                  fillColor: const Color(0xFF0E1729),
-                  hintText: widget.hintText,
-                  hintStyle: const TextStyle(
-                    color: Color(0xFF94A3B8),
-                    fontSize: 14,
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 9,
-                  ),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: BorderSide(
-                      color: Colors.white.withValues(alpha: 0.22),
-                    ),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: BorderSide(
-                      color: Colors.white.withValues(alpha: 0.22),
-                    ),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: const BorderSide(
-                      color: AppTheme.focusRing,
-                      width: 1.6,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
+  KeyEventResult _handleEditKeyEvent(FocusNode _, KeyEvent event) {
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape) {
+      _exitEditing();
+      return KeyEventResult.handled;
     }
+    if (event is KeyDownEvent || event is KeyRepeatEvent) {
+      if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+        if (event is KeyDownEvent) {
+          final moveUp = widget.onMoveUp;
+          _exitEditing(restoreFocus: moveUp == null);
+          if (moveUp != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) moveUp();
+            });
+          }
+        }
+        return KeyEventResult.handled;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+        if (event is KeyDownEvent) {
+          final moveDown = widget.onMoveDown;
+          _exitEditing(restoreFocus: moveDown == null);
+          if (moveDown != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) moveDown();
+            });
+          }
+        }
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
 
+  Widget _buildEditingField() {
+    return Focus(
+      canRequestFocus: false,
+      onKeyEvent: _handleEditKeyEvent,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+        decoration: BoxDecoration(
+          color: TvPalette.inputContainer,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppTheme.focusRing, width: 2.2),
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: AppTheme.focusRing.withValues(alpha: 0.28),
+              blurRadius: 12,
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(widget.icon, size: 15, color: AppTheme.focusRing),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppTheme.focusRing,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppTheme.focusRing.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    widget.editingHint,
+                    style: const TextStyle(
+                      color: AppTheme.focusRing,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              controller: widget.controller,
+              focusNode: _inputNode,
+              autofocus: true,
+              obscureText: widget.obscureText,
+              keyboardType: widget.keyboardType,
+              textInputAction: widget.textInputAction,
+              inputFormatters: widget.inputFormatters,
+              onChanged: widget.onChanged,
+              onSubmitted: (_) => _exitEditing(),
+              onEditingComplete: _exitEditing,
+              cursorColor: AppTheme.focusRing,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+              decoration: InputDecoration(
+                isDense: true,
+                filled: true,
+                fillColor: TvPalette.inputFill,
+                hintText: widget.hintText,
+                hintStyle: const TextStyle(
+                  color: TvPalette.textMuted,
+                  fontSize: 14,
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 9,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(
+                    color: Colors.white.withValues(alpha: 0.22),
+                  ),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(
+                    color: Colors.white.withValues(alpha: 0.22),
+                  ),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(
+                    color: AppTheme.focusRing,
+                    width: 1.6,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBrowseSurface() {
     final raw = widget.controller.text;
     final hasValue = raw.isNotEmpty;
     final displayText = !hasValue
@@ -1004,8 +1008,8 @@ class _TvEditableFieldState extends State<TvEditableField>
       borderRadius: 14,
       borderWidth: 2.2,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      backgroundColor: const Color(0xFF0B1220),
-      focusedBackgroundColor: const Color(0xFF1A2B49),
+      backgroundColor: TvPalette.fieldSurface,
+      focusedBackgroundColor: TvPalette.fieldFocusedSurface,
       borderColor: Colors.white.withValues(alpha: 0.16),
       focusedBorderColor: AppTheme.focusRing,
       focusedGlow: true,
@@ -1023,7 +1027,9 @@ class _TvEditableFieldState extends State<TvEditableField>
           Icon(
             widget.icon,
             size: 20,
-            color: focused ? AppTheme.focusRing : Colors.white70,
+            color: focused
+                ? AppTheme.focusRing
+                : Colors.white.withValues(alpha: 0.70),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -1038,7 +1044,7 @@ class _TvEditableFieldState extends State<TvEditableField>
                   style: TextStyle(
                     color: focused
                         ? AppTheme.focusRing
-                        : const Color(0xFFCBD5E1),
+                        : CinemaPalette.textSecondary,
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
                   ),
@@ -1049,7 +1055,7 @@ class _TvEditableFieldState extends State<TvEditableField>
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: hasValue ? Colors.white : const Color(0xFF94A3B8),
+                    color: hasValue ? Colors.white : TvPalette.textMuted,
                     fontSize: 15,
                     fontWeight: hasValue ? FontWeight.w600 : FontWeight.w400,
                   ),
@@ -1081,5 +1087,10 @@ class _TvEditableFieldState extends State<TvEditableField>
         ],
       ),
     );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _editing ? _buildEditingField() : _buildBrowseSurface();
   }
 }

@@ -146,13 +146,13 @@ extension _DesktopShellToolbar on _DesktopShellState {
       )) {
         unawaited(_pasteRemoteClipboard(context));
       } else if (clip != null && mounted) {
-        final strings = ref.read(appStringsProvider);
+        final strings = ref.read(appLocalizationsProvider);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
               !perms.canWrite
-                  ? (strings.l10n.currentFolderOrSiteIs)
-                  : (strings.l10n.cannotPasteClipboardItemsHere),
+                  ? (strings.currentFolderOrSiteIs)
+                  : (strings.cannotPasteClipboardItemsHere),
             ),
           ),
         );
@@ -222,7 +222,7 @@ extension _DesktopShellToolbar on _DesktopShellState {
   Widget _toolbar(BuildContext context) {
     final state = ref.watch(browserProvider);
     final notifier = ref.read(browserProvider.notifier);
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final perms = ref.watch(activeDirectoryPermissionsProvider);
     final activeServer = ref.watch(activeServerProvider);
     final isLocal = ref.watch(isLocalStorageActiveProvider);
@@ -236,8 +236,8 @@ extension _DesktopShellToolbar on _DesktopShellState {
         : VisualDensity.compact;
     final iconSize = caps.isTouchPrimary ? 21.0 : 18.0;
     final rootCrumbLabel = isLocal
-        ? (strings.l10n.local)
-        : (activeServer?.name ?? (strings.l10n.home));
+        ? (strings.local)
+        : (activeServer?.name ?? (strings.home));
     final inFiles = _section == DesktopContentSection.files;
     final activeServerId = ref.watch(activeServerIdProvider);
     final isAndroidHost = ref.watch(isAndroidHostProvider);
@@ -293,8 +293,8 @@ extension _DesktopShellToolbar on _DesktopShellState {
               focusNode: _searchFocus,
               decoration: InputDecoration(
                 hintText: supportsDeepSearch
-                    ? (strings.l10n.filterPageEnterToSearch)
-                    : (strings.l10n.filterCurrentFolder),
+                    ? (strings.filterPageEnterToSearch)
+                    : (strings.filterCurrentFolder),
                 prefixIcon: Icon(
                   state.isSearching ? Icons.travel_explore : Icons.search,
                   size: 16,
@@ -312,7 +312,7 @@ extension _DesktopShellToolbar on _DesktopShellState {
                               _activeTab.localFilter.isNotEmpty &&
                               !state.isSearching)
                             IconButton(
-                              tooltip: strings.l10n.searchEntireServerEnter,
+                              tooltip: strings.searchEntireServerEnter,
                               iconSize: 16,
                               visualDensity: VisualDensity.compact,
                               onPressed: () =>
@@ -320,7 +320,7 @@ extension _DesktopShellToolbar on _DesktopShellState {
                               icon: const Icon(Icons.keyboard_return_rounded),
                             ),
                           IconButton(
-                            tooltip: strings.l10n.clearSearch,
+                            tooltip: strings.clearSearch,
                             iconSize: 16,
                             visualDensity: VisualDensity.compact,
                             onPressed: () {
@@ -355,14 +355,14 @@ extension _DesktopShellToolbar on _DesktopShellState {
           return Row(
             children: [
               IconButton(
-                tooltip: strings.l10n.backAltLeft,
+                tooltip: strings.backAltLeft,
                 visualDensity: density,
                 onPressed: canGoBack ? _navigateBack : null,
                 icon: Icon(Icons.arrow_back_rounded, size: iconSize),
               ),
               if (!isUltraTight)
                 IconButton(
-                  tooltip: strings.l10n.forwardAltRight,
+                  tooltip: strings.forwardAltRight,
                   visualDensity: density,
                   onPressed: canGoForward ? _navigateForward : null,
                   icon: Icon(Icons.arrow_forward_rounded, size: iconSize),
@@ -370,7 +370,7 @@ extension _DesktopShellToolbar on _DesktopShellState {
               if (inFiles && !showExpandedNarrowSearch)
                 IconButton(
                   tooltip: atEffectiveRoot
-                      ? (strings.l10n.allLocations2)
+                      ? (strings.backToAllLocations)
                       : strings.backToParent,
                   visualDensity: density,
                   onPressed: atEffectiveRoot
@@ -392,7 +392,7 @@ extension _DesktopShellToolbar on _DesktopShellState {
                     ? BreadcrumbBar(
                         path: state.path,
                         rootPath: effectiveRootPath,
-                        hubLabel: strings.l10n.all2,
+                        hubLabel: strings.allLocationsShort,
                         onOpenHub: () =>
                             _openSection(DesktopContentSection.hub),
                         rootLabel: rootCrumbLabel,
@@ -419,8 +419,8 @@ extension _DesktopShellToolbar on _DesktopShellState {
                                   ),
                         isFavorite: isCurrentDirStarred,
                         favoriteTooltip: isCurrentDirStarred
-                            ? (strings.l10n.removeFolderFromFavorites)
-                            : (strings.l10n.addFolderToFavorites2),
+                            ? (strings.removeFolderFromFavorites)
+                            : (strings.addCurrentFolderToFavorites),
                         onToggleFavorite: canFavoriteCurrentDir
                             ? () {
                                 final folderEntry = FileEntry(
@@ -462,11 +462,11 @@ extension _DesktopShellToolbar on _DesktopShellState {
                             child: Text(
                               switch (_section) {
                                 DesktopContentSection.hub =>
-                                  strings.l10n.allLocations,
+                                  strings.allLocations,
                                 DesktopContentSection.favorites =>
-                                  strings.l10n.favorites3,
+                                  strings.favoritesNavLabel,
                                 DesktopContentSection.history =>
-                                  strings.l10n.recentHistory,
+                                  strings.recentHistory,
                                 DesktopContentSection.files => rootCrumbLabel,
                               },
                               maxLines: 1,
@@ -490,7 +490,7 @@ extension _DesktopShellToolbar on _DesktopShellState {
                     borderRadius: BorderRadius.circular(AppTheme.radiusSm),
                   ),
                   child: Text(
-                    strings.l10n.readOnly,
+                    strings.readOnly,
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
                       color: scheme.onSecondaryContainer,
                       fontWeight: FontWeight.w600,
@@ -514,7 +514,7 @@ extension _DesktopShellToolbar on _DesktopShellState {
                   ),
                 ] else if (!showExpandedNarrowSearch)
                   IconButton(
-                    tooltip: strings.l10n.search2,
+                    tooltip: strings.searchAction,
                     visualDensity: density,
                     onPressed: () {
                       _updateState(() => _narrowPrimarySearchOpen = true);
@@ -538,8 +538,8 @@ extension _DesktopShellToolbar on _DesktopShellState {
                   if (isLocal)
                     IconButton(
                       tooltip: _showHiddenFiles
-                          ? (strings.l10n.hideDotfiles)
-                          : (strings.l10n.showHiddenDotfiles),
+                          ? (strings.hideDotfiles)
+                          : (strings.showHiddenDotfiles),
                       visualDensity: density,
                       onPressed: () => _updateState(
                         () => _showHiddenFiles = !_showHiddenFiles,
@@ -555,7 +555,7 @@ extension _DesktopShellToolbar on _DesktopShellState {
                   if (isGridView)
                     Builder(
                       builder: (btnCtx) => IconButton(
-                        tooltip: strings.l10n.sortOrderTooltip,
+                        tooltip: strings.sortOrderTooltip,
                         visualDensity: density,
                         onPressed: () async {
                           final box = btnCtx.findRenderObject() as RenderBox?;
@@ -651,7 +651,7 @@ extension _DesktopShellToolbar on _DesktopShellState {
                   ),
                   if (hasOfflineTools)
                     IconButton(
-                      tooltip: strings.l10n.cloudOfflineDownload,
+                      tooltip: strings.cloudOfflineDownload,
                       visualDensity: density,
                       onPressed: () => showOfflineDownloadDialog(
                         context: context,
@@ -665,7 +665,7 @@ extension _DesktopShellToolbar on _DesktopShellState {
                     IconButton(
                       tooltip: perms.canWrite
                           ? strings.uploadFile
-                          : (strings.l10n.readOnlyAccount),
+                          : (strings.readOnlyAccount),
                       visualDensity: density,
                       onPressed: perms.canWrite
                           ? () => _promptUpload(context, ref, state.path)
@@ -675,8 +675,8 @@ extension _DesktopShellToolbar on _DesktopShellState {
                   if (!isLocal && !caps.isTouchPrimary)
                     IconButton(
                       tooltip: perms.canWrite
-                          ? strings.l10n.uploadFolder
-                          : (strings.l10n.readOnlyAccount),
+                          ? strings.uploadFolder
+                          : (strings.readOnlyAccount),
                       visualDensity: density,
                       onPressed: perms.canWrite
                           ? () => unawaited(
@@ -696,7 +696,7 @@ extension _DesktopShellToolbar on _DesktopShellState {
                   IconButton(
                     tooltip: perms.canWrite
                         ? strings.newFolder
-                        : (strings.l10n.readOnlyAccount2),
+                        : (strings.readOnlyCannotCreateFolder),
                     visualDensity: density,
                     onPressed: perms.canWrite
                         ? () => _promptNewFolder(context, ref)
@@ -709,7 +709,7 @@ extension _DesktopShellToolbar on _DesktopShellState {
                 ] else
                   Builder(
                     builder: (btnCtx) => IconButton(
-                      tooltip: strings.l10n.moreActions,
+                      tooltip: strings.moreActions,
                       visualDensity: density,
                       onPressed: () async {
                         final box = btnCtx.findRenderObject() as RenderBox?;
@@ -747,7 +747,7 @@ extension _DesktopShellToolbar on _DesktopShellState {
                               OrbisMenuAction(
                                 OrbisMenuItem(
                                   id: 'upload_folder',
-                                  label: strings.l10n.uploadFolder,
+                                  label: strings.uploadFolder,
                                   icon: Icons.drive_folder_upload_outlined,
                                 ),
                               ),
@@ -755,7 +755,7 @@ extension _DesktopShellToolbar on _DesktopShellState {
                               OrbisMenuAction(
                                 OrbisMenuItem(
                                   id: 'offline_dl',
-                                  label: strings.l10n.cloudOfflineDownload,
+                                  label: strings.cloudOfflineDownload,
                                   icon: Icons.cloud_download_outlined,
                                 ),
                               ),
@@ -764,8 +764,8 @@ extension _DesktopShellToolbar on _DesktopShellState {
                                 OrbisMenuItem(
                                   id: 'toggle_hidden',
                                   label: _showHiddenFiles
-                                      ? strings.l10n.hideDotfiles
-                                      : strings.l10n.showHiddenDotfiles,
+                                      ? strings.hideDotfiles
+                                      : strings.showHiddenDotfiles,
                                   icon: _showHiddenFiles
                                       ? Icons.visibility_outlined
                                       : Icons.visibility_off_outlined,

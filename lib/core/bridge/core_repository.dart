@@ -11,6 +11,10 @@ abstract interface class CoreRepository {
   /// Initializes the native core with its data directory.
   Future<void> initCore(String dataDir);
 
+  /// Gracefully shuts down the native core (stopping local proxy, sidecar,
+  /// pairing listener, and active FRB event streams).
+  Future<void> shutdownCore();
+
   /// Lists configured sites.
   Future<List<ServerConfig>> listServers();
 
@@ -117,8 +121,9 @@ abstract interface class CoreRepository {
   /// Clears all completed OpenList offline download task records.
   Future<void> clearDoneOfflineTasks(String serverId);
 
-  /// Discovers quick-access local folders and mounted drives on the host OS.
-  List<LocalRootEntry> listLocalRoots();
+  /// Discovers quick-access local folders and mounted drives on the host OS
+  /// asynchronously off the UI isolate.
+  Future<List<LocalRootEntry>> listLocalRoots();
 
   /// Unified 4-way Copy / Move router across Local, Same-Site, and Cross-Site storage.
   Future<List<TransferTask>> transferItems({
@@ -162,19 +167,6 @@ abstract interface class CoreRepository {
   /// Batch-classifies entry names off the UI thread into natural `'A'`..`'Z'`
   /// (Latin, Pinyin, Japanese Kana Romaji) or `'#'` buckets via Rust ICU4X.
   Future<List<String>> classifyEntryBucketsAsync(List<String> names);
-
-  /// Sorts entries using Windows Explorer-style natural + locale-aware rules
-  /// (ICU4X numeric ordering + Chinese Pinyin / native locale collation).
-  List<FileEntry> sortFileEntries({
-    required List<FileEntry> entries,
-    required String sortBy,
-    required bool ascending,
-    String? locale,
-  });
-
-  /// Batch-classifies entry names into natural `'A'`..`'Z'` (Latin, Pinyin,
-  /// Japanese Kana Romaji) or `'#'` buckets via Rust ICU4X.
-  List<String> classifyEntryBuckets(List<String> names);
 
   /// Lists one directory page.
   Future<DirPage> listDirectory({

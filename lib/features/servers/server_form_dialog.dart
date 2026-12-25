@@ -9,6 +9,7 @@ import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/servers/local_openlist_dialog.dart';
 import 'package:orbis/features/servers/site_connection_form.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Add/edit modal dialog for OpenList and WebDAV sites.
 class ServerFormDialog extends ConsumerStatefulWidget {
@@ -46,7 +47,7 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final existing = widget.existing;
     final isNewSite = existing == null || existing.id.isEmpty;
     final isTv =
@@ -141,7 +142,7 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                strings.l10n.tvFormHintLegend,
+                                strings.tvFormHintLegend,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -231,7 +232,7 @@ class _ServerFormDialogState extends ConsumerState<ServerFormDialog> {
                       await LocalOpenListDialog.show(nav.context);
                     },
                     icon: const Icon(Icons.hub_rounded, size: 17),
-                    label: Text(strings.l10n.noOpenlistServerYetLaunch),
+                    label: Text(strings.noOpenlistServerYetLaunch),
                   ),
                 ),
               ],

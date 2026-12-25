@@ -5,8 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/src/rust/error.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/platform/shortcut_matcher.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
@@ -17,6 +18,7 @@ import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:path/path.dart' as p;
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Maximum number of reversible file actions retained per session.
 const int kMaxUndoHistory = 20;
@@ -1909,20 +1911,28 @@ class FileUndoNotifier extends Notifier<FileUndoState> {
   }
 
   static bool _looksLikeNotFound(String lowerError) {
-    return lowerError.contains('[not_found]') ||
-        lowerError.contains('not found') ||
+    return lowerError.contains('not found') ||
         lowerError.contains('404') ||
         lowerError.contains('no such file') ||
         lowerError.contains('enoent');
   }
 
   static UndoExecutionStatus _classifyErrorStatus(Object error) {
+    final code = extractCoreErrorCode(error);
+    if (code != null) {
+      return switch (code) {
+        CoreErrorCode.conflict => UndoExecutionStatus.conflict,
+        CoreErrorCode.permissionDenied ||
+        CoreErrorCode.auth => UndoExecutionStatus.permissionDenied,
+        CoreErrorCode.notFound => UndoExecutionStatus.sourceMissing,
+        _ => UndoExecutionStatus.failed,
+      };
+    }
     final lower = error.toString().toLowerCase();
-    if (lower.contains('[conflict]') || lower.contains('already exists')) {
+    if (lower.contains('already exists')) {
       return UndoExecutionStatus.conflict;
     }
-    if (lower.contains('[permission_denied]') ||
-        lower.contains('permission denied') ||
+    if (lower.contains('permission denied') ||
         lower.contains('read-only') ||
         lower.contains('read only') ||
         lower.contains('403')) {
@@ -2144,9 +2154,9 @@ bool matchesDesktopRedoAlias(KeyEvent event, Map<String, String> shortcuts) {
 /// (`null` for silent no-op results like `empty` or `busy`).
 String? formatUndoExecutionFeedback(
   UndoExecutionResult result,
-  AppStrings strings,
+  AppLocalizations strings,
 ) {
-  final l10n = strings.l10n;
+  final l10n = strings;
   final action = result.action;
   switch (result.status) {
     case UndoExecutionStatus.empty || UndoExecutionStatus.busy:
@@ -2235,7 +2245,7 @@ void showUndoableActionSnackBarWithMessenger({
   bool allowRedoOnUndo = true,
 }) {
   if (!messenger.mounted) return;
-  final strings = container.read(appStringsProvider);
+  final strings = container.read(appLocalizationsProvider);
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
@@ -2244,7 +2254,7 @@ void showUndoableActionSnackBarWithMessenger({
         message: message,
         duration: duration,
         action: SnackBarAction(
-          label: strings.l10n.undoAction,
+          label: strings.undoAction,
           onPressed: () {
             unawaited(
               executeFileUndoWithMessenger(
@@ -2300,7 +2310,7 @@ Future<UndoExecutionResult> executeFileUndoWithMessenger({
       ? await notifier.undoIfTop(expectedTopActionId)
       : await notifier.undo();
   if (messenger == null || !messenger.mounted) return result;
-  final strings = container.read(appStringsProvider);
+  final strings = container.read(appLocalizationsProvider);
   final msg = formatUndoExecutionFeedback(result, strings);
   if (msg != null) {
     final undoneAction = result.action;
@@ -2322,7 +2332,7 @@ Future<UndoExecutionResult> executeFileUndoWithMessenger({
               : const Duration(seconds: 4),
           action: attachRedo
               ? SnackBarAction(
-                  label: strings.l10n.redoAction,
+                  label: strings.redoAction,
                   onPressed: () {
                     unawaited(
                       executeFileRedoWithMessenger(
@@ -2372,7 +2382,7 @@ Future<UndoExecutionResult> executeFileRedoWithMessenger({
       ? await notifier.redoIfTop(expectedTopActionId)
       : await notifier.redo();
   if (messenger == null || !messenger.mounted) return result;
-  final strings = container.read(appStringsProvider);
+  final strings = container.read(appLocalizationsProvider);
   final msg = formatUndoExecutionFeedback(result, strings);
   if (msg != null) {
     messenger

@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
@@ -28,6 +28,7 @@ import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/shells/desktop_shell.dart';
 import 'package:orbis/features/settings/desktop_settings_view.dart';
 import 'package:orbis/features/settings/settings_shared.dart';
+import 'package:orbis/src/rust/error.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
@@ -154,8 +155,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             initialAppSettingsProvider.overrideWithValue(
@@ -243,8 +245,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             initialAppSettingsProvider.overrideWithValue(
@@ -327,8 +330,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             initialAppSettingsProvider.overrideWithValue(
@@ -422,7 +426,7 @@ void main() {
                   data: payload,
                   feedback: DesktopDragFeedbackPill(
                     payload: payload,
-                    strings: const AppStrings(AppLanguage.en),
+                    strings: l10nForLocale(const Locale('en')),
                     srcCanMove: true,
                   ),
                   child: const Padding(
@@ -485,8 +489,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -591,8 +596,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             initialAppSettingsProvider.overrideWithValue(
@@ -770,8 +776,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -904,8 +911,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             initialAppSettingsProvider.overrideWithValue(
@@ -1021,7 +1029,10 @@ void main() {
         addTearDown(fake.dispose);
 
         final container = ProviderContainer(
-          overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+          overrides: [
+            coreRepositoryProvider.overrideWithValue(fake),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+          ],
         );
         addTearDown(container.dispose);
 
@@ -1132,7 +1143,10 @@ void main() {
       addTearDown(fake.dispose);
 
       final container = ProviderContainer(
-        overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        ],
       );
       addTearDown(container.dispose);
       final undo = container.read(desktopFileUndoProvider.notifier);
@@ -1198,7 +1212,10 @@ void main() {
       addTearDown(fake.dispose);
 
       final container = ProviderContainer(
-        overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        ],
       );
       addTearDown(container.dispose);
       final undo = container.read(desktopFileUndoProvider.notifier);
@@ -1273,7 +1290,10 @@ void main() {
 
         late WidgetRef capturedRef;
         final container = ProviderContainer(
-          overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+          overrides: [
+            coreRepositoryProvider.overrideWithValue(fake),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+          ],
         );
         addTearDown(container.dispose);
 
@@ -1481,7 +1501,10 @@ void main() {
       addTearDown(fake.dispose);
 
       final container = ProviderContainer(
-        overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        ],
       );
       addTearDown(container.dispose);
       await container.read(serverListProvider.future);
@@ -1586,8 +1609,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             initialAppSettingsProvider.overrideWithValue(
@@ -1773,8 +1797,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             initialAppSettingsProvider.overrideWithValue(
@@ -1899,8 +1924,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(storage),
             initialAppSettingsProvider.overrideWithValue(
@@ -2030,8 +2056,8 @@ void main() {
 
         final container = ProviderContainer(
           overrides: [
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             initialAppSettingsProvider.overrideWithValue(
@@ -2194,8 +2220,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             initialAppSettingsProvider.overrideWithValue(
@@ -2293,8 +2320,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             initialAppSettingsProvider.overrideWithValue(
@@ -2419,7 +2447,10 @@ void main() {
       addTearDown(fake.dispose);
 
       final container = ProviderContainer(
-        overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        ],
       );
       addTearDown(container.dispose);
       final undo = container.read(desktopFileUndoProvider.notifier);
@@ -2485,7 +2516,10 @@ void main() {
       addTearDown(fake.dispose);
 
       final container = ProviderContainer(
-        overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        ],
       );
       addTearDown(container.dispose);
       final undo = container.read(desktopFileUndoProvider.notifier);
@@ -2558,7 +2592,10 @@ void main() {
       addTearDown(fake.dispose);
 
       final container = ProviderContainer(
-        overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        ],
       );
       addTearDown(container.dispose);
       final undo = container.read(desktopFileUndoProvider.notifier);
@@ -2628,7 +2665,10 @@ void main() {
       addTearDown(fake.dispose);
 
       final container = ProviderContainer(
-        overrides: [coreRepositoryProvider.overrideWithValue(fake)],
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(fake),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        ],
       );
       addTearDown(container.dispose);
       final undo = container.read(desktopFileUndoProvider.notifier);
@@ -2683,8 +2723,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
           ],
         );
@@ -2840,8 +2881,10 @@ void main() {
 
         final container = ProviderContainer(
           overrides: [
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            coreRepositoryProvider.overrideWithValue(FakeCoreRepository()),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             initialAppSettingsProvider.overrideWithValue(
@@ -2997,8 +3040,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             initialAppSettingsProvider.overrideWithValue(
@@ -3065,8 +3109,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             initialAppSettingsProvider.overrideWithValue(
@@ -3148,11 +3193,8 @@ void main() {
           platform: TargetPlatform.linux,
         );
 
-        for (final lang in const <AppLanguage>[
-          AppLanguage.en,
-          AppLanguage.zh,
-        ]) {
-          final strings = AppStrings(lang);
+        for (final lang in const <Locale>[Locale('en'), Locale('zh')]) {
+          final strings = l10nForLocale(lang);
           final fmMap = fileManagerShortcutLabels(strings);
           final playerMap = playerShortcutLabels(strings);
           final fmKeys = fmMap.keys.toSet();
@@ -3169,7 +3211,7 @@ void main() {
 
           final container = ProviderContainer(
             overrides: [
-              appStringsProvider.overrideWithValue(strings),
+              appLocalizationsProvider.overrideWithValue(strings),
               settingsStorageProvider.overrideWithValue(
                 MemorySettingsStorage(),
               ),
@@ -3181,7 +3223,7 @@ void main() {
 
           await tester.pumpWidget(
             UncontrolledProviderScope(
-              key: ValueKey<AppLanguage>(lang),
+              key: ValueKey<Locale>(lang),
               container: container,
               child: MaterialApp(
                 theme: AppTheme.light(),
@@ -3193,7 +3235,7 @@ void main() {
           );
           await tester.pumpAndSettle();
 
-          final expectedSubtitle = strings.l10n.shortcutsCountSummary(
+          final expectedSubtitle = strings.shortcutsCountSummary(
             fmMap.length,
             playerMap.length,
           );
@@ -3205,7 +3247,7 @@ void main() {
           await tester.ensureVisible(find.text(strings.shortcutsSection));
           await tester.pumpAndSettle();
           expect(find.text(expectedSubtitle), findsOneWidget);
-          if (lang == AppLanguage.en) {
+          if (lang.languageCode == 'en') {
             expect(
               find.textContaining('18 File Manager · 14 Player'),
               findsOneWidget,
@@ -3231,7 +3273,7 @@ void main() {
           final renderedMouseText = tester
               .widget<Text>(mouseSummaryFinder)
               .data!;
-          if (lang == AppLanguage.en) {
+          if (lang.languageCode == 'en') {
             expect(
               renderedMouseText,
               allOf(
@@ -3269,16 +3311,16 @@ void main() {
           );
 
           await tester.scrollUntilVisible(
-            find.text(strings.l10n.shortcutUndo),
+            find.text(strings.shortcutUndo),
             200,
             scrollable: find.byType(Scrollable).first,
           );
-          expect(find.text(strings.l10n.shortcutUndo), findsOneWidget);
-          expect(find.text(strings.l10n.shortcutRedo), findsOneWidget);
+          expect(find.text(strings.shortcutUndo), findsOneWidget);
+          expect(find.text(strings.shortcutRedo), findsOneWidget);
           expect(find.text('Ctrl+Z'), findsOneWidget);
           expect(find.text('Ctrl+Y'), findsOneWidget);
 
-          if (lang == AppLanguage.en) {
+          if (lang.languageCode == 'en') {
             // Rebind Undo -> Ctrl+U, trigger conflict warning with Redo (Ctrl+Y), then Reset Defaults.
             await tester.ensureVisible(find.text('Ctrl+Z'));
             await tester.pumpAndSettle();
@@ -3306,10 +3348,7 @@ void main() {
             await tester.pumpAndSettle();
             expect(
               find.text(
-                strings.l10n.noteIsAlsoAssignedTo(
-                  'Ctrl+Y',
-                  strings.l10n.shortcutRedo,
-                ),
+                strings.noteIsAlsoAssignedTo('Ctrl+Y', strings.shortcutRedo),
               ),
               findsOneWidget,
             );
@@ -3353,28 +3392,28 @@ void main() {
               (
                 double width,
                 double scale,
-                AppLanguage lang,
+                Locale lang,
                 bool expectNoSubtitleClip,
               )
             >[
-              (800, 1.0, AppLanguage.en, true),
-              (800, 1.0, AppLanguage.zh, true),
-              (640, 1.25, AppLanguage.en, false),
-              (640, 1.25, AppLanguage.zh, true),
-              (800, 1.5, AppLanguage.en, false),
-              (800, 1.5, AppLanguage.zh, true),
-              (800, 2.0, AppLanguage.en, false),
-              (800, 2.0, AppLanguage.zh, true),
+              (800, 1.0, const Locale('en'), true),
+              (800, 1.0, const Locale('zh'), true),
+              (640, 1.25, const Locale('en'), false),
+              (640, 1.25, const Locale('zh'), true),
+              (800, 1.5, const Locale('en'), false),
+              (800, 1.5, const Locale('zh'), true),
+              (800, 2.0, const Locale('en'), false),
+              (800, 2.0, const Locale('zh'), true),
             ];
 
         for (final (width, scale, lang, expectNoSubtitleClip) in layoutCases) {
           tester.view.physicalSize = Size(width, 900);
           tester.view.devicePixelRatio = 1.0;
 
-          final strings = AppStrings(lang);
+          final strings = l10nForLocale(lang);
           final container = ProviderContainer(
             overrides: [
-              appStringsProvider.overrideWithValue(strings),
+              appLocalizationsProvider.overrideWithValue(strings),
               settingsStorageProvider.overrideWithValue(
                 MemorySettingsStorage(),
               ),
@@ -3386,7 +3425,7 @@ void main() {
           await tester.pumpWidget(
             UncontrolledProviderScope(
               key: ValueKey<String>(
-                'settings_layout_${width}_${scale}_${lang.name}',
+                'settings_layout_${width}_${scale}_${lang.languageCode}',
               ),
               container: container,
               child: MaterialApp(
@@ -3404,7 +3443,7 @@ void main() {
           );
           await tester.pumpAndSettle();
 
-          final subtitleText = strings.l10n.shortcutsCountSummary(18, 14);
+          final subtitleText = strings.shortcutsCountSummary(18, 14);
           await tester.scrollUntilVisible(
             find.text(subtitleText),
             250,
@@ -3421,7 +3460,7 @@ void main() {
               subtitleParagraph.didExceedMaxLines,
               isFalse,
               reason:
-                  'shortcutsCountSummary clipped at width=$width scale=$scale lang=${lang.name}',
+                  'shortcutsCountSummary clipped at width=$width scale=$scale lang=${lang.languageCode}',
             );
           }
 
@@ -3441,7 +3480,7 @@ void main() {
             mouseParagraph.didExceedMaxLines,
             isFalse,
             reason:
-                'mouseShortcutsSummary clipped at width=$width scale=$scale lang=${lang.name}',
+                'mouseShortcutsSummary clipped at width=$width scale=$scale lang=${lang.languageCode}',
           );
           expect(tester.takeException(), isNull);
           container.dispose();
@@ -3458,8 +3497,8 @@ void main() {
         expect(tabletCaps.supportsDesktopShortcuts, isFalse);
         final tabletContainer = ProviderContainer(
           overrides: [
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('en')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
@@ -3523,7 +3562,10 @@ class _FailingMultiGroupFakeRepo extends _ScopedPermissionsFakeRepo {
     required bool isMove,
   }) async {
     if (failDstDir != null && dstDir == failDstDir) {
-      throw Exception('[PERMISSION_DENIED] cannot write to $dstDir');
+      throw CoreFfiError(
+        code: CoreErrorCode.permissionDenied,
+        message: 'cannot write to $dstDir',
+      );
     }
     return super.transferItemsResolved(
       srcServerId: srcServerId,

@@ -1,11 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Returns `true` when [serverId] points to Local Storage or an active saved site.
 bool isLibrarySiteAvailable(List<ServerConfig> servers, String serverId) {
@@ -17,17 +17,17 @@ bool isLibrarySiteAvailable(List<ServerConfig> servers, String serverId) {
 String resolveLibrarySiteLabel(
   List<ServerConfig> servers,
   String serverId, {
-  required bool isZh,
+  required AppLocalizations l10n,
   bool compactLocal = false,
 }) {
   if (serverId == kLocalServerId) {
-    if (compactLocal) return AppStrings.l10nFor(isZh).local;
-    return AppStrings.l10nFor(isZh).localStorage;
+    if (compactLocal) return l10n.local;
+    return l10n.localStorage;
   }
   for (final s in servers) {
     if (s.id == serverId) return s.name;
   }
-  return AppStrings.l10nFor(isZh).siteRemovedBadge;
+  return l10n.siteRemovedBadge;
 }
 
 /// Shared empty-state placeholder for Favorites & Recent History views.
@@ -101,7 +101,7 @@ class SharedFavoritesList extends ConsumerWidget {
     super.key,
   });
 
-  final AppStrings strings;
+  final AppLocalizations strings;
   final LibraryState library;
   final List<ServerConfig> servers;
   final String emptyHint;
@@ -128,7 +128,7 @@ class SharedFavoritesList extends ConsumerWidget {
         final siteLabel = resolveLibrarySiteLabel(
           servers,
           fav.serverId,
-          isZh: strings.isZh,
+          l10n: strings,
           compactLocal: compactLocalLabel,
         );
         return _LibraryItemCard(
@@ -142,14 +142,14 @@ class SharedFavoritesList extends ConsumerWidget {
               ScaffoldMessenger.of(context)
                 ..hideCurrentSnackBar()
                 ..showSnackBar(
-                  SnackBar(content: Text(strings.l10n.siteRemovedCannotOpen)),
+                  SnackBar(content: Text(strings.siteRemovedCannotOpen)),
                 );
               return;
             }
             onTapFavorite(fav);
           },
           trailing: IconButton(
-            tooltip: strings.l10n.removeFavorite,
+            tooltip: strings.removeFavorite,
             icon: const Icon(
               Icons.star_rounded,
               size: 20,
@@ -185,7 +185,7 @@ class SharedHistoryList extends StatelessWidget {
     super.key,
   });
 
-  final AppStrings strings;
+  final AppLocalizations strings;
   final LibraryState library;
   final List<ServerConfig> servers;
   final ValueChanged<HistoryItem> onTapItem;
@@ -205,13 +205,13 @@ class SharedHistoryList extends StatelessWidget {
         return LibraryEmptyState(
           icon: Icons.visibility_off_outlined,
           title: strings.historyPausedLabel,
-          subtitle: pausedSubtitle ?? (strings.l10n.reEnableHistoryRecordingTo),
+          subtitle: pausedSubtitle ?? (strings.reEnableHistoryRecordingTo),
         );
       }
       return LibraryEmptyState(
         icon: Icons.history_rounded,
         title: strings.noRecentFiles,
-        subtitle: strings.l10n.filesYouPreviewOrPlay,
+        subtitle: strings.filesYouPreviewOrPlay,
       );
     }
     return ListView.separated(
@@ -224,7 +224,7 @@ class SharedHistoryList extends StatelessWidget {
         final siteLabel = resolveLibrarySiteLabel(
           servers,
           item.serverId,
-          isZh: strings.isZh,
+          l10n: strings,
           compactLocal: compactLocalLabel,
         );
         final slash = item.path.lastIndexOf('/');
@@ -242,7 +242,7 @@ class SharedHistoryList extends StatelessWidget {
               ScaffoldMessenger.of(context)
                 ..hideCurrentSnackBar()
                 ..showSnackBar(
-                  SnackBar(content: Text(strings.l10n.siteRemovedCannotOpen)),
+                  SnackBar(content: Text(strings.siteRemovedCannotOpen)),
                 );
               return;
             }
@@ -262,7 +262,7 @@ class SharedHistoryList extends StatelessWidget {
               ],
               if (onOpenEnclosingFolder != null)
                 IconButton(
-                  tooltip: strings.l10n.openEnclosingFolder,
+                  tooltip: strings.openEnclosingFolder,
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.folder_open_rounded, size: 17),
                   onPressed: available

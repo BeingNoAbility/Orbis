@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Desktop file browser layout mode.
 enum DesktopViewMode { details, grid }
@@ -111,16 +111,16 @@ class DesktopBrowserTab {
   };
 
   /// Localized display label for the tab strip.
-  String displayLabel({required bool isZh, String? serverName}) =>
+  String displayLabel({required AppLocalizations l10n, String? serverName}) =>
       switch (section) {
-        DesktopContentSection.hub => AppStrings.l10nFor(isZh).allLocations,
-        DesktopContentSection.favorites => AppStrings.l10nFor(isZh).favorites3,
-        DesktopContentSection.history => AppStrings.l10nFor(isZh).recentHistory,
+        DesktopContentSection.hub => l10n.allLocations,
+        DesktopContentSection.favorites => l10n.favoritesNavLabel,
+        DesktopContentSection.history => l10n.recentHistory,
         DesktopContentSection.files =>
           path == '/' || path.isEmpty
               ? ((serverName != null && serverName.trim().isNotEmpty)
                     ? serverName.trim()
-                    : AppStrings.l10nFor(isZh).home)
+                    : l10n.home)
               : label,
       };
 

@@ -63,9 +63,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get back => '返回';
 
   @override
-  String get forward => '前进';
-
-  @override
   String get folder => '文件夹';
 
   @override
@@ -168,9 +165,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get colModified => '修改时间';
 
   @override
-  String get settingsTitle => '设置';
-
-  @override
   String get appearanceSection => '外观与显示';
 
   @override
@@ -187,9 +181,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get languageLabel => '界面语言';
-
-  @override
-  String get languageSystem => '跟随系统';
 
   @override
   String get fontSizeLabel => '界面字体大小';
@@ -242,9 +233,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get subtitleFontSubtitle => '防止 TV 或系统缺字出现方块，也可将自定义字体放入应用 fonts 目录';
-
-  @override
-  String get playerEngineTitle => '播放器内核';
 
   @override
   String get hwdecModeTitle => '硬件解码策略';
@@ -340,7 +328,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get resetShortcuts => '恢复默认按键';
 
   @override
-  String get pressNewKeyHint => '请按下新的按键...';
+  String get pressNewKeyHint => '请按下新的按键…';
 
   @override
   String get credentialStorageTitle => '凭据安全存储';
@@ -356,9 +344,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get transfersTitle => '传输队列';
-
-  @override
-  String get libraryTitle => '收藏与历史';
 
   @override
   String get favoritesTitle => '我的收藏';
@@ -438,13 +423,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get exportOrbisConfiguration => '导出 Orbis 配置文件';
 
   @override
-  String savedTo(Object p0) {
-    return '已导出至 $p0';
+  String savedTo(String path) {
+    return '已导出至 $path';
   }
 
   @override
-  String saveFailed(Object p0) {
-    return '保存失败：$p0';
+  String saveFailed(Object error) {
+    return '保存失败：$error';
   }
 
   @override
@@ -454,41 +439,41 @@ class AppLocalizationsZh extends AppLocalizations {
   String get loadedFileClickImportBelow => '已载入文件，请点击下方「解析并导入」';
 
   @override
-  String failedToReadFile(Object p0) {
-    return '读取文件失败：$p0';
+  String failedToReadFile(Object error) {
+    return '读取文件失败：$error';
   }
 
   @override
-  String added(Object p0) {
-    return '新增 $p0 个';
+  String added(int count) {
+    return '新增 $count 个';
   }
 
   @override
-  String updated(Object p0) {
-    return '更新 $p0 个';
+  String updated(int count) {
+    return '更新 $count 个';
   }
 
   @override
-  String skipped(Object p0) {
-    return '跳过 $p0 个无效项';
+  String skipped(int count) {
+    return '跳过 $count 个无效项';
   }
 
   @override
   String get msgText => '，';
 
   @override
-  String importedPreferencesApplied(Object p0) {
-    return '导入成功：$p0，已同步外观与播放偏好';
+  String importedPreferencesApplied(String summary) {
+    return '导入成功：$summary，已同步外观与播放偏好';
   }
 
   @override
-  String imported(Object p0) {
-    return '导入成功：$p0';
+  String imported(String summary) {
+    return '导入成功：$summary';
   }
 
   @override
-  String importFailedInvalidBundle(Object p0) {
-    return '导入失败：配置格式无效（$p0）';
+  String importFailedInvalidBundle(Object error) {
+    return '导入失败：配置格式无效（$error）';
   }
 
   @override
@@ -517,13 +502,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get includeAppearancePlaybackSettings => '同时导出外观与播放偏好';
 
   @override
-  String payloadSizeBytesQrScan(Object p0) {
-    return '配置体积：$p0 字节 · 可扫码快速导入';
+  String payloadSizeBytesQrScan(int bytes) {
+    return '配置体积：$bytes 字节 · 可扫码快速导入';
   }
 
   @override
-  String payloadSizeBytesOver1(Object p0) {
-    return '配置体积：$p0 字节 · 超出 1,800 字节，请复制或保存 JSON';
+  String payloadSizeBytesOverLimit(int bytes) {
+    return '配置体积：$bytes 字节 · 超出 1,800 字节，请复制或保存 JSON';
   }
 
   @override
@@ -548,8 +533,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get parseImport => '解析并导入';
 
   @override
-  String couldNotLaunchBrowserOpen(Object p0) {
-    return '无法自动打开浏览器，请手动访问 $p0';
+  String couldNotLaunchBrowserOpen(String url) {
+    return '无法自动打开浏览器，请手动访问 $url';
   }
 
   @override
@@ -681,8 +666,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get includeAdminPasswordInQr => '二维码包含管理员密码（建议在 WebUI 为家人建只读号）';
 
   @override
-  String copiedLanUrl(Object p0) {
-    return '已复制局域网地址：$p0';
+  String copiedLanUrl(String url) {
+    return '已复制局域网地址：$url';
   }
 
   @override
@@ -707,15 +692,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get resetAdminPassword => '重置管理员密码';
 
   @override
-  String recentLogs(Object p0) {
-    return '最近运行日志 ($p0)';
+  String recentLogs(int count) {
+    return '最近运行日志 ($count)';
   }
 
   @override
   String get copiedLogs => '已复制运行日志';
 
   @override
-  String get copy => '复制日志';
+  String get copyLogs => '复制日志';
 
   @override
   String get alsoDeleteOpenlistDataDirectory =>
@@ -847,7 +832,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readOnly => '只读';
 
   @override
-  String get local2 => '本机';
+  String get localShortLabel => '本机';
 
   @override
   String get current => '当前站';
@@ -877,23 +862,23 @@ class AppLocalizationsZh extends AppLocalizations {
   String get file => '文件';
 
   @override
-  String permanentlyDeleteLocalThisCannot(Object p0, Object p1) {
-    return '确定要永久删除$p0「$p1」吗？此操作将直接从本机磁盘删除，无法撤销。';
+  String permanentlyDeleteLocalThisCannot(String itemType, String name) {
+    return '确定要永久删除$itemType「$name」吗？此操作将直接从本机磁盘删除，无法撤销。';
   }
 
   @override
-  String permanentlyDeleteThisCannotBe(Object p0, Object p1) {
-    return '确定要永久删除$p0「$p1」吗？此操作将从云端永久移除，无法撤销。';
+  String permanentlyDeleteThisCannotBe(String itemType, String name) {
+    return '确定要永久删除$itemType「$name」吗？此操作将从云端永久移除，无法撤销。';
   }
 
   @override
-  String includingFolderS(Object p0) {
-    return '（含 $p0 个文件夹及其内部文件）';
+  String includingFolderS(int count) {
+    return '（含 $count 个文件夹及其内部文件）';
   }
 
   @override
-  String permanentlyDeleteSelectedItemsThis(Object p0, Object p1) {
-    return '确定要永久删除已选中的 $p0 个项目$p1吗？此操作无法撤销。';
+  String permanentlyDeleteSelectedItemsThis(int count, String folderNote) {
+    return '确定要永久删除已选中的 $count 个项目$folderNote吗？此操作无法撤销。';
   }
 
   @override
@@ -904,9 +889,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get browseLocalDrivesFolders => '浏览本机磁盘与目录';
-
-  @override
-  String get manageSites => '管理站点…';
 
   @override
   String get couldNotOpenSystemShare => '无法拉起系统分享面板';
@@ -932,7 +914,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get shareLink => '系统分享链接';
 
   @override
-  String get shareFile2 => '下载并分享文件';
+  String get downloadAndShareFile => '下载并分享文件';
 
   @override
   String get folderName => '文件夹名称';
@@ -941,18 +923,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get newName => '新名称';
 
   @override
-  String queuedTransferS(Object p0, Object p1) {
-    return '已将 $p0 个任务加入传输队列 -> $p1';
+  String queuedTransferS(int count, String destination) {
+    return '已将 $count 个任务加入传输队列 -> $destination';
   }
 
   @override
-  String copiedItemSTo(Object p0, Object p1, Object p2) {
-    return '已复制 $p0 项到 $p1 · $p2';
+  String copiedItemSTo(int count, String destination, String target) {
+    return '已复制 $count 项到 $destination · $target';
   }
 
   @override
-  String movedItemSTo(Object p0, Object p1, Object p2) {
-    return '已移动 $p0 项到 $p1 · $p2';
+  String movedItemSTo(int count, String destination, String target) {
+    return '已移动 $count 项到 $destination · $target';
   }
 
   @override
@@ -962,26 +944,26 @@ class AppLocalizationsZh extends AppLocalizations {
   String get localFilePath => '本地文件路径';
 
   @override
-  String queuedFileSForUpload(Object p0) {
-    return '已将 $p0 个文件加入上传队列';
+  String queuedFileSForUpload(int count) {
+    return '已将 $count 个文件加入上传队列';
   }
 
   @override
-  String get unlock2 => '输入密码';
+  String get unlockWithPassword => '输入密码';
 
   @override
-  String cloudSitesLocalLocations(Object p0, Object p1) {
-    return '$p0 个云端站点 · $p1 个本机位置';
+  String cloudSitesLocalLocations(int cloudCount, int localCount) {
+    return '$cloudCount 个云端站点 · $localCount 个本机位置';
   }
 
   @override
-  String favorites(Object p0) {
-    return '共 $p0 项收藏';
+  String favorites(int count) {
+    return '共 $count 项收藏';
   }
 
   @override
-  String recentItems(Object p0) {
-    return '共 $p0 条访问记录';
+  String recentItems(int count) {
+    return '共 $count 条访问记录';
   }
 
   @override
@@ -994,8 +976,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get l10nLibrary => '收藏';
 
   @override
-  String selected(Object p0) {
-    return '已选 $p0 项';
+  String selected(int count) {
+    return '已选 $count 项';
   }
 
   @override
@@ -1009,9 +991,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get clearFinishedTasks => '清空已完成记录';
-
-  @override
-  String get sitesLocalStorage => '站点与本机存储';
 
   @override
   String get sort => '排序方式';
@@ -1036,21 +1015,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get grantAllFilesAccess => '授予全盘文件管理权限';
 
   @override
-  String get en => 'zh';
-
-  @override
   String get noServer => '未连接站点';
 
   @override
-  String search(Object p0) {
-    return '搜索：$p0';
+  String search(String query) {
+    return '搜索：$query';
   }
 
   @override
   String get media => '仅媒体';
 
   @override
-  String get media2 => '媒体';
+  String get mediaTabLabel => '媒体';
 
   @override
   String get all => '全部';
@@ -1065,10 +1041,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get clear => '退出搜索';
 
   @override
-  String get search2 => '搜索';
+  String get searchAction => '搜索';
 
   @override
-  String get search3 => '搜索媒体库';
+  String get searchLibraryAction => '搜索媒体库';
 
   @override
   String get scanToPair => '扫码配对';
@@ -1089,7 +1065,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dragToResizeSizeModified => '拖动调整「大小 / 修改时间」列宽（双击恢复默认）';
 
   @override
-  String get copy2 => '复制';
+  String get copy => '复制';
 
   @override
   String get copyTo => '复制到…';
@@ -1113,31 +1089,31 @@ class AppLocalizationsZh extends AppLocalizations {
   String get speedUnlimited => '限速：不限速';
 
   @override
-  String capS(Object p0) {
-    return '限速：$p0/s';
+  String capS(String speed) {
+    return '限速：$speed/s';
   }
 
   @override
-  String loadedOf(Object p0, Object p1) {
-    return '已加载 $p0 / 共 $p1 项';
+  String loadedOf(int loaded, int total) {
+    return '已加载 $loaded / 共 $total 项';
   }
 
   @override
-  String items(Object p0) {
-    return '共 $p0 项';
+  String items(int count) {
+    return '共 $count 项';
   }
 
   @override
-  String selected2(Object p0, Object p1) {
-    return '已选 $p0 项$p1';
+  String selectedItemsWithDetail(int count, String detail) {
+    return '已选 $count 项$detail';
   }
 
   @override
   String get swrCache => '本地缓存';
 
   @override
-  String active(Object p0) {
-    return '$p0 个传输中';
+  String active(int count) {
+    return '$count 个传输中';
   }
 
   @override
@@ -1150,13 +1126,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get customSpeed => '自定义限速…';
 
   @override
-  String pasteHereMove(Object p0) {
-    return '粘贴到此（移动 $p0 项）';
+  String pasteHereMove(int count) {
+    return '粘贴到此（移动 $count 项）';
   }
 
   @override
-  String pasteHereCopy(Object p0) {
-    return '粘贴到此（复制 $p0 项）';
+  String pasteHereCopy(int count) {
+    return '粘贴到此（复制 $count 项）';
   }
 
   @override
@@ -1175,8 +1151,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get browseAllConnectedCloudSites => '一站式浏览所有已连接的云端站点与本机存储磁盘';
 
   @override
-  String cloudSites2(Object p0) {
-    return '云端站点 ($p0)';
+  String cloudSitesCount(int count) {
+    return '云端站点 ($count)';
   }
 
   @override
@@ -1187,28 +1163,28 @@ class AppLocalizationsZh extends AppLocalizations {
   String get localCloudAggregationService => '管理本机网盘聚合服务';
 
   @override
-  String localDrives2(Object p0) {
-    return '本机磁盘与位置 ($p0)';
+  String localDrivesCountHeader(int count) {
+    return '本机磁盘与位置 ($count)';
   }
 
   @override
   String get ro => '只读';
 
   @override
-  String favorites2(Object p0) {
-    return '收藏夹 ($p0)';
+  String favoritesCountHeader(int count) {
+    return '收藏夹 ($count)';
   }
 
   @override
-  String history(Object p0) {
-    return '最近访问 ($p0)';
+  String history(int count) {
+    return '最近访问 ($count)';
   }
 
   @override
-  String get pauseHistory2 => '暂停记录';
+  String get pauseHistoryShort => '暂停记录';
 
   @override
-  String get resumeHistory2 => '恢复记录';
+  String get resumeHistoryShort => '恢复记录';
 
   @override
   String get clearHistory => '清空历史';
@@ -1235,15 +1211,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get openFolder => '打开文件夹';
 
   @override
-  String get shareLink2 => '分享直链';
+  String get shareDirectLink => '分享直链';
 
   @override
-  String itemsSelected(Object p0) {
-    return '已选 $p0 项';
+  String itemsSelected(int count) {
+    return '已选 $count 项';
   }
 
   @override
-  String get files2 => '文件数';
+  String get fileCountColumn => '文件数';
 
   @override
   String get folders => '文件夹';
@@ -1252,21 +1228,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get totalSize => '总大小';
 
   @override
-  String download2(Object p0) {
-    return '批量下载 ($p0)';
+  String batchDownloadCount(int count) {
+    return '批量下载 ($count)';
   }
 
   @override
-  String delete2(Object p0) {
-    return '批量删除 ($p0)';
+  String batchDeleteCount(int count) {
+    return '批量删除 ($count)';
   }
 
   @override
   String get chooseDownloadFolder => '选择批量下载保存目录';
 
   @override
-  String queuedFileSForDownload(Object p0) {
-    return '已将 $p0 个文件加入下载队列';
+  String queuedFileSForDownload(int count) {
+    return '已将 $count 个文件加入下载队列';
   }
 
   @override
@@ -1279,48 +1255,48 @@ class AppLocalizationsZh extends AppLocalizations {
   String get destinationPath => '完整保存路径';
 
   @override
-  String queuedDownload(Object p0, Object p1) {
-    return '已加入下载队列：$p0 -> $p1';
+  String queuedDownload(String name, String destination) {
+    return '已加入下载队列：$name -> $destination';
   }
 
   @override
-  String cutItemSPressCtrl(Object p0) {
-    return '已剪切 $p0 项（进入目标文件夹后按 Ctrl+V 或右键粘贴）';
+  String cutItemSPressCtrl(int count) {
+    return '已剪切 $count 项（进入目标文件夹后按 Ctrl+V 或右键粘贴）';
   }
 
   @override
-  String copiedItemSPressCtrl(Object p0) {
-    return '已复制 $p0 项（进入目标文件夹后按 Ctrl+V 或右键粘贴）';
+  String copiedItemSPressCtrl(int count) {
+    return '已复制 $count 项（进入目标文件夹后按 Ctrl+V 或右键粘贴）';
   }
 
   @override
-  String queuedItemSForTransfer(Object p0) {
-    return '已将 $p0 项加入传输队列';
+  String queuedItemSForTransfer(int count) {
+    return '已将 $count 项加入传输队列';
   }
 
   @override
-  String movedItemSHere(Object p0) {
-    return '已移动 $p0 项到当前目录';
+  String movedItemSHere(int count) {
+    return '已移动 $count 项到当前目录';
   }
 
   @override
-  String copiedItemSHere(Object p0) {
-    return '已复制 $p0 项到当前目录';
+  String copiedItemSHere(int count) {
+    return '已复制 $count 项到当前目录';
   }
 
   @override
-  String queuedFileSForTransfer(Object p0) {
-    return '已将 $p0 个文件加入传输队列';
+  String queuedFileSForTransfer(int count) {
+    return '已将 $count 个文件加入传输队列';
   }
 
   @override
-  String movedItemSToRight(Object p0) {
-    return '已移动 $p0 项到右栏';
+  String movedItemSToRight(int count) {
+    return '已移动 $count 项到右栏';
   }
 
   @override
-  String copiedItemSToRight(Object p0) {
-    return '已复制 $p0 项到右栏';
+  String copiedItemSToRight(int count) {
+    return '已复制 $count 项到右栏';
   }
 
   @override
@@ -1330,8 +1306,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get limitInMbS0 => '速率上限（MB/s，0 表示不限速）';
 
   @override
-  String copiedLocalProxyStreamUrl(Object p0) {
-    return '已复制本机代理流地址（仅供本机播放器）：$p0';
+  String copiedLocalProxyStreamUrl(String name) {
+    return '已复制本机代理流地址（仅供本机播放器）：$name';
   }
 
   @override
@@ -1360,16 +1336,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get forwardAltRight => '前进 (Alt+→)';
 
   @override
-  String get allLocations2 => '返回全部位置';
+  String get backToAllLocations => '返回全部位置';
 
   @override
-  String get all2 => '全部位置';
+  String get allLocationsShort => '全部位置';
 
   @override
-  String get addFolderToFavorites2 => '将当前目录加入收藏夹';
+  String get addCurrentFolderToFavorites => '将当前目录加入收藏夹';
 
   @override
-  String get favorites3 => '收藏夹';
+  String get favoritesNavLabel => '收藏夹';
 
   @override
   String get recentHistory => '最近访问';
@@ -1399,13 +1375,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readOnlyAccount => '只读账号无法上传';
 
   @override
-  String get readOnlyAccount2 => '只读账号无法新建文件夹';
+  String get readOnlyCannotCreateFolder => '只读账号无法新建文件夹';
 
   @override
   String get noCloudSitesYet => '暂无云端站点';
 
   @override
-  String get localDrives3 => '本机位置';
+  String get localLocationsLabel => '本机位置';
 
   @override
   String get addOrRestoreLocalFolders => '添加或管理侧栏本机目录';
@@ -1432,20 +1408,20 @@ class AppLocalizationsZh extends AppLocalizations {
   String get startLocalEngine => '启动本机服务';
 
   @override
-  String get openWebuiAdmin2 => '打开 WebUI 管理后台';
+  String get openWebuiAdminConsole => '打开 WebUI 管理后台';
 
   @override
   String get localEngineConsole => '本机引擎控制台…';
 
   @override
-  String get removeFromSidebar2 => '从侧栏移除';
+  String get removeFromSidebarTitle => '从侧栏移除';
 
   @override
   String get pinLocalFolder => '添加本机目录…';
 
   @override
-  String restore(Object p0) {
-    return '恢复「$p0」';
+  String restore(String label) {
+    return '恢复「$label」';
   }
 
   @override
@@ -1455,10 +1431,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chooseFolderToPin => '选择要固定到侧栏的目录';
 
   @override
-  String get closeSplitView2 => '关闭分栏';
-
-  @override
-  String get unselect => '取消勾选';
+  String get closeSplitPane => '关闭分栏';
 
   @override
   String get select => '勾选用于跨栏传输';
@@ -1476,20 +1449,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get reEnableHistoryRecordingFrom => '可在右上角重新开启访问历史记录';
 
   @override
-  String get fullLocalStorageAccessCopy => '全盘文件管理已就绪 · 支持与云盘双向互传';
-
-  @override
   String get tapToGrantFullStorage => '点击授予全盘文件管理权限';
 
   @override
-  String get configuredSites => '已配置站点';
-
-  @override
   String get welcomeToOrbis => '欢迎使用 Orbis';
-
-  @override
-  String get addYourOpenlistOrWebdav =>
-      '添加你的 OpenList 或 WebDAV 站点，即可直接浏览与播放媒体文件。';
 
   @override
   String get addYourFirstSite => '添加第一个站点';
@@ -1501,31 +1464,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get l10nExternal => '外部打开';
 
   @override
-  String cutItemS(Object p0) {
-    return '已剪切 $p0 项';
+  String cutItemS(int count) {
+    return '已剪切 $count 项';
   }
 
   @override
-  String copiedItemS(Object p0) {
-    return '已复制 $p0 项';
-  }
-
-  @override
-  String movedItemSHere2(Object p0) {
-    return '已移动 $p0 项到此目录';
-  }
-
-  @override
-  String copiedItemSHere2(Object p0) {
-    return '已复制 $p0 项到此目录';
+  String copiedItemS(int count) {
+    return '已复制 $count 项';
   }
 
   @override
   String get paste => '粘贴';
 
   @override
-  String active2(Object p0, Object p1) {
-    return '正在传输 $p0 项 · $p1';
+  String activeTransfersDetail(int count, String detail) {
+    return '正在传输 $count 项 · $detail';
   }
 
   @override
@@ -1535,11 +1488,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get typeMovieOrAnimeTitle => '输入片名 / 番剧关键字，按确认键搜索';
 
   @override
-  String get clear2 => '清除搜索';
+  String get clearSearchButton => '清除搜索';
 
   @override
-  String couldNotStartPairingServer(Object p0) {
-    return '无法启动扫码配对服务：$p0';
+  String couldNotStartPairingServer(Object error) {
+    return '无法启动扫码配对服务：$error';
   }
 
   @override
@@ -1556,7 +1509,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get oneTimePin => '一次性配对码';
 
   @override
-  String get pressBackAgainToExit2 => '再按一次返回退出 Orbis';
+  String get pressBackAgainToExitTv => '再按一次返回退出 Orbis';
 
   @override
   String get useScanToPairAbove => '使用右上角「扫码配对」添加 OpenList / WebDAV 站点';
@@ -1565,13 +1518,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get loadingFullDirectoryIndex => '正在加载完整目录索引，请稍候…';
 
   @override
-  String noMediaFilesHereNon(Object p0) {
-    return '当前目录暂无媒体文件（已隐藏 $p0 个非媒体文件）';
+  String noMediaFilesHereNon(int count) {
+    return '当前目录暂无媒体文件（已隐藏 $count 个非媒体文件）';
   }
 
   @override
-  String noItemsInThisFolder(Object p0) {
-    return '此目录中暂无 \"$p0\" 开头项';
+  String noItemsInThisFolder(String bucket) {
+    return '此目录中暂无 \"$bucket\" 开头项';
   }
 
   @override
@@ -1587,10 +1540,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get goUp => '返回上级目录';
 
   @override
-  String get folder2 => '目录';
+  String get folderBadge => '目录';
 
   @override
-  String get open2 => '按确认键打开';
+  String get openCardHint => '按确认键打开';
 
   @override
   String get playView => '按确认键播放 / 查看';
@@ -1608,26 +1561,26 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deflated => '标准压缩';
 
   @override
-  String method(Object p0) {
-    return '压缩方式 $p0';
+  String method(int methodId) {
+    return '压缩方式 $methodId';
   }
 
   @override
   String get noServerSelected => '尚未选择站点';
 
   @override
-  String extractFailed(Object p0) {
-    return '解压失败：$p0';
+  String extractFailed(Object error) {
+    return '解压失败：$error';
   }
 
   @override
-  String extractedImagePreviewUnavailable(Object p0) {
-    return '已解压 $p0（无法预览此图片）';
+  String extractedImagePreviewUnavailable(String size) {
+    return '已解压 $size（无法预览此图片）';
   }
 
   @override
-  String showingFirst256KbOf(Object p0) {
-    return '仅展示前 256 KB（共 $p0）';
+  String showingFirst256KbOf(String size) {
+    return '仅展示前 256 KB（共 $size）';
   }
 
   @override
@@ -1637,26 +1590,26 @@ class AppLocalizationsZh extends AppLocalizations {
   String get retry => '重试';
 
   @override
-  String page(Object p0, Object p1, Object p2) {
-    return '第 $p0 页：$p1（$p2）';
+  String page(int pageNumber, String name, String size) {
+    return '第 $pageNumber 页：$name（$size）';
   }
 
   @override
-  String localArchiveFiles(Object p0, Object p1) {
-    return '本地压缩包 · $p0 个文件 · $p1';
+  String localArchiveFiles(int count, String size) {
+    return '本地压缩包 · $count 个文件 · $size';
   }
 
   @override
-  String onlinePeekFiles(Object p0, Object p1) {
-    return '在线直读 · $p0 个文件 · $p1';
+  String onlinePeekFiles(int count, String size) {
+    return '在线直读 · $count 个文件 · $size';
   }
 
   @override
   String get comicMode => '漫画模式';
 
   @override
-  String directoryIndexedUsingOnlyBandwidth(Object p0, Object p1) {
-    return '仅读取 $p0 目录索引即可预览（免整包下载，节省 $p1% 流量）。';
+  String directoryIndexedUsingOnlyBandwidth(String size, String percent) {
+    return '仅读取 $size 目录索引即可预览（免整包下载，节省 $percent% 流量）。';
   }
 
   @override
@@ -1696,8 +1649,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get previous => '上一章';
 
   @override
-  String chPx(Object p0, Object p1, Object p2) {
-    return '第 $p0 / $p1 章 · ${p2}px';
+  String chPx(int current, int total, int fontSize) {
+    return '第 $current / $total 章 · ${fontSize}px';
   }
 
   @override
@@ -1734,11 +1687,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get switchedToLibmpvSubtitleEngine => '已切换至 libmpv 字幕引擎';
 
   @override
-  String switchedToCompatibleAudio(Object p0) {
-    return '已自动切换兼容音轨：$p0';
-  }
-
-  @override
   String get muted => '已静音';
 
   @override
@@ -1760,15 +1708,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get switchingEngineResuming => '正在切换播放引擎并恢复进度…';
 
   @override
-  String seekStepS(Object p0) {
-    return '快进步进：$p0秒';
+  String seekStepS(int seconds) {
+    return '快进步进：$seconds秒';
   }
 
   @override
   String get playbackError => '播放失败';
 
   @override
-  String get retry2 => '重试播放';
+  String get retryPlayback => '重试播放';
 
   @override
   String get more => '更多';
@@ -1777,13 +1725,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get previousEpisode => '上一集';
 
   @override
-  String seekBackS(Object p0) {
-    return '快退 $p0 秒';
+  String seekBackS(int seconds) {
+    return '快退 $seconds 秒';
   }
 
   @override
-  String seekForwardS(Object p0) {
-    return '快进 $p0 秒';
+  String seekForwardS(int seconds) {
+    return '快进 $seconds 秒';
   }
 
   @override
@@ -1811,9 +1759,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get assSsa => 'ASS/SSA 特效字幕';
 
   @override
-  String get offsetRequiresLibmpv => '字幕偏移仅 libmpv 支持';
-
-  @override
   String get defaultAudioStream => '默认音轨';
 
   @override
@@ -1832,8 +1777,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get seekForwardBackStep => '快进 / 快退步进秒数';
 
   @override
-  String running2(Object p0, Object p1) {
-    return '运行中 · $p0$p1';
+  String sidecarRunningSummary(String url, String extra) {
+    return '运行中 · $url$extra';
   }
 
   @override
@@ -1843,7 +1788,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get notInstalledOnDemand40 => '未安装 · 按需启用支持 40+ 网盘与存储协议';
 
   @override
-  String get localCloudAggregationService2 => '本机网盘聚合服务';
+  String get localCloudServiceSubtitle => '本机网盘聚合服务';
 
   @override
   String get manageLocalService => '管理本机聚合服务';
@@ -1958,15 +1903,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get browsing => '浏览体验';
 
   @override
-  String get recommendedBalanceOfHwDecode => '优先推荐，兼顾硬件解码与字幕效果';
-
-  @override
-  String get bestAssSubtitleCodecCompatibility => '特效 ASS 字幕与全格式支持最强';
-
-  @override
-  String get nativeAndroidHwDecodeLow => 'Android 原生硬解，省电低发热';
-
-  @override
   String get msg5s => '5 秒';
 
   @override
@@ -1988,15 +1924,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get playerGestures => '播放器手势';
 
   @override
-  String doubleTapLeftRightThird(Object p0) {
-    return '双击画面左/右 1/3 跳转 ±$p0秒，中间双击暂停/播放';
+  String doubleTapLeftRightThird(int seconds) {
+    return '双击画面左/右 1/3 跳转 ±$seconds秒，中间双击暂停/播放';
   }
 
   @override
   String get advancedPlaybackTuning => '高级播放与音频调优';
 
   @override
-  String get crossDeviceConfigSync2 => '跨设备配置同步（导入 / 导出）';
+  String get crossDeviceConfigSyncDetail => '跨设备配置同步（导入 / 导出）';
 
   @override
   String get newTab => '新建标签页';
@@ -2014,7 +1950,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get goToParentFolder => '返回上级目录';
 
   @override
-  String get newFolder2 => '新建文件夹';
+  String get newFolderButton => '新建文件夹';
 
   @override
   String get copySelection => '复制选中项';
@@ -2029,13 +1965,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deleteSelection => '删除选中项';
 
   @override
-  String get selectAll2 => '全选当前目录';
+  String get selectAllInFolder => '全选当前目录';
 
   @override
   String get toggleListGridView => '切换列表 / 网格视图';
 
   @override
-  String get toggleSplitView2 => '开启 / 关闭双栏分屏';
+  String get toggleSplitViewTooltip => '开启 / 关闭双栏分屏';
 
   @override
   String get toggleTransferQueue => '打开 / 收起传输队列';
@@ -2065,10 +2001,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get muteUnmute => '静音 / 取消静音';
 
   @override
-  String get previousEpisode2 => '上一集';
+  String get previousEpisodeShortcut => '上一集';
 
   @override
-  String get nextEpisode2 => '下一集';
+  String get nextEpisodeShortcut => '下一集';
 
   @override
   String get decreaseSpeed => '降低倍速';
@@ -2098,14 +2034,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get customSeekStepSeconds => '自定义快进 / 快退秒数';
 
   @override
-  String get seconds1300 => '步进秒数（1 ~ 300）';
+  String get secondsRangeHint => '步进秒数（1 ~ 300）';
 
   @override
-  String get auto2 => '自动';
+  String get autoShort => '自动';
 
   @override
-  String noteIsAlsoAssignedTo(Object p0, Object p1) {
-    return '提示：「$p0」同时绑定了「$p1」';
+  String noteIsAlsoAssignedTo(String shortcut, String action) {
+    return '提示：「$shortcut」同时绑定了「$action」';
   }
 
   @override
@@ -2130,31 +2066,31 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appCacheDirectory => '应用缓存目录';
 
   @override
-  String unifiedCacheForExternalApp(Object p0) {
-    return '统一存放外部应用打开暂存、图片/封面缩略图与预览临时缓存：$p0';
+  String unifiedCacheForExternalApp(String path) {
+    return '统一存放外部应用打开暂存、图片/封面缩略图与预览临时缓存：$path';
   }
 
   @override
-  String stagedFiles(Object p0) {
-    return '暂存文件 $p0 项';
+  String stagedFiles(int count) {
+    return '暂存文件 $count 项';
   }
 
   @override
-  String dirCaches(Object p0) {
-    return '目录缓存 $p0 条';
+  String dirCaches(int count) {
+    return '目录缓存 $count 条';
   }
 
   @override
   String get artworkCache => '图片/封面缓存';
 
   @override
-  String archiveIndexes(Object p0) {
-    return '压缩包索引 $p0 条';
+  String archiveIndexes(int count) {
+    return '压缩包索引 $count 条';
   }
 
   @override
-  String cleared(Object p0) {
-    return '已清理：$p0';
+  String cleared(String summary) {
+    return '已清理：$summary';
   }
 
   @override
@@ -2167,32 +2103,37 @@ class AppLocalizationsZh extends AppLocalizations {
   String get externalOpenPreviewStaging => '外部打开与预览暂存文件';
 
   @override
-  String files3(Object p0, Object p1) {
-    return '$p0 个文件 · $p1';
+  String filesSummaryCount(int count, String size) {
+    return '$count 个文件 · $size';
   }
 
   @override
   String get directoryListingCache => '目录列表缓存';
 
   @override
-  String cachedDirs(Object p0, Object p1) {
-    return '$p0 个已缓存目录 · $p1';
+  String cachedDirs(int count, String entries) {
+    return '$count 个已缓存目录 · $entries';
   }
 
   @override
   String get imageCoverThumbnailCache => '图片与封面缩略图缓存';
 
   @override
-  String ramImgsCoversDisk(Object p0, Object p1, Object p2, Object p3) {
-    return '内存 $p0 张 ($p1) · 封面索引 $p2 条 · 磁盘 $p3';
+  String ramImgsCoversDisk(
+    int imageCount,
+    String imageSize,
+    int coverCount,
+    String diskSize,
+  ) {
+    return '内存 $imageCount 张 ($imageSize) · 封面索引 $coverCount 条 · 磁盘 $diskSize';
   }
 
   @override
   String get archiveIndexCache => '压缩包与预读索引缓存';
 
   @override
-  String parsedArchiveCentralDirectories(Object p0) {
-    return '$p0 个已解析压缩包目录索引';
+  String parsedArchiveCentralDirectories(int count) {
+    return '$count 个已解析压缩包目录索引';
   }
 
   @override
@@ -2214,10 +2155,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get browsingLook => '浏览与外观';
 
   @override
-  String get pressOkToCycleAuto =>
-      '按确认键切换：自动 / libmpv / Media3（推荐自动或 Media3 硬解）';
-
-  @override
   String get switchToSoftwareDecodeIf => '遇到特定 10bit/HDR 片源花屏时可切为纯软解';
 
   @override
@@ -2229,12 +2166,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get off => '已关闭';
-
-  @override
-  String get autoDetectUtf8Gbk => '自动识别 UTF-8 / GBK / Big5 字幕防止中文乱码';
-
-  @override
-  String get fallbackFontForAssSrt => '用于 ASS / SRT 中文字幕缺失字体时的回退渲染';
 
   @override
   String get mediaOnlyFilterVideoAudio => '仅显示媒体文件（视频 / 音频 / 图片）';
@@ -2250,14 +2181,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pressOkToCycleSystem => '按确认键在跟随系统 / 简体中文 / English 间切换';
 
   @override
-  String get darkModeIsRecommendedFor => '客厅观影推荐保持深色模式以减少反光';
-
-  @override
   String get selectivelyClearDirectoryArtworkStaging =>
       '按类型清理目录列表、图片封面、暂存文件与压缩包索引缓存（保留站点配置）';
 
   @override
-  String get manage2 => '清理缓存';
+  String get manageCacheAction => '清理缓存';
 
   @override
   String get generateSyncQrOrImport => '生成同步二维码或导入其他设备的站点配置（默认不含密码）';
@@ -2278,12 +2206,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noOfflineDownloadToolsAre => '当前 OpenList 服务端未启用可用的离线下载工具。';
 
   @override
-  String submittedCloudOfflineTaskS(Object p0, Object p1) {
-    return '已提交 $p0 个云端离线下载任务（工具：$p1）';
+  String submittedCloudOfflineTaskS(int count, String tool) {
+    return '已提交 $count 个云端离线下载任务（工具：$tool）';
   }
 
   @override
-  String get addCloudOfflineDownload2 => '添加 OpenList 云端离线下载';
+  String get addOpenListOfflineDownload => '添加 OpenList 云端离线下载';
 
   @override
   String get downloadUrlsOnePerLine => '下载链接（每行一条，支持 HTTP / Magnet / ED2K）';
@@ -2319,7 +2247,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pending => '等待中';
 
   @override
-  String get running3 => '传输中';
+  String get transferStatusRunning => '传输中';
 
   @override
   String get completed => '已完成';
@@ -2331,22 +2259,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cancelled => '已取消';
 
   @override
-  String sLeft(Object p0) {
-    return '剩余 $p0秒';
+  String sLeft(int seconds) {
+    return '剩余 $seconds秒';
   }
 
   @override
-  String mSLeft(Object p0, Object p1) {
-    return '剩余 $p0分$p1秒';
+  String mSLeft(int minutes, int seconds) {
+    return '剩余 $minutes分$seconds秒';
   }
 
   @override
-  String hMLeft(Object p0, Object p1) {
-    return '剩余 $p0小时$p1分';
+  String hMLeft(int hours, int minutes) {
+    return '剩余 $hours小时$minutes分';
   }
 
   @override
-  String get local3 => '本地传输';
+  String get localTransfersTab => '本地传输';
 
   @override
   String get offline => '云端离线';
@@ -2376,7 +2304,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get canceled => '已取消';
 
   @override
-  String get running4 => '下载中';
+  String get offlineStatusDownloading => '下载中';
 
   @override
   String get retrying => '重试中';
@@ -2385,13 +2313,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get remove => '删除记录';
 
   @override
-  String couldNotOpen(Object p0) {
-    return '无法调用系统应用打开：$p0';
+  String couldNotOpen(String name) {
+    return '无法调用系统应用打开：$name';
   }
 
   @override
-  String location(Object p0) {
-    return '文件位置：$p0';
+  String location(String path) {
+    return '文件位置：$path';
   }
 
   @override
@@ -2442,7 +2370,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get nextConnectServer => '下一步：连接站点';
 
   @override
-  String get back2 => '上一步';
+  String get wizardStepBack => '上一步';
 
   @override
   String get connectYourFirstSite => '连接首个站点';
@@ -2457,24 +2385,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get youReAllSet => '一切准备就绪！';
 
   @override
-  String connectedPasswordStoredInOs(Object p0) {
-    return '已配置站点：$p0（密码已由系统密钥库托管）';
+  String connectedPasswordStoredInOs(String name) {
+    return '已配置站点：$name（密码已由系统密钥库托管）';
   }
 
   @override
-  String connectedPasswordInSessionMemory(Object p0) {
-    return '已配置站点：$p0（当前会话内存保护，未检测到系统密钥环）';
+  String connectedPasswordInSessionMemory(String name) {
+    return '已配置站点：$name（当前会话内存保护，未检测到系统密钥环）';
   }
 
   @override
   String get youCanAddOpenlistOr => '随时可在侧栏或顶部“添加站点”配置 OpenList / WebDAV';
-
-  @override
-  String get auto3 => '自动推荐';
-
-  @override
-  String get media3ExcelsAt4kHdr =>
-      'Media3 具备最佳 4K HDR 硬件解码与低内存占用；libmpv 支持复杂特效 ASS 字幕。';
 
   @override
   String get balanced => '均衡推荐';
@@ -2493,15 +2414,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get startUsingOrbis => '开始使用 Orbis';
 
   @override
-  String setupWizardStepOf3(Object p0) {
-    return '首次启动向导 · 第 $p0 / 3 步';
+  String setupWizardStepProgress(int step) {
+    return '首次启动向导 · 第 $step / 3 步';
   }
 
   @override
-  String get skip2 => '跳过向导';
-
-  @override
-  String get autoMedia3HwOnTv => '自动（TV 优先 Media3 硬解）';
+  String get skipWizard => '跳过向导';
 
   @override
   String get welcomeToOrbisTv => '欢迎来到客厅大屏影院';
@@ -2517,14 +2435,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pressOkToCycle => '按确认键切换界面语言';
 
   @override
-  String get autoPrefersMedia3HwDecode =>
-      '自动模式将在电视上优先启用 Media3 硬解，避免 4K 10bit 花屏';
-
-  @override
   String get scanWithPhoneToPush => '手机扫码一键推送 OpenList / WebDAV 站点';
 
   @override
-  String get msg1ConnectPhoneToThe2 =>
+  String get tvOnboardingPairingSteps =>
       '1. 手机与电视连接同一 Wi-Fi\n2. 微信/系统相机扫描左侧二维码，或浏览器输入下方地址\n3. 输入一次性配对码并提交，电视将自动检测并跳转！';
 
   @override
@@ -2534,8 +2448,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairLater => '稍后再配对';
 
   @override
-  String connectedTo(Object p0) {
-    return '已连接「$p0」';
+  String connectedTo(String name) {
+    return '已连接「$name」';
   }
 
   @override
@@ -2588,13 +2502,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get operationFailedPleaseRetry => '操作失败，请稍后重试。';
 
   @override
-  String couldNotOpenWithA(Object p0) {
-    return '无法调用系统默认应用打开 $p0';
+  String couldNotOpenWithA(String name) {
+    return '无法调用系统默认应用打开 $name';
   }
 
   @override
-  String launchingExternalPlayerWithDirect(Object p0) {
-    return '正在透传直链唤起外部播放器（已附带 $p0 条外挂轨道）…';
+  String launchingExternalPlayerWithDirect(int count) {
+    return '正在透传直链唤起外部播放器（已附带 $count 条外挂轨道）…';
   }
 
   @override
@@ -2604,8 +2518,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get couldNotLaunchAnExternal => '未能直接唤起外部播放器，你可以复制直链手动打开，或选择其他方式。';
 
   @override
-  String thisStreamRequiresAuthenticationRaw(Object p0) {
-    return '该 $p0 资源需要账号鉴权，直接传裸链接给外部播放器通常会返回 401。';
+  String thisStreamRequiresAuthenticationRaw(String protocol) {
+    return '该 $protocol 资源需要账号鉴权，直接传裸链接给外部播放器通常会返回 401。';
   }
 
   @override
@@ -2615,8 +2529,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get largeFileExternalOpen => '大文件外部打开确认';
 
   @override
-  String isNonStreamingFilesMust(Object p0, Object p1) {
-    return '「$p0」体积较大（$p1）。非音视频文件需要完整下载到本地缓存后才能交由系统软件打开，是否继续？';
+  String isNonStreamingFilesMust(String name, String size) {
+    return '「$name」体积较大（$size）。非音视频文件需要完整下载到本地缓存后才能交由系统软件打开，是否继续？';
   }
 
   @override
@@ -2642,24 +2556,24 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tryDirectAnyway => '仍尝试直链打开';
 
   @override
-  String downloadOpen2(Object p0) {
-    return '下载到本地后打开$p0';
+  String downloadAndOpenWithSize(String sizeSuffix) {
+    return '下载到本地后打开$sizeSuffix';
   }
 
   @override
   String get couldNotLaunchExternalPlayer => '无法唤起外部播放器，请检查播放器路径设置';
 
   @override
-  String get couldNotLaunchExternalPlayer2 => '无法唤起外部播放器';
+  String get couldNotLaunchExternalPlayerShort => '无法唤起外部播放器';
 
   @override
-  String cachingSeeTransfersWillOpen(Object p0) {
-    return '正在缓存 $p0（详见传输队列），完成后自动打开…';
+  String cachingSeeTransfersWillOpen(String name) {
+    return '正在缓存 $name（详见传输队列），完成后自动打开…';
   }
 
   @override
-  String couldNotOpenInA(Object p0) {
-    return '无法调用系统默认应用打开 $p0';
+  String couldNotOpenInA(String name) {
+    return '无法调用系统默认应用打开 $name';
   }
 
   @override
@@ -2835,9 +2749,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get conflictSkip => '跳过';
-
-  @override
   String get conflictKeepBoth => '保留两者';
 
   @override
@@ -2847,7 +2758,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get conflictReplaceFolder => '替换文件夹';
 
   @override
-  String conflictAllSkipped(Object count) {
+  String conflictAllSkipped(int count) {
     return '已跳过全部 $count 个冲突项';
   }
 
@@ -3075,12 +2986,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sortDescending => '降序';
 
   @override
-  String get retryAction => '重试';
-
-  @override
-  String get unlockFolderAction => '解锁目录';
-
-  @override
   String get verifyTwoFactorAction => '验证 2FA';
 
   @override
@@ -3160,12 +3065,12 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String dragMoveItemsTo(int count, Object target) {
+  String dragMoveItemsTo(int count, String target) {
     return '移动 $count 项至「$target」';
   }
 
   @override
-  String dragCopyItemsTo(int count, Object target) {
+  String dragCopyItemsTo(int count, String target) {
     return '复制 $count 项至「$target」';
   }
 
@@ -3183,22 +3088,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dragMoveLabel => '移动';
 
   @override
-  String get dragCopyLabel => '复制';
-
-  @override
-  String get dragHoldCtrlToCopy => '按住 Ctrl 切换为复制';
-
-  @override
-  String get dragHoldOptionToCopy => '按住 Option 切换为复制';
-
-  @override
   String get dragCannotDropHere => '无法放置到此位置';
 
   @override
   String get siteActionsTooltip => '站点操作';
-
-  @override
-  String get localRootActionsTooltip => '位置操作';
 
   @override
   String get downloadDirectoryTitle => '默认下载目录';
@@ -3304,9 +3197,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dragHoldOptionWithCancelHint => '按住 Option 复制 · Esc / 右键取消';
 
   @override
-  String get dragRejectedReadOnly => '只读';
-
-  @override
   String get dragRejectedSelfOrDescendant => '不可移入自身';
 
   @override
@@ -3408,5 +3298,120 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String redoFailedGeneric(Object error) {
     return '重做失败：$error';
+  }
+
+  @override
+  String get trayShowOrbis => '显示 Orbis';
+
+  @override
+  String get trayQuitOrbis => '退出 Orbis';
+
+  @override
+  String transferNotificationMultiTitle(int count) {
+    return 'Orbis · 正在传输 $count 个任务';
+  }
+
+  @override
+  String transferNotificationProgress(int count, int percent) {
+    return '正在后台传输 $count 项 · $percent%';
+  }
+
+  @override
+  String transferNotificationRunning(int count) {
+    return '正在后台传输 $count 项…';
+  }
+
+  @override
+  String get operationCancelled => '操作已取消。';
+
+  @override
+  String upstreamServerError(int status, String detail) {
+    return '服务端返回 HTTP $status：$detail';
+  }
+
+  @override
+  String rateLimitedRetryAfter(int seconds) {
+    return '请求过于频繁（HTTP 429），请 $seconds 秒后重试。';
+  }
+
+  @override
+  String get databaseError => '本地数据库读写异常，请重试或重启 Orbis。';
+
+  @override
+  String ioError(String detail) {
+    return '本地文件读写失败：$detail';
+  }
+
+  @override
+  String get credentialVaultHardware => '系统密钥库（硬件级加密托管）';
+
+  @override
+  String get credentialVaultSession => '临时会话内存保护（未检测到系统密钥环）';
+
+  @override
+  String get localRootHome => '主目录';
+
+  @override
+  String get localRootDesktop => '桌面';
+
+  @override
+  String get localRootDownloads => '下载';
+
+  @override
+  String get localRootDocuments => '文档';
+
+  @override
+  String get localRootInternalStorage => '本机内部存储';
+
+  @override
+  String get localRootDcim => '相册 (DCIM)';
+
+  @override
+  String get localRootMovies => '视频';
+
+  @override
+  String get localRootFilesystem => '根目录 (/)';
+
+  @override
+  String get fileTypeVideo => '视频';
+
+  @override
+  String get fileTypeAudio => '音频';
+
+  @override
+  String get fileTypeImage => '图片';
+
+  @override
+  String get fileTypeEpub => '电子书 (EPUB)';
+
+  @override
+  String get fileTypeArchive => '压缩包';
+
+  @override
+  String get fileTypeText => '文本文档';
+
+  @override
+  String get fileTypeOther => '其他文件';
+
+  @override
+  String get capServerSearch => '服务端搜索';
+
+  @override
+  String get capThumbnails => '缩略图';
+
+  @override
+  String get capPagination => '分页';
+
+  @override
+  String get connectionReadyWebDav => '通用 WebDAV 就绪';
+
+  @override
+  String connectionSupportsFeatures(String features) {
+    return '支持 $features';
+  }
+
+  @override
+  String connectionSuccessSummary(int ms, String summary) {
+    return '连接成功（$ms ms）· $summary';
   }
 }

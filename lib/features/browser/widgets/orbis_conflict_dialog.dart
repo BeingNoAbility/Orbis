@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// User choice for a single filename collision during Copy / Move / Paste / Upload.
 enum ConflictAction {
@@ -35,7 +35,7 @@ class ConflictDecision {
 /// Returns `null` if the user cancels the entire operation.
 Future<ConflictDecision?> showOrbisConflictDialog({
   required BuildContext context,
-  required AppStrings strings,
+  required AppLocalizations strings,
   required TransferConflictInfo conflict,
   required int currentIndex,
   required int totalConflicts,
@@ -61,7 +61,7 @@ class _OrbisConflictDialog extends StatefulWidget {
     required this.totalConflicts,
   });
 
-  final AppStrings strings;
+  final AppLocalizations strings;
   final TransferConflictInfo conflict;
   final int currentIndex;
   final int totalConflicts;
@@ -74,7 +74,7 @@ class _OrbisConflictDialogState extends State<_OrbisConflictDialog> {
   bool _applyToAll = false;
 
   String _formatMeta(bool isDir, int size, int modifiedAt) {
-    final l10n = widget.strings.l10n;
+    final l10n = widget.strings;
     final sizeText = isDir ? l10n.folder : formatFileSize(size);
     if (modifiedAt <= 0) return sizeText;
     return '$sizeText · ${formatModifiedAt(modifiedAt)}';
@@ -89,7 +89,7 @@ class _OrbisConflictDialogState extends State<_OrbisConflictDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final l10n = widget.strings.l10n;
+    final l10n = widget.strings;
     final c = widget.conflict;
     final remaining = widget.totalConflicts - widget.currentIndex;
     final canOverwrite = !c.isSameLocation;
@@ -404,7 +404,7 @@ class _OrbisConflictDialogState extends State<_OrbisConflictDialog> {
                 ),
                 OutlinedButton(
                   onPressed: () => _choose(ConflictAction.skip),
-                  child: Text(l10n.conflictSkip),
+                  child: Text(l10n.skip),
                 ),
                 FilledButton.tonal(
                   onPressed: () => _choose(ConflictAction.keepBoth),

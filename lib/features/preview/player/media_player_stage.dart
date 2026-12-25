@@ -98,10 +98,10 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
     }
     final backend = _backend;
     if (backend == null) {
-      final strings = ref.watch(appStringsProvider);
+      final strings = ref.watch(appLocalizationsProvider);
       return Center(
         child: Text(
-          strings.l10n.noPlayerAvailable,
+          strings.noPlayerAvailable,
           style: const TextStyle(color: Colors.white70),
         ),
       );
@@ -141,7 +141,7 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                 child: Semantics(
                   label: _controlsVisible
                       ? null
-                      : ref.watch(appStringsProvider).l10n.tapToShowControls,
+                      : ref.watch(appLocalizationsProvider).tapToShowControls,
                   button: !_controlsVisible,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
@@ -365,8 +365,7 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                           const SizedBox(width: 12),
                           Text(
                             ref
-                                .watch(appStringsProvider)
-                                .l10n
+                                .watch(appLocalizationsProvider)
                                 .switchingEngineResuming,
                             style: const TextStyle(
                               color: Colors.white,
@@ -483,7 +482,9 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                               },
                               onOpenMore: () => unawaited(
                                 _runModalSheet(() {
-                                  final strings = ref.read(appStringsProvider);
+                                  final strings = ref.read(
+                                    appLocalizationsProvider,
+                                  );
                                   final compactDock =
                                       !isTv &&
                                       MediaQuery.sizeOf(context).width < 640;
@@ -500,7 +501,7 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                                       ref
                                           .read(appSettingsProvider.notifier)
                                           .setPlayerSeekSeconds(sec);
-                                      _showHud(strings.l10n.seekStepS(sec));
+                                      _showHud(strings.seekStepS(sec));
                                     },
                                     onCycleFitMode: _cycleFitMode,
                                     onToggleHwdec: (enabled) {
@@ -511,8 +512,8 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                                       );
                                       _showHud(
                                         enabled
-                                            ? strings.l10n.hardwareDecodingOn
-                                            : strings.l10n.softwareDecodingOn,
+                                            ? strings.hardwareDecodingOn
+                                            : strings.softwareDecodingOn,
                                       );
                                     },
                                     activeEngineLabel: includeEngineInMore
@@ -538,7 +539,7 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                                 _runModalSheet(
                                   () => showPlayerPlaylistSheet(
                                     context: context,
-                                    strings: ref.read(appStringsProvider),
+                                    strings: ref.read(appLocalizationsProvider),
                                     playlist: _playlist,
                                     playlistIndex: _playlistIndex,
                                     autoNextEnabled: _autoNextEnabled,
@@ -555,7 +556,7 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                                 _runModalSheet(
                                   () => showPlayerSubtitleSheet(
                                     context: context,
-                                    strings: ref.read(appStringsProvider),
+                                    strings: ref.read(appLocalizationsProvider),
                                     backend: backend,
                                     status: backend.status,
                                     sidecarSubtitles: _sidecarSubtitles,
@@ -575,7 +576,7 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                                 _runModalSheet(
                                   () => showPlayerAudioSheet(
                                     context: context,
-                                    strings: ref.read(appStringsProvider),
+                                    strings: ref.read(appLocalizationsProvider),
                                     backend: backend,
                                     status: backend.status,
                                     isTv: isTv,
@@ -587,7 +588,7 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
                                 _runModalSheet(
                                   () => showPlayerSpeedSheet(
                                     context: context,
-                                    strings: ref.read(appStringsProvider),
+                                    strings: ref.read(appLocalizationsProvider),
                                     backend: backend,
                                     status: backend.status,
                                     isTv: isTv,
@@ -611,8 +612,8 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
     );
   }
 
-  String _anomalyMessageFor(PlaybackWarning warning, AppStrings strings) {
-    final l10n = strings.l10n;
+  String _anomalyMessageFor(PlaybackWarning warning, AppLocalizations strings) {
+    final l10n = strings;
     final codec = warning.codec;
     return switch (warning.code) {
       PlaybackWarningCode.videoUnsupported =>
@@ -635,13 +636,16 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
     };
   }
 
-  String _decoderFallbackMessage(PlaybackWarning warning, AppStrings strings) {
-    final l10n = strings.l10n;
+  String _decoderFallbackMessage(
+    PlaybackWarning warning,
+    AppLocalizations strings,
+  ) {
+    final l10n = strings;
     final codec = warning.codec?.trim();
     final hasCodec = codec != null && codec.isNotEmpty;
     final fallbackTrack = warning.fallbackTrack;
     if (hasCodec && fallbackTrack != null) {
-      final trackLabel = friendlyTrackLabel(fallbackTrack, isZh: strings.isZh);
+      final trackLabel = friendlyTrackLabel(fallbackTrack, strings);
       return warning.suggestMedia3
           ? l10n.anomalyDecoderFallbackTrackMedia3(codec, trackLabel)
           : l10n.anomalyDecoderFallbackTrack(codec, trackLabel);
@@ -657,7 +661,7 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
     required PlaybackWarning warning,
     required bool isTv,
   }) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final message = _anomalyMessageFor(warning, strings);
     final showExternal = warning.suggestExternal && _serverId != null;
     final actions = Row(
@@ -702,7 +706,7 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
             ),
           ),
           onPressed: _dismissAnomalyBanner,
-          child: Text(strings.l10n.dismissAction),
+          child: Text(strings.dismissAction),
         ),
       ],
     );
@@ -809,8 +813,8 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
     _PlayerStageSnapshot stageStatus,
   ) {
     if (stageStatus.isError) {
-      final strings = ref.watch(appStringsProvider);
-      final l10n = strings.l10n;
+      final strings = ref.watch(appLocalizationsProvider);
+      final l10n = strings;
       final preferExternal =
           stageStatus.errorCategory == PlaybackErrorCategory.formatUnsupported;
       final isNetwork =
@@ -864,7 +868,7 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
               style: secondaryFocusStyle,
               onPressed: () => unawaited(_prepare()),
               icon: const Icon(Icons.refresh_rounded, size: 18),
-              label: Text(l10n.retry2),
+              label: Text(l10n.retryPlayback),
             )
           : FilledButton.icon(
               focusNode: _errorPrimaryFocus,
@@ -872,7 +876,7 @@ extension _MediaPlayerStage on _MediaPlayerPageState {
               style: primaryFocusStyle,
               onPressed: () => unawaited(_prepare()),
               icon: const Icon(Icons.refresh_rounded, size: 18),
-              label: Text(l10n.retry2),
+              label: Text(l10n.retryPlayback),
             );
 
       return Center(

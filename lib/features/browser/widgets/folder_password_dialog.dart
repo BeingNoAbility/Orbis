@@ -1,9 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/core/tv/tv_focus_kit.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Prompts for the password of a protected OpenList directory.
 class FolderPasswordDialog extends ConsumerStatefulWidget {
@@ -14,13 +15,13 @@ class FolderPasswordDialog extends ConsumerStatefulWidget {
   final String path;
 
   /// Optional localized strings bundle (falls back to English when omitted).
-  final AppStrings? strings;
+  final AppLocalizations? strings;
 
   /// Shows the dialog and resolves to the entered password (or `null`).
   static Future<String?> show(
     BuildContext context, {
     required String path,
-    AppStrings? strings,
+    AppLocalizations? strings,
   }) {
     return showDialog<String>(
       context: context,
@@ -63,13 +64,13 @@ class _FolderPasswordDialogState extends ConsumerState<FolderPasswordDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final strings = widget.strings ?? const AppStrings(AppLanguage.en);
+    final strings = widget.strings ?? l10nForLocale(const Locale('en'));
     final isTv =
         const bool.fromEnvironment('ORBIS_FORCE_TV') ||
         ref.watch(nativeAndroidTvProvider);
 
     if (isTv) {
-      final l10n = strings.l10n;
+      final l10n = strings;
       final actions = <FocusNode>[_tvCancelNode, _tvUnlockNode];
       return Theme(
         data: AppTheme.dark(),
@@ -311,7 +312,7 @@ class _FolderPasswordDialogState extends ConsumerState<FolderPasswordDialog> {
             color: Theme.of(context).colorScheme.primary,
           ),
           const SizedBox(width: 10),
-          Expanded(child: Text(strings.l10n.passwordRequired)),
+          Expanded(child: Text(strings.passwordRequired)),
         ],
       ),
       content: Column(
@@ -325,11 +326,9 @@ class _FolderPasswordDialogState extends ConsumerState<FolderPasswordDialog> {
             autofocus: true,
             obscureText: _obscure,
             decoration: InputDecoration(
-              labelText: strings.l10n.directoryPassword,
+              labelText: strings.directoryPassword,
               suffixIcon: IconButton(
-                tooltip: _obscure
-                    ? strings.l10n.showPassword
-                    : strings.l10n.hidePassword,
+                tooltip: _obscure ? strings.showPassword : strings.hidePassword,
                 onPressed: () => setState(() => _obscure = !_obscure),
                 icon: Icon(
                   _obscure
@@ -348,7 +347,7 @@ class _FolderPasswordDialogState extends ConsumerState<FolderPasswordDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: Text(strings.cancel),
         ),
-        FilledButton(onPressed: _submit, child: Text(strings.l10n.unlock)),
+        FilledButton(onPressed: _submit, child: Text(strings.unlock)),
       ],
     );
   }

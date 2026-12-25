@@ -10,6 +10,8 @@ import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
 
+import 'package:orbis/core/l10n/l10n_provider.dart';
+
 ServerConfig _site(String id, String name) => ServerConfig(
   id: id,
   name: name,
@@ -122,7 +124,7 @@ void main() {
                 builder: (context, ref, _) {
                   final servers =
                       ref.watch(serverListProvider).value ?? const [];
-                  final strings = ref.watch(appStringsProvider);
+                  final strings = ref.watch(appLocalizationsProvider);
                   return MobileFilesHomeView(
                     servers: servers,
                     strings: strings,

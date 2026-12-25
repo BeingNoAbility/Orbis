@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
@@ -32,6 +32,8 @@ import 'package:orbis/features/servers/config_sync_service.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+
+import 'package:orbis/features/preview/player_providers.dart';
 
 class _AuditFakePlayerBackend implements PlayerBackend {
   _AuditFakePlayerBackend({
@@ -265,7 +267,10 @@ void main() {
       expect(initialBucketForName('[LoliHouse] Bocchi the Rock'), 'B');
       expect(initialBucketForName('1917 (2019)'), '#');
       expect(
-        localizedTvPairingUrl('http://192.168.1.5:48123/', isZh: true),
+        localizedTvPairingUrl(
+          'http://192.168.1.5:48123/',
+          locale: const Locale('zh'),
+        ),
         'http://192.168.1.5:48123/?lang=zh',
       );
     });
@@ -368,6 +373,7 @@ void main() {
         ProviderScope(
           overrides: [
             coreRepositoryProvider.overrideWithValue(repo),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
             initialAppSettingsProvider.overrideWithValue(
               const AppSettingsState(
                 languagePreference: AppLanguagePreference.zh,
@@ -1102,7 +1108,7 @@ void main() {
                     ElevatedButton(
                       onPressed: () => showPlayerAudioSheet(
                         context: context,
-                        strings: const AppStrings(AppLanguage.zh),
+                        strings: l10nForLocale(const Locale('zh')),
                         backend: backend,
                         status: backend.status,
                         onShowHud: (_) {},

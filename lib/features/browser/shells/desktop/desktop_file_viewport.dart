@@ -6,7 +6,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
@@ -22,6 +22,7 @@ import 'package:orbis/features/browser/shells/desktop/desktop_drag_drop.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Shared double-click activation threshold across Primary & Secondary Desktop panes.
 const int kDesktopDoubleClickMs = 380;
@@ -849,7 +850,7 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final state = widget.state;
 
     if (state.isLoading && (!state.hasLoaded || state.entries.isEmpty)) {
@@ -857,9 +858,12 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
     }
 
     if (widget.showInlineErrorState &&
-        state.errorMessage != null &&
+        (state.error != null || state.errorMessage != null) &&
         !state.hasLoaded) {
-      final formatted = formatCoreError(state.errorMessage!, strings);
+      final formatted = formatCoreError(
+        state.error ?? state.errorMessage!,
+        strings,
+      );
       return Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
@@ -881,19 +885,19 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
                     FilledButton.icon(
                       onPressed: widget.onVerify2fa,
                       icon: const Icon(Icons.verified_user_outlined, size: 16),
-                      label: Text(strings.l10n.verifyTwoFactorAction),
+                      label: Text(strings.verifyTwoFactorAction),
                     ),
                   if (state.requiresPassword && widget.onUnlockPassword != null)
                     FilledButton.icon(
                       onPressed: widget.onUnlockPassword,
                       icon: const Icon(Icons.lock_open_rounded, size: 16),
-                      label: Text(strings.l10n.unlock),
+                      label: Text(strings.unlock),
                     ),
                   if (widget.onRetry != null)
                     OutlinedButton.icon(
                       onPressed: widget.onRetry,
                       icon: const Icon(Icons.refresh_rounded, size: 16),
-                      label: Text(strings.l10n.retry),
+                      label: Text(strings.retry),
                     ),
                 ],
               ),
@@ -1067,12 +1071,12 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
 
   Widget _wrapViewportDropTarget(
     BuildContext context, {
-    required AppStrings strings,
+    required AppLocalizations strings,
     required Widget child,
   }) {
     final scheme = Theme.of(context).colorScheme;
     final dstLabel = widget.state.path == '/'
-        ? strings.l10n.home
+        ? strings.home
         : widget.state.path.split('/').where((s) => s.isNotEmpty).lastOrNull ??
               widget.state.path;
     return DragTarget<DesktopDragPayload>(
@@ -1151,8 +1155,8 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
             ? scheme.onPrimary
             : scheme.onSecondary;
         final bannerText = _surfaceDropIsMove
-            ? strings.l10n.dragMoveItemsTo(_surfaceDropCount, dstLabel)
-            : strings.l10n.dragCopyItemsTo(_surfaceDropCount, dstLabel);
+            ? strings.dragMoveItemsTo(_surfaceDropCount, dstLabel)
+            : strings.dragCopyItemsTo(_surfaceDropCount, dstLabel);
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -1226,7 +1230,7 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
 
   Widget _buildEntriesSurface(
     BuildContext context, {
-    required AppStrings strings,
+    required AppLocalizations strings,
     required double sizeColWidth,
     required double modifiedColWidth,
     required bool touchFriendly,
@@ -1249,7 +1253,7 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
           children: [
             Text(
               widget.showHiddenOnlyHint
-                  ? strings.l10n.showHiddenDotfiles
+                  ? strings.showHiddenDotfiles
                   : strings.emptyFolder,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -1262,7 +1266,7 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
                 onPressed: widget.onShowHiddenFiles,
                 icon: const Icon(Icons.visibility_outlined, size: 16),
                 label: Text(
-                  '${strings.l10n.showHiddenDotfiles} (${widget.state.entries.length})',
+                  '${strings.showHiddenDotfiles} (${widget.state.entries.length})',
                 ),
               ),
             ],
@@ -1293,7 +1297,7 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
   Widget _wrapItemWithDragAndDrop(
     BuildContext context, {
     required FileEntry entry,
-    required AppStrings strings,
+    required AppLocalizations strings,
     required bool touchFriendly,
     required bool srcCanMove,
     required Widget child,
@@ -1355,7 +1359,7 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
   Widget _buildDetailsList(
     BuildContext context,
     List<FileEntry> entries, {
-    required AppStrings strings,
+    required AppLocalizations strings,
     required double sizeColWidth,
     required double modifiedColWidth,
     required bool touchFriendly,
@@ -1439,7 +1443,7 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
   Widget _buildThumbnailGrid(
     BuildContext context,
     List<FileEntry> entries, {
-    required AppStrings strings,
+    required AppLocalizations strings,
     required bool touchFriendly,
     required bool srcCanMove,
   }) {
@@ -1493,7 +1497,7 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
                       : OutlinedButton.icon(
                           onPressed: widget.onLoadMore,
                           icon: const Icon(Icons.expand_more_rounded, size: 18),
-                          label: Text(strings.l10n.loadMore),
+                          label: Text(strings.loadMore),
                         ),
                 );
               }
@@ -1604,7 +1608,7 @@ class _DesktopFolderDropTarget extends ConsumerStatefulWidget {
 
   final FileEntry folderEntry;
   final String serverId;
-  final AppStrings strings;
+  final AppLocalizations strings;
   final bool compactCard;
   final DesktopDropDecision Function(
     DesktopDragPayload payload,
@@ -1848,8 +1852,8 @@ class _DesktopFolderDropTargetState
         final accent = _hoverMove ? scheme.primary : scheme.secondary;
         final onAccent = _hoverMove ? scheme.onPrimary : scheme.onSecondary;
         final hint = _hoverMove
-            ? widget.strings.l10n.dragMoveSingleTo(widget.folderEntry.name)
-            : widget.strings.l10n.dragCopySingleTo(widget.folderEntry.name);
+            ? widget.strings.dragMoveSingleTo(widget.folderEntry.name)
+            : widget.strings.dragCopySingleTo(widget.folderEntry.name);
         return Stack(
           fit: StackFit.passthrough,
           children: [

@@ -1,8 +1,9 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Icon shown for a given [FileType].
 IconData iconForFileType(FileType type) {
@@ -117,7 +118,7 @@ class FileListTile extends StatelessWidget {
   final FileEntry entry;
 
   /// Optional pre-resolved localized strings (passed by parent to avoid per-row watches).
-  final AppStrings? strings;
+  final AppLocalizations? strings;
 
   /// Invoked on tap (select or enter directory/preview).
   final VoidCallback? onTap;
@@ -158,7 +159,7 @@ class FileListTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final effectiveStrings = strings ?? const AppStrings(AppLanguage.en);
+    final effectiveStrings = strings ?? l10nForLocale(const Locale('en'));
     final menu = _buildTrailing(context, effectiveStrings);
 
     if (tabular) {
@@ -352,12 +353,15 @@ class FileListTile extends StatelessWidget {
     );
   }
 
-  Widget? _buildTrailing(BuildContext context, AppStrings effectiveStrings) {
+  Widget? _buildTrailing(
+    BuildContext context,
+    AppLocalizations effectiveStrings,
+  ) {
     if (trailing != null) return trailing;
     if (onMorePressed != null) {
       return Builder(
         builder: (btnCtx) => IconButton(
-          tooltip: effectiveStrings.l10n.actions,
+          tooltip: effectiveStrings.actions,
           visualDensity: VisualDensity.compact,
           iconSize: 18,
           onPressed: () {

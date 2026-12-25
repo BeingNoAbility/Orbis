@@ -1,50 +1,10 @@
+import 'package:orbis/core/platform/local_root_meta.dart';
+import 'package:orbis/core/platform/path_normalizer.dart';
 import 'package:orbis/core/providers/server_provider.dart';
-import 'package:orbis/features/browser/widgets/local_root_meta.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 import 'package:orbis/src/rust/models.dart';
 
-/// Default Android shared internal storage root path.
-const String kAndroidInternalStorageRoot = '/storage/emulated/0';
-
-/// Collapses backslashes, redundant slashes, `.` / `..` traversal segments,
-/// trailing slashes (except `/`), and Android `/sdcard` / `/storage/self/primary`
-/// symlink aliases into canonical `/storage/emulated/0` form.
-String normalizeBoundaryPath(String raw) {
-  final replaced = raw.trim().replaceAll('\\', '/');
-  final stack = <String>[];
-  for (final seg in replaced.split('/')) {
-    if (seg.isEmpty || seg == '.') continue;
-    if (seg == '..') {
-      if (stack.isNotEmpty) {
-        stack.removeLast();
-      }
-      continue;
-    }
-    stack.add(seg);
-  }
-  if (stack.isEmpty) return '/';
-  final joined = '/${stack.join('/')}';
-  if (joined == '/sdcard') {
-    return kAndroidInternalStorageRoot;
-  }
-  if (joined.startsWith('/sdcard/')) {
-    return '$kAndroidInternalStorageRoot${joined.substring('/sdcard'.length)}';
-  }
-  if (joined == '/storage/self/primary') {
-    return kAndroidInternalStorageRoot;
-  }
-  if (joined.startsWith('/storage/self/primary/')) {
-    return '$kAndroidInternalStorageRoot${joined.substring('/storage/self/primary'.length)}';
-  }
-  return joined;
-}
-
-/// True when [path] equals [root] or sits inside [root] on a path-segment boundary.
-bool isPathWithinBoundary(String path, String root) {
-  final normPath = normalizeBoundaryPath(path);
-  final normRoot = normalizeBoundaryPath(root);
-  if (normRoot == '/') return true;
-  return normPath == normRoot || normPath.startsWith('$normRoot/');
-}
+export 'package:orbis/core/platform/path_normalizer.dart';
 
 /// Returns Android local volume roots (Internal Storage + removable SD/USB volumes)
 /// sorted deepest-first so prefix matching picks the most specific volume.
@@ -175,14 +135,14 @@ String? resolveSafeParentPath({
 }
 
 /// Decomposes [currentPath] into a root chip + relative segments for breadcrumbs,
-/// hiding Android `/storage/emulated/0` noise in favor of `内部存储 > Download > ...`.
+/// hiding Android `/storage/emulated/0` noise in favor of a localized storage label.
 ({String rootPath, String? rootLabel, List<String> relativeSegments})
 resolveBreadcrumbParts({
   required String? serverId,
   required String currentPath,
   required List<LocalRootEntry> localRoots,
   required bool isAndroid,
-  required bool isZh,
+  required AppLocalizations l10n,
 }) {
   final norm = normalizeBoundaryPath(currentPath);
   final rootPath = resolveEffectiveRootPath(
@@ -197,9 +157,9 @@ resolveBreadcrumbParts({
         .where((r) => normalizeBoundaryPath(r.path) == rootPath)
         .firstOrNull;
     if (matching != null) {
-      rootLabel = localRootLabel(matching, isZh: isZh);
+      rootLabel = localRootLabel(matching, l10n);
     } else if (rootPath == kAndroidInternalStorageRoot) {
-      rootLabel = isZh ? '本机内部存储' : 'Internal Storage';
+      rootLabel = l10n.localRootInternalStorage;
     } else {
       final parts = rootPath.split('/').where((s) => s.isNotEmpty).toList();
       rootLabel = parts.isNotEmpty ? parts.last : rootPath;

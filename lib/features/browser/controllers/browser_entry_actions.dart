@@ -7,9 +7,10 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
-import 'package:orbis/core/platform/local_path_boundary.dart';
+import 'package:orbis/core/platform/path_normalizer.dart';
+import 'package:orbis/src/rust/error.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
-import 'package:orbis/core/platform/smart_external_opener.dart';
+import 'package:orbis/features/browser/controllers/smart_external_opener.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -25,6 +26,7 @@ import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Result of a conflict-checked copy / move / paste / upload operation.
 class TransferConflictOutcome {
@@ -136,12 +138,12 @@ abstract final class BrowserEntryActions {
     WidgetRef ref, {
     bool checkExistenceBeforeCreate = false,
   }) async {
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final name = await showOrbisTextDialog(
       context: context,
       strings: strings,
       title: strings.newFolder,
-      label: strings.l10n.folderName,
+      label: strings.folderName,
     );
     final trimmed = name?.trim() ?? '';
     if (trimmed.isEmpty || !context.mounted) return null;
@@ -183,12 +185,12 @@ abstract final class BrowserEntryActions {
     ({String serverId, String parentDir, String oldName, String newName})?
   >
   promptRename(BuildContext context, WidgetRef ref, FileEntry entry) async {
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final nextName = await showOrbisTextDialog(
       context: context,
       strings: strings,
       title: strings.rename,
-      label: strings.l10n.newName,
+      label: strings.newName,
       initial: entry.name,
     );
     final trimmed = nextName?.trim() ?? '';
@@ -253,7 +255,7 @@ abstract final class BrowserEntryActions {
     bool inspectSourceMetadataForIntraBatchDups = true,
   }) async {
     final repo = ref.read(coreRepositoryProvider);
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     String dstKey(String name) =>
         caseInsensitiveDst ? name.toLowerCase() : name;
 
@@ -763,82 +765,14 @@ abstract final class BrowserEntryActions {
     return (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A);
   }
 
-  /// Converts a host OS local path (POSIX, Windows drive `C:\...`, extended
-  /// `\\?\C:\...`, or Windows UNC `\\server\share\...` / `\\?\UNC\...`) into
-  /// Orbis's canonical local virtual path expected by Rust `LocalStorage`,
-  /// collapsing `.` and `..` segments while clamping traversal at the POSIX
-  /// root, Windows drive root, or UNC `\\server\share` ceiling.
+  /// Converts a host OS local path into Orbis's canonical local virtual path
+  /// via the shared 2-layer [normalizeLocalVirtualPath] normalizer.
   static String localOsPathToVirtual(String rawPath) {
-    final trimmed = rawPath.trim();
-    if (trimmed.isEmpty) return '/';
-
-    var isUnc = false;
-    var remainder = trimmed;
-
-    final upper = trimmed.toUpperCase();
-    if (upper.startsWith(r'\\?\UNC\')) {
-      isUnc = true;
-      remainder = trimmed.substring(r'\\?\UNC\'.length);
-    } else if (trimmed.startsWith(r'\\?\')) {
-      remainder = trimmed.substring(r'\\?\'.length);
-    } else if (trimmed.startsWith(r'\\')) {
-      isUnc = true;
-      remainder = trimmed.substring(2);
-    } else if (trimmed.startsWith('//') &&
-        !trimmed.startsWith('///') &&
-        !kIsWeb &&
-        Platform.isWindows) {
-      isUnc = true;
-      remainder = trimmed.substring(2);
+    try {
+      return normalizeLocalVirtualPath(rawPath, isAndroid: false);
+    } on ArgumentError {
+      return '/';
     }
-
-    var rawSegments = remainder
-        .replaceAll('\\', '/')
-        .split('/')
-        .where((s) => s.isNotEmpty)
-        .toList(growable: false);
-
-    if (!isUnc && rawSegments.isNotEmpty && rawSegments.first == '__unc__') {
-      isUnc = true;
-      rawSegments = rawSegments.sublist(1);
-    }
-
-    if (rawSegments.isEmpty) return '/';
-
-    if (isUnc) {
-      final server = rawSegments.first;
-      if (server == '.' || server == '..') return '/';
-      if (rawSegments.length == 1) return '$kUncVirtualPrefix$server';
-      final share = rawSegments[1];
-      if (share == '.' || share == '..') return '$kUncVirtualPrefix$server';
-      final stack = <String>[];
-      for (var i = 2; i < rawSegments.length; i++) {
-        final seg = rawSegments[i];
-        if (seg == '.') continue;
-        if (seg == '..') {
-          if (stack.isNotEmpty) stack.removeLast();
-          continue;
-        }
-        stack.add(seg);
-      }
-      if (stack.isEmpty) return '$kUncVirtualPrefix$server/$share';
-      return '$kUncVirtualPrefix$server/$share/${stack.join('/')}';
-    }
-
-    final hasDriveRoot = _isWindowsDriveSegment(rawSegments.first);
-    final minDepth = hasDriveRoot ? 1 : 0;
-    final stack = <String>[if (hasDriveRoot) rawSegments.first];
-    for (var i = minDepth; i < rawSegments.length; i++) {
-      final seg = rawSegments[i];
-      if (seg == '.') continue;
-      if (seg == '..') {
-        if (stack.length > minDepth) stack.removeLast();
-        continue;
-      }
-      stack.add(seg);
-    }
-    if (stack.isEmpty) return '/';
-    return '/${stack.join('/')}';
   }
 
   /// Converts an Orbis canonical local virtual path (e.g. `/C:/Users/Alice/Downloads`
@@ -1001,7 +935,7 @@ abstract final class BrowserEntryActions {
 
     final crossSite = clip.serverId != dstServerId;
     if (!context.mounted) return false;
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final clipboardNotifier = ref.read(remoteClipboardProvider.notifier);
     final outcome = await transferGroupsWithConflictResolution(
       context,
@@ -1035,9 +969,7 @@ abstract final class BrowserEntryActions {
     if (executedCount == 0 && skippedCount > 0) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(strings.l10n.conflictAllSkipped(skippedCount)),
-          ),
+          SnackBar(content: Text(strings.conflictAllSkipped(skippedCount))),
         );
       }
       return true;
@@ -1060,10 +992,10 @@ abstract final class BrowserEntryActions {
         SnackBar(
           content: Text(
             crossSite || queuedTasks > 0
-                ? strings.l10n.queuedItemSForTransfer(executedCount)
+                ? strings.queuedItemSForTransfer(executedCount)
                 : clip.isCut
-                ? strings.l10n.movedItemSHere(executedCount)
-                : strings.l10n.copiedItemSHere(executedCount),
+                ? strings.movedItemSHere(executedCount)
+                : strings.copiedItemSHere(executedCount),
           ),
         ),
       );
@@ -1095,7 +1027,7 @@ abstract final class BrowserEntryActions {
   }) async {
     final srcServerId = srcServerIdOverride ?? ref.read(activeServerIdProvider);
     if (srcServerId == null || targets.isEmpty) return;
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final currentPath = srcDirOverride ?? ref.read(browserProvider).path;
     final choice = await showOrbisDestinationPickerDialog(
       context: context,
@@ -1152,9 +1084,7 @@ abstract final class BrowserEntryActions {
     if (executedCount == 0 && skippedCount > 0) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(strings.l10n.conflictAllSkipped(skippedCount)),
-          ),
+          SnackBar(content: Text(strings.conflictAllSkipped(skippedCount))),
         );
       }
       return;
@@ -1174,14 +1104,14 @@ abstract final class BrowserEntryActions {
         SnackBar(
           content: Text(
             queuedTasks > 0
-                ? (strings.l10n.queuedTransferS(queuedTasks, choice.serverName))
+                ? (strings.queuedTransferS(queuedTasks, choice.serverName))
                 : isCopy
-                ? (strings.l10n.copiedItemSTo(
+                ? (strings.copiedItemSTo(
                     executedCount,
                     choice.serverName,
                     choice.dirPath,
                   ))
-                : (strings.l10n.movedItemSTo(
+                : (strings.movedItemSTo(
                     executedCount,
                     choice.serverName,
                     choice.dirPath,
@@ -1204,14 +1134,14 @@ abstract final class BrowserEntryActions {
   }) async {
     final serverId = serverIdOverride ?? ref.read(activeServerIdProvider);
     if (serverId == null || serverId == kLocalServerId) return;
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final outcome = await NativeFileBridge.pickOpenFilePaths(
-      title: strings.l10n.selectFilesToUpload,
+      title: strings.selectFilesToUpload,
     );
     if (outcome.status == NativePickerStatus.insufficientStorage) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.l10n.uploadInsufficientSpace)),
+          SnackBar(content: Text(strings.uploadInsufficientSpace)),
         );
       }
       return;
@@ -1225,7 +1155,7 @@ abstract final class BrowserEntryActions {
         context: context,
         strings: strings,
         title: strings.uploadFile,
-        label: strings.l10n.localFilePath,
+        label: strings.localFilePath,
       );
       if (manual == null || manual.trim().isEmpty) return;
       localPaths = <String>[manual.trim()];
@@ -1290,15 +1220,13 @@ abstract final class BrowserEntryActions {
     if (!context.mounted) return;
     if (queuedCount == 0 && plan.skippedCount > 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(strings.l10n.conflictAllSkipped(plan.skippedCount)),
-        ),
+        SnackBar(content: Text(strings.conflictAllSkipped(plan.skippedCount))),
       );
       return;
     }
     if (queuedCount > 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(strings.l10n.queuedFileSForUpload(queuedCount))),
+        SnackBar(content: Text(strings.queuedFileSForUpload(queuedCount))),
       );
     }
   }
@@ -1476,7 +1404,7 @@ abstract final class BrowserEntryActions {
     if (serverId == null || serverId == kLocalServerId || entries.isEmpty) {
       return;
     }
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final isAndroidHost = ref.read(isAndroidHostProvider);
     final isMobilePlatform =
         isMobileOverride ?? (isAndroidHost || (!kIsWeb && Platform.isIOS));
@@ -1506,9 +1434,7 @@ abstract final class BrowserEntryActions {
       if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              strings.l10n.conflictAllSkipped(outcome.skippedCount),
-            ),
+            content: Text(strings.conflictAllSkipped(outcome.skippedCount)),
           ),
         );
         return;
@@ -1520,12 +1446,12 @@ abstract final class BrowserEntryActions {
         SnackBar(
           content: Text(
             entries.length == 1 && !entries.first.isDir && count == 1
-                ? strings.l10n.queuedDownload(
+                ? strings.queuedDownload(
                     entries.first.name,
                     p.join(targetOsDir, entries.first.name),
                   )
                 : count > 0
-                ? strings.l10n.queuedFileSForDownload(count)
+                ? strings.queuedFileSForDownload(count)
                 : strings.emptyFolder,
           ),
         ),
@@ -1541,7 +1467,7 @@ abstract final class BrowserEntryActions {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              strings.l10n.downloadDirFallbackNotice(
+              strings.downloadDirFallbackNotice(
                 resolved.configuredDir,
                 resolved.dirPath,
               ),
@@ -1567,8 +1493,8 @@ abstract final class BrowserEntryActions {
         currentPath: resolved.dirPath,
         isMove: false,
         localOnly: true,
-        titleOverride: strings.l10n.chooseDownloadFolder,
-        confirmLabelOverride: strings.l10n.useThisFolder,
+        titleOverride: strings.chooseDownloadFolder,
+        confirmLabelOverride: strings.useThisFolder,
       );
       if (choice == null || !context.mounted) return;
       await runFolderTransferDownload(choice.dirPath);
@@ -1585,7 +1511,7 @@ abstract final class BrowserEntryActions {
           : '${Directory.systemTemp.path}${Platform.pathSeparator}${file.name}';
       final outcome = await NativeFileBridge.pickSaveFileOutcome(
         suggestedName: file.name,
-        title: strings.l10n.saveFileAs,
+        title: strings.saveFileAs,
         initialDirectory: initDir.isNotEmpty ? initDir : null,
       );
       if (outcome.status == NativePickerStatus.cancelled) return;
@@ -1594,8 +1520,8 @@ abstract final class BrowserEntryActions {
         target = await showOrbisTextDialog(
           context: context,
           strings: strings,
-          title: strings.l10n.saveFileTo,
-          label: strings.l10n.destinationPath,
+          title: strings.saveFileTo,
+          label: strings.destinationPath,
           initial: defaultPath,
         );
       }
@@ -1612,14 +1538,14 @@ abstract final class BrowserEntryActions {
       }
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(strings.l10n.queuedDownload(file.name, target))),
+        SnackBar(content: Text(strings.queuedDownload(file.name, target))),
       );
       return;
     }
 
     final initDir = localVirtualPathToOs(settings.defaultDownloadDir.trim());
     final dirPath = await NativeFileBridge.pickDirectoryPath(
-      title: strings.l10n.chooseDownloadFolder,
+      title: strings.chooseDownloadFolder,
       initialDirectory: initDir.isNotEmpty ? initDir : null,
     );
     if (dirPath == null || dirPath.trim().isEmpty || !context.mounted) return;
@@ -1637,9 +1563,9 @@ abstract final class BrowserEntryActions {
   }) async {
     final serverId = serverIdOverride ?? ref.read(activeServerIdProvider);
     if (serverId == null || serverId == kLocalServerId) return;
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final picked = await NativeFileBridge.pickDirectoryPath(
-      title: strings.l10n.selectFolderToUpload,
+      title: strings.selectFolderToUpload,
     );
     if (picked == null || picked.trim().isEmpty || !context.mounted) return;
     final split = splitLocalPathForUpload(picked, allowTrailingSeparator: true);
@@ -1662,13 +1588,13 @@ abstract final class BrowserEntryActions {
     if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(strings.l10n.conflictAllSkipped(outcome.skippedCount)),
+          content: Text(strings.conflictAllSkipped(outcome.skippedCount)),
         ),
       );
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(strings.l10n.queuedFolderForUpload(folderName))),
+      SnackBar(content: Text(strings.queuedFolderForUpload(folderName))),
     );
   }
 
@@ -1772,7 +1698,7 @@ abstract final class BrowserEntryActions {
     _passwordDialogOpen = true;
     String? password;
     try {
-      final strings = ref.read(appStringsProvider);
+      final strings = ref.read(appLocalizationsProvider);
       password = await FolderPasswordDialog.show(
         context,
         path: path,
@@ -1835,12 +1761,16 @@ class BrowserErrorBanner extends ConsumerWidget {
     required this.rawError,
     required this.requiresPassword,
     required this.currentPath,
+    this.error,
     this.requires2fa = false,
     this.rounded = false,
     this.paneId = BrowserPaneId.primary,
     this.failedTargetPath,
     super.key,
   });
+
+  /// Optional typed [CoreFfiError] emitted by the Rust core.
+  final CoreFfiError? error;
 
   /// Raw error string from [BrowserState.errorMessage].
   final String rawError;
@@ -1865,7 +1795,7 @@ class BrowserErrorBanner extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final paneServerId = ref.watch(paneServerIdProvider(paneId));
     final servers =
         ref.watch(serverListProvider).value ?? const <ServerConfig>[];
@@ -1879,14 +1809,16 @@ class BrowserErrorBanner extends ConsumerWidget {
       }
     }
     final scheme = Theme.of(context).colorScheme;
-    final needs2fa = requires2fa || rawError.contains('[TWO_FACTOR_REQUIRED]');
+    final needs2fa =
+        requires2fa ||
+        isCoreErrorCode(error ?? rawError, CoreErrorCode.twoFactorRequired);
     final hasDistinctFailedTarget =
         failedTargetPath != null &&
         failedTargetPath!.isNotEmpty &&
         normalizeBoundaryPath(failedTargetPath!) !=
             normalizeBoundaryPath(currentPath);
     final baseMessage = formatCoreError(
-      rawError,
+      error ?? rawError,
       strings,
       serverType: paneServer?.serverType,
     );
@@ -1939,7 +1871,7 @@ class BrowserErrorBanner extends ConsumerWidget {
                 ),
               ),
               child: Text(
-                strings.l10n.twoFactorVerify,
+                strings.twoFactorVerify,
                 style: TextStyle(color: scheme.onErrorContainer),
               ),
             )
@@ -1954,7 +1886,7 @@ class BrowserErrorBanner extends ConsumerWidget {
                 ),
               ),
               child: Text(
-                strings.l10n.unlock2,
+                strings.unlockWithPassword,
                 style: TextStyle(color: scheme.onErrorContainer),
               ),
             )
@@ -1962,7 +1894,7 @@ class BrowserErrorBanner extends ConsumerWidget {
             TextButton(
               onPressed: () => unawaited(paneNotifier.retryLastFailedTarget()),
               child: Text(
-                hasDistinctFailedTarget ? strings.l10n.retry : strings.refresh,
+                hasDistinctFailedTarget ? strings.retry : strings.refresh,
                 style: TextStyle(color: scheme.onErrorContainer),
               ),
             ),

@@ -3,7 +3,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Bridge to Android-specific host capabilities implemented in `MainActivity.kt`:
+/// Bridge to Android-specific host capabilities implemented in `MainActivity.kt`
+/// and `TransferAndDeviceBridge.kt`:
 /// - `TransferForegroundService` (`dataSync` foreground notification for screen-off transfers)
 /// - Native Android TV (`UI_MODE_TYPE_TELEVISION` / `android.software.leanback`) detection
 abstract final class AndroidPlatformBridge {
@@ -17,6 +18,7 @@ abstract final class AndroidPlatformBridge {
   /// transfers are active. Safe no-op on non-Android hosts.
   static Future<void> updateTransferNotification({
     required String title,
+    required String subtitle,
     required int activeCount,
     required int progress,
   }) async {
@@ -24,13 +26,14 @@ abstract final class AndroidPlatformBridge {
     try {
       await _channel.invokeMethod<void>('update', <String, Object>{
         'title': title,
+        'subtitle': subtitle,
         'activeCount': activeCount,
         'progress': progress,
       });
     } on MissingPluginException {
-      // Ignore in unit/widget tests.
-    } catch (_) {
-      // Non-fatal if background restriction blocks notification updates.
+      return;
+    } on PlatformException catch (error) {
+      debugPrint('AndroidPlatformBridge.updateTransferNotification: $error');
     }
   }
 
@@ -40,9 +43,9 @@ abstract final class AndroidPlatformBridge {
     try {
       await _channel.invokeMethod<void>('stop');
     } on MissingPluginException {
-      // Ignore in unit/widget tests.
-    } catch (_) {
-      // Non-fatal.
+      return;
+    } on PlatformException catch (error) {
+      debugPrint('AndroidPlatformBridge.stopTransferNotification: $error');
     }
   }
 
@@ -57,7 +60,8 @@ abstract final class AndroidPlatformBridge {
       return _cachedIsTv!;
     } on MissingPluginException {
       return false;
-    } catch (_) {
+    } on PlatformException catch (error) {
+      debugPrint('AndroidPlatformBridge.isAndroidTv: $error');
       return false;
     }
   }
@@ -72,7 +76,8 @@ abstract final class AndroidPlatformBridge {
           false;
     } on MissingPluginException {
       return true;
-    } catch (_) {
+    } on PlatformException catch (error) {
+      debugPrint('AndroidPlatformBridge.hasAllFilesPermission: $error');
       return false;
     }
   }
@@ -86,7 +91,8 @@ abstract final class AndroidPlatformBridge {
           false;
     } on MissingPluginException {
       return true;
-    } catch (_) {
+    } on PlatformException catch (error) {
+      debugPrint('AndroidPlatformBridge.requestAllFilesPermission: $error');
       return false;
     }
   }
@@ -96,7 +102,10 @@ abstract final class AndroidPlatformBridge {
     if (kIsWeb || !Platform.isAndroid) return null;
     try {
       return await _channel.invokeMethod<double>('getScreenBrightness');
-    } catch (_) {
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (error) {
+      debugPrint('AndroidPlatformBridge.getScreenBrightness: $error');
       return null;
     }
   }
@@ -109,8 +118,10 @@ abstract final class AndroidPlatformBridge {
       await _channel.invokeMethod<void>('setScreenBrightness', <String, Object>{
         'value': value,
       });
-    } catch (_) {
-      // Non-fatal.
+    } on MissingPluginException {
+      return;
+    } on PlatformException catch (error) {
+      debugPrint('AndroidPlatformBridge.setScreenBrightness: $error');
     }
   }
 
@@ -119,7 +130,10 @@ abstract final class AndroidPlatformBridge {
     if (kIsWeb || !Platform.isAndroid) return null;
     try {
       return await _channel.invokeMethod<double>('getMediaVolume');
-    } catch (_) {
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (error) {
+      debugPrint('AndroidPlatformBridge.getMediaVolume: $error');
       return null;
     }
   }
@@ -131,8 +145,10 @@ abstract final class AndroidPlatformBridge {
       await _channel.invokeMethod<void>('setMediaVolume', <String, Object>{
         'value': value.clamp(0.0, 1.0),
       });
-    } catch (_) {
-      // Non-fatal.
+    } on MissingPluginException {
+      return;
+    } on PlatformException catch (error) {
+      debugPrint('AndroidPlatformBridge.setMediaVolume: $error');
     }
   }
 }

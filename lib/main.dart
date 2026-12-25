@@ -9,24 +9,26 @@ import 'package:orbis/core/platform/android_platform_bridge.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
+import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/security/secret_store.dart';
 import 'package:orbis/src/rust/frb_generated.dart';
+import 'package:orbis/src/rust/models.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Boots the native core, then runs the UI.
+/// Boots the native core, hydrates vault key + local roots + settings off the
+/// UI thread, then runs the app.
 ///
 /// `media_kit` (`libmpv`) is initialized lazily in `MediaKitBackend` on first
 /// playback so pure file-browsing launches stay fast and lean on desktop RAM.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Run independent bootstrap steps concurrently to cut cold-start latency.
   final (_, supportDirectory, isAndroidTv) = await (
     RustLib.init(),
     getApplicationSupportDirectory(),
     AndroidPlatformBridge.isAndroidTv(),
   ).wait;
 
-  // Tune decoded image cache budget per hardware class (prevents TV/mobile OOM).
   final imageCache = PaintingBinding.instance.imageCache;
   if (isAndroidTv) {
     imageCache.maximumSize = 120;
@@ -40,12 +42,21 @@ Future<void> main() async {
   }
 
   final dataDir = '${supportDirectory.path}/orbis';
+  final coreRepository = const RustCoreRepository();
+  final secretStore = PlatformKeychainSecretStore();
   final settingsStorage = FileSettingsStorage(
     supportDirectory: supportDirectory,
   );
   final libraryStorage = FileLibraryStorage(supportDirectory: supportDirectory);
-  final (_, preloadedSettings, preloadedLibrary) = await (
-    const RustCoreRepository().initCore(dataDir),
+
+  // Initialize Rust AppCore before invoking vault-key or local-root FFI calls.
+  await coreRepository.initCore(dataDir);
+
+  final (preloadedLocalRoots, _, preloadedSettings, preloadedLibrary) = await (
+    coreRepository.listLocalRoots().catchError(
+      (Object _) => const <LocalRootEntry>[],
+    ),
+    hydrateFolderVaultKey(repository: coreRepository, secretStore: secretStore),
     settingsStorage.read().catchError((Object _) => null),
     libraryStorage.read().catchError((Object _) => null),
   ).wait;
@@ -54,6 +65,8 @@ Future<void> main() async {
     ProviderScope(
       overrides: [
         nativeAndroidTvProvider.overrideWithValue(isAndroidTv),
+        secretStoreProvider.overrideWithValue(secretStore),
+        initialLocalRootsProvider.overrideWithValue(preloadedLocalRoots),
         settingsStorageProvider.overrideWithValue(settingsStorage),
         libraryStorageProvider.overrideWithValue(libraryStorage),
         if (preloadedSettings != null)

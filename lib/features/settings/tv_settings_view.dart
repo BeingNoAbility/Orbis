@@ -8,6 +8,8 @@ import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/preview/player_backend.dart';
 import 'package:orbis/features/servers/config_sync_dialog.dart';
 import 'package:orbis/features/settings/settings_shared.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/core/l10n/locale_autonyms.dart';
 
 /// 10-foot Android TV Settings view: classic living-room split-pane layout
 /// (left D-pad category rail + right large focusable option cards) calibrated
@@ -83,12 +85,12 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
   Widget build(BuildContext context) {
     final settings = ref.watch(appSettingsProvider);
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
 
     final categories = <(IconData, String)>[
-      (Icons.video_settings_rounded, strings.l10n.playback),
-      (Icons.closed_caption_rounded, strings.l10n.subtitlesAudio),
-      (Icons.palette_rounded, strings.l10n.browsingLook),
+      (Icons.video_settings_rounded, strings.playback),
+      (Icons.closed_caption_rounded, strings.subtitlesAudio),
+      (Icons.palette_rounded, strings.browsingLook),
     ];
 
     final optionSpecs = <_TvSettingOptionSpec>[
@@ -96,7 +98,7 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         _TvSettingOptionSpec(
           icon: Icons.memory_outlined,
           title: strings.hwdecModeTitle,
-          subtitle: strings.l10n.switchToSoftwareDecodeIf,
+          subtitle: strings.switchToSoftwareDecodeIf,
           valueLabel: androidHwdecModeLabel(settings.hwdecMode, strings),
           onTap: () {
             final next = settings.hwdecMode == HwdecMode.disabled
@@ -108,7 +110,7 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         _TvSettingOptionSpec(
           icon: Icons.hdr_on_rounded,
           title: strings.hdrToneMappingTitle,
-          subtitle: strings.l10n.media3HdrSubtitle,
+          subtitle: strings.media3HdrSubtitle,
           valueLabel: androidHdrToneMappingLabel(
             settings.hdrToneMapping,
             strings,
@@ -122,8 +124,8 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         ),
         _TvSettingOptionSpec(
           icon: Icons.fast_forward_rounded,
-          title: strings.l10n.seekForwardBackStep,
-          subtitle: strings.l10n.pressOkToCycle5s,
+          title: strings.seekForwardBackStep,
+          subtitle: strings.pressOkToCycle5s,
           valueLabel: '${settings.playerSeekSeconds}s',
           onTap: () {
             const presets = <int>[5, 10, 15, 30, 60];
@@ -134,11 +136,11 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         ),
         _TvSettingOptionSpec(
           icon: Icons.open_in_new_rounded,
-          title: strings.l10n.externalPlayerSyncProgressTitle,
-          subtitle: strings.l10n.externalPlayerSyncProgressSubtitle,
+          title: strings.externalPlayerSyncProgressTitle,
+          subtitle: strings.externalPlayerSyncProgressSubtitle,
           valueLabel: settings.externalPlayerSyncProgress
-              ? (strings.l10n.l10nOn)
-              : (strings.l10n.off),
+              ? (strings.l10nOn)
+              : (strings.off),
           highlighted: settings.externalPlayerSyncProgress,
           onTap: () => settingsNotifier.setExternalPlayerSyncProgress(
             !settings.externalPlayerSyncProgress,
@@ -146,11 +148,11 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         ),
         _TvSettingOptionSpec(
           icon: Icons.smart_display_outlined,
-          title: strings.l10n.defaultExternalVideoPlayer,
-          subtitle: strings.l10n.externalPlayerDetectedApps,
+          title: strings.defaultExternalVideoPlayer,
+          subtitle: strings.externalPlayerDetectedApps,
           valueLabel:
               settings.androidExternalVideoPlayer?.label ??
-              strings.l10n.externalPlayerAskEveryTime,
+              strings.externalPlayerAskEveryTime,
           highlighted: settings.androidExternalVideoPlayer != null,
           onTap: () async {
             final restoreNode = _optionNode(0, 4);
@@ -167,11 +169,11 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         ),
         _TvSettingOptionSpec(
           icon: Icons.music_note_outlined,
-          title: strings.l10n.defaultExternalAudioPlayer,
-          subtitle: strings.l10n.externalPlayerDetectedApps,
+          title: strings.defaultExternalAudioPlayer,
+          subtitle: strings.externalPlayerDetectedApps,
           valueLabel:
               settings.androidExternalAudioPlayer?.label ??
-              strings.l10n.externalPlayerAskEveryTime,
+              strings.externalPlayerAskEveryTime,
           highlighted: settings.androidExternalAudioPlayer != null,
           onTap: () async {
             final restoreNode = _optionNode(0, 5);
@@ -191,7 +193,7 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         _TvSettingOptionSpec(
           icon: Icons.format_size_outlined,
           title: strings.subtitleScaleTitle,
-          subtitle: strings.l10n.subtitleTextOnlyNote,
+          subtitle: strings.subtitleTextOnlyNote,
           valueLabel: '${(settings.subtitleScale * 100).round()}%',
           onTap: () {
             const scales = <double>[0.8, 1.0, 1.2, 1.4];
@@ -203,7 +205,7 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         _TvSettingOptionSpec(
           icon: Icons.vertical_align_bottom_outlined,
           title: strings.subtitlePosTitle,
-          subtitle: strings.l10n.pressOkToCycleSubtitlePos,
+          subtitle: strings.pressOkToCycleSubtitlePos,
           valueLabel: '${settings.subtitlePos}%',
           onTap: () {
             const positions = <int>[85, 90, 95, 100];
@@ -216,11 +218,11 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
       if (_selectedCategory == 2) ...[
         _TvSettingOptionSpec(
           icon: Icons.movie_filter_rounded,
-          title: strings.l10n.mediaOnlyFilterVideoAudio,
-          subtitle: strings.l10n.hidesNfoAssSrtAnd,
+          title: strings.mediaOnlyFilterVideoAudio,
+          subtitle: strings.hidesNfoAssSrtAnd,
           valueLabel: settings.tvMediaOnlyFilter
-              ? (strings.l10n.l10nOn)
-              : (strings.l10n.showAll),
+              ? (strings.l10nOn)
+              : (strings.showAll),
           highlighted: settings.tvMediaOnlyFilter,
           onTap: () => settingsNotifier.setTvMediaOnlyFilter(
             !settings.tvMediaOnlyFilter,
@@ -229,11 +231,11 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         _TvSettingOptionSpec(
           icon: Icons.translate_rounded,
           title: strings.languageLabel,
-          subtitle: strings.l10n.pressOkToCycleSystem,
+          subtitle: strings.pressOkToCycleSystem,
           valueLabel: switch (settings.languagePreference) {
-            AppLanguagePreference.system => strings.languageSystem,
-            AppLanguagePreference.zh => '简体中文',
-            AppLanguagePreference.en => 'English',
+            AppLanguagePreference.system => strings.themeSystem,
+            AppLanguagePreference.zh => LocaleAutonyms.zh,
+            AppLanguagePreference.en => LocaleAutonyms.en,
           },
           onTap: () {
             const order = AppLanguagePreference.values;
@@ -245,23 +247,23 @@ class _TvSettingsViewState extends ConsumerState<TvSettingsView> {
         ),
         _TvSettingOptionSpec(
           icon: Icons.cleaning_services_outlined,
-          title: strings.l10n.manageAppCache,
-          subtitle: strings.l10n.selectivelyClearDirectoryArtworkStaging,
-          valueLabel: strings.l10n.manage2,
+          title: strings.manageAppCache,
+          subtitle: strings.selectivelyClearDirectoryArtworkStaging,
+          valueLabel: strings.manageCacheAction,
           onTap: () => showGranularCacheManagerDialog(context, ref),
         ),
         _TvSettingOptionSpec(
           icon: Icons.sync_alt_rounded,
-          title: strings.l10n.crossDeviceConfigSync2,
-          subtitle: strings.l10n.generateSyncQrOrImport,
-          valueLabel: strings.l10n.l10nSync,
+          title: strings.crossDeviceConfigSyncDetail,
+          subtitle: strings.generateSyncQrOrImport,
+          valueLabel: strings.l10nSync,
           onTap: () => showConfigSyncDialog(context),
         ),
         _TvSettingOptionSpec(
           icon: Icons.auto_awesome_outlined,
-          title: strings.l10n.runSetupWizardAgain,
-          subtitle: strings.l10n.reOpenTheWelcomeGuide,
-          valueLabel: strings.l10n.launch,
+          title: strings.runSetupWizardAgain,
+          subtitle: strings.reOpenTheWelcomeGuide,
+          valueLabel: strings.launch,
           onTap: () => context.push('/onboarding'),
         ),
       ],

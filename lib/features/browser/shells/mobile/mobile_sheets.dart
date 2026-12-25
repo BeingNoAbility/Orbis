@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
@@ -14,12 +14,13 @@ import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Option A unified anchored frosted-glass sort popover for Mobile shell.
 Future<void> showMobileSortSheet({
   required BuildContext context,
   required WidgetRef ref,
-  required AppStrings strings,
+  required AppLocalizations strings,
   required BrowserState state,
   Offset? anchorPosition,
 }) async {
@@ -65,7 +66,7 @@ Future<void> showMobileSortSheet({
 /// above the Mobile `+` FAB (Upload / Offline Download / New Folder / Add Site).
 Future<void> showMobileQuickCreateSheet({
   required BuildContext context,
-  required AppStrings strings,
+  required AppLocalizations strings,
   required VoidCallback onNewFolder,
   VoidCallback? onUpload,
   VoidCallback? onOfflineDownload,
@@ -88,7 +89,7 @@ Future<void> showMobileQuickCreateSheet({
       OrbisMenuAction(
         OrbisMenuItem(
           id: 'offline_download',
-          label: strings.l10n.cloudOfflineDownload,
+          label: strings.cloudOfflineDownload,
           icon: Icons.cloud_download_outlined,
         ),
       ),
@@ -140,7 +141,7 @@ Future<void> showMobileQuickCreateSheet({
 Future<void> showMobileEntryActionSheet({
   required BuildContext context,
   required WidgetRef ref,
-  required AppStrings strings,
+  required AppLocalizations strings,
   required FileEntry entry,
   required VoidCallback onOpen,
   required VoidCallback onMove,
@@ -177,39 +178,35 @@ Future<void> showMobileEntryActionSheet({
         OrbisQuickTile(
           id: 'share',
           icon: Icons.share_outlined,
-          label: strings.l10n.share,
+          label: strings.share,
         ),
       OrbisQuickTile(
         id: 'external',
         icon: Icons.open_in_new_rounded,
-        label: strings.l10n.l10nExternal,
+        label: strings.l10nExternal,
       ),
     ],
   ];
 
   final secondaryItems = <OrbisMenuItem>[
     if (serverId != null) ...[
-      OrbisMenuItem(
-        id: 'copy',
-        label: strings.l10n.copy2,
-        icon: Icons.copy_rounded,
-      ),
+      OrbisMenuItem(id: 'copy', label: strings.copy, icon: Icons.copy_rounded),
       if (perms.canMove)
         OrbisMenuItem(
           id: 'cut',
-          label: strings.l10n.cut,
+          label: strings.cut,
           icon: Icons.content_cut_rounded,
         ),
       if (onCopyTo != null)
         OrbisMenuItem(
           id: 'copy_to',
-          label: strings.l10n.copyTo,
+          label: strings.copyTo,
           icon: Icons.file_copy_outlined,
         ),
       if (perms.canMove)
         OrbisMenuItem(
           id: 'move',
-          label: strings.l10n.moveTo,
+          label: strings.moveTo,
           icon: Icons.drive_file_move_outlined,
         ),
       if (perms.canRename)
@@ -321,7 +318,7 @@ class MobileSelectionBar extends ConsumerWidget {
     super.key,
   });
 
-  final AppStrings strings;
+  final AppLocalizations strings;
   final BrowserState state;
   final List<FileEntry> selected;
   final Future<void> Function(List<FileEntry> files) onDownloadSelected;
@@ -343,7 +340,7 @@ class MobileSelectionBar extends ConsumerWidget {
           child: Row(
             children: [
               IconButton(
-                tooltip: strings.l10n.copy2,
+                tooltip: strings.copy,
                 visualDensity: VisualDensity.compact,
                 constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
                 onPressed: () {
@@ -364,7 +361,7 @@ class MobileSelectionBar extends ConsumerWidget {
               ),
               if (perms.canMove)
                 IconButton(
-                  tooltip: strings.l10n.cut,
+                  tooltip: strings.cut,
                   visualDensity: VisualDensity.compact,
                   constraints: const BoxConstraints(
                     minWidth: 40,
@@ -483,7 +480,7 @@ class MobileRemotePasteBar extends ConsumerStatefulWidget {
     super.key,
   });
 
-  final AppStrings strings;
+  final AppLocalizations strings;
   final RemoteClipboardState clip;
   final Future<void> Function()? onPaste;
   final bool isPasting;
@@ -538,15 +535,13 @@ class _MobileRemotePasteBarState extends ConsumerState<MobileRemotePasteBar> {
                   container == null) {
                 return;
               }
-              final liveStrings = container.read(appStringsProvider);
+              final liveStrings = container.read(appLocalizationsProvider);
               final crossSite = srcServerId != dstServerId;
               final message = crossSite || outcome.queuedTasks > 0
-                  ? liveStrings.l10n.queuedItemSForTransfer(
-                      outcome.executedCount,
-                    )
+                  ? liveStrings.queuedItemSForTransfer(outcome.executedCount)
                   : isMove
-                  ? liveStrings.l10n.movedItemSHere(outcome.executedCount)
-                  : liveStrings.l10n.copiedItemSHere(outcome.executedCount);
+                  ? liveStrings.movedItemSHere(outcome.executedCount)
+                  : liveStrings.copiedItemSHere(outcome.executedCount);
               if (undoAction != null) {
                 showUndoableActionSnackBarWithMessenger(
                   messenger: messenger,
@@ -594,10 +589,8 @@ class _MobileRemotePasteBarState extends ConsumerState<MobileRemotePasteBar> {
               Expanded(
                 child: Text(
                   widget.clip.isCut
-                      ? (widget.strings.l10n.cutItemS(widget.clip.names.length))
-                      : (widget.strings.l10n.copiedItemS(
-                          widget.clip.names.length,
-                        )),
+                      ? (widget.strings.cutItemS(widget.clip.names.length))
+                      : (widget.strings.copiedItemS(widget.clip.names.length)),
                   style: Theme.of(context).textTheme.labelLarge?.copyWith(
                     color: scheme.onPrimaryContainer,
                     fontWeight: FontWeight.w600,
@@ -614,7 +607,7 @@ class _MobileRemotePasteBarState extends ConsumerState<MobileRemotePasteBar> {
               FilledButton.icon(
                 onPressed: busy ? null : () => unawaited(_handlePastePressed()),
                 icon: const Icon(Icons.content_paste_rounded, size: 16),
-                label: Text(widget.strings.l10n.paste),
+                label: Text(widget.strings.paste),
               ),
             ],
           ),
@@ -638,7 +631,7 @@ class MobileMiniTransferPill extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final strings = ref.watch(appStringsProvider);
+    final strings = ref.watch(appLocalizationsProvider);
     final scheme = Theme.of(context).colorScheme;
     final first = tasks.first;
     final progress = first.totalBytes > 0
@@ -664,7 +657,7 @@ class MobileMiniTransferPill extends ConsumerWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    strings.l10n.active2(tasks.length, first.fileName),
+                    strings.activeTransfersDetail(tasks.length, first.fileName),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.labelMedium?.copyWith(

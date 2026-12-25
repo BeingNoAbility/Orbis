@@ -5,21 +5,106 @@ import 'package:orbis/core/bridge/core_repository.dart';
 import 'package:orbis/src/rust/api/core_api.dart' as rust;
 import 'package:orbis/src/rust/models.dart';
 
-/// Production implementation: thin delegation to the generated FRB bindings.
+/// Lifecycle-managed broadcast relay over an FRB `StreamSink` stream.
 ///
-/// Wraps long-lived FRB `StreamSink` streams in process-wide Dart broadcast
-/// controllers so cancelling any Dart listener returns immediately and never
-/// blocks waiting on an idle Tokio `receiver.recv().await`.
+/// Subscribes lazily when the first Dart listener attaches, cancels the
+/// underlying FRB subscription and releases the controller when the last
+/// listener cancels (`onCancel`), and resubscribes cleanly on the next listen.
+class _ManagedFrbBroadcastStream<T> {
+  _ManagedFrbBroadcastStream(this._openUpstream);
+
+  final Stream<T> Function() _openUpstream;
+  StreamController<T>? _controller;
+  StreamSubscription<T>? _subscription;
+
+  Stream<T> get stream {
+    final existing = _controller;
+    if (existing != null && !existing.isClosed) {
+      return existing.stream;
+    }
+    late final StreamController<T> controller;
+    controller = StreamController<T>.broadcast(
+      onCancel: () {
+        if (identical(_controller, controller)) {
+          _controller = null;
+        }
+        final sub = _subscription;
+        _subscription = null;
+        if (sub != null) {
+          unawaited(sub.cancel());
+        }
+        if (!controller.isClosed) {
+          unawaited(controller.close());
+        }
+      },
+    );
+    _controller = controller;
+    _subscription = _openUpstream().listen(
+      (event) {
+        if (!controller.isClosed) {
+          controller.add(event);
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (!controller.isClosed) {
+          controller.addError(error, stackTrace);
+        }
+      },
+      onDone: () {
+        if (identical(_controller, controller)) {
+          _controller = null;
+        }
+        _subscription = null;
+        if (!controller.isClosed) {
+          unawaited(controller.close());
+        }
+      },
+    );
+    return controller.stream;
+  }
+
+  Future<void> reset() async {
+    final controller = _controller;
+    final sub = _subscription;
+    _controller = null;
+    _subscription = null;
+    if (sub != null) {
+      await sub.cancel();
+    }
+    if (controller != null && !controller.isClosed) {
+      await controller.close();
+    }
+  }
+}
+
+/// Production implementation: thin delegation to the generated FRB bindings.
 class RustCoreRepository implements CoreRepository {
   /// Creates the repository. Stateless — safe to construct more than once.
   const RustCoreRepository();
 
-  static StreamController<TransferProgressEvent>? _transferController;
-  static StreamController<DirUpdatedEvent>? _dirUpdatesController;
-  static StreamController<LocalOpenListStatus>? _sidecarController;
+  static final _ManagedFrbBroadcastStream<TransferProgressEvent>
+  _transferStream = _ManagedFrbBroadcastStream<TransferProgressEvent>(
+    rust.subscribeTransferProgress,
+  );
+  static final _ManagedFrbBroadcastStream<DirUpdatedEvent> _dirUpdatesStream =
+      _ManagedFrbBroadcastStream<DirUpdatedEvent>(rust.subscribeDirUpdates);
+  static final _ManagedFrbBroadcastStream<LocalOpenListStatus> _sidecarStream =
+      _ManagedFrbBroadcastStream<LocalOpenListStatus>(
+        rust.subscribeLocalOpenlistEvents,
+      );
 
   @override
   Future<void> initCore(String dataDir) => rust.initCore(dataDir: dataDir);
+
+  @override
+  Future<void> shutdownCore() async {
+    await rust.shutdownCore();
+    await Future.wait(<Future<void>>[
+      _transferStream.reset(),
+      _dirUpdatesStream.reset(),
+      _sidecarStream.reset(),
+    ]);
+  }
 
   @override
   Future<List<ServerConfig>> listServers() => rust.listServers();
@@ -147,7 +232,7 @@ class RustCoreRepository implements CoreRepository {
       rust.clearDoneOfflineTasks(serverId: serverId);
 
   @override
-  List<LocalRootEntry> listLocalRoots() => rust.listLocalRoots();
+  Future<List<LocalRootEntry>> listLocalRoots() => rust.listLocalRoots();
 
   @override
   Future<List<TransferTask>> transferItems({
@@ -216,23 +301,6 @@ class RustCoreRepository implements CoreRepository {
       rust.classifyEntryBucketsAsync(names: names);
 
   @override
-  List<FileEntry> sortFileEntries({
-    required List<FileEntry> entries,
-    required String sortBy,
-    required bool ascending,
-    String? locale,
-  }) => rust.sortFileEntries(
-    entries: entries,
-    sortBy: sortBy,
-    ascending: ascending,
-    locale: locale,
-  );
-
-  @override
-  List<String> classifyEntryBuckets(List<String> names) =>
-      rust.classifyEntryBuckets(names: names);
-
-  @override
   Future<DirPage> listDirectory({
     required String serverId,
     required String path,
@@ -250,18 +318,7 @@ class RustCoreRepository implements CoreRepository {
   );
 
   @override
-  Stream<DirUpdatedEvent> subscribeDirUpdates() {
-    var controller = _dirUpdatesController;
-    if (controller == null || controller.isClosed) {
-      controller = StreamController<DirUpdatedEvent>.broadcast();
-      _dirUpdatesController = controller;
-      rust.subscribeDirUpdates().listen(
-        controller.add,
-        onError: controller.addError,
-      );
-    }
-    return controller.stream;
-  }
+  Stream<DirUpdatedEvent> subscribeDirUpdates() => _dirUpdatesStream.stream;
 
   @override
   Future<DirPage> searchFiles({
@@ -436,18 +493,8 @@ class RustCoreRepository implements CoreRepository {
   Future<void> clearTransfers() => rust.clearTransfers();
 
   @override
-  Stream<TransferProgressEvent> subscribeTransferProgress() {
-    var controller = _transferController;
-    if (controller == null || controller.isClosed) {
-      controller = StreamController<TransferProgressEvent>.broadcast();
-      _transferController = controller;
-      rust.subscribeTransferProgress().listen(
-        controller.add,
-        onError: controller.addError,
-      );
-    }
-    return controller.stream;
-  }
+  Stream<TransferProgressEvent> subscribeTransferProgress() =>
+      _transferStream.stream;
 
   @override
   Future<void> savePlaybackProgress(PlaybackProgress progress) =>
@@ -519,16 +566,6 @@ class RustCoreRepository implements CoreRepository {
   }) => rust.uninstallLocalOpenlist(removeData: removeData);
 
   @override
-  Stream<LocalOpenListStatus> subscribeLocalOpenListEvents() {
-    var controller = _sidecarController;
-    if (controller == null || controller.isClosed) {
-      controller = StreamController<LocalOpenListStatus>.broadcast();
-      _sidecarController = controller;
-      rust.subscribeLocalOpenlistEvents().listen(
-        controller.add,
-        onError: controller.addError,
-      );
-    }
-    return controller.stream;
-  }
+  Stream<LocalOpenListStatus> subscribeLocalOpenListEvents() =>
+      _sidecarStream.stream;
 }

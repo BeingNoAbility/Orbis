@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/security/secret_store.dart';
@@ -45,7 +45,7 @@ void main() {
 
       expect(find.text('Settings'), findsOneWidget);
       expect(container.read(themeModeProvider), ThemeMode.system);
-      expect(container.read(appLanguageProvider), AppLanguage.en);
+      expect(container.read(appLocaleProvider), const Locale('en'));
 
       // Switch to Dark theme via mobile bottom sheet.
       await tester.tap(find.text('Theme Mode'));
@@ -59,7 +59,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('简体中文'));
       await tester.pumpAndSettle();
-      expect(container.read(appLanguageProvider), AppLanguage.zh);
+      expect(container.read(appLocaleProvider), const Locale('zh'));
       expect(find.text('设置'), findsOneWidget);
       expect(find.text('外观与显示'), findsOneWidget);
     },
@@ -70,7 +70,10 @@ void main() {
     (tester) async {
       final repo = FakeCoreRepository();
       final container = ProviderContainer(
-        overrides: [coreRepositoryProvider.overrideWithValue(repo)],
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        ],
       );
       addTearDown(container.dispose);
       container.read(activeServerIdProvider.notifier).select('srv-openlist');
@@ -103,7 +106,10 @@ void main() {
     (tester) async {
       final repo = FakeCoreRepository();
       final container = ProviderContainer(
-        overrides: [coreRepositoryProvider.overrideWithValue(repo)],
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        ],
       );
       addTearDown(container.dispose);
       container.read(activeServerIdProvider.notifier).select('srv-openlist');

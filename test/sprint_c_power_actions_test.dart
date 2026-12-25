@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/security/secret_store.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/shells/desktop_shell.dart';
 
@@ -39,7 +40,10 @@ void main() {
 
       final repo = FakeCoreRepository();
       final container = ProviderContainer(
-        overrides: [coreRepositoryProvider.overrideWithValue(repo)],
+        overrides: [
+          coreRepositoryProvider.overrideWithValue(repo),
+          secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        ],
       );
       addTearDown(container.dispose);
       container.read(activeServerIdProvider.notifier).select('srv-openlist');

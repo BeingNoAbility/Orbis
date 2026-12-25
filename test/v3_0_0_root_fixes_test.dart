@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/app.dart';
-import 'package:orbis/core/l10n/app_strings.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/l10n/app_localizations.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -23,6 +23,9 @@ import 'package:orbis/features/preview/sidecar_subtitle_matcher.dart';
 import 'package:orbis/src/rust/models.dart';
 
 import 'fakes/fake_core_repository.dart';
+
+import 'package:orbis/features/preview/player_providers.dart';
+import 'package:orbis/core/security/secret_store.dart';
 
 class _SwitchTrackingBackend implements PlayerBackend {
   _SwitchTrackingBackend({required this.name, this.stayOpeningOnOpen = false});
@@ -136,8 +139,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             initialAppSettingsProvider.overrideWithValue(
@@ -221,8 +225,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             initialAppSettingsProvider.overrideWithValue(
@@ -282,8 +287,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             nativeAndroidTvProvider.overrideWithValue(false),
@@ -423,8 +429,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             playerBackendFactoryProvider.overrideWithValue(() => backend),
@@ -502,8 +509,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             initialAppSettingsProvider.overrideWithValue(
@@ -580,8 +588,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             coreRepositoryProvider.overrideWithValue(fake),
-            appStringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.zh),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            appLocalizationsProvider.overrideWithValue(
+              l10nForLocale(const Locale('zh')),
             ),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             initialAppSettingsProvider.overrideWithValue(
@@ -626,7 +635,7 @@ void main() {
         unawaited(
           showPlayerSubtitleSheet(
             context: tester.element(find.byType(TvShell)),
-            strings: const AppStrings(AppLanguage.zh),
+            strings: l10nForLocale(const Locale('zh')),
             backend: dummyBackend,
             status: const PlaybackStatus(
               activeSubtitleTrackId: '0:0',

@@ -34,20 +34,16 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
     final backend = _backend;
     if (backend == null) return;
     final current = backend.status.volume;
-    final zh = ref.read(appStringsProvider).isZh;
+    final l10n = ref.read(appLocalizationsProvider);
     if (current > 0.5) {
       _volumeBeforeMute = current;
       unawaited(backend.setVolume(0));
-      _showHud(
-        AppStrings.l10nFor(zh).muted,
-        icon: Icons.volume_off_rounded,
-        progress: 0,
-      );
+      _showHud(l10n.muted, icon: Icons.volume_off_rounded, progress: 0);
     } else {
       final restored = _volumeBeforeMute > 1 ? _volumeBeforeMute : 100.0;
       unawaited(backend.setVolume(restored));
       _showHud(
-        '${AppStrings.l10nFor(zh).volume} ${restored.round()}%',
+        '${l10n.volume} ${restored.round()}%',
         icon: Icons.volume_up_rounded,
         progress: (restored / 100.0).clamp(0.0, 1.0),
       );
@@ -87,7 +83,7 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
     final backend = _backend;
     if (backend == null || _isAudio) return;
     final status = backend.status;
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final sidecarNames = _sidecarSubtitles
         .map((c) => c.entry.name.trim().toLowerCase())
         .toSet();
@@ -101,10 +97,7 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
         .toList(growable: false);
     final totalChoices = embedded.length + _sidecarSubtitles.length;
     if (totalChoices == 0) {
-      _showHud(
-        strings.l10n.noSubtitleTracks,
-        icon: Icons.subtitles_off_outlined,
-      );
+      _showHud(strings.noSubtitleTracks, icon: Icons.subtitles_off_outlined);
       return;
     }
 
@@ -135,7 +128,7 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
       unawaited(backend.setSubtitleTrack(track.id));
       _updateState(() => _activeSidecarPath = null);
       _showHud(
-        '${strings.subtitles}: ${friendlyTrackLabel(track, isZh: strings.isZh)}',
+        '${strings.subtitles}: ${friendlyTrackLabel(track, strings)}',
         icon: Icons.subtitles_outlined,
       );
     } else {
@@ -207,7 +200,7 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
     _verticalDragMoved = true;
     final denom = (stageHeight * 0.65).clamp(160.0, 720.0);
     final delta = -details.delta.dy / denom;
-    final zh = ref.read(appStringsProvider).isZh;
+    final l10n = ref.read(appLocalizationsProvider);
 
     if (action == PlayerVerticalSwipeAction.brightness) {
       _currentBrightness = (_currentBrightness + delta).clamp(0.02, 1.0);
@@ -218,7 +211,7 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
         );
       }
       _showHud(
-        '${AppStrings.l10nFor(zh).brightness} ${(_currentBrightness * 100).round()}%',
+        '${l10n.brightness} ${(_currentBrightness * 100).round()}%',
         sticky: true,
         icon: Icons.brightness_6_rounded,
         progress: _currentBrightness,
@@ -231,7 +224,7 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
         unawaited(backend.setVolume(_currentVolume * 100.0));
       }
       _showHud(
-        '${AppStrings.l10nFor(zh).volume} ${(_currentVolume * 100).round()}%',
+        '${l10n.volume} ${(_currentVolume * 100).round()}%',
         sticky: true,
         icon: _currentVolume <= 0.01
             ? Icons.volume_off_rounded
@@ -261,10 +254,10 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
   void _togglePlayPause() {
     final backend = _backend;
     if (backend == null) return;
-    final zh = ref.read(appStringsProvider).isZh;
+    final l10n = ref.read(appLocalizationsProvider);
     if (backend.status.state == PlaybackState.playing) {
       unawaited(backend.pause());
-      _showHud(AppStrings.l10nFor(zh).paused);
+      _showHud(l10n.paused);
     } else {
       if (backend.status.state == PlaybackState.completed) {
         _awaitingExternalSeek = false;
@@ -272,7 +265,7 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
       } else {
         unawaited(backend.play());
       }
-      _showHud(AppStrings.l10nFor(zh).playing);
+      _showHud(l10n.playing);
       _scheduleAutoHide();
     }
   }
@@ -315,9 +308,9 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
     if (backend == null) return;
     final next = (backend.status.volume + delta).clamp(0.0, 100.0);
     unawaited(backend.setVolume(next));
-    final zh = ref.read(appStringsProvider).isZh;
+    final l10n = ref.read(appLocalizationsProvider);
     _showHud(
-      '${AppStrings.l10nFor(zh).volume} ${next.round()}%',
+      '${l10n.volume} ${next.round()}%',
       icon: next <= 0.5 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
       progress: (next / 100.0).clamp(0.0, 1.0),
     );
@@ -332,7 +325,7 @@ extension _MediaPlayerGestures on _MediaPlayerPageState {
       VideoFitMode.fill => VideoFitMode.contain,
     };
     unawaited(backend.setFitMode(next));
-    final strings = ref.read(appStringsProvider);
+    final strings = ref.read(appLocalizationsProvider);
     final label = switch (next) {
       VideoFitMode.contain => strings.fitContain,
       VideoFitMode.cover => strings.fitCover,
