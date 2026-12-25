@@ -13,34 +13,50 @@ on:
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
-  FLUTTER_CHANNEL: "stable"
+  FLUTTER_VERSION: "3.50.1"
+  RUST_VERSION: "1.100.1"
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Tier-1: Blocking release builds (Windows x64 + Android APK arm64/armv7)
+  # Tier-0: Blocking unified verification gates across all 6 suites + macOS
+  # ---------------------------------------------------------------------------
+  verify_gates:
+    name: Verify Gates (blocking)
+    uses: ./.github/workflows/reusable_verify_gates.yml
+    with:
+      flutter-version: "3.50.1"
+      rust-version: "1.100.1"
+      run_macos: true
+
+  # ---------------------------------------------------------------------------
+  # Tier-1: Blocking release packaging across all four platforms
   # ---------------------------------------------------------------------------
   build-windows:
     name: Windows x64 (blocking)
+    needs: [verify_gates]
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
 
       - name: Cache cargo registry and target
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rust -> target
 
-      - name: Install Flutter
-        uses: subosito/flutter-action@v2
+      - name: Install pinned Flutter SDK
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          channel: ${{ env.FLUTTER_CHANNEL }}
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
           cache: true
 
       - name: flutter pub get
@@ -49,6 +65,22 @@ jobs:
       - name: flutter build windows --release
         run: flutter build windows --release --split-debug-info=build/symbols/windows
 
+      - name: Verify bundled Windows native libraries (Rust + libmpv)
+        shell: pwsh
+        run: |
+          $bundle = "build/windows/x64/runner/Release"
+          if (-not (Test-Path "$bundle/orbis.exe")) {
+            throw "Missing orbis.exe in $bundle"
+          }
+          if (-not (Test-Path "$bundle/rust_lib_orbis.dll")) {
+            throw "Missing rust_lib_orbis.dll in $bundle"
+          }
+          $mpvLibs = Get-ChildItem -Path $bundle -Filter "*mpv*.dll"
+          if (-not $mpvLibs) {
+            throw "Missing libmpv DLL in $bundle"
+          }
+          Write-Host "Verified Windows bundle libs: rust_lib_orbis.dll + $($mpvLibs.Name -join ', ')"
+
       - name: Package orbis-windows-x64.zip
         shell: pwsh
         run: |
@@ -56,7 +88,7 @@ jobs:
                            -DestinationPath orbis-windows-x64.zip -Force
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: orbis-windows-x64
           path: orbis-windows-x64.zip
@@ -64,9 +96,12 @@ jobs:
 
   build-android:
     name: Android APK arm64 + armv7 (blocking)
+    needs: [verify_gates]
     runs-on: ubuntu-latest
+    outputs:
+      github_cert_sha256: ${{ steps.verify_apks.outputs.github_cert_sha256 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install system dependencies
         run: |
@@ -75,97 +110,32 @@ jobs:
             clang cmake ninja-build pkg-config g++ \
             liblzma-dev libsqlite3-dev
 
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
+      - name: Setup Android SDK, NDK, Java 17 & Gradle mirror
+        uses: ./.github/actions/setup-android-build
 
-      - name: Configure pre-installed Android SDK & NDK
-        run: |
-          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
-          CMDLINE_BIN="$(find "${SDK_DIR}/cmdline-tools" -maxdepth 3 -name sdkmanager 2>/dev/null | head -n 1)"
-          if [ -n "${CMDLINE_BIN}" ]; then
-            yes | "${CMDLINE_BIN}" --licenses > /dev/null || true
-          fi
-          if [ -n "${ANDROID_NDK_LATEST_HOME:-}" ] && [ -d "${ANDROID_NDK_LATEST_HOME}" ]; then
-            echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME}" >> "$GITHUB_ENV"
-          elif [ -z "${ANDROID_NDK_HOME:-}" ]; then
-            FOUND_NDK="$(ls -d "${SDK_DIR}/ndk/"* 2>/dev/null | sort -V | tail -n 1)"
-            if [ -n "${FOUND_NDK}" ]; then
-              echo "ANDROID_NDK_HOME=${FOUND_NDK}" >> "$GITHUB_ENV"
-            elif [ -n "${CMDLINE_BIN}" ]; then
-              "${CMDLINE_BIN}" "ndk;27.0.12077973"
-              echo "ANDROID_NDK_HOME=${SDK_DIR}/ndk/27.0.12077973" >> "$GITHUB_ENV"
-            fi
-          fi
-
-      - name: Install Rust toolchain with Android targets
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install pinned Rust toolchain with Android targets
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: ${{ env.RUST_VERSION }}
           targets: aarch64-linux-android,armv7-linux-androideabi
 
       - name: Cache cargo registry and target
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rust -> target
 
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
 
-      - name: Install Flutter
-        uses: subosito/flutter-action@v2
+      - name: Install pinned Flutter SDK
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          channel: ${{ env.FLUTTER_CHANNEL }}
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
           cache: true
 
       - name: flutter pub get
         run: flutter pub get
-
-      - name: Cache Gradle wrapper and dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/settings.gradle.kts', 'android/app/build.gradle.kts') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-
-
-      - name: Configure Google Maven Central mirror (prevents repo.maven.apache.org 429)
-        run: |
-          mkdir -p ~/.gradle/init.d
-          cat << 'GRADLE' > ~/.gradle/init.d/maven-central-mirror.gradle
-          beforeSettings { settings ->
-            settings.pluginManagement {
-              repositories {
-                google()
-                maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2") }
-                gradlePluginPortal()
-              }
-            }
-          }
-          allprojects {
-            buildscript {
-              repositories {
-                all { ArtifactRepository repo ->
-                  if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
-                    repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2")
-                  }
-                }
-              }
-            }
-            repositories {
-              all { ArtifactRepository repo ->
-                if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
-                  repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2")
-                }
-              }
-            }
-          }
-          GRADLE
 
       # Decode release keystore from GitHub Secrets on tagged releases (never ship
       # ephemeral debug-signed APKs that break in-place upgrades!).
@@ -181,7 +151,6 @@ jobs:
             STORE_PW="$(printf '%s' "${ANDROID_KEYSTORE_PASSWORD}" | tr -d '\r\n')"
             KEY_PW="$(printf '%s' "${ANDROID_KEY_PASSWORD}" | tr -d '\r\n')"
             ALIAS_NAME="$(printf '%s' "${ANDROID_KEY_ALIAS}" | tr -d '\r\n')"
-            # Fail fast in 1s before 6-minute Rust compilation if secrets mismatch.
             if ! keytool -list -keystore android/release.jks -storepass "${STORE_PW}" -alias "${ALIAS_NAME}" >/dev/null 2>&1; then
               echo "::error::Android release keystore pre-flight check failed! Verify ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_PASSWORD, and ANDROID_KEY_ALIAS in GitHub Secrets."
               exit 1
@@ -200,11 +169,8 @@ jobs:
             echo "::warning::ANDROID_KEYSTORE_BASE64 not set (manual workflow_dispatch); falling back to debug signing."
           fi
 
-      # Keep both ABIs: arm64-v8a (modern phones/TVs) + armeabi-v7a (older 32-bit TV boxes)
-      # with 16KB ELF page-size alignment for Android 15+.
+      # 16 KB ELF page alignment is configured in rust/.cargo/config.toml.
       - name: flutter build apk --release --flavor github --split-per-abi (Phone / Tablet)
-        env:
-          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
         run: |
           flutter build apk --release --flavor github --split-per-abi \
             --target-platform android-arm,android-arm64 \
@@ -214,8 +180,6 @@ jobs:
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-github-release.apk dist-android/orbis-android-armv7.apk
 
       - name: "flutter build apk --release --flavor github (Android TV dedicated APKs: arm64 + armv7)"
-        env:
-          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
         run: |
           flutter build apk --release --flavor github --split-per-abi \
             --target-platform android-arm,android-arm64 \
@@ -224,11 +188,52 @@ jobs:
           cp build/app/outputs/flutter-apk/app-arm64-v8a-github-release.apk dist-android/orbis-android-tv-arm64.apk
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-github-release.apk dist-android/orbis-android-tv-armv7.apk
 
-      - name: Verify 16 KB ELF page alignment (arm64-v8a APKs)
-        run: python3 scripts/verify_android_16kb.py dist-android/orbis-android-arm64.apk dist-android/orbis-android-tv-arm64.apk
+      - name: Verify 16 KB ELF/ZIP alignment and release signing across all 4 APKs
+        id: verify_apks
+        run: |
+          set -euo pipefail
+          APKS=(
+            dist-android/orbis-android-arm64.apk
+            dist-android/orbis-android-armv7.apk
+            dist-android/orbis-android-tv-arm64.apk
+            dist-android/orbis-android-tv-armv7.apk
+          )
+          python3 scripts/verify_android_16kb.py "${APKS[@]}"
+
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "${APKSIGNER}" ] || [ ! -x "${APKSIGNER}" ]; then
+            echo "::error::apksigner not found under ${ANDROID_HOME}/build-tools"
+            exit 1
+          fi
+          export PATH="$(dirname "${APKSIGNER}"):${PATH}"
+
+          EXPECTED_SHA=""
+          for apk in "${APKS[@]}"; do
+            CERT_OUT="$(apksigner verify --print-certs "${apk}")"
+            echo "=== ${apk} ==="
+            echo "${CERT_OUT}"
+            if [ -n "${ANDROID_KEYSTORE_FILE:-}" ] || [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              if echo "${CERT_OUT}" | grep -q "CN=Android Debug"; then
+                echo "::error::${apk} is signed with CN=Android Debug; refusing to ship debug-signed release APK."
+                exit 1
+              fi
+            fi
+            SHA="$(echo "${CERT_OUT}" | awk -F'SHA-256 digest: ' '/SHA-256 digest:/ {print tolower($2); exit}' | tr -d '[:space:]')"
+            if [ -z "${SHA}" ]; then
+              echo "::error::Failed to extract SHA-256 signing digest from ${apk}"
+              exit 1
+            fi
+            if [ -z "${EXPECTED_SHA}" ]; then
+              EXPECTED_SHA="${SHA}"
+            elif [ "${SHA}" != "${EXPECTED_SHA}" ]; then
+              echo "::error::Signing certificate mismatch on ${apk} (${SHA} != ${EXPECTED_SHA})"
+              exit 1
+            fi
+          done
+          echo "github_cert_sha256=${EXPECTED_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: orbis-android-apk
           path: dist-android/*.apk
@@ -239,7 +244,8 @@ jobs:
   # Uploaded as a workflow artifact only (excluded from public GitHub Release).
   # ---------------------------------------------------------------------------
   build-android-play:
-    name: Android Play AAB (play flavor)
+    name: Android Play AAB (play flavor, blocking)
+    needs: [verify_gates, build-android]
     if: github.event_name != 'workflow_dispatch' || inputs.build_play_aab == true
     runs-on: ubuntu-latest
     steps:
@@ -274,7 +280,7 @@ jobs:
 
           echo "configured=true" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: steps.play_secrets.outputs.configured == 'true'
 
       - name: Install system dependencies
@@ -285,34 +291,9 @@ jobs:
             clang cmake ninja-build pkg-config g++ \
             liblzma-dev libsqlite3-dev
 
-      - name: Set up Java 17
+      - name: Setup Android SDK, NDK, Java 17 & Gradle mirror
         if: steps.play_secrets.outputs.configured == 'true'
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Configure pre-installed Android SDK & NDK
-        if: steps.play_secrets.outputs.configured == 'true'
-        run: |
-          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
-          CMDLINE_BIN="$(find "${SDK_DIR}/cmdline-tools" -maxdepth 3 -name sdkmanager 2>/dev/null | head -n 1)"
-          if [ -n "${CMDLINE_BIN}" ]; then
-            yes | "${CMDLINE_BIN}" --licenses > /dev/null || true
-          fi
-          if [ -n "${ANDROID_NDK_LATEST_HOME:-}" ] && [ -d "${ANDROID_NDK_LATEST_HOME}" ]; then
-            echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME}" >> "$GITHUB_ENV"
-          elif [ -z "${ANDROID_NDK_HOME:-}" ]; then
-            FOUND_NDK="$(ls -d "${SDK_DIR}/ndk/"* 2>/dev/null | sort -V | tail -n 1)"
-            if [ -n "${FOUND_NDK}" ]; then
-              echo "ANDROID_NDK_HOME=${FOUND_NDK}" >> "$GITHUB_ENV"
-            elif [ -n "${CMDLINE_BIN}" ]; then
-              "${CMDLINE_BIN}" "ndk;27.0.12077973"
-              echo "ANDROID_NDK_HOME=${SDK_DIR}/ndk/27.0.12077973" >> "$GITHUB_ENV"
-            fi
-          fi
+        uses: ./.github/actions/setup-android-build
 
       - name: Configure and validate Play Upload Keystore
         if: steps.play_secrets.outputs.configured == 'true'
@@ -338,15 +319,16 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "Play Upload Keystore verified and configured."
 
-      - name: Install Rust toolchain with Android targets
+      - name: Install pinned Rust toolchain with Android targets
         if: steps.play_secrets.outputs.configured == 'true'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: ${{ env.RUST_VERSION }}
           targets: aarch64-linux-android,armv7-linux-androideabi
 
       - name: Cache cargo registry and target
         if: steps.play_secrets.outputs.configured == 'true'
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rust -> target
 
@@ -354,66 +336,21 @@ jobs:
         if: steps.play_secrets.outputs.configured == 'true'
         run: cargo install cargo-ndk --locked
 
-      - name: Install Flutter
+      - name: Install pinned Flutter SDK
         if: steps.play_secrets.outputs.configured == 'true'
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          channel: ${{ env.FLUTTER_CHANNEL }}
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
           cache: true
 
       - name: flutter pub get
         if: steps.play_secrets.outputs.configured == 'true'
         run: flutter pub get
 
-      - name: Cache Gradle wrapper and dependencies
-        if: steps.play_secrets.outputs.configured == 'true'
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/settings.gradle.kts', 'android/app/build.gradle.kts') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-
-
-      - name: Configure Google Maven Central mirror (prevents repo.maven.apache.org 429)
-        if: steps.play_secrets.outputs.configured == 'true'
-        run: |
-          mkdir -p ~/.gradle/init.d
-          cat << 'GRADLE' > ~/.gradle/init.d/maven-central-mirror.gradle
-          beforeSettings { settings ->
-            settings.pluginManagement {
-              repositories {
-                google()
-                maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2") }
-                gradlePluginPortal()
-              }
-            }
-          }
-          allprojects {
-            buildscript {
-              repositories {
-                all { ArtifactRepository repo ->
-                  if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
-                    repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2")
-                  }
-                }
-              }
-            }
-            repositories {
-              all { ArtifactRepository repo ->
-                if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
-                  repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2")
-                }
-              }
-            }
-          }
-          GRADLE
-
+      # 16 KB ELF page alignment is configured in rust/.cargo/config.toml.
       - name: flutter build appbundle --release --flavor play
         if: steps.play_secrets.outputs.configured == 'true'
-        env:
-          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
         run: |
           flutter build appbundle --release --flavor play \
             --target-platform android-arm,android-arm64 \
@@ -424,28 +361,48 @@ jobs:
             cp build/app/outputs/mapping/playRelease/mapping.txt dist-android-play/mapping.txt
           fi
 
-      - name: Verify 16 KB ELF alignment & native debug symbols (Play AAB)
+      - name: Verify 16 KB ELF alignment, debug symbols & isolated Play certificate
         if: steps.play_secrets.outputs.configured == 'true'
-        run: python3 scripts/verify_android_16kb.py dist-android-play/orbis-play-release.aab
+        env:
+          GITHUB_CERT_SHA256: ${{ needs.build-android.outputs.github_cert_sha256 }}
+        run: |
+          set -euo pipefail
+          AAB="dist-android-play/orbis-play-release.aab"
+          python3 scripts/verify_android_16kb.py "${AAB}"
+
+          JARSIGNER_OUT="$(jarsigner -verify -verbose -certs "${AAB}")"
+          if echo "${JARSIGNER_OUT}" | grep -q "CN=Android Debug"; then
+            echo "::error::Play AAB is signed with CN=Android Debug; refusing to upload."
+            exit 1
+          fi
+
+          PLAY_CERT_SHA256="$(keytool -printcert -jarfile "${AAB}" | awk -F'SHA256: ' '/SHA256:/ {gsub(/:/, "", $2); print tolower($2); exit}' | tr -d '[:space:]')"
+          if [ -z "${PLAY_CERT_SHA256}" ]; then
+            echo "::error::Failed to extract Play AAB certificate SHA-256 digest."
+            exit 1
+          fi
+          echo "Play AAB cert SHA-256:   ${PLAY_CERT_SHA256}"
+          echo "GitHub APK cert SHA-256: ${GITHUB_CERT_SHA256}"
+          if [ -n "${GITHUB_CERT_SHA256}" ] && [ "${PLAY_CERT_SHA256}" = "${GITHUB_CERT_SHA256}" ]; then
+            echo "::error::Play AAB signing certificate matches GitHub APK signing certificate; isolated keys are required."
+            exit 1
+          fi
 
       - name: Upload Play AAB artifact (workflow artifact only)
         if: steps.play_secrets.outputs.configured == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: play-store-aab
           path: dist-android-play/*
           retention-days: 30
           if-no-files-found: error
 
-  # ---------------------------------------------------------------------------
-  # Tier-2: Community builds (Linux AppImage + tar.gz, macOS unsigned)
-  # ---------------------------------------------------------------------------
   build-linux:
-    name: Linux x64 AppImage + tar.gz
+    name: Linux x64 AppImage + tar.gz (blocking)
+    needs: [verify_gates]
     runs-on: ubuntu-22.04
-    continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install system dependencies
         run: |
@@ -455,18 +412,21 @@ jobs:
             libgtk-3-dev liblzma-dev libmpv-dev mpv \
             libsqlite3-dev libsecret-1-dev file desktop-file-utils
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
 
       - name: Cache cargo registry and target
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rust -> target
 
-      - name: Install Flutter
-        uses: subosito/flutter-action@v2
+      - name: Install pinned Flutter SDK
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          channel: ${{ env.FLUTTER_CHANNEL }}
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
           cache: true
 
       - name: flutter pub get
@@ -475,19 +435,22 @@ jobs:
       - name: flutter build linux --release
         run: flutter build linux --release --split-debug-info=build/symbols/linux
 
+      - name: Verify bundled Linux native libraries (Rust + libmpv)
+        run: |
+          set -euo pipefail
+          BUNDLE="build/linux/x64/release/bundle"
+          test -x "${BUNDLE}/orbis"
+          test -f "${BUNDLE}/lib/librust_lib_orbis.so"
+          ls "${BUNDLE}/lib"/libmpv.so* >/dev/null 2>&1 || ldconfig -p | grep -q libmpv.so
+
       - name: Package tar.gz and AppImage
         run: |
           tar -czf orbis-linux-x64.tar.gz -C build/linux/x64/release/bundle .
           rm -rf AppDir
           mkdir -p AppDir/usr/bin AppDir/usr/lib AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/256x256/apps AppDir/usr/share/metainfo
-          # Place binary + data in usr/bin and Flutter/Rust .so libraries directly in
-          # usr/lib with a usr/bin/lib -> ../lib symlink so `$ORIGIN/lib` resolves cleanly
-          # without linuxdeploy duplicating ~33 MB of Flutter & Rust libraries.
           cp build/linux/x64/release/bundle/orbis AppDir/usr/bin/orbis
           cp -r build/linux/x64/release/bundle/data AppDir/usr/bin/data
           cp -a build/linux/x64/release/bundle/lib/* AppDir/usr/lib/
-          # libdartjni.so is Android/JVM-only (from pdfrx/jni); removing it prevents
-          # linuxdeploy from bundling a ~19 MB libjvm.so into the Linux AppImage.
           rm -f AppDir/usr/lib/libdartjni.so
           ln -s ../lib AppDir/usr/bin/lib
           cp linux/orbis.png AppDir/usr/share/icons/hicolor/256x256/apps/orbis.png
@@ -505,9 +468,6 @@ jobs:
           curl -fsSL -o linuxdeploy-x86_64.AppImage "https://github.com/linuxdeploy/linuxdeploy/releases/download/${LINUXDEPLOY_TAG}/linuxdeploy-x86_64.AppImage"
           echo "${LINUXDEPLOY_SHA256}  linuxdeploy-x86_64.AppImage" | sha256sum -c -
           chmod +x linuxdeploy-x86_64.AppImage
-          # Keep libmpv & its FFmpeg runtime self-contained for cross-distro playback,
-          # while deferring core desktop GTK3/GLib/Cairo/Pango/Wayland/Secret runtimes
-          # to the host OS (standard AppImage practice; cuts bloat & preserves host themes/portals).
           NO_APPSTREAM=1 LD_LIBRARY_PATH="AppDir/usr/lib:${LD_LIBRARY_PATH:-}" \
           ./linuxdeploy-x86_64.AppImage --appimage-extract-and-run \
             --appdir AppDir \
@@ -541,32 +501,36 @@ jobs:
           rm -f linuxdeploy-x86_64.AppImage
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: orbis-linux-x64
           path: |
             orbis-linux-x64.tar.gz
             Orbis-*.AppImage
+          if-no-files-found: error
 
   build-macos:
-    name: macOS unsigned
+    name: macOS unsigned (blocking)
+    needs: [verify_gates]
     runs-on: macos-latest
-    continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
 
       - name: Cache cargo registry and target
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rust -> target
 
-      - name: Install Flutter
-        uses: subosito/flutter-action@v2
+      - name: Install pinned Flutter SDK
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
-          channel: ${{ env.FLUTTER_CHANNEL }}
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
           cache: true
 
       - name: flutter pub get
@@ -575,6 +539,16 @@ jobs:
       - name: flutter build macos --release
         run: flutter build macos --release --split-debug-info=build/symbols/macos
 
+      - name: Verify macOS app bundle architectures and native frameworks
+        run: |
+          set -euo pipefail
+          APP="build/macos/Build/Products/Release/orbis.app"
+          lipo -info "${APP}/Contents/MacOS/orbis"
+          test -d "${APP}/Contents/Frameworks/FlutterMacOS.framework"
+          test -d "${APP}/Contents/Frameworks/rust_lib_orbis.framework"
+          lipo -info "${APP}/Contents/Frameworks/rust_lib_orbis.framework/rust_lib_orbis"
+          find "${APP}/Contents/Frameworks" -maxdepth 3 -iname '*mpv*' | grep -q .
+
       - name: Package orbis-macos-unsigned.zip
         run: |
           cd build/macos/Build/Products/Release
@@ -582,22 +556,25 @@ jobs:
             "$GITHUB_WORKSPACE/orbis-macos-unsigned.zip"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: orbis-macos-unsigned
           path: orbis-macos-unsigned.zip
+          if-no-files-found: error
 
   # ---------------------------------------------------------------------------
-  # Tier-3: Publish GitHub Release with SHA256SUMS (runs on v* tags)
+  # Tier-2: Publish GitHub Release with SHA256SUMS (runs on v* tags)
   # ---------------------------------------------------------------------------
   publish-release:
     name: Publish GitHub Release
+    permissions:
+      contents: write
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-windows, build-android, build-linux, build-macos]
+    needs: [verify_gates, build-windows, build-android, build-linux, build-macos]
     runs-on: ubuntu-latest
     steps:
       - name: Download GitHub Release build artifacts (excludes play-store-aab)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: orbis-*
           path: release-artifacts
@@ -608,7 +585,7 @@ jobs:
         run: sha256sum * > SHA256SUMS.txt
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           generate_release_notes: true
           files: release-artifacts/*

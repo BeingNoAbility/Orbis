@@ -1,0 +1,125 @@
+name: Setup Android Build Environment
+description: >-
+  Configures Java 17, pre-installed Android SDK & NDK, NDK cross-compile
+  CC/AR environment variables for rusqlite, Gradle caches, and Google Maven
+  Central mirror to avoid repo.maven.apache.org 429 throttling.
+
+inputs:
+  java-version:
+    description: "Temurin JDK major version"
+    required: false
+    default: "17"
+  ndk-version:
+    description: "Fallback Android NDK version when none is pre-installed"
+    required: false
+    default: "27.0.12077973"
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Java ${{ inputs.java-version }}
+      uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+      with:
+        distribution: temurin
+        java-version: ${{ inputs.java-version }}
+
+    - name: Configure Android SDK, NDK, and Rust cross-compile CC/AR
+      shell: bash
+      env:
+        FALLBACK_NDK_VERSION: ${{ inputs.ndk-version }}
+      run: |
+        set -euo pipefail
+        SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+        echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+        echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+
+        CMDLINE_BIN="$(find "${SDK_DIR}/cmdline-tools" -maxdepth 3 -name sdkmanager 2>/dev/null | head -n 1 || true)"
+        if [ -n "${CMDLINE_BIN}" ]; then
+          yes | "${CMDLINE_BIN}" --licenses > /dev/null || true
+        fi
+
+        NDK_DIR=""
+        if [ -n "${ANDROID_NDK_LATEST_HOME:-}" ] && [ -d "${ANDROID_NDK_LATEST_HOME}" ]; then
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME}"
+        elif [ -n "${ANDROID_NDK_HOME:-}" ] && [ -d "${ANDROID_NDK_HOME}" ]; then
+          NDK_DIR="${ANDROID_NDK_HOME}"
+        else
+          FOUND_NDK="$(ls -d "${SDK_DIR}/ndk/"* 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "${FOUND_NDK}" ] && [ -d "${FOUND_NDK}" ]; then
+            NDK_DIR="${FOUND_NDK}"
+          elif [ -n "${CMDLINE_BIN}" ]; then
+            "${CMDLINE_BIN}" "ndk;${FALLBACK_NDK_VERSION}"
+            NDK_DIR="${SDK_DIR}/ndk/${FALLBACK_NDK_VERSION}"
+          fi
+        fi
+
+        if [ -z "${NDK_DIR}" ] || [ ! -d "${NDK_DIR}" ]; then
+          echo "::error::Android NDK directory could not be located or installed."
+          exit 1
+        fi
+        echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+
+        LLVM_BIN="${NDK_DIR}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+        CC_ARM64="${LLVM_BIN}/aarch64-linux-android24-clang"
+        CC_ARMV7="${LLVM_BIN}/armv7a-linux-androideabi24-clang"
+        LLVM_AR="${LLVM_BIN}/llvm-ar"
+        for tool in "${CC_ARM64}" "${CC_ARMV7}" "${LLVM_AR}"; do
+          if [ ! -x "${tool}" ]; then
+            echo "::error::Missing required Android NDK toolchain binary: ${tool}"
+            exit 1
+          fi
+        done
+
+        {
+          echo "CC_aarch64_linux_android=${CC_ARM64}"
+          echo "AR_aarch64_linux_android=${LLVM_AR}"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=${CC_ARM64}"
+          echo "CC_armv7_linux_androideabi=${CC_ARMV7}"
+          echo "AR_armv7_linux_androideabi=${LLVM_AR}"
+          echo "CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=${CC_ARMV7}"
+        } >> "$GITHUB_ENV"
+        echo "Configured Android SDK (${SDK_DIR}) and NDK (${NDK_DIR})."
+
+    - name: Cache Gradle wrapper and dependencies
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: ${{ runner.os }}-gradle-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/settings.gradle.kts', 'android/app/build.gradle.kts') }}
+        restore-keys: |
+          ${{ runner.os }}-gradle-
+
+    - name: Configure Google Maven Central mirror (prevents repo.maven.apache.org 429)
+      shell: bash
+      run: |
+        mkdir -p ~/.gradle/init.d
+        cat << 'GRADLE' > ~/.gradle/init.d/maven-central-mirror.gradle
+        beforeSettings { settings ->
+          settings.pluginManagement {
+            repositories {
+              google()
+              maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2") }
+              gradlePluginPortal()
+            }
+          }
+        }
+        allprojects {
+          buildscript {
+            repositories {
+              all { ArtifactRepository repo ->
+                if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
+                  repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2")
+                }
+              }
+            }
+          }
+          repositories {
+            all { ArtifactRepository repo ->
+              if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
+                repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2")
+              }
+            }
+          }
+        }
+        GRADLE

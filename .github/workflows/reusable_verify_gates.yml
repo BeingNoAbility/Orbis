@@ -1,0 +1,289 @@
+name: Reusable Verification Gates
+
+on:
+  workflow_call:
+    inputs:
+      flutter-version:
+        description: "Pinned Flutter SDK version"
+        required: false
+        type: string
+        default: "3.50.1"
+      rust-version:
+        description: "Pinned Rust toolchain version"
+        required: false
+        type: string
+        default: "1.100.1"
+      run_macos:
+        description: "Run macOS debug build and RunnerTests verification job"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  supply-chain:
+    name: Supply Chain, Secrets & Python Script Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan repository for leaked secrets (gitleaks)
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install cargo-deny and cargo-machete
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+        with:
+          tool: cargo-deny,cargo-machete
+
+      - name: cargo deny (advisories, licenses, bans, sources)
+        working-directory: rust
+        run: cargo deny check advisories licenses bans sources
+
+      - name: cargo machete (unused Rust dependencies)
+        run: cargo machete rust
+
+      - name: Run Python verification script unit tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
+      - name: Syntax-check Rust mutation runner
+        run: python3 -m py_compile tool/mutation_test/run_rust_mutations.py
+
+  rust-core-linux:
+    name: Rust Core (fmt, clippy, tests & 20 mutations)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libsqlite3-dev libssl-dev
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ inputs.rust-version }}
+          components: rustfmt, clippy
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rust -> target
+
+      - name: cargo fmt --check
+        working-directory: rust
+        run: cargo fmt --check
+
+      - name: cargo clippy --all-targets
+        working-directory: rust
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: cargo test --all-targets
+        working-directory: rust
+        run: cargo test --all-targets
+
+      - name: Curated Rust mutation testing (20/20 real kills)
+        run: python3 tool/mutation_test/run_rust_mutations.py
+
+  flutter-verify:
+    name: Flutter (l10n, analyze, arch_guard, Linux FFI & 22 mutations)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config g++ \
+            libgtk-3-dev liblzma-dev libmpv-dev mpv \
+            libsqlite3-dev libsecret-1-dev
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ inputs.rust-version }}
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rust -> target
+
+      - name: Install pinned Flutter SDK
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: ${{ inputs.flutter-version }}
+          channel: stable
+          cache: true
+
+      - name: flutter pub get
+        run: flutter pub get
+
+      - name: dart format --check
+        run: dart format --output=none --set-exit-if-changed lib test integration_test tool
+
+      - name: Verify generated l10n is up to date
+        run: flutter gen-l10n && git diff --exit-code lib/l10n/
+
+      - name: flutter analyze (0 issues)
+        run: flutter analyze
+
+      - name: Architecture, security & Kotlin guardrails (OG-01..K6)
+        run: dart run tool/arch_guard/check_architecture.dart
+
+      - name: flutter build linux --debug (C++ -Werror & live Rust .so)
+        run: flutter build linux --debug
+
+      - name: flutter test (full suite + Tier-1 live Rust FFI contracts)
+        env:
+          ORBIS_RUST_LIB_PATH: build/linux/x64/debug/bundle/lib/librust_lib_orbis.so
+        run: flutter test
+
+      - name: Curated Dart mutation testing (22/22 real kills)
+        run: dart run tool/mutation_test/run_mutations.dart --jobs=4
+
+  android-verify:
+    name: Android (NDK Rust clippy, Release Kotlin, Lint & JVM tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Android SDK, NDK, Java 17 & Gradle mirror
+        uses: ./.github/actions/setup-android-build
+
+      - name: Install pinned Rust toolchain with Android targets
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ inputs.rust-version }}
+          components: clippy
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rust -> target
+
+      - name: Cross-target Rust clippy (aarch64 + armv7 Android)
+        working-directory: rust
+        run: cargo clippy --lib --target aarch64-linux-android --target armv7-linux-androideabi -- -D warnings
+
+      - name: Install pinned Flutter SDK
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: ${{ inputs.flutter-version }}
+          channel: stable
+          cache: true
+
+      - name: flutter pub get
+        run: flutter pub get
+
+      - name: Generate Android local.properties and Gradle wrapper
+        run: flutter build apk --config-only --flavor github
+
+      - name: Compile Release Kotlin, zero-baseline Lint & JVM unit tests
+        working-directory: android
+        run: >-
+          ./gradlew
+          :app:compileGithubReleaseKotlin
+          :app:compilePlayReleaseKotlin
+          :app:lintGithubRelease
+          :app:lintPlayRelease
+          :app:testGithubDebugUnitTest
+          :app:testPlayDebugUnitTest
+          --no-daemon
+
+  windows-verify:
+    name: Windows (Rust clippy/test, /W4 /WX build & FFI contracts)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ inputs.rust-version }}
+          components: clippy
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rust -> target
+
+      - name: Rust clippy & tests on Windows
+        working-directory: rust
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test --all-targets
+
+      - name: Install pinned Flutter SDK
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: ${{ inputs.flutter-version }}
+          channel: stable
+          cache: true
+
+      - name: flutter pub get
+        run: flutter pub get
+
+      - name: flutter build windows --debug (MSVC /W4 /WX & live Rust .dll)
+        run: flutter build windows --debug
+
+      - name: Run Windows path & live Rust FFI contract tests
+        env:
+          ORBIS_RUST_LIB_PATH: build/windows/x64/runner/Debug/rust_lib_orbis.dll
+        run: >-
+          flutter test
+          test/contracts/canonical_path_contract_test.dart
+          test/contracts/rust_core_ffi_contract_test.dart
+
+  macos-verify:
+    name: macOS (Swift warnings-as-errors build & RunnerTests)
+    if: inputs.run_macos
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ inputs.rust-version }}
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rust -> target
+
+      - name: Install pinned Flutter SDK
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: ${{ inputs.flutter-version }}
+          channel: stable
+          cache: true
+
+      - name: flutter pub get
+        run: flutter pub get
+
+      - name: flutter build macos --debug
+        run: flutter build macos --debug
+
+      - name: Run macOS RunnerTests (xcodebuild test)
+        run: >-
+          xcodebuild test
+          -workspace macos/Runner.xcworkspace
+          -scheme Runner
+          -configuration Debug
+          -destination 'platform=macOS'
+          CODE_SIGNING_ALLOWED=NO
+
+      - name: Verify macOS binary architecture (lipo -info)
+        run: lipo -info build/macos/Build/Products/Debug/orbis.app/Contents/MacOS/orbis

@@ -7,171 +7,18 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  CARGO_TERM_COLOR: always
-  FLUTTER_CHANNEL: "stable"
-
 jobs:
-  rust-core:
-    name: Rust Core (fmt + clippy + test)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config libsqlite3-dev libssl-dev
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - name: Cache cargo registry and target
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust -> target
-
-      - name: cargo fmt --check
-        working-directory: rust
-        run: cargo fmt --check
-
-      - name: cargo clippy
-        working-directory: rust
-        run: cargo clippy --all-targets -- -D warnings
-
-      - name: cargo test
-        working-directory: rust
-        run: cargo test
-
-  flutter-checks:
-    name: Flutter (format + analyze + test + Linux build)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            clang cmake ninja-build pkg-config g++ \
-            libgtk-3-dev liblzma-dev libmpv-dev mpv \
-            libsqlite3-dev libsecret-1-dev
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - name: Cache cargo registry and target
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust -> target
-
-      - name: Install Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: ${{ env.FLUTTER_CHANNEL }}
-          cache: true
-
-      - name: flutter pub get
-        run: flutter pub get
-
-      - name: dart format --check
-        run: dart format --output=none --set-exit-if-changed lib test
-
-      - name: flutter analyze
-        run: flutter analyze
-
-      - name: flutter test
-        run: flutter test
-
-      - name: flutter build linux --debug
-        run: flutter build linux --debug
-
-  android-checks:
-    name: Android Kotlin (compileReleaseKotlin + testDebugUnitTest)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Configure pre-installed Android SDK
-        run: |
-          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
-          CMDLINE_BIN="$(find "${SDK_DIR}/cmdline-tools" -maxdepth 3 -name sdkmanager 2>/dev/null | head -n 1)"
-          if [ -n "${CMDLINE_BIN}" ]; then
-            yes | "${CMDLINE_BIN}" --licenses > /dev/null || true
-          fi
-
-      - name: Install Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: ${{ env.FLUTTER_CHANNEL }}
-          cache: true
-
-      - name: flutter pub get
-        run: flutter pub get
-
-      - name: Generate Android local.properties and Gradle wrapper
-        run: flutter build apk --config-only --flavor github
-
-      - name: Cache Gradle wrapper and dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/settings.gradle.kts', 'android/app/build.gradle.kts') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-
-
-      - name: Configure Google Maven Central mirror (prevents repo.maven.apache.org 429)
-        run: |
-          mkdir -p ~/.gradle/init.d
-          cat << 'GRADLE' > ~/.gradle/init.d/maven-central-mirror.gradle
-          beforeSettings { settings ->
-            settings.pluginManagement {
-              repositories {
-                google()
-                maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2") }
-                gradlePluginPortal()
-              }
-            }
-          }
-          allprojects {
-            buildscript {
-              repositories {
-                all { ArtifactRepository repo ->
-                  if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
-                    repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2")
-                  }
-                }
-              }
-            }
-            repositories {
-              all { ArtifactRepository repo ->
-                if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
-                  repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2")
-                }
-              }
-            }
-          }
-          GRADLE
-
-      - name: Compile Release Kotlin and run JVM unit tests (github & play flavors)
-        working-directory: android
-        run: ./gradlew :app:compileGithubReleaseKotlin :app:compilePlayReleaseKotlin :app:testGithubDebugUnitTest :app:testPlayDebugUnitTest --no-daemon
+  verify_gates:
+    name: Unified Verification Gates
+    uses: ./.github/workflows/reusable_verify_gates.yml
+    with:
+      flutter-version: "3.50.1"
+      rust-version: "1.100.1"
+      run_macos: ${{ github.event_name != 'pull_request' }}
