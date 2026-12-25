@@ -121,6 +121,8 @@ Orbis 将 **OpenList**、**WebDAV** 与 **本机存储** 整合为统一的高�
 
 如果 Orbis 对你的日常文件管理或影音体验有帮助，欢迎点亮一个 Star，或在 [爱发电 (Afdian)](https://afdian.com/a/BeingNoAbility) / [Ko-fi](https://ko-fi.com/beingnoability) 赞助支持项目的持续维护与多端打磨。
 
-## 开源协议
+## 隐私与开源协议
+
+Orbis 零遥测、零广告追踪，所有站点凭据均加密保存在设备本地；详情请阅读 [隐私政策 (PRIVACY.md)](PRIVACY.md)。
 
 本项目基于 [GNU General Public License v3.0 (GPL-3.0)](LICENSE) 开源。欢迎通过 [Issues](https://github.com/BeingNoAbility/Orbis/issues) 提交使用反馈与建议。

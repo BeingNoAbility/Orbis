@@ -58,7 +58,7 @@ class TransferForegroundService : Service() {
         val shouldStopImmediately = synchronized(stateLock) {
             serviceRunning = true
             startRequested = false
-            val stopNow = pendingStop || intent?.action == ACTION_STOP
+            val stopNow = pendingStop || intent?.action == actionStop(this)
             if (stopNow) {
                 serviceRunning = false
                 pendingStop = false
@@ -116,11 +116,12 @@ class TransferForegroundService : Service() {
     companion object {
         const val CHANNEL_ID = "orbis_transfer_channel"
         const val NOTIFICATION_ID = 4102
-        const val ACTION_UPDATE = "com.orbis.orbis.ACTION_TRANSFER_UPDATE"
-        const val ACTION_STOP = "com.orbis.orbis.ACTION_TRANSFER_STOP"
         const val EXTRA_ACTIVE_COUNT = "activeCount"
         const val EXTRA_TITLE = "title"
         const val EXTRA_PROGRESS = "progress"
+
+        fun actionUpdate(context: Context): String = "${context.packageName}.ACTION_TRANSFER_UPDATE"
+        fun actionStop(context: Context): String = "${context.packageName}.ACTION_TRANSFER_STOP"
 
         private val stateLock = Any()
 
@@ -231,7 +232,7 @@ class TransferForegroundService : Service() {
                 return
             }
             val intent = Intent(context, TransferForegroundService::class.java).apply {
-                action = ACTION_UPDATE
+                action = actionUpdate(context)
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_ACTIVE_COUNT, activeCount)
                 putExtra(EXTRA_PROGRESS, progress)

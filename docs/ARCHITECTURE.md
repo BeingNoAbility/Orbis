@@ -92,9 +92,20 @@ flutter test
 # Linux 桌面版
 flutter build linux --release
 
-# Android 手机 / 平板分架构 APK
-flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
+# Android 手机 / 平板分架构 APK（GitHub 侧载渠道：io.github.beingnoability.orbis.github）
+RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
+  flutter build apk --release --flavor github --split-per-abi --target-platform android-arm,android-arm64
 
-# Android TV 专用分架构 APK
-flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64 --dart-define=ORBIS_FORCE_TV=true
+# Android TV 专用分架构 APK（GitHub 侧载渠道）
+RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
+  flutter build apk --release --flavor github --split-per-abi --target-platform android-arm,android-arm64 --dart-define=ORBIS_FORCE_TV=true
+
+# Google Play Store AAB（play 渠道：io.github.beingnoability.orbis；需配置 android/play-key.properties 或 PLAY_UPLOAD_KEYSTORE_*）
+RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
+  flutter build appbundle --release --flavor play --target-platform android-arm,android-arm64
+
+# 校验 64 位原生库 16 KB ELF 页对齐与 AAB 调试符号表
+python3 scripts/verify_android_16kb.py build/app/outputs/bundle/playRelease/app-play-release.aab
 ```
+
+> 本地 Android Debug 联调同样指定渠道（自动叠加 `.debug` 后缀，与正式版天然共存）：`flutter run --flavor github` / `flutter test -d <device> --flavor github`。

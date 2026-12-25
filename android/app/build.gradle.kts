@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -6,23 +7,89 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-val keystoreProperties = Properties()
-val keystorePropertiesFile = rootProject.file("key.properties")
-val envKeystoreFile = System.getenv("ANDROID_KEYSTORE_FILE")?.trim().orEmpty()
-val envStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.trim().orEmpty()
-val envKeyAlias = System.getenv("ANDROID_KEY_ALIAS")?.trim().orEmpty()
-val envKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")?.trim().orEmpty()
-val hasEnvReleaseKeystore =
-    envKeystoreFile.isNotEmpty() &&
-    rootProject.file(envKeystoreFile).exists() &&
-    envStorePassword.isNotEmpty() &&
-    envKeyAlias.isNotEmpty() &&
-    envKeyPassword.isNotEmpty()
-val hasPropsReleaseKeystore = keystorePropertiesFile.exists()
-if (hasPropsReleaseKeystore) {
-    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+data class KeystoreConfig(
+    val storeFile: File,
+    val storePassword: String,
+    val keyAlias: String,
+    val keyPassword: String,
+)
+
+fun resolveKeystoreFile(rawPath: String): File {
+    val candidate = File(rawPath)
+    return if (candidate.isAbsolute) candidate else rootProject.file(rawPath)
 }
-val hasReleaseKeystore = hasEnvReleaseKeystore || hasPropsReleaseKeystore
+
+fun loadKeystoreConfig(
+    fileEnv: String,
+    storePasswordEnv: String,
+    keyAliasEnv: String,
+    keyPasswordEnv: String,
+    propertiesFileName: String,
+): KeystoreConfig? {
+    val envFile = System.getenv(fileEnv)?.trim().orEmpty()
+    val envStorePw = System.getenv(storePasswordEnv)?.trim().orEmpty()
+    val envAlias = System.getenv(keyAliasEnv)?.trim().orEmpty()
+    val envKeyPw = System.getenv(keyPasswordEnv)?.trim().orEmpty()
+    if (envFile.isNotEmpty() &&
+        envStorePw.isNotEmpty() &&
+        envAlias.isNotEmpty() &&
+        envKeyPw.isNotEmpty()
+    ) {
+        val resolved = resolveKeystoreFile(envFile)
+        if (resolved.exists()) {
+            return KeystoreConfig(
+                storeFile = resolved,
+                storePassword = envStorePw,
+                keyAlias = envAlias,
+                keyPassword = envKeyPw,
+            )
+        }
+    }
+
+    val propsFile = rootProject.file(propertiesFileName)
+    if (!propsFile.exists()) return null
+    val props = Properties()
+    propsFile.inputStream().use { props.load(it) }
+    val propStoreFile = props.getProperty("storeFile")?.trim().orEmpty()
+    val propStorePw = props.getProperty("storePassword")?.trim().orEmpty()
+    val propAlias = props.getProperty("keyAlias")?.trim().orEmpty()
+    val propKeyPw = props.getProperty("keyPassword")?.trim().orEmpty()
+    if (propStoreFile.isEmpty() ||
+        propStorePw.isEmpty() ||
+        propAlias.isEmpty() ||
+        propKeyPw.isEmpty()
+    ) {
+        return null
+    }
+    val resolved = resolveKeystoreFile(propStoreFile)
+    if (!resolved.exists()) return null
+    return KeystoreConfig(
+        storeFile = resolved,
+        storePassword = propStorePw,
+        keyAlias = propAlias,
+        keyPassword = propKeyPw,
+    )
+}
+
+val isTaggedCiRelease =
+    System.getenv("CI") == "true" &&
+    (System.getenv("GITHUB_REF") ?: "").startsWith("refs/tags/v")
+
+val githubKeystore = loadKeystoreConfig(
+    fileEnv = "ANDROID_KEYSTORE_FILE",
+    storePasswordEnv = "ANDROID_KEYSTORE_PASSWORD",
+    keyAliasEnv = "ANDROID_KEY_ALIAS",
+    keyPasswordEnv = "ANDROID_KEY_PASSWORD",
+    propertiesFileName = "key.properties",
+)
+
+val playKeystore = loadKeystoreConfig(
+    fileEnv = "PLAY_UPLOAD_KEYSTORE_FILE",
+    storePasswordEnv = "PLAY_UPLOAD_KEYSTORE_PASSWORD",
+    keyAliasEnv = "PLAY_UPLOAD_KEY_ALIAS",
+    keyPasswordEnv = "PLAY_UPLOAD_KEY_PASSWORD",
+    propertiesFileName = "play-key.properties",
+)
 
 android {
     namespace = "com.orbis.orbis"
@@ -35,27 +102,65 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.orbis.orbis"
+        applicationId = "io.github.beingnoability.orbis"
         minSdk = maxOf(flutter.minSdkVersion, 24)
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appName"] = "Orbis"
     }
 
     signingConfigs {
-        if (hasReleaseKeystore) {
-            create("release") {
-                keyAlias = if (hasEnvReleaseKeystore) envKeyAlias else keystoreProperties.getProperty("keyAlias")
-                keyPassword = if (hasEnvReleaseKeystore) envKeyPassword else keystoreProperties.getProperty("keyPassword")
-                storeFile = rootProject.file(
-                    if (hasEnvReleaseKeystore) envKeystoreFile else keystoreProperties.getProperty("storeFile")
-                )
-                storePassword = if (hasEnvReleaseKeystore) envStorePassword else keystoreProperties.getProperty("storePassword")
+        if (githubKeystore != null) {
+            create("githubRelease") {
+                storeFile = githubKeystore.storeFile
+                storePassword = githubKeystore.storePassword
+                keyAlias = githubKeystore.keyAlias
+                keyPassword = githubKeystore.keyPassword
+            }
+        }
+        if (playKeystore != null) {
+            create("playRelease") {
+                storeFile = playKeystore.storeFile
+                storePassword = playKeystore.storePassword
+                keyAlias = playKeystore.keyAlias
+                keyPassword = playKeystore.keyPassword
+            }
+        }
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("play") {
+            dimension = "distribution"
+            // Clean primary Play applicationId: io.github.beingnoability.orbis
+            // Strictly requires playRelease keystore; never falls back to GitHub or debug signing.
+            signingConfig = if (playKeystore != null) {
+                signingConfigs.getByName("playRelease")
+            } else {
+                null
+            }
+        }
+        create("github") {
+            dimension = "distribution"
+            applicationIdSuffix = ".github"
+            signingConfig = if (githubKeystore != null) {
+                signingConfigs.getByName("githubRelease")
+            } else if (!isTaggedCiRelease) {
+                signingConfigs.getByName("debug")
+            } else {
+                null
             }
         }
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appName"] = "Orbis Debug"
+            // Explicit debug signing takes precedence over productFlavor.signingConfig in AGP.
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -63,35 +168,66 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            ndk {
+                // Embed native .so symbol tables into AABs for Play Console crash symbolication.
+                debugSymbolLevel = "SYMBOL_TABLE"
             }
+            // Leave null so each flavor inherits its own isolated release signingConfig.
+            signingConfig = null
         }
     }
 }
 
-// Fail fast before compiling when a tagged CI build packages or signs a Release
-// APK/AAB without a release keystore, while still allowing tag-dispatched CI
-// checks (`compileReleaseKotlin` + `testDebugUnitTest`) to run without secrets.
+// Strip third-party Maven AAR x86/x86_64 native libs (e.g. nextlib-media3ext, jni)
+// from Release builds so AABs/APKs never advertise broken x86/x86_64 ABI splits
+// lacking libflutter.so / librust_lib_orbis.so, while keeping x86_64 emulators
+// working in Debug builds and avoiding ndk.abiFilters conflicts with --split-per-abi.
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.jniLibs.excludes.addAll("lib/x86/**", "lib/x86_64/**")
+    }
+}
+
+// Fail fast before compiling when packaging/signing a Release artifact without its
+// dedicated keystore, while still allowing CI compile/unit-test checks
+// (`compile*ReleaseKotlin`, `test*DebugUnitTest`, which depend on
+// `package*ReleaseResources` rather than `package*Release`) to run without secrets.
 val appProjectPath = project.path
+val playReleasePackagingTasks = setOf(
+    "validateSigningPlayRelease",
+    "packagePlayRelease",
+    "assemblePlayRelease",
+    "bundlePlayRelease",
+    "packagePlayReleaseBundle",
+    "signPlayReleaseBundle",
+)
+val githubReleasePackagingTasks = setOf(
+    "validateSigningGithubRelease",
+    "packageGithubRelease",
+    "assembleGithubRelease",
+    "bundleGithubRelease",
+    "packageGithubReleaseBundle",
+    "signGithubReleaseBundle",
+)
 gradle.taskGraph.whenReady {
-    val isTaggedCiRelease =
-        System.getenv("CI") == "true" &&
-        (System.getenv("GITHUB_REF") ?: "").startsWith("refs/tags/v")
-    val packagesReleaseArtifact = allTasks.any { task ->
-        task.project.path == appProjectPath && (
-            task.name.equals("validateSigningRelease", ignoreCase = true) ||
-            task.name.equals("packageRelease", ignoreCase = true) ||
-            task.name.equals("assembleRelease", ignoreCase = true) ||
-            task.name.equals("bundleRelease", ignoreCase = true) ||
-            task.name.equals("signReleaseBundle", ignoreCase = true)
+    val packagesPlayRelease = allTasks.any { task ->
+        task.project.path == appProjectPath &&
+            playReleasePackagingTasks.any { it.equals(task.name, ignoreCase = true) }
+    }
+    if (packagesPlayRelease && playKeystore == null) {
+        throw GradleException(
+            "Orbis Play release build aborted: Play Upload Keystore is required and automatic fallback is disabled " +
+            "(configure PLAY_UPLOAD_KEYSTORE_FILE / PLAY_UPLOAD_KEYSTORE_PASSWORD / PLAY_UPLOAD_KEY_ALIAS / PLAY_UPLOAD_KEY_PASSWORD or android/play-key.properties)."
         )
     }
-    if (isTaggedCiRelease && packagesReleaseArtifact && !hasReleaseKeystore) {
+
+    val packagesGithubRelease = allTasks.any { task ->
+        task.project.path == appProjectPath &&
+            githubReleasePackagingTasks.any { it.equals(task.name, ignoreCase = true) }
+    }
+    if (isTaggedCiRelease && packagesGithubRelease && githubKeystore == null) {
         throw GradleException(
-            "Orbis release build aborted: release keystore is required for tagged CI releases " +
+            "Orbis GitHub release build aborted: release keystore is required for tagged CI releases " +
             "(configure ANDROID_KEYSTORE_FILE / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD or android/key.properties)."
         )
     }

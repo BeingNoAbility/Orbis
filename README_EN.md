@@ -121,6 +121,8 @@ Download prebuilt packages from [GitHub Releases](https://github.com/BeingNoAbil
 
 If Orbis helps with your daily file management or home cinema workflow, consider starring the repository or sponsoring ongoing development on [Ko-fi](https://ko-fi.com/beingnoability) or [Afdian](https://afdian.com/a/BeingNoAbility).
 
-## License
+## Privacy & License
+
+Orbis collects zero telemetry or analytics, keeping all server credentials encrypted locally on your device. See our [Privacy Policy (PRIVACY.md)](PRIVACY.md) for details.
 
 Licensed under the [GNU General Public License v3.0 (GPL-3.0)](LICENSE). Bug reports and feature suggestions are welcome via [Issues](https://github.com/BeingNoAbility/Orbis/issues).

@@ -5,6 +5,12 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      build_play_aab:
+        description: "Build Google Play AAB (requires PLAY_UPLOAD_KEYSTORE_* secrets; fails fast if missing)"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -196,33 +202,239 @@ jobs:
 
       # Keep both ABIs: arm64-v8a (modern phones/TVs) + armeabi-v7a (older 32-bit TV boxes)
       # with 16KB ELF page-size alignment for Android 15+.
-      - name: flutter build apk --release --split-per-abi (Phone / Tablet)
+      - name: flutter build apk --release --flavor github --split-per-abi (Phone / Tablet)
         env:
           RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
         run: |
-          flutter build apk --release --split-per-abi \
+          flutter build apk --release --flavor github --split-per-abi \
             --target-platform android-arm,android-arm64 \
             --split-debug-info=build/symbols/android
           mkdir -p dist-android
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist-android/orbis-android-arm64.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist-android/orbis-android-armv7.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-github-release.apk dist-android/orbis-android-arm64.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-github-release.apk dist-android/orbis-android-armv7.apk
 
-      - name: "flutter build apk --release (Android TV dedicated APKs: arm64 + armv7)"
+      - name: "flutter build apk --release --flavor github (Android TV dedicated APKs: arm64 + armv7)"
         env:
           RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
         run: |
-          flutter build apk --release --split-per-abi \
+          flutter build apk --release --flavor github --split-per-abi \
             --target-platform android-arm,android-arm64 \
             --split-debug-info=build/symbols/android-tv \
             --dart-define=ORBIS_FORCE_TV=true
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist-android/orbis-android-tv-arm64.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist-android/orbis-android-tv-armv7.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-github-release.apk dist-android/orbis-android-tv-arm64.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-github-release.apk dist-android/orbis-android-tv-armv7.apk
+
+      - name: Verify 16 KB ELF page alignment (arm64-v8a APKs)
+        run: python3 scripts/verify_android_16kb.py dist-android/orbis-android-arm64.apk dist-android/orbis-android-tv-arm64.apk
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: orbis-android-apk
           path: dist-android/*.apk
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Google Play Store AAB (strictly isolated signing; NEVER falls back)
+  # Uploaded as a workflow artifact only (excluded from public GitHub Release).
+  # ---------------------------------------------------------------------------
+  build-android-play:
+    name: Android Play AAB (play flavor)
+    if: github.event_name != 'workflow_dispatch' || inputs.build_play_aab == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Play Upload Keystore secrets (zero fallback)
+        id: play_secrets
+        env:
+          PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          PLAY_UPLOAD_KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
+          PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
+        run: |
+          SET_COUNT=0
+          [ -n "${PLAY_UPLOAD_KEYSTORE_BASE64}" ] && SET_COUNT=$((SET_COUNT + 1))
+          [ -n "${PLAY_UPLOAD_KEYSTORE_PASSWORD}" ] && SET_COUNT=$((SET_COUNT + 1))
+          [ -n "${PLAY_UPLOAD_KEY_ALIAS}" ] && SET_COUNT=$((SET_COUNT + 1))
+          [ -n "${PLAY_UPLOAD_KEY_PASSWORD}" ] && SET_COUNT=$((SET_COUNT + 1))
+
+          if [ "${SET_COUNT}" -eq 0 ]; then
+            if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+              echo "::error::PLAY_UPLOAD_KEYSTORE_* secrets are required when build_play_aab=true; automatic fallback is disabled."
+              exit 1
+            fi
+            echo "::notice::PLAY_UPLOAD_KEYSTORE_* secrets not configured; skipping Google Play AAB build (no fallback to GitHub or debug keystore)."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "${SET_COUNT}" -ne 4 ]; then
+            echo "::error::Partial Play Upload Keystore configuration detected (${SET_COUNT}/4 secrets set). Configure all 4 PLAY_UPLOAD_KEYSTORE_* secrets or leave all unset."
+            exit 1
+          fi
+
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.play_secrets.outputs.configured == 'true'
+
+      - name: Install system dependencies
+        if: steps.play_secrets.outputs.configured == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config g++ \
+            liblzma-dev libsqlite3-dev
+
+      - name: Set up Java 17
+        if: steps.play_secrets.outputs.configured == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configure pre-installed Android SDK & NDK
+        if: steps.play_secrets.outputs.configured == 'true'
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+          CMDLINE_BIN="$(find "${SDK_DIR}/cmdline-tools" -maxdepth 3 -name sdkmanager 2>/dev/null | head -n 1)"
+          if [ -n "${CMDLINE_BIN}" ]; then
+            yes | "${CMDLINE_BIN}" --licenses > /dev/null || true
+          fi
+          if [ -n "${ANDROID_NDK_LATEST_HOME:-}" ] && [ -d "${ANDROID_NDK_LATEST_HOME}" ]; then
+            echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME}" >> "$GITHUB_ENV"
+          elif [ -z "${ANDROID_NDK_HOME:-}" ]; then
+            FOUND_NDK="$(ls -d "${SDK_DIR}/ndk/"* 2>/dev/null | sort -V | tail -n 1)"
+            if [ -n "${FOUND_NDK}" ]; then
+              echo "ANDROID_NDK_HOME=${FOUND_NDK}" >> "$GITHUB_ENV"
+            elif [ -n "${CMDLINE_BIN}" ]; then
+              "${CMDLINE_BIN}" "ndk;27.0.12077973"
+              echo "ANDROID_NDK_HOME=${SDK_DIR}/ndk/27.0.12077973" >> "$GITHUB_ENV"
+            fi
+          fi
+
+      - name: Configure and validate Play Upload Keystore
+        if: steps.play_secrets.outputs.configured == 'true'
+        env:
+          PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          PLAY_UPLOAD_KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
+          PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
+        run: |
+          printf '%s' "${PLAY_UPLOAD_KEYSTORE_BASE64}" | tr -d '[:space:]' | base64 --decode > android/play-upload.jks
+          STORE_PW="$(printf '%s' "${PLAY_UPLOAD_KEYSTORE_PASSWORD}" | tr -d '\r\n')"
+          KEY_PW="$(printf '%s' "${PLAY_UPLOAD_KEY_PASSWORD}" | tr -d '\r\n')"
+          ALIAS_NAME="$(printf '%s' "${PLAY_UPLOAD_KEY_ALIAS}" | tr -d '\r\n')"
+          if ! keytool -list -keystore android/play-upload.jks -storepass "${STORE_PW}" -alias "${ALIAS_NAME}" >/dev/null 2>&1; then
+            echo "::error::Play Upload Keystore pre-flight check failed! Verify PLAY_UPLOAD_KEYSTORE_BASE64, PLAY_UPLOAD_KEYSTORE_PASSWORD, PLAY_UPLOAD_KEY_PASSWORD, and PLAY_UPLOAD_KEY_ALIAS."
+            exit 1
+          fi
+          {
+            echo "PLAY_UPLOAD_KEYSTORE_FILE=play-upload.jks"
+            echo "PLAY_UPLOAD_KEYSTORE_PASSWORD=${STORE_PW}"
+            echo "PLAY_UPLOAD_KEY_ALIAS=${ALIAS_NAME}"
+            echo "PLAY_UPLOAD_KEY_PASSWORD=${KEY_PW}"
+          } >> "$GITHUB_ENV"
+          echo "Play Upload Keystore verified and configured."
+
+      - name: Install Rust toolchain with Android targets
+        if: steps.play_secrets.outputs.configured == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Cache cargo registry and target
+        if: steps.play_secrets.outputs.configured == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+
+      - name: Install cargo-ndk
+        if: steps.play_secrets.outputs.configured == 'true'
+        run: cargo install cargo-ndk --locked
+
+      - name: Install Flutter
+        if: steps.play_secrets.outputs.configured == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+
+      - name: flutter pub get
+        if: steps.play_secrets.outputs.configured == 'true'
+        run: flutter pub get
+
+      - name: Cache Gradle wrapper and dependencies
+        if: steps.play_secrets.outputs.configured == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/settings.gradle.kts', 'android/app/build.gradle.kts') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Configure Google Maven Central mirror (prevents repo.maven.apache.org 429)
+        if: steps.play_secrets.outputs.configured == 'true'
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat << 'GRADLE' > ~/.gradle/init.d/maven-central-mirror.gradle
+          beforeSettings { settings ->
+            settings.pluginManagement {
+              repositories {
+                google()
+                maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2") }
+                gradlePluginPortal()
+              }
+            }
+          }
+          allprojects {
+            buildscript {
+              repositories {
+                all { ArtifactRepository repo ->
+                  if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
+                    repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2")
+                  }
+                }
+              }
+            }
+            repositories {
+              all { ArtifactRepository repo ->
+                if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
+                  repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2")
+                }
+              }
+            }
+          }
+          GRADLE
+
+      - name: flutter build appbundle --release --flavor play
+        if: steps.play_secrets.outputs.configured == 'true'
+        env:
+          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
+        run: |
+          flutter build appbundle --release --flavor play \
+            --target-platform android-arm,android-arm64 \
+            --split-debug-info=build/symbols/android-play
+          mkdir -p dist-android-play
+          cp build/app/outputs/bundle/playRelease/app-play-release.aab dist-android-play/orbis-play-release.aab
+          if [ -f build/app/outputs/mapping/playRelease/mapping.txt ]; then
+            cp build/app/outputs/mapping/playRelease/mapping.txt dist-android-play/mapping.txt
+          fi
+
+      - name: Verify 16 KB ELF alignment & native debug symbols (Play AAB)
+        if: steps.play_secrets.outputs.configured == 'true'
+        run: python3 scripts/verify_android_16kb.py dist-android-play/orbis-play-release.aab
+
+      - name: Upload Play AAB artifact (workflow artifact only)
+        if: steps.play_secrets.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: play-store-aab
+          path: dist-android-play/*
+          retention-days: 30
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
@@ -384,9 +596,10 @@ jobs:
     needs: [build-windows, build-android, build-linux, build-macos]
     runs-on: ubuntu-latest
     steps:
-      - name: Download all build artifacts
+      - name: Download GitHub Release build artifacts (excludes play-store-aab)
         uses: actions/download-artifact@v4
         with:
+          pattern: orbis-*
           path: release-artifacts
           merge-multiple: true
 

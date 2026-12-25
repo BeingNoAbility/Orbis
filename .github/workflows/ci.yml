@@ -127,7 +127,7 @@ jobs:
         run: flutter pub get
 
       - name: Generate Android local.properties and Gradle wrapper
-        run: flutter build apk --config-only
+        run: flutter build apk --config-only --flavor github
 
       - name: Cache Gradle wrapper and dependencies
         uses: actions/cache@v4
@@ -172,6 +172,6 @@ jobs:
           }
           GRADLE
 
-      - name: Compile Release Kotlin and run JVM unit tests
+      - name: Compile Release Kotlin and run JVM unit tests (github & play flavors)
         working-directory: android
-        run: ./gradlew :app:compileReleaseKotlin :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :app:compileGithubReleaseKotlin :app:compilePlayReleaseKotlin :app:testGithubDebugUnitTest :app:testPlayDebugUnitTest --no-daemon
