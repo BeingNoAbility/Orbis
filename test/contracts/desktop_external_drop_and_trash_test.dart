@@ -49,9 +49,11 @@ void main() {
     test('strictly rejects non-file:// schemes, remote POSIX hosts, bare paths, and NUL bytes', () {
       final parsed = parseExternalDropUris(const <String>[
         'gvfs://sftp:host=nas/home/a.txt',
+        'gvfs:///home/a.txt',
         'mtp://usb-001/DCIM/photo.jpg',
         'smb://nas/share/movie.mkv',
         'http://evil.example/payload.sh',
+        'http://localhost/payload.sh',
         'https://evil.example/payload.sh',
         'ftp://files.example/a.zip',
         'content://com.android.providers.media/1',
@@ -62,7 +64,15 @@ void main() {
       ], isWindowsOverride: false);
 
       expect(parsed.paths, isEmpty);
-      expect(parsed.rejectedCount, 11);
+      expect(parsed.rejectedCount, 13);
+
+      final winParsed = parseExternalDropUris(const <String>[
+        'smb://nas/share/movie.mkv',
+        'http://localhost/C:/payload.exe',
+        'ftp://files.example/a.zip',
+      ], isWindowsOverride: true);
+      expect(winParsed.paths, isEmpty);
+      expect(winParsed.rejectedCount, 3);
     });
 
     test('decodes native runner MethodCalls cleanly', () {

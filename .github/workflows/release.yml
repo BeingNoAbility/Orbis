@@ -353,6 +353,7 @@ jobs:
         if: steps.play_secrets.outputs.configured == 'true'
         run: |
           flutter build appbundle --release --flavor play \
+            --dart-define=ORBIS_FLAVOR=play \
             --target-platform android-arm,android-arm64 \
             --split-debug-info=build/symbols/android-play
           mkdir -p dist-android-play

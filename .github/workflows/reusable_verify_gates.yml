@@ -58,7 +58,7 @@ jobs:
         run: python3 -m py_compile tool/mutation_test/run_rust_mutations.py
 
   rust-core-linux:
-    name: Rust Core (fmt, clippy, tests & 20 mutations)
+    name: Rust Core (fmt, clippy, tests & 21 mutations)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -92,11 +92,11 @@ jobs:
         working-directory: rust
         run: cargo test --all-targets
 
-      - name: Curated Rust mutation testing (20/20 real kills)
+      - name: Curated Rust mutation testing (21/21 real kills)
         run: python3 tool/mutation_test/run_rust_mutations.py
 
   flutter-verify:
-    name: Flutter (l10n, analyze, arch_guard, Linux FFI & 22 mutations)
+    name: Flutter (l10n, analyze, arch_guard, Linux FFI & 24 mutations)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -149,7 +149,7 @@ jobs:
           ORBIS_RUST_LIB_PATH: build/linux/x64/debug/bundle/lib/librust_lib_orbis.so
         run: flutter test
 
-      - name: Curated Dart mutation testing (22/22 real kills)
+      - name: Curated Dart mutation testing (24/24 real kills)
         run: dart run tool/mutation_test/run_mutations.dart --jobs=4
 
   android-verify:

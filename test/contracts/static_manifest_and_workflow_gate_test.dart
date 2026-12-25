@@ -116,6 +116,28 @@ void main() {
         ).hasMatch(manifest),
         isTrue,
       );
+
+      // Inbound share filters must accept ACTION_SEND / ACTION_SEND_MULTIPLE
+      // with DEFAULT category ONLY (never BROWSABLE).
+      expect(manifest, isNot(contains('android.intent.category.BROWSABLE')));
+      final sendFilter = RegExp(
+        r'<intent-filter>\s*<action android:name="android\.intent\.action\.SEND"\s*/>\s*<category android:name="android\.intent\.category\.DEFAULT"\s*/>\s*<data android:mimeType="\*/\*"\s*/>\s*</intent-filter>',
+        dotAll: true,
+      );
+      final sendMultipleFilter = RegExp(
+        r'<intent-filter>\s*<action android:name="android\.intent\.action\.SEND_MULTIPLE"\s*/>\s*<category android:name="android\.intent\.category\.DEFAULT"\s*/>\s*<data android:mimeType="\*/\*"\s*/>\s*</intent-filter>',
+        dotAll: true,
+      );
+      expect(
+        sendFilter.hasMatch(manifest),
+        isTrue,
+        reason: 'AndroidManifest.xml must register ACTION_SEND with DEFAULT category only.',
+      );
+      expect(
+        sendMultipleFilter.hasMatch(manifest),
+        isTrue,
+        reason: 'AndroidManifest.xml must register ACTION_SEND_MULTIPLE with DEFAULT category only.',
+      );
     });
 
     test('Android XML security & FileProvider rules exclude databases and allow LAN/user CA', () {
@@ -193,6 +215,47 @@ void main() {
       expect(
         gradle,
         contains('release keystore is required for tagged CI releases'),
+      );
+
+      // Fail-closed Play Store update-check BuildConfig lock.
+      expect(
+        RegExp(
+          r'create\("play"\)\s*\{[^}]*buildConfigField\("boolean",\s*"ALLOW_MANUAL_UPDATE_CHECK",\s*"false"\)',
+          dotAll: true,
+        ).hasMatch(gradle),
+        isTrue,
+        reason: 'play flavor MUST set ALLOW_MANUAL_UPDATE_CHECK = false.',
+      );
+      expect(
+        RegExp(
+          r'create\("github"\)\s*\{[^}]*buildConfigField\("boolean",\s*"ALLOW_MANUAL_UPDATE_CHECK",\s*"true"\)',
+          dotAll: true,
+        ).hasMatch(gradle),
+        isTrue,
+        reason: 'github flavor MUST set ALLOW_MANUAL_UPDATE_CHECK = true.',
+      );
+    });
+
+    test('macOS Runner Xcode project registers DesktopDropAndTrash.swift in Sources', () {
+      final pbxproj = _readRepoFile('macos/Runner.xcodeproj/project.pbxproj');
+
+      expect(
+        pbxproj,
+        contains(
+          'DesktopDropAndTrash.swift in Sources */ = {isa = PBXBuildFile;',
+        ),
+      );
+      expect(
+        pbxproj,
+        contains(
+          'DesktopDropAndTrash.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopDropAndTrash.swift;',
+        ),
+      );
+      expect(
+        RegExp(
+          r'isa = PBXSourcesBuildPhase;[\s\S]*?DesktopDropAndTrash\.swift in Sources',
+        ).hasMatch(pbxproj),
+        isTrue,
       );
     });
 
@@ -283,6 +346,13 @@ void main() {
       expect(release, contains('apksigner'));
       expect(release, contains('jarsigner'));
       expect(release, contains('play-store-aab'));
+      expect(
+        RegExp(
+          r'flutter build appbundle --release --flavor play[^\n]*\\\s*\n\s*--dart-define=ORBIS_FLAVOR=play',
+        ).hasMatch(release),
+        isTrue,
+        reason: 'release.yml Play AAB build MUST pass --dart-define=ORBIS_FLAVOR=play.',
+      );
     });
 
     test('composite Android setup action, dependabot.yml, and thin AGENTS.md exist', () {

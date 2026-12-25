@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-extra-toolchain sandboxed Rust curated mutation runner (20 mutants).
+"""Zero-extra-toolchain sandboxed Rust curated mutation runner (21 mutants).
 
 Pure Python 3 standard library only — requires zero Dart/Flutter setup so
 `rust-core-linux` can run it directly in parallel with `flutter-verify`.
@@ -14,7 +14,7 @@ Guarantees:
   4. Compile failures (`error[E`, `could not compile`) and toolchain crashes
      are FATAL — ONLY genuine `test result: FAILED.` with `>= 1 failed` counts
      as a real kill.
-  5. Enforces 100% real kills (20/20).
+  5. Enforces 100% real kills (21/21).
 
 Usage:
   python3 tool/mutation_test/run_rust_mutations.py
@@ -448,6 +448,21 @@ CURATED_RUST_MUTANTS: tuple[RustMutant, ...] = (
             "openlist_and_webdav_reject_invalid_entry_names_and_webdav_filters_403_propstat",
         ),
     ),
+    # 10. SQLite Schema v5 -> v6 cover_path Migration (1 mutant)
+    RustMutant(
+        id="R-DB-V6-01",
+        module="db",
+        file_path="rust/src/db/mod.rs",
+        symbol="configure_and_migrate",
+        description="Skip SQLite v5 -> v6 cover_path migration block",
+        target="if version < 6 {",
+        replacement="if false && version < 6 {",
+        cargo_args=(
+            "--test",
+            "db_tests",
+            "migrates_v5_schema_to_v6_and_round_trips_cover_path",
+        ),
+    ),
 )
 
 _TEST_FAILED_RE = re.compile(
@@ -672,7 +687,7 @@ def run_cargo_test(
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Orbis zero-extra-toolchain curated Rust mutation runner (20 mutants)."
+        description="Orbis zero-extra-toolchain curated Rust mutation runner (21 mutants)."
     )
     parser.add_argument(
         "--filter",

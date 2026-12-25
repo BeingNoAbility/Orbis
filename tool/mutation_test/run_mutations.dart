@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 /// Zero-dependency sandboxed source-level mutation testing runner for Orbis's
-/// 22 highest-risk Dart security, canonical-path, undo-safety, persistence,
-/// sync, parser, error-formatting & external-launch invariants.
+/// 24 highest-risk Dart security, canonical-path, undo-safety, persistence,
+/// sync, parser, error-formatting, external-launch, OS-drop & Play-gate invariants.
 ///
 /// Guarantees:
 /// 1. Never mutates the live workspace: stages isolated temporary sandboxes
@@ -14,7 +14,7 @@ import 'dart:io';
 ///    counting any failure as a mutant kill.
 /// 4. Compilation errors and toolchain crashes are FATAL (never counted as
 ///    killed mutants).
-/// 5. Enforces 100% real kills (22/22).
+/// 5. Enforces 100% real kills (24/24).
 ///
 /// Usage:
 ///   dart run tool/mutation_test/run_mutations.dart
@@ -386,6 +386,57 @@ const List<_DartMutant> _curatedDartMutants = <_DartMutant>[
     replacement: 'true &&',
     testFiles: <String>[
       'test/contracts/security_and_domain_invariants_test.dart',
+    ],
+  ),
+
+  // 10. Desktop External Drag-In Scheme Filter (1 mutant: D-DROP-01)
+  _DartMutant(
+    id: 'D-DROP-01',
+    module: 'DesktopExternalDropBridge',
+    filePath: 'lib/core/platform/desktop_external_drop_bridge.dart',
+    symbol: '_parseSingleFileUri',
+    description:
+        'Bypass file://-only scheme validation allowing gvfs:///http:// drops',
+    target: '''
+  final scheme = rawLine.substring(0, colonIdx).toLowerCase();
+  if (scheme != 'file') return null;
+  if (!rawLine.substring(colonIdx + 1).startsWith('//')) return null;
+
+  final Uri uri;
+  try {
+    uri = Uri.parse(rawLine);
+  } on FormatException {
+    return null;
+  }
+  if (uri.scheme.toLowerCase() != 'file') return null;''',
+    replacement: '''
+  final scheme = rawLine.substring(0, colonIdx).toLowerCase();
+  if (scheme.isEmpty) return null;
+  if (!rawLine.substring(colonIdx + 1).startsWith('//')) return null;
+
+  final Uri uri;
+  try {
+    uri = Uri.parse(rawLine);
+  } on FormatException {
+    return null;
+  }''',
+    testFiles: <String>[
+      'test/contracts/desktop_external_drop_and_trash_test.dart',
+    ],
+  ),
+
+  // 11. Play Flavor Self-Update Gate (1 mutant: D-UPD-01)
+  _DartMutant(
+    id: 'D-UPD-01',
+    module: 'UpdateCheckerService',
+    filePath: 'lib/core/platform/update_checker_service.dart',
+    symbol: 'isManualUpdateCheckAllowed',
+    description:
+        'Bypass compile-time Play flavor self-update gate (ORBIS_FLAVOR=play)',
+    target: 'if (!compileTimeAllowed) return false;',
+    replacement: 'if (false && !compileTimeAllowed) return false;',
+    testFiles: <String>[
+      'test/contracts/inbound_share_and_update_checker_test.dart',
     ],
   ),
 ];
