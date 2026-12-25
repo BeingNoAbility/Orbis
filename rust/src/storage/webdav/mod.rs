@@ -10,7 +10,6 @@ pub mod xml;
 
 use async_trait::async_trait;
 use base64::Engine as _;
-use futures_util::stream::{self, StreamExt, TryStreamExt};
 use percent_encoding::percent_decode_str;
 
 use super::build_http_client;
@@ -366,17 +365,12 @@ impl StorageProvider for WebDavProvider {
             validate_entry_name(name)?;
         }
         let parent = normalize_virtual_path(dir_path);
-        stream::iter(names.iter().cloned())
-            .map(|name| {
-                let parent = parent.clone();
-                async move {
-                    let target = join_virtual_path(&parent, &name);
-                    self.delete_single_target(&target, 0).await
-                }
-            })
-            .buffer_unordered(4)
-            .try_for_each(|()| async { Ok(()) })
-            .await
+        // Serialize multi-item deletes so SQLite-backed WebDAV servers avoid SQLITE_BUSY.
+        for name in names {
+            let target = join_virtual_path(&parent, name);
+            self.delete_single_target(&target, 0).await?;
+        }
+        Ok(())
     }
 
     async fn copy_items(&self, src_dir: &str, dst_dir: &str, names: &[String]) -> CoreResult<()> {

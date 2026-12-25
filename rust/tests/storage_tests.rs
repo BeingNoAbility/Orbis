@@ -2269,3 +2269,72 @@ async fn openlist_and_webdav_reject_invalid_entry_names_and_webdav_filters_403_p
     assert_eq!(page.entries[0].size, 2048);
     assert!(!page.entries[0].is_dir);
 }
+
+#[tokio::test]
+async fn webdav_batch_copy_move_delete_serialize_writes_to_single_in_flight_request() {
+    use axum::http::{Method, StatusCode};
+    use axum::Router;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    let max_in_flight = Arc::new(AtomicUsize::new(0));
+    let total_requests = Arc::new(AtomicUsize::new(0));
+
+    let cur = Arc::clone(&in_flight);
+    let max = Arc::clone(&max_in_flight);
+    let tot = Arc::clone(&total_requests);
+
+    let app = Router::new().fallback(move |method: Method| {
+        let cur = Arc::clone(&cur);
+        let max = Arc::clone(&max);
+        let tot = Arc::clone(&tot);
+        async move {
+            let active = cur.fetch_add(1, Ordering::SeqCst) + 1;
+            max.fetch_max(active, Ordering::SeqCst);
+            tot.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            cur.fetch_sub(1, Ordering::SeqCst);
+            if method == Method::DELETE {
+                StatusCode::NO_CONTENT
+            } else {
+                StatusCode::CREATED
+            }
+        }
+    });
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind local test listener");
+    let addr = listener.local_addr().expect("listener addr");
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let provider = dav(&format!("http://{addr}"));
+    let batch: Vec<String> = vec![
+        "f1.txt".into(),
+        "f2.txt".into(),
+        "f3.txt".into(),
+        "f4.txt".into(),
+    ];
+
+    provider
+        .copy_items("/src", "/dst", &batch)
+        .await
+        .expect("batch copy");
+    provider
+        .move_items("/src", "/dst", &batch)
+        .await
+        .expect("batch move");
+    provider.delete("/dst", &batch).await.expect("batch delete");
+
+    handle.abort();
+
+    assert_eq!(total_requests.load(Ordering::SeqCst), 12);
+    assert_eq!(
+        max_in_flight.load(Ordering::SeqCst),
+        1,
+        "multi-item WebDAV COPY/MOVE/DELETE must never overlap concurrent write requests"
+    );
+    assert_eq!(in_flight.load(Ordering::SeqCst), 0);
+}

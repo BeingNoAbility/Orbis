@@ -1,7 +1,5 @@
 //! WebDAV HTTP operations (`PROPFIND`, `COPY`, `MOVE`, recursive collection `DELETE`).
 
-use futures_util::stream::{self, StreamExt, TryStreamExt};
-
 use super::url::custom_method;
 use super::xml::{parse_multistatus_inner, DavEntry};
 use super::WebDavProvider;
@@ -153,26 +151,20 @@ impl WebDavProvider {
         let src_parent = normalize_virtual_path(src_dir);
         let dst_parent = normalize_virtual_path(dst_dir);
         let method = custom_method(verb)?;
-        stream::iter(names.iter().cloned())
-            .map(|name| {
-                let src_parent = src_parent.clone();
-                let dst_parent = dst_parent.clone();
-                let method = method.clone();
-                async move {
-                    let src = join_virtual_path(&src_parent, &name);
-                    let dst = join_virtual_path(&dst_parent, &name);
-                    let src_url = self.url_for(&src);
-                    let dst_url = self.url_for(&dst);
-                    let req = self
-                        .authorize(self.http.request(method, &src_url))
-                        .header("Destination", dst_url)
-                        .header("Overwrite", "F");
-                    self.send_checked(req, &src, &[201, 204]).await
-                }
-            })
-            .buffer_unordered(4)
-            .try_for_each(|_| async { Ok(()) })
-            .await
+        // Execute multi-item writes sequentially (concurrency = 1) so SQLite-backed
+        // WebDAV servers (e.g. OpenList /dav) do not hit SQLITE_BUSY HTTP 500 errors.
+        for name in names {
+            let src = join_virtual_path(&src_parent, name);
+            let dst = join_virtual_path(&dst_parent, name);
+            let src_url = self.url_for(&src);
+            let dst_url = self.url_for(&dst);
+            let req = self
+                .authorize(self.http.request(method.clone(), &src_url))
+                .header("Destination", dst_url)
+                .header("Overwrite", "F");
+            self.send_checked(req, &src, &[201, 204]).await?;
+        }
+        Ok(())
     }
 
     /// Deletes a single WebDAV target with RFC 4918 collection compatibility.
