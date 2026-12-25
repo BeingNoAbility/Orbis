@@ -1,0 +1,3 @@
+# Audited false-positive synthetic unit test string ("TopSecretPwd99") in sidecar
+# log-redaction test (replaced with low-entropy dummy value at HEAD).
+5103a8d9c7f7a257f2adf09044bedadeb957a6d0:rust/tests/sidecar_tests.rs:generic-api-key:146

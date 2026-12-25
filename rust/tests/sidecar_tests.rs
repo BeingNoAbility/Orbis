@@ -143,21 +143,21 @@ fn parse_admin_random_password_and_redact_log_line_handle_real_openlist_formats(
     );
     assert!(parse_admin_random_password("admin user updated without secret").is_none());
 
-    let banner = "INFO[2026-12-26] Successfully created the admin user and the initial password is: TopSecretPwd99";
-    let redacted = redact_log_line(banner, Some("TopSecretPwd99"));
-    assert!(!redacted.contains("TopSecretPwd99"));
+    let sample = "dummy-pw-0000";
+    let banner = format!(
+        "INFO[2026-12-26] Successfully created the admin user and the initial password is: {sample}"
+    );
+    let redacted = redact_log_line(&banner, Some(sample));
+    assert!(!redacted.contains(sample));
     assert!(redacted.ends_with("initial password is: ***"));
 
     // Defense in depth: marker tail is redacted even without an explicit secret match.
-    let redacted_no_secret = redact_log_line(banner, None);
-    assert!(!redacted_no_secret.contains("TopSecretPwd99"));
+    let redacted_no_secret = redact_log_line(&banner, None);
+    assert!(!redacted_no_secret.contains(sample));
     assert!(redacted_no_secret.ends_with("initial password is: ***"));
 
     assert_eq!(
-        redact_log_line(
-            "start HTTP server @ 127.0.0.1:15244",
-            Some("TopSecretPwd99")
-        ),
+        redact_log_line("start HTTP server @ 127.0.0.1:15244", Some(sample)),
         "start HTTP server @ 127.0.0.1:15244"
     );
 }

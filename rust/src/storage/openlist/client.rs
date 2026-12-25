@@ -277,14 +277,18 @@ pub(super) fn parse_unix_seconds(raw: &str) -> i64 {
     if raw.is_empty() {
         return 0;
     }
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) {
-        return dt.timestamp();
+    if let Ok(ts) = raw.parse::<jiff::Timestamp>() {
+        return ts.as_second();
     }
-    if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S") {
-        return dt.and_utc().timestamp();
+    if let Ok(dt) = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M:%S", raw) {
+        return jiff::tz::Offset::UTC
+            .to_timestamp(dt)
+            .map_or(0, jiff::Timestamp::as_second);
     }
-    if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S") {
-        return dt.and_utc().timestamp();
+    if let Ok(dt) = jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S", raw) {
+        return jiff::tz::Offset::UTC
+            .to_timestamp(dt)
+            .map_or(0, jiff::Timestamp::as_second);
     }
     0
 }

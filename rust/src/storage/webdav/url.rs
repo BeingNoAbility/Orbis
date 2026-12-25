@@ -90,11 +90,11 @@ pub(super) fn parse_http_date(raw: &str) -> i64 {
     if raw.is_empty() {
         return 0;
     }
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc2822(raw) {
-        return dt.timestamp();
+    if let Ok(ts) = jiff::fmt::rfc2822::DateTimeParser::new().parse_timestamp(raw) {
+        return ts.as_second();
     }
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) {
-        return dt.timestamp();
+    if let Ok(ts) = raw.parse::<jiff::Timestamp>() {
+        return ts.as_second();
     }
     0
 }

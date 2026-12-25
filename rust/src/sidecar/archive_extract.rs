@@ -154,7 +154,10 @@ pub(super) fn extract_zip_binary(archive_path: &Path, target_bin: &Path) -> Core
         if entry.is_dir() {
             continue;
         }
-        if is_openlist_binary_entry(entry.name()) {
+        let entry_name = entry
+            .name()
+            .map_err(|e| CoreError::Io(format!("invalid zip entry name: {e}")))?;
+        if is_openlist_binary_entry(entry_name.as_ref()) {
             let mut out = std::fs::File::create(&tmp)
                 .map_err(|e| CoreError::Io(format!("failed creating tmp binary: {e}")))?;
             if let Err(err) = copy_bounded(entry, &mut out) {

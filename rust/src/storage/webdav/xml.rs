@@ -134,7 +134,7 @@ pub(super) fn parse_multistatus_inner(
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(event)) => {
                 let qname = event.name();
-                let tag = local_name_bytes(qname.as_ref());
+                let tag = local_name_bytes(qname.as_ref().as_bytes());
                 if tag.eq_ignore_ascii_case(b"response") {
                     current = Some(DavEntry::default());
                     propstat = None;
@@ -162,7 +162,9 @@ pub(super) fn parse_multistatus_inner(
                 buffer.clear();
             }
             Ok(Event::Empty(event)) => {
-                if local_name_bytes(event.name().as_ref()).eq_ignore_ascii_case(b"collection") {
+                if local_name_bytes(event.name().as_ref().as_bytes())
+                    .eq_ignore_ascii_case(b"collection")
+                {
                     if let Some(ps) = propstat.as_mut() {
                         ps.is_collection = true;
                     } else if let Some(entry) = current.as_mut() {
@@ -172,7 +174,7 @@ pub(super) fn parse_multistatus_inner(
             }
             Ok(Event::Text(event)) => {
                 if capture.is_some() {
-                    let raw = event.decode().unwrap_or_default();
+                    let raw = event.xml10_content();
                     let unescaped =
                         quick_xml::escape::unescape(raw.as_ref()).unwrap_or_else(|_| raw.clone());
                     push_bounded(&mut buffer, unescaped.as_ref())?;
@@ -183,7 +185,8 @@ pub(super) fn parse_multistatus_inner(
                     if let Ok(Some(ch)) = event.resolve_char_ref() {
                         let mut tmp = [0u8; 4];
                         push_bounded(&mut buffer, ch.encode_utf8(&mut tmp))?;
-                    } else if let Ok(name) = event.decode() {
+                    } else {
+                        let name = event.xml10_content();
                         if let Some(resolved) = quick_xml::escape::resolve_xml_entity(name.as_ref())
                         {
                             push_bounded(&mut buffer, resolved)?;
@@ -197,12 +200,12 @@ pub(super) fn parse_multistatus_inner(
             }
             Ok(Event::CData(event)) => {
                 if capture.is_some() {
-                    push_bounded(&mut buffer, &String::from_utf8_lossy(&event))?;
+                    push_bounded(&mut buffer, event.xml10_content().as_ref())?;
                 }
             }
             Ok(Event::End(event)) => {
                 let qname = event.name();
-                let tag = local_name_bytes(qname.as_ref());
+                let tag = local_name_bytes(qname.as_ref().as_bytes());
                 if tag.eq_ignore_ascii_case(b"href")
                     || tag.eq_ignore_ascii_case(b"displayname")
                     || tag.eq_ignore_ascii_case(b"getcontentlength")
@@ -321,7 +324,7 @@ pub(super) fn parse_webdav_quota(xml: &str) -> Option<StorageSpaceInfo> {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(event)) => {
                 let qname = event.name();
-                let tag = local_name_bytes(qname.as_ref());
+                let tag = local_name_bytes(qname.as_ref().as_bytes());
                 if tag.eq_ignore_ascii_case(b"propstat") {
                     propstat_status.clear();
                     propstat_avail = None;
@@ -337,7 +340,7 @@ pub(super) fn parse_webdav_quota(xml: &str) -> Option<StorageSpaceInfo> {
             }
             Ok(Event::Text(event)) => {
                 if capture.is_some() {
-                    let raw = event.decode().unwrap_or_default();
+                    let raw = event.xml10_content();
                     if push_bounded(&mut buffer, raw.as_ref()).is_err() {
                         return None;
                     }
@@ -345,7 +348,7 @@ pub(super) fn parse_webdav_quota(xml: &str) -> Option<StorageSpaceInfo> {
             }
             Ok(Event::End(event)) => {
                 let qname = event.name();
-                let tag = local_name_bytes(qname.as_ref());
+                let tag = local_name_bytes(qname.as_ref().as_bytes());
                 if tag.eq_ignore_ascii_case(b"quota-available-bytes")
                     || tag.eq_ignore_ascii_case(b"quota-used-bytes")
                     || tag.eq_ignore_ascii_case(b"status")
