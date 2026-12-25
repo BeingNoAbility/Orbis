@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class ExternalPlayerAndShareBridge(
     private val activity: Activity,
     messenger: BinaryMessenger,
+    private val inboundShareBridge: InboundShareBridge? = null,
 ) : MethodChannel.MethodCallHandler {
 
     private val channel = MethodChannel(messenger, CHANNEL_NAME)
@@ -49,6 +50,7 @@ internal class ExternalPlayerAndShareBridge(
 
     init {
         channel.setMethodCallHandler(this)
+        inboundShareBridge?.attachChannel(::pushSharedFilesToDart)
         val appCacheDir = activity.applicationContext.cacheDir
         executeIoSafely { SafUploadStager.pruneStaleStagedUploads(appCacheDir) }
     }
@@ -79,6 +81,9 @@ internal class ExternalPlayerAndShareBridge(
                 executeIoSafely { SafUploadStager.deleteStagedUploads(appCache, paths) }
                 result.success(null)
             }
+            "takePendingSharedFiles" -> {
+                result.success(inboundShareBridge?.takePendingSharedFiles() ?: emptyList<String>())
+            }
             else -> result.notImplemented()
         }
     }
@@ -105,6 +110,7 @@ internal class ExternalPlayerAndShareBridge(
 
     fun destroy() {
         cancelled.set(true)
+        inboundShareBridge?.detachChannel()
         pendingPickResult?.let { stale ->
             try {
                 stale.success(emptyList<String>())
@@ -117,6 +123,41 @@ internal class ExternalPlayerAndShareBridge(
         channel.setMethodCallHandler(null)
         mainHandler.removeCallbacksAndMessages(null)
         ioExecutor.shutdownNow()
+    }
+
+    private fun pushSharedFilesToDart(paths: List<String>, onDeliveryFailed: () -> Unit) {
+        mainHandler.post {
+            if (cancelled.get()) {
+                onDeliveryFailed()
+                return@post
+            }
+            try {
+                channel.invokeMethod(
+                    "onSharedFilesReceived",
+                    paths,
+                    object : MethodChannel.Result {
+                        override fun success(result: Any?) = Unit
+
+                        override fun error(
+                            errorCode: String,
+                            errorMessage: String?,
+                            errorDetails: Any?,
+                        ) {
+                            Log.w(TAG, "Dart rejected onSharedFilesReceived ($errorCode): $errorMessage")
+                            onDeliveryFailed()
+                        }
+
+                        override fun notImplemented() {
+                            Log.w(TAG, "Dart handler not registered for onSharedFilesReceived; re-queueing")
+                            onDeliveryFailed()
+                        }
+                    },
+                )
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Ignoring onSharedFilesReceived on detached engine; re-queueing", e)
+                onDeliveryFailed()
+            }
+        }
     }
 
     private fun executeIoSafely(task: () -> Unit) {

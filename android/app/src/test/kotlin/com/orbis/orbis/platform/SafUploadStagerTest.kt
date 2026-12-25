@@ -12,6 +12,8 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.Files
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 class SafUploadStagerTest {
@@ -160,5 +162,168 @@ class SafUploadStagerTest {
         assertEquals(1, pruned)
         assertFalse(oldDir.exists())
         assertTrue(freshDir.exists())
+    }
+
+    @Test
+    fun isSafeInboundShareUri_rejectsAppPrivateDirsTraversalAndSymlinkEscape() {
+        val appDataDir = tempFolder.newFolder("app_data")
+        val filesDir = File(appDataDir, "files").apply { mkdirs() }
+        val cacheDir = File(appDataDir, "cache").apply { mkdirs() }
+        val noBackupDir = File(appDataDir, "no_backup").apply { mkdirs() }
+        val databasesDir = File(appDataDir, "databases").apply { mkdirs() }
+        val sharedPrefsDir = File(appDataDir, "shared_prefs").apply { mkdirs() }
+        val privateDirs = listOf(appDataDir, filesDir, cacheDir, noBackupDir, databasesDir, sharedPrefsDir)
+
+        val dbFile = File(databasesDir, "orbis.db").apply { writeText("sqlite") }
+        val prefsFile = File(sharedPrefsDir, "FlutterSecureStorage.xml").apply { writeText("secret") }
+        val filesSecret = File(filesDir, "token.bin").apply { writeText("secret") }
+        val cacheSecret = File(cacheDir, "orbis_uploads/staged.bin").apply {
+            parentFile?.mkdirs()
+            writeText("staged")
+        }
+        val noBackupSecret = File(noBackupDir, "key.bin").apply { writeText("key") }
+
+        val externalDir = tempFolder.newFolder("external_public")
+        val externalPhoto = File(externalDir, "photo.jpg").apply { writeText("jpeg") }
+        val symlinkToDb = File(externalDir, "innocent_link.jpg")
+        Files.createSymbolicLink(symlinkToDb.toPath(), dbFile.toPath())
+
+        val pkg = "io.github.beingnoability.orbis.github"
+
+        for (blocked in listOf(dbFile, prefsFile, filesSecret, cacheSecret, noBackupSecret, appDataDir)) {
+            assertFalse(
+                "Expected rejection for ${blocked.path}",
+                SafUploadStager.isSafeInboundShareUri(
+                    uriString = "file://${blocked.path}",
+                    scheme = "file",
+                    authority = "",
+                    resolvedPath = blocked.path,
+                    packageName = pkg,
+                    appPrivateDirs = privateDirs,
+                ),
+            )
+        }
+
+        val traversalPath = File(externalDir, "../app_data/databases/orbis.db").path
+        assertFalse(
+            SafUploadStager.isSafeInboundShareUri(
+                uriString = "file://$traversalPath",
+                scheme = "file",
+                authority = "",
+                resolvedPath = traversalPath,
+                packageName = pkg,
+                appPrivateDirs = privateDirs,
+            ),
+        )
+        assertFalse(
+            SafUploadStager.isSafeInboundShareUri(
+                uriString = "file://${symlinkToDb.path}",
+                scheme = "file",
+                authority = "",
+                resolvedPath = symlinkToDb.path,
+                packageName = pkg,
+                appPrivateDirs = privateDirs,
+            ),
+        )
+        assertFalse(
+            SafUploadStager.isSafeInboundShareUri(
+                uriString = "file://${externalPhoto.path}\u0000.jpg",
+                scheme = "file",
+                authority = "",
+                resolvedPath = "${externalPhoto.path}\u0000.jpg",
+                packageName = pkg,
+                appPrivateDirs = privateDirs,
+            ),
+        )
+        assertTrue(
+            SafUploadStager.isSafeInboundShareUri(
+                uriString = "file://${externalPhoto.path}",
+                scheme = "file",
+                authority = "",
+                resolvedPath = externalPhoto.path,
+                packageName = pkg,
+                appPrivateDirs = privateDirs,
+            ),
+        )
+    }
+
+    @Test
+    fun isSafeInboundShareUri_rejectsOwnFileProviderAndUnsafeSchemesWhileAcceptingExternalMedia() {
+        val appDataDir = tempFolder.newFolder("app_data_content")
+        val databasesDir = File(appDataDir, "databases").apply { mkdirs() }
+        val dbFile = File(databasesDir, "orbis.db").apply { writeText("sqlite") }
+        val privateDirs = listOf(appDataDir, databasesDir)
+        val pkg = "io.github.beingnoability.orbis.github"
+
+        for (ownAuth in listOf(
+            "$pkg.fileprovider",
+            pkg,
+            "0@$pkg.fileprovider",
+            "${pkg.uppercase(Locale.ROOT)}.FILEPROVIDER",
+            "$pkg.custom.provider",
+        )) {
+            assertFalse(
+                "Expected rejection for authority $ownAuth",
+                SafUploadStager.isSafeInboundShareUri(
+                    uriString = "content://$ownAuth/exports/secret.txt",
+                    scheme = "content",
+                    authority = ownAuth,
+                    resolvedPath = null,
+                    packageName = pkg,
+                    appPrivateDirs = privateDirs,
+                ),
+            )
+        }
+
+        assertFalse(
+            SafUploadStager.isSafeInboundShareUri(
+                uriString = "https://example.com/file.bin",
+                scheme = "https",
+                authority = "example.com",
+                resolvedPath = null,
+                packageName = pkg,
+                appPrivateDirs = privateDirs,
+            ),
+        )
+        assertFalse(
+            SafUploadStager.isSafeInboundShareUri(
+                uriString = "file://",
+                scheme = "file",
+                authority = null,
+                resolvedPath = null,
+                packageName = pkg,
+                appPrivateDirs = privateDirs,
+            ),
+        )
+        assertFalse(
+            SafUploadStager.isSafeInboundShareUri(
+                uriString = "content:///missing_authority",
+                scheme = "content",
+                authority = "",
+                resolvedPath = null,
+                packageName = pkg,
+                appPrivateDirs = privateDirs,
+            ),
+        )
+        assertFalse(
+            SafUploadStager.isSafeInboundShareUri(
+                uriString = "content://com.android.externalstorage.documents/document/raw",
+                scheme = "content",
+                authority = "com.android.externalstorage.documents",
+                resolvedPath = dbFile.path,
+                packageName = pkg,
+                appPrivateDirs = privateDirs,
+            ),
+        )
+        assertTrue(
+            SafUploadStager.isSafeInboundShareUri(
+                uriString = "content://com.android.providers.media.documents/document/image%3A42",
+                scheme = "content",
+                authority = "com.android.providers.media.documents",
+                resolvedPath = null,
+                packageName = pkg,
+                appPrivateDirs = privateDirs,
+            ),
+        )
     }
 }

@@ -17,6 +17,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import com.orbis.orbis.BuildConfig
 import com.orbis.orbis.TransferForegroundService
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -63,6 +64,8 @@ internal class TransferAndDeviceBridge(
                 result.success(null)
             }
             "isAndroidTv" -> result.success(isAndroidTv())
+            "allowManualUpdateCheck" -> result.success(BuildConfig.ALLOW_MANUAL_UPDATE_CHECK)
+            "getDistributionFlavor" -> result.success(BuildConfig.FLAVOR)
             "hasAllFilesPermission" -> result.success(hasAllFilesAccess())
             "requestAllFilesPermission" -> requestAllFilesAccess(result)
             "getScreenBrightness" -> result.success(readScreenBrightness())
@@ -122,11 +125,7 @@ internal class TransferAndDeviceBridge(
         channel.setMethodCallHandler(null)
     }
 
-    private fun isAndroidTv(): Boolean {
-        val uiModeManager = activity.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-        return uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
-            activity.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-    }
+    private fun isAndroidTv(): Boolean = isAndroidTv(activity)
 
     private fun ensureNotificationPermissionRequested() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || isAndroidTv()) return
@@ -249,5 +248,11 @@ internal class TransferAndDeviceBridge(
         private const val REQ_ALL_FILES_ACCESS = 4102
         private const val REQ_LEGACY_STORAGE = 4103
         private const val REQ_POST_NOTIFICATIONS = 4105
+
+        fun isAndroidTv(context: Context): Boolean {
+            val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+            return uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+                context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        }
     }
 }

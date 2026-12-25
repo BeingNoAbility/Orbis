@@ -13,6 +13,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal enum class StageResultStatus { OK, INSUFFICIENT_SPACE, CANCELLED, FAILED }
@@ -231,6 +232,156 @@ internal object SafUploadStager {
     @Suppress("DEPRECATION")
     private fun primaryExternalStorageDir(): File = Environment.getExternalStorageDirectory()
 
+    /**
+     * Pure JVM anti-self-exfiltration guard for inbound share & upload URIs.
+     * Rejects non-`file`/`content` schemes, any `content://` authority belonging to this
+     * app's package namespace (including multi-user `0@<pkg>.fileprovider` prefixes), and
+     * any `file://` or canonicalized path falling inside app-private storage directories.
+     */
+    fun isSafeInboundShareUri(
+        uriString: String,
+        scheme: String?,
+        authority: String?,
+        resolvedPath: String?,
+        packageName: String,
+        appPrivateDirs: Collection<File>,
+    ): Boolean {
+        val trimmedUri = uriString.trim()
+        if (trimmedUri.isEmpty() || trimmedUri.indexOf('\u0000') >= 0) {
+            return false
+        }
+        if (resolvedPath != null && resolvedPath.indexOf('\u0000') >= 0) {
+            return false
+        }
+        val normalizedScheme = scheme?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (normalizedScheme != "content" && normalizedScheme != "file") {
+            return false
+        }
+        val normalizedPkg = packageName.trim().lowercase(Locale.ROOT)
+        if (normalizedScheme == "content") {
+            val rawAuthority = authority?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            if (rawAuthority.isEmpty()) {
+                return false
+            }
+            val hostAuthority = rawAuthority.substringAfterLast('@')
+            if (normalizedPkg.isNotEmpty() && isOwnPackageAuthority(rawAuthority, hostAuthority, normalizedPkg)) {
+                return false
+            }
+            if (!resolvedPath.isNullOrBlank() && isPathInsideAnyDir(resolvedPath, appPrivateDirs)) {
+                return false
+            }
+            return true
+        }
+        val filePath = resolvedPath?.trim().orEmpty()
+        if (filePath.isEmpty()) {
+            return false
+        }
+        return !isPathInsideAnyDir(filePath, appPrivateDirs)
+    }
+
+    fun isSafeInboundShareUri(
+        appContext: Context,
+        uri: Uri,
+        resolvedPath: String? = null,
+    ): Boolean {
+        val candidatePath = resolvedPath ?: if ("file".equals(uri.scheme, ignoreCase = true)) {
+            uri.path
+        } else {
+            null
+        }
+        return isSafeInboundShareUri(
+            uriString = uri.toString(),
+            scheme = uri.scheme,
+            authority = uri.authority,
+            resolvedPath = candidatePath,
+            packageName = appContext.packageName,
+            appPrivateDirs = collectAppPrivateDirs(appContext),
+        )
+    }
+
+    fun collectAppPrivateDirs(appContext: Context): List<File> {
+        val dirs = LinkedHashSet<File>()
+        val roots = ArrayList<File>(7)
+        roots.add(appContext.filesDir)
+        roots.add(appContext.cacheDir)
+        roots.add(appContext.noBackupFilesDir)
+        roots.add(appContext.codeCacheDir)
+        val dataRoot = appContext.dataDir
+        roots.add(dataRoot)
+        appContext.applicationInfo?.dataDir?.takeIf { it.isNotBlank() }?.let { appDataPath ->
+            val infoRoot = File(appDataPath)
+            roots.add(infoRoot)
+            dirs.add(File(infoRoot, "databases"))
+            dirs.add(File(infoRoot, "shared_prefs"))
+            dirs.add(File(infoRoot, "app_flutter"))
+        }
+        appContext.filesDir.parentFile?.let { parent ->
+            roots.add(parent)
+            dirs.add(File(parent, "databases"))
+            dirs.add(File(parent, "shared_prefs"))
+            dirs.add(File(parent, "app_flutter"))
+        }
+        dirs.add(File(dataRoot, "databases"))
+        dirs.add(File(dataRoot, "shared_prefs"))
+        dirs.add(File(dataRoot, "app_flutter"))
+        dirs.addAll(roots)
+        return dirs.toList()
+    }
+
+    private fun isOwnPackageAuthority(
+        rawAuthority: String,
+        hostAuthority: String,
+        normalizedPkg: String,
+    ): Boolean {
+        val pkgPrefix = "$normalizedPkg."
+        return hostAuthority == normalizedPkg ||
+            hostAuthority.startsWith(pkgPrefix) ||
+            rawAuthority == normalizedPkg ||
+            rawAuthority.startsWith(pkgPrefix)
+    }
+
+    private fun isPathInsideAnyDir(
+        candidatePath: String,
+        privateDirs: Collection<File>,
+    ): Boolean {
+        val candidateFile = File(candidatePath)
+        val normalizedTarget = candidateFile.absoluteFile.normalize()
+        val canonicalTarget = try {
+            candidateFile.canonicalFile
+        } catch (e: IOException) {
+            Log.w(TAG, "Failed canonicalizing candidate path; failing closed", e)
+            return true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "SecurityException canonicalizing candidate path; failing closed", e)
+            return true
+        }
+        for (dir in privateDirs) {
+            val normalizedDir = dir.absoluteFile.normalize()
+            if (isSameOrDescendant(normalizedTarget, normalizedDir)) {
+                return true
+            }
+            val canonicalDir = try {
+                dir.canonicalFile
+            } catch (e: IOException) {
+                normalizedDir
+            } catch (e: SecurityException) {
+                normalizedDir
+            }
+            if (isSameOrDescendant(canonicalTarget, canonicalDir)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun isSameOrDescendant(target: File, root: File): Boolean {
+        val targetPath = target.path
+        val rootPath = root.path
+        if (targetPath == rootPath) return true
+        val prefix = if (rootPath.endsWith(File.separator)) rootPath else rootPath + File.separator
+        return targetPath.startsWith(prefix)
+    }
+
     fun materializeContentUri(
         appContext: Context,
         uri: Uri,
@@ -238,8 +389,16 @@ internal object SafUploadStager {
         index: Int,
         cancelled: AtomicBoolean,
     ): StagedFileResult {
-        resolveDirectFilePathIfReadable(appContext, uri)?.let {
-            return StagedFileResult(StageResultStatus.OK, it, stagedInCache = false)
+        if (!isSafeInboundShareUri(appContext, uri)) {
+            Log.w(TAG, "Blocked unsafe share/upload URI before staging")
+            return StagedFileResult(StageResultStatus.FAILED)
+        }
+        resolveDirectFilePathIfReadable(appContext, uri)?.let { directPath ->
+            if (!isSafeInboundShareUri(appContext, uri, resolvedPath = directPath)) {
+                Log.w(TAG, "Blocked resolved direct path inside app-private storage")
+                return StagedFileResult(StageResultStatus.FAILED)
+            }
+            return StagedFileResult(StageResultStatus.OK, directPath, stagedInCache = false)
         }
         var displayName: String? = null
         var declaredSize = -1L

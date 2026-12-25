@@ -166,6 +166,7 @@ android {
     productFlavors {
         create("play") {
             dimension = "distribution"
+            buildConfigField("boolean", "ALLOW_MANUAL_UPDATE_CHECK", "false")
             // Clean primary Play applicationId: io.github.beingnoability.orbis
             // Strictly requires playRelease keystore; never falls back to GitHub or debug signing.
             signingConfig = if (playKeystore != null) {
@@ -177,6 +178,7 @@ android {
         create("github") {
             dimension = "distribution"
             applicationIdSuffix = ".github"
+            buildConfigField("boolean", "ALLOW_MANUAL_UPDATE_CHECK", "true")
             signingConfig = if (githubKeystore != null) {
                 signingConfigs.getByName("githubRelease")
             } else if (!isTaggedCiRelease) {
