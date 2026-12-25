@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/local_openlist_provider.dart';
@@ -17,9 +19,9 @@ import 'package:orbis/features/browser/widgets/local_root_meta.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/features/servers/local_openlist_dialog.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:orbis/core/l10n/l10n_provider.dart';
 
 /// Left frosted sidebar listing top navigation (All Locations, Favorites,
 /// Recent History, Transfer Queue), configured Cloud Sites, Local Drives,
@@ -88,96 +90,6 @@ class DesktopSiteSidebar extends ConsumerWidget {
     final runningTransfers = ref.watch(runningTransferCountProvider);
     final strings = ref.watch(appLocalizationsProvider);
 
-    String localLabel(LocalRootEntry root) => localRootLabel(root, strings);
-
-    Widget navRow({
-      required IconData icon,
-      required String label,
-      required bool selected,
-      required VoidCallback onTap,
-      int? count,
-      bool accentCount = false,
-    }) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 2),
-        child: Material(
-          color: selected
-              ? scheme.primary.withValues(alpha: 0.14)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            onTap: onTap,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: selected
-                  ? BoxDecoration(
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                      border: Border.all(
-                        color: scheme.primary.withValues(alpha: 0.28),
-                      ),
-                    )
-                  : null,
-              child: Row(
-                children: [
-                  Icon(
-                    icon,
-                    size: 18,
-                    color: selected ? scheme.primary : scheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: selected
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                        color: selected ? scheme.primary : scheme.onSurface,
-                      ),
-                    ),
-                  ),
-                  if (count != null && count > 0)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 1.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: theme.brightness == Brightness.dark
-                            ? (accentCount
-                                  ? scheme.secondary.withValues(alpha: 0.16)
-                                  : scheme.primary.withValues(alpha: 0.14))
-                            : (accentCount
-                                  ? const Color(0xFFCCFBF1)
-                                  : const Color(0xFFDBEAFE)),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        '$count',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: theme.brightness == Brightness.dark
-                              ? (accentCount
-                                    ? scheme.secondary
-                                    : scheme.primary)
-                              : (accentCount
-                                    ? const Color(0xFF0F766E)
-                                    : const Color(0xFF1D4ED8)),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -202,232 +114,45 @@ class DesktopSiteSidebar extends ConsumerWidget {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 24),
               children: [
-                // 0. Top-level workspace navigation
-                if (onSelectSection != null || onToggleTransfers != null) ...[
-                  if (onSelectSection != null) ...[
-                    navRow(
-                      icon: Icons.apps_rounded,
-                      label: strings.allLocations,
-                      selected: section == DesktopContentSection.hub,
-                      onTap: () => onSelectSection!(DesktopContentSection.hub),
-                    ),
-                    navRow(
-                      icon: Icons.star_outline_rounded,
-                      label: strings.favoritesNavLabel,
-                      selected: section == DesktopContentSection.favorites,
-                      count: library.favorites.length,
-                      onTap: () =>
-                          onSelectSection!(DesktopContentSection.favorites),
-                    ),
-                    navRow(
-                      icon: Icons.history_rounded,
-                      label: strings.recentHistory,
-                      selected: section == DesktopContentSection.history,
-                      count: library.history.length,
-                      onTap: () =>
-                          onSelectSection!(DesktopContentSection.history),
-                    ),
-                  ],
-                  if (onToggleTransfers != null)
-                    navRow(
-                      icon: Icons.swap_vert_rounded,
-                      label: strings.transfersTitle,
-                      selected: transfersOpen,
-                      count: runningTransfers,
-                      accentCount: true,
-                      onTap: onToggleTransfers!,
-                    ),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 6),
-                    child: Divider(height: 1),
+                if (onSelectSection != null || onToggleTransfers != null)
+                  ..._buildWorkspaceNavSection(
+                    strings: strings,
+                    library: library,
+                    runningTransfers: runningTransfers,
                   ),
-                ],
-
-                // 1. Remote Cloud Sites section
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
-                  child: Text(
-                    strings.cloudSites,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: scheme.primary,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
+                ..._buildCloudSitesSection(
+                  context: context,
+                  ref: ref,
+                  theme: theme,
+                  scheme: scheme,
+                  strings: strings,
+                  servers: servers,
+                  activeId: activeId,
                 ),
-                servers.when(
-                  loading: () => const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Center(
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  ),
-                  error: (error, _) => Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Text(
-                      error.toString(),
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ),
-                  data: (list) {
-                    if (list.isEmpty) {
-                      return Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
-                        child: Text(
-                          strings.noCloudSitesYet,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      );
-                    }
-                    return Column(
-                      children: [
-                        for (final server in list)
-                          _buildSiteItem(
-                            context,
-                            ref,
-                            server,
-                            selected:
-                                section == DesktopContentSection.files &&
-                                server.id == activeId,
-                          ),
-                      ],
-                    );
-                  },
-                ),
-
-                // 2. Removable & customizable Local Drives & Folders section
                 if (defaultLocalRoots.isNotEmpty ||
-                    visibleLocalRoots.isNotEmpty) ...[
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 6),
-                    child: Divider(height: 1),
+                    visibleLocalRoots.isNotEmpty)
+                  ..._buildLocalLocationsSection(
+                    context: context,
+                    ref: ref,
+                    theme: theme,
+                    scheme: scheme,
+                    strings: strings,
+                    visibleLocalRoots: visibleLocalRoots,
+                    activeId: activeId,
+                    currentPath: currentPath,
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 2, 4, 4),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            strings.localLocationsLabel,
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: scheme.primary,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        Builder(
-                          builder: (btnCtx) => IconButton(
-                            tooltip: strings.addOrRestoreLocalFolders,
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                              minWidth: 24,
-                              minHeight: 24,
-                            ),
-                            iconSize: 16,
-                            color: scheme.onSurfaceVariant,
-                            onPressed: () {
-                              final box =
-                                  btnCtx.findRenderObject() as RenderBox?;
-                              final pos = box == null
-                                  ? const Offset(200, 320)
-                                  : box.localToGlobal(
-                                      Offset(box.size.width, box.size.height),
-                                    );
-                              unawaited(
-                                showManageLocalRootsMenu(context, ref, pos),
-                              );
-                            },
-                            icon: const Icon(Icons.add_rounded),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  for (final item in visibleLocalRoots)
-                    _wrapSidebarLocationTarget(
-                      dstServerId: kLocalServerId,
-                      targetPath: item.root.path,
-                      child: _SidebarLocalRootRow(
-                        label: localLabel(item.root),
-                        icon: localRootIcon(item.root.kind),
-                        path: item.root.path,
-                        selected:
-                            section == DesktopContentSection.files &&
-                            activeId == kLocalServerId &&
-                            currentPath == item.root.path,
-                        removeTooltip: strings.removeFromSidebar,
-                        onTap: () {
-                          if (onOpenLocation != null) {
-                            onOpenLocation!(kLocalServerId, item.root.path);
-                            return;
-                          }
-                          onSelectSection?.call(DesktopContentSection.files);
-                          ref
-                              .read(activeServerIdProvider.notifier)
-                              .select(kLocalServerId);
-                          ref
-                              .read(browserProvider.notifier)
-                              .navigateTo(item.root.path);
-                        },
-                        onRemove: () => removeManagedLocalRoot(ref, item),
-                        onContextMenu: (pos) => unawaited(
-                          _showLocalRootContextMenu(context, ref, pos, item),
-                        ),
-                      ),
-                    ),
-                ],
               ],
             ),
           ),
         ),
-        if (pinnedFolders.isNotEmpty) ...[
-          const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-            child: Text(
-              strings.quickAccess,
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: scheme.primary,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
+        if (pinnedFolders.isNotEmpty)
+          ..._buildPinnedFoldersSection(
+            ref: ref,
+            theme: theme,
+            scheme: scheme,
+            strings: strings,
+            activeId: activeId,
           ),
-          for (final pinned in pinnedFolders)
-            _wrapSidebarLocationTarget(
-              dstServerId: activeId,
-              targetPath: pinned.path,
-              child: ListTile(
-                visualDensity: VisualDensity.compact,
-                leading: const Icon(Icons.push_pin_outlined, size: 17),
-                title: Text(
-                  pinned.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: IconButton(
-                  tooltip: strings.unpin,
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.close_rounded, size: 15),
-                  onPressed: () {
-                    final sid = ref.read(activeServerIdProvider);
-                    if (sid != null) {
-                      ref
-                          .read(libraryProvider.notifier)
-                          .toggleFavorite(serverId: sid, entry: pinned);
-                    }
-                  },
-                ),
-                onTap: () {
-                  if (onOpenLocation == null) {
-                    onSelectSection?.call(DesktopContentSection.files);
-                  }
-                  onOpenPinned(pinned.path);
-                },
-              ),
-            ),
-        ],
         const Divider(height: 1),
         Padding(
           padding: const EdgeInsets.all(10),
@@ -435,7 +160,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () => ServerFormDialog.show(context),
+                  onPressed: () => unawaited(ServerFormDialog.show(context)),
                   icon: const Icon(Icons.add, size: 16),
                   label: Text(strings.addSite),
                 ),
@@ -444,7 +169,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
               IconButton(
                 tooltip: strings.settings,
                 visualDensity: VisualDensity.compact,
-                onPressed: () => context.push('/settings'),
+                onPressed: () => unawaited(context.push('/settings')),
                 icon: const Icon(Icons.settings_outlined, size: 18),
               ),
             ],
@@ -452,6 +177,250 @@ class DesktopSiteSidebar extends ConsumerWidget {
         ),
       ],
     );
+  }
+
+  List<Widget> _buildWorkspaceNavSection({
+    required AppLocalizations strings,
+    required LibraryState library,
+    required int runningTransfers,
+  }) {
+    return <Widget>[
+      if (onSelectSection != null) ...[
+        _SidebarNavRow(
+          icon: Icons.apps_rounded,
+          label: strings.allLocations,
+          selected: section == DesktopContentSection.hub,
+          onTap: () => onSelectSection!(DesktopContentSection.hub),
+        ),
+        _SidebarNavRow(
+          icon: Icons.star_outline_rounded,
+          label: strings.favoritesNavLabel,
+          selected: section == DesktopContentSection.favorites,
+          count: library.favorites.length,
+          onTap: () => onSelectSection!(DesktopContentSection.favorites),
+        ),
+        _SidebarNavRow(
+          icon: Icons.history_rounded,
+          label: strings.recentHistory,
+          selected: section == DesktopContentSection.history,
+          count: library.history.length,
+          onTap: () => onSelectSection!(DesktopContentSection.history),
+        ),
+      ],
+      if (onToggleTransfers != null)
+        _SidebarNavRow(
+          icon: Icons.swap_vert_rounded,
+          label: strings.transfersTitle,
+          selected: transfersOpen,
+          count: runningTransfers,
+          accentCount: true,
+          onTap: onToggleTransfers!,
+        ),
+      const Padding(
+        padding: EdgeInsets.symmetric(vertical: 6),
+        child: Divider(height: 1),
+      ),
+    ];
+  }
+
+  List<Widget> _buildCloudSitesSection({
+    required BuildContext context,
+    required WidgetRef ref,
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required AppLocalizations strings,
+    required AsyncValue<List<ServerConfig>> servers,
+    required String? activeId,
+  }) {
+    return <Widget>[
+      Padding(
+        padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+        child: Text(
+          strings.cloudSites,
+          style: theme.textTheme.labelMedium?.copyWith(
+            color: scheme.primary,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+      servers.when(
+        loading: () => const Padding(
+          padding: EdgeInsets.all(16),
+          child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+        ),
+        error: (error, _) => Padding(
+          padding: const EdgeInsets.all(8),
+          child: Text(
+            formatCoreError(error, strings),
+            style: theme.textTheme.bodySmall,
+          ),
+        ),
+        data: (list) {
+          if (list.isEmpty) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+              child: Text(
+                strings.noCloudSitesYet,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            );
+          }
+          return Column(
+            children: [
+              for (final server in list)
+                _buildSiteItem(
+                  context,
+                  ref,
+                  server,
+                  selected:
+                      section == DesktopContentSection.files &&
+                      server.id == activeId,
+                ),
+            ],
+          );
+        },
+      ),
+    ];
+  }
+
+  List<Widget> _buildLocalLocationsSection({
+    required BuildContext context,
+    required WidgetRef ref,
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required AppLocalizations strings,
+    required List<ManagedLocalRootEntry> visibleLocalRoots,
+    required String? activeId,
+    required String currentPath,
+  }) {
+    return <Widget>[
+      const Padding(
+        padding: EdgeInsets.symmetric(vertical: 6),
+        child: Divider(height: 1),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(8, 2, 4, 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                strings.localLocationsLabel,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: scheme.primary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            Builder(
+              builder: (btnCtx) => IconButton(
+                tooltip: strings.addOrRestoreLocalFolders,
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                iconSize: 16,
+                color: scheme.onSurfaceVariant,
+                onPressed: () {
+                  final box = btnCtx.findRenderObject() as RenderBox?;
+                  final pos = box == null
+                      ? const Offset(200, 320)
+                      : box.localToGlobal(
+                          Offset(box.size.width, box.size.height),
+                        );
+                  unawaited(showManageLocalRootsMenu(context, ref, pos));
+                },
+                icon: const Icon(Icons.add_rounded),
+              ),
+            ),
+          ],
+        ),
+      ),
+      for (final item in visibleLocalRoots)
+        _wrapSidebarLocationTarget(
+          dstServerId: kLocalServerId,
+          targetPath: item.root.path,
+          child: _SidebarLocalRootRow(
+            label: localRootLabel(item.root, strings),
+            icon: localRootIcon(item.root.kind),
+            path: item.root.path,
+            selected:
+                section == DesktopContentSection.files &&
+                activeId == kLocalServerId &&
+                currentPath == item.root.path,
+            removeTooltip: strings.removeFromSidebar,
+            onTap: () {
+              if (onOpenLocation != null) {
+                onOpenLocation!(kLocalServerId, item.root.path);
+                return;
+              }
+              onSelectSection?.call(DesktopContentSection.files);
+              ref.read(activeServerIdProvider.notifier).select(kLocalServerId);
+              unawaited(
+                ref.read(browserProvider.notifier).navigateTo(item.root.path),
+              );
+            },
+            onRemove: () => removeManagedLocalRoot(ref, item),
+            onContextMenu: (pos) =>
+                unawaited(_showLocalRootContextMenu(context, ref, pos, item)),
+          ),
+        ),
+    ];
+  }
+
+  List<Widget> _buildPinnedFoldersSection({
+    required WidgetRef ref,
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required AppLocalizations strings,
+    required String? activeId,
+  }) {
+    return <Widget>[
+      const Divider(height: 1),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+        child: Text(
+          strings.quickAccess,
+          style: theme.textTheme.labelMedium?.copyWith(
+            color: scheme.primary,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+      for (final pinned in pinnedFolders)
+        _wrapSidebarLocationTarget(
+          dstServerId: activeId,
+          targetPath: pinned.path,
+          child: ListTile(
+            visualDensity: VisualDensity.compact,
+            leading: const Icon(Icons.push_pin_outlined, size: 17),
+            title: Text(
+              pinned.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: IconButton(
+              tooltip: strings.unpin,
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.close_rounded, size: 15),
+              onPressed: () {
+                final sid = ref.read(activeServerIdProvider);
+                if (sid != null) {
+                  ref
+                      .read(libraryProvider.notifier)
+                      .toggleFavorite(serverId: sid, entry: pinned);
+                }
+              },
+            ),
+            onTap: () {
+              if (onOpenLocation == null) {
+                onSelectSection?.call(DesktopContentSection.files);
+              }
+              onOpenPinned(pinned.path);
+            },
+          ),
+        ),
+    ];
   }
 
   Widget _wrapSidebarLocationTarget({
@@ -501,12 +470,12 @@ class DesktopSiteSidebar extends ConsumerWidget {
     final sidecarDotColor = sidecarState == null
         ? null
         : sidecarState.isRunning
-        ? (isDark ? const Color(0xFF10B981) : const Color(0xFF047857))
+        ? (isDark ? OrbisPalettes.successDark : OrbisPalettes.successLight)
         : sidecarState.isTransitioning
-        ? (isDark ? const Color(0xFFF59E0B) : const Color(0xFFB45309))
+        ? (isDark ? OrbisPalettes.warningDark : OrbisPalettes.warningLight)
         : (isDark
               ? scheme.onSurfaceVariant.withValues(alpha: 0.55)
-              : const Color(0xFF475569));
+              : MicaPalette.lightOnSurfaceVariant);
     final subtitleText = isLocalSidecar && sidecarState != null
         ? (sidecarState.isRunning
               ? (strings.localEngineRunning)
@@ -533,7 +502,7 @@ class DesktopSiteSidebar extends ConsumerWidget {
           }
           onSelectSection?.call(DesktopContentSection.files);
           ref.read(activeServerIdProvider.notifier).select(server.id);
-          ref.read(browserProvider.notifier).navigateTo('/');
+          unawaited(ref.read(browserProvider.notifier).navigateTo('/'));
         },
         onContextMenu: (pos) => _showSiteContextMenu(context, ref, pos, server),
       ),
@@ -690,6 +659,107 @@ class DesktopSiteSidebar extends ConsumerWidget {
     if (action == 'remove') {
       removeManagedLocalRoot(ref, item);
     }
+  }
+}
+
+class _SidebarNavRow extends StatelessWidget {
+  const _SidebarNavRow({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.count,
+    this.accentCount = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final int? count;
+  final bool accentCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Material(
+        color: selected
+            ? scheme.primary.withValues(alpha: 0.14)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: selected
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                    border: Border.all(
+                      color: scheme.primary.withValues(alpha: 0.28),
+                    ),
+                  )
+                : null,
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 18,
+                  color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected ? scheme.primary : scheme.onSurface,
+                    ),
+                  ),
+                ),
+                if (count != null && count! > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? (accentCount
+                                ? scheme.secondary.withValues(alpha: 0.16)
+                                : scheme.primary.withValues(alpha: 0.14))
+                          : (accentCount
+                                ? OrbisPalettes.tealAccent.withValues(
+                                    alpha: 0.16,
+                                  )
+                                : scheme.primaryContainer),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '$count',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: isDark
+                            ? (accentCount ? scheme.secondary : scheme.primary)
+                            : (accentCount
+                                  ? OrbisPalettes.infoLight
+                                  : scheme.onPrimaryContainer),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -860,8 +930,8 @@ class _SidebarSiteRowState extends State<_SidebarSiteRow> {
                                     color:
                                         widget.sidecarState?.isRunning == true
                                         ? (theme.brightness == Brightness.dark
-                                              ? const Color(0xFF34D399)
-                                              : const Color(0xFF047857))
+                                              ? OrbisPalettes.successDark
+                                              : OrbisPalettes.successLight)
                                         : scheme.onSurfaceVariant,
                                   ),
                                 ),

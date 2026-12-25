@@ -1,0 +1,834 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/core/platform/local_path_boundary.dart';
+import 'package:orbis/core/providers/browser_provider.dart';
+import 'package:orbis/core/providers/core_providers.dart';
+import 'package:orbis/core/providers/local_openlist_provider.dart';
+import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_drag_drop.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_file_undo.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_file_viewport.dart';
+import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
+import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
+import 'package:orbis/features/browser/widgets/orbis_share_dialog.dart';
+import 'package:orbis/l10n/app_localizations.dart';
+import 'package:orbis/src/rust/models.dart';
+import 'package:path/path.dart' as p;
+
+/// Result of handling a single/modifier/double click on a Desktop file item.
+@immutable
+class DesktopRowTapResult {
+  /// Creates a row-tap result.
+  const DesktopRowTapResult({
+    required this.selectedPaths,
+    required this.anchorPath,
+    required this.focusedIndex,
+    required this.lastTappedPath,
+    required this.lastTapAt,
+    this.shouldActivate = false,
+  });
+
+  /// Updated selected entry paths.
+  final Set<String> selectedPaths;
+
+  /// Updated Shift-range selection anchor path.
+  final String? anchorPath;
+
+  /// Updated keyboard cursor index.
+  final int? focusedIndex;
+
+  /// Updated double-click tracker path.
+  final String? lastTappedPath;
+
+  /// Updated double-click tracker timestamp.
+  final DateTime? lastTapAt;
+
+  /// True when the interaction activates/opens the tapped entry.
+  final bool shouldActivate;
+}
+
+/// Unified action, clipboard, drag-drop, and selection coordinator shared by
+/// both Primary [DesktopShell] and Secondary [DesktopSecondaryPane] so both
+/// panes maintain identical conflict, undo, and error semantics with zero drift.
+abstract final class DesktopPaneActionCoordinator {
+  /// Filters [state.entries] by dotfile visibility and live local filter text.
+  static List<FileEntry> filterVisibleEntries({
+    required BrowserState state,
+    required bool isLocal,
+    required bool showHiddenFiles,
+    required String localFilter,
+  }) {
+    Iterable<FileEntry> list = state.entries;
+    if (isLocal && !showHiddenFiles && !state.isSearching) {
+      list = list.where((e) => !e.name.startsWith('.'));
+    }
+    if (localFilter.isEmpty) {
+      return list is List<FileEntry> ? list : list.toList(growable: false);
+    }
+    final needle = localFilter.toLowerCase();
+    return list
+        .where((e) => e.name.toLowerCase().contains(needle))
+        .toList(growable: false);
+  }
+
+  /// Computes next selection state and activation flag for a mouse/keyboard tap
+  /// on [entry] at [index] inside [visibleEntries].
+  static DesktopRowTapResult computeRowTapSelection({
+    required List<FileEntry> visibleEntries,
+    required Set<String> currentSelectedPaths,
+    required String? currentAnchorPath,
+    required int? currentFocusedIndex,
+    required String? lastTappedPath,
+    required DateTime? lastTapAt,
+    required int index,
+    required FileEntry entry,
+    required bool allowKeyboardEnterActivation,
+  }) {
+    final keys = HardwareKeyboard.instance.logicalKeysPressed;
+    final ctrlOrMeta =
+        keys.contains(LogicalKeyboardKey.controlLeft) ||
+        keys.contains(LogicalKeyboardKey.controlRight) ||
+        keys.contains(LogicalKeyboardKey.metaLeft) ||
+        keys.contains(LogicalKeyboardKey.metaRight);
+    final shift =
+        keys.contains(LogicalKeyboardKey.shiftLeft) ||
+        keys.contains(LogicalKeyboardKey.shiftRight);
+
+    if (shift && currentAnchorPath != null) {
+      final anchorIdx = visibleEntries.indexWhere(
+        (e) => e.path == currentAnchorPath,
+      );
+      if (anchorIdx >= 0) {
+        final start = anchorIdx < index ? anchorIdx : index;
+        final end = anchorIdx > index ? anchorIdx : index;
+        final next = ctrlOrMeta
+            ? Set<String>.of(currentSelectedPaths)
+            : <String>{};
+        for (var i = start; i <= end && i < visibleEntries.length; i += 1) {
+          next.add(visibleEntries[i].path);
+        }
+        return DesktopRowTapResult(
+          selectedPaths: next,
+          anchorPath: currentAnchorPath,
+          focusedIndex: index,
+          lastTappedPath: lastTappedPath,
+          lastTapAt: lastTapAt,
+        );
+      }
+    }
+
+    if (ctrlOrMeta) {
+      final next = Set<String>.of(currentSelectedPaths);
+      if (!next.add(entry.path)) {
+        next.remove(entry.path);
+      }
+      return DesktopRowTapResult(
+        selectedPaths: next,
+        anchorPath: entry.path,
+        focusedIndex: index,
+        lastTappedPath: lastTappedPath,
+        lastTapAt: lastTapAt,
+      );
+    }
+
+    if (allowKeyboardEnterActivation &&
+        (keys.contains(LogicalKeyboardKey.enter) ||
+            keys.contains(LogicalKeyboardKey.numpadEnter))) {
+      return DesktopRowTapResult(
+        selectedPaths: Set<String>.of(currentSelectedPaths),
+        anchorPath: currentAnchorPath,
+        focusedIndex: currentFocusedIndex,
+        lastTappedPath: null,
+        lastTapAt: null,
+        shouldActivate: true,
+      );
+    }
+
+    final now = DateTime.now();
+    final isDoubleClick =
+        lastTappedPath == entry.path &&
+        lastTapAt != null &&
+        now.difference(lastTapAt).inMilliseconds <= kDesktopDoubleClickMs;
+    if (isDoubleClick) {
+      return DesktopRowTapResult(
+        selectedPaths: Set<String>.of(currentSelectedPaths),
+        anchorPath: currentAnchorPath,
+        focusedIndex: currentFocusedIndex,
+        lastTappedPath: null,
+        lastTapAt: null,
+        shouldActivate: true,
+      );
+    }
+
+    return DesktopRowTapResult(
+      selectedPaths: <String>{entry.path},
+      anchorPath: entry.path,
+      focusedIndex: index,
+      lastTappedPath: entry.path,
+      lastTapAt: now,
+    );
+  }
+
+  /// Displays a transfer or file-mutation outcome toast, attaching an
+  /// action-guarded `[Undo]` button whenever [undoAction] is non-null.
+  static void showTransferOutcomeSnackBar(
+    BuildContext context,
+    WidgetRef ref, {
+    required String message,
+    UndoableFileAction? undoAction,
+  }) {
+    if (!context.mounted) return;
+    if (undoAction != null) {
+      showUndoableActionSnackBar(
+        context: context,
+        ref: ref,
+        message: message,
+        action: undoAction,
+      );
+      return;
+    }
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Stages [targets] into the shared remote clipboard for Copy or Cut.
+  static void stageEntriesToClipboard(
+    BuildContext context,
+    WidgetRef ref, {
+    required String? serverId,
+    required String fallbackDir,
+    required List<FileEntry> targets,
+    required bool isCut,
+  }) {
+    if (serverId == null || targets.isEmpty) return;
+    ref
+        .read(remoteClipboardProvider.notifier)
+        .setEntries(
+          serverId: serverId,
+          fallbackDir: fallbackDir,
+          entries: targets,
+          isCut: isCut,
+        );
+    final strings = ref.read(appLocalizationsProvider);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          isCut
+              ? strings.cutItemSPressCtrl(targets.length)
+              : strings.copiedItemSPressCtrl(targets.length),
+        ),
+      ),
+    );
+  }
+
+  /// Pastes items from [remoteClipboardProvider] into the specified pane
+  /// directory with conflict resolution and Undo recording.
+  static Future<bool> pasteRemoteClipboard(
+    BuildContext context,
+    WidgetRef ref, {
+    String? dstServerIdOverride,
+    String? dstDirOverride,
+  }) async {
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
+    return BrowserEntryActions.pasteClipboardWithConflictResolution(
+      context,
+      ref,
+      dstServerIdOverride: dstServerIdOverride,
+      dstDirOverride: dstDirOverride,
+      openTransferDrawer: true,
+      suppressSuccessToast: true,
+      onTransferSucceeded:
+          ({
+            required srcServerId,
+            required dstServerId,
+            required dstDir,
+            required isMove,
+            required outcome,
+          }) async {
+            final undoAction = await recordUndoableDesktopTransferWith(
+              undoNotifier: undoNotifier,
+              repo: repo,
+              srcServerId: srcServerId,
+              dstServerId: dstServerId,
+              dstDir: dstDir,
+              isMove: isMove,
+              outcome: outcome,
+            );
+            if (outcome.hasError || !context.mounted) return;
+            final strings = ref.read(appLocalizationsProvider);
+            final crossSite = srcServerId != dstServerId;
+            showTransferOutcomeSnackBar(
+              context,
+              ref,
+              message: crossSite || outcome.queuedTasks > 0
+                  ? strings.queuedItemSForTransfer(outcome.executedCount)
+                  : isMove
+                  ? strings.movedItemSHere(outcome.executedCount)
+                  : strings.copiedItemSHere(outcome.executedCount),
+              undoAction: undoAction,
+            );
+          },
+    );
+  }
+
+  /// Prompts for a destination folder and moves or copies [targets] there with
+  /// interactive conflict resolution and Undo recording.
+  static Future<void> promptMoveOrCopy(
+    BuildContext context,
+    WidgetRef ref, {
+    required List<FileEntry> targets,
+    required bool isCopy,
+    String? srcServerIdOverride,
+    String? srcDirOverride,
+    VoidCallback? onCompleted,
+  }) async {
+    if (targets.isEmpty) return;
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
+    await BrowserEntryActions.promptMoveOrCopy(
+      context,
+      ref,
+      targets: targets,
+      isCopy: isCopy,
+      srcServerIdOverride: srcServerIdOverride,
+      srcDirOverride: srcDirOverride,
+      openTransferDrawer: true,
+      onCompleted: onCompleted,
+      suppressSuccessToast: true,
+      onTransferSucceeded:
+          ({
+            required srcServerId,
+            required dstServerId,
+            required dstServerName,
+            required dstDir,
+            required isMove,
+            required outcome,
+          }) async {
+            final undoAction = await recordUndoableDesktopTransferWith(
+              undoNotifier: undoNotifier,
+              repo: repo,
+              srcServerId: srcServerId,
+              dstServerId: dstServerId,
+              dstDir: dstDir,
+              isMove: isMove,
+              outcome: outcome,
+            );
+            if (outcome.hasError || !context.mounted) return;
+            final strings = ref.read(appLocalizationsProvider);
+            showTransferOutcomeSnackBar(
+              context,
+              ref,
+              message: outcome.queuedTasks > 0
+                  ? strings.queuedTransferS(outcome.queuedTasks, dstServerName)
+                  : isMove
+                  ? strings.movedItemSTo(
+                      outcome.executedCount,
+                      dstServerName,
+                      dstDir,
+                    )
+                  : strings.copiedItemSTo(
+                      outcome.executedCount,
+                      dstServerName,
+                      dstDir,
+                    ),
+              undoAction: undoAction,
+            );
+          },
+    );
+  }
+
+  /// Prompts for a new folder name in [paneId], creates it, and records an
+  /// UndoableCreateFolderAction when newly created.
+  static Future<void> promptNewFolder(
+    BuildContext context,
+    WidgetRef ref, {
+    required BrowserPaneId paneId,
+    String? serverIdOverride,
+  }) async {
+    final strings = ref.read(appLocalizationsProvider);
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
+    final name = await showOrbisTextDialog(
+      context: context,
+      strings: strings,
+      title: strings.newFolder,
+      label: strings.folderName,
+    );
+    final trimmed = name?.trim() ?? '';
+    if (trimmed.isEmpty || !context.mounted) return;
+    final sid = serverIdOverride ?? ref.read(paneServerIdProvider(paneId));
+    if (sid == null) return;
+    final paneProvider = directoryPaneProvider(paneId);
+    final parentDir = normalizeBoundaryPath(ref.read(paneProvider).path);
+    final paneNotifier = ref.read(paneProvider.notifier);
+    var existedBefore = false;
+    if (BrowserEntryActions.isSingleSegmentFolderName(trimmed)) {
+      try {
+        final hits = await repo.probeTransferConflicts(
+          srcServerId: sid,
+          srcDir: parentDir,
+          dstServerId: sid,
+          dstDir: parentDir,
+          names: <String>[trimmed],
+        );
+        existedBefore = hits.isNotEmpty;
+      } catch (error) {
+        if (kDebugMode) {
+          debugPrint(
+            'DesktopPaneActionCoordinator: folder precheck failed: $error',
+          );
+        }
+        existedBefore = true;
+      }
+    }
+    if (!context.mounted) return;
+    final ok = await paneNotifier.createFolder(trimmed);
+    if (!ok) return;
+    if (!existedBefore &&
+        BrowserEntryActions.isSingleSegmentFolderName(trimmed)) {
+      final action = undoNotifier.recordCreateFolder(
+        serverId: sid,
+        parentDir: parentDir,
+        folderName: trimmed,
+      );
+      if (context.mounted) {
+        showTransferOutcomeSnackBar(
+          context,
+          ref,
+          message: strings.createdFolderToast(trimmed),
+          undoAction: action,
+        );
+      }
+    } else {
+      undoNotifier.notifyDirectoryMutation(
+        serverId: sid,
+        affectedDirs: <String>[parentDir],
+      );
+    }
+  }
+
+  /// Prompts to rename [entry] in [paneId] and records an UndoableRenameAction.
+  static Future<void> promptRename(
+    BuildContext context,
+    WidgetRef ref, {
+    required BrowserPaneId paneId,
+    required FileEntry entry,
+    String? serverIdOverride,
+  }) async {
+    final strings = ref.read(appLocalizationsProvider);
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final nextName = await showOrbisTextDialog(
+      context: context,
+      strings: strings,
+      title: strings.rename,
+      label: strings.newName,
+      initial: entry.name,
+    );
+    final trimmed = nextName?.trim() ?? '';
+    if (trimmed.isEmpty || trimmed == entry.name || !context.mounted) return;
+    final sid = serverIdOverride ?? ref.read(paneServerIdProvider(paneId));
+    if (sid == null) return;
+    final paneProvider = directoryPaneProvider(paneId);
+    final fallbackDir = ref.read(paneProvider).path;
+    final rawParent = entry.path.isNotEmpty
+        ? p.posix.dirname(entry.path)
+        : fallbackDir;
+    final parentDir = (rawParent.isEmpty || rawParent == '.')
+        ? '/'
+        : normalizeBoundaryPath(rawParent);
+    final ok = await ref.read(paneProvider.notifier).rename(entry, trimmed);
+    if (!ok) return;
+    final action = undoNotifier.recordRename(
+      serverId: sid,
+      parentDir: parentDir,
+      oldName: entry.name,
+      newName: trimmed,
+    );
+    if (context.mounted) {
+      showTransferOutcomeSnackBar(
+        context,
+        ref,
+        message: strings.renamedItemToast(trimmed),
+        undoAction: action,
+      );
+    }
+  }
+
+  /// Confirms and deletes [entries] in [paneId], invalidating Undo history.
+  static Future<void> confirmAndDelete(
+    BuildContext context,
+    WidgetRef ref, {
+    required BrowserPaneId paneId,
+    required List<FileEntry> entries,
+    required String? serverId,
+    VoidCallback? onDeleted,
+  }) async {
+    if (entries.isEmpty) return;
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final paneNotifier = ref.read(directoryPaneProvider(paneId).notifier);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final strings = ref.read(appLocalizationsProvider);
+    final confirmed = await confirmDeleteEntries(
+      context: context,
+      strings: strings,
+      entries: entries,
+      isLocal: serverId == kLocalServerId,
+    );
+    if (!confirmed || !context.mounted) return;
+    final ok = await paneNotifier.delete(entries);
+    if (ok) {
+      if (serverId != null) {
+        undoNotifier.invalidateDeletedPaths(
+          serverId,
+          entries.map((e) => e.path).toList(growable: false),
+        );
+      }
+      if (messenger != null && messenger.mounted) {
+        messenger.hideCurrentSnackBar();
+      }
+    }
+    if (context.mounted && (ok || paneId == BrowserPaneId.primary)) {
+      onDeleted?.call();
+    }
+  }
+
+  /// Resolves and copies the local proxy playback URL for [entry] to clipboard.
+  static Future<void> copyStreamLink(
+    BuildContext context,
+    WidgetRef ref, {
+    required String? serverId,
+    required FileEntry entry,
+  }) async {
+    if (serverId == null) return;
+    final strings = ref.read(appLocalizationsProvider);
+    final url = await ref
+        .read(coreRepositoryProvider)
+        .resolvePlaybackUrl(serverId: serverId, path: entry.path);
+    await Clipboard.setData(ClipboardData(text: url));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(strings.copiedLocalProxyStreamUrl(entry.name))),
+    );
+  }
+
+  /// Opens the direct/proxy share dialog for [entry].
+  static Future<void> openShareDialog(
+    BuildContext context,
+    WidgetRef ref, {
+    required String? serverId,
+    required FileEntry entry,
+  }) async {
+    if (serverId == null) return;
+    await showOrbisShareDialog(
+      context: context,
+      ref: ref,
+      serverId: serverId,
+      entry: entry,
+    );
+  }
+
+  /// Evaluates a drop onto [dstDir] inside [paneId] (used by breadcrumb bars).
+  static DesktopDropDecision evaluatePaneDrop(
+    BuildContext context,
+    WidgetRef ref, {
+    required BrowserPaneId paneId,
+    required String? dstServerId,
+    required String dstDir,
+    required DesktopDragPayload payload,
+  }) {
+    if (dstServerId == null) {
+      return const DesktopDropDecision(
+        accepted: false,
+        isMove: false,
+        reason: 'readonly',
+      );
+    }
+    if (dstServerId == kLocalOpenListServerId &&
+        !ref.read(localOpenListProvider).isRunning) {
+      return const DesktopDropDecision(
+        accepted: false,
+        isMove: false,
+        reason: 'offline',
+      );
+    }
+    if (isWindowsVirtualLocalRoot(serverId: dstServerId, path: dstDir)) {
+      return const DesktopDropDecision(
+        accepted: false,
+        isMove: false,
+        reason: 'readonly',
+      );
+    }
+    final srcPerms = ref.read(
+      paneDirectoryPermissionsProvider(payload.sourcePane),
+    );
+    final panePerms = ref.read(paneDirectoryPermissionsProvider(paneId));
+    final AccountPermissions dstPerms = dstServerId == kLocalServerId
+        ? (ref
+                  .read(
+                    pathPermissionsProvider((
+                      serverId: kLocalServerId,
+                      path: dstDir,
+                    )),
+                  )
+                  .value ??
+              panePerms)
+        : panePerms;
+    return evaluateDesktopDrop(
+      payload: payload,
+      dstServerId: dstServerId,
+      dstDir: dstDir,
+      srcPerms: srcPerms,
+      dstPerms: dstPerms,
+      localRoots: ref.read(localRootsProvider),
+      isAndroid: ref.read(isAndroidHostProvider),
+      copyModifierPressed: isDesktopCopyModifierPressed(
+        platform: Theme.of(context).platform,
+      ),
+    );
+  }
+
+  /// Unified drop executor shared by Primary pane, Secondary pane, and Sidebar
+  /// drop targets.
+  static Future<void> handlePaneDrop(
+    BuildContext context,
+    WidgetRef ref, {
+    required DesktopDragPayload payload,
+    required String? dstServerId,
+    required String dstDir,
+    required bool isMove,
+    required BrowserPaneId targetPane,
+    bool isSidebarTarget = false,
+    VoidCallback? onClearSelection,
+  }) async {
+    if (dstServerId == null || payload.entries.isEmpty) return;
+    final grouped = BrowserEntryActions.groupEntriesByParentDir(
+      payload.entries,
+      fallbackDir: payload.fallbackSrcDir,
+    );
+    final actionableEntries = <String, List<String>>{
+      for (final g in grouped.entries)
+        if (!(payload.srcServerId == dstServerId &&
+            isMove &&
+            normalizeBoundaryPath(g.key) == normalizeBoundaryPath(dstDir)))
+          g.key: g.value,
+    };
+    if (actionableEntries.isEmpty || !context.mounted) return;
+
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
+    final outcome =
+        await BrowserEntryActions.transferGroupsWithConflictResolution(
+          context,
+          ref,
+          srcServerId: payload.srcServerId,
+          entriesByDir: actionableEntries,
+          dstServerId: dstServerId,
+          dstDir: dstDir,
+          isMove: isMove,
+          openTransferDrawer: true,
+        );
+    if (outcome.cancelled) return;
+    final undoAction = await recordUndoableDesktopTransferWith(
+      undoNotifier: undoNotifier,
+      repo: repo,
+      srcServerId: payload.srcServerId,
+      dstServerId: dstServerId,
+      dstDir: dstDir,
+      isMove: isMove,
+      outcome: outcome,
+    );
+    if (outcome.hasError) {
+      if (outcome.executedCount > 0 && context.mounted) {
+        onClearSelection?.call();
+      }
+      return;
+    }
+    if (context.mounted) {
+      onClearSelection?.call();
+    }
+    if (!context.mounted) return;
+    final strings = ref.read(appLocalizationsProvider);
+    if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
+      showTransferOutcomeSnackBar(
+        context,
+        ref,
+        message: strings.conflictAllSkipped(outcome.skippedCount),
+      );
+      return;
+    }
+    if (outcome.executedCount <= 0) return;
+
+    final String message;
+    if (isSidebarTarget) {
+      final servers =
+          ref.read(serverListProvider).value ?? const <ServerConfig>[];
+      final dstName = dstServerId == kLocalServerId
+          ? strings.localStorage
+          : servers
+                    .where((s) => s.id == dstServerId)
+                    .map((s) => s.name)
+                    .firstOrNull ??
+                dstServerId;
+      message = outcome.queuedTasks > 0
+          ? strings.queuedTransferS(outcome.queuedTasks, dstName)
+          : isMove
+          ? strings.movedItemSTo(outcome.executedCount, dstName, dstDir)
+          : strings.copiedItemSTo(outcome.executedCount, dstName, dstDir);
+    } else if (targetPane == BrowserPaneId.secondary) {
+      final fromSelf = payload.sourcePane == BrowserPaneId.secondary;
+      message = outcome.queuedTasks > 0
+          ? strings.queuedFileSForTransfer(outcome.queuedTasks)
+          : isMove
+          ? (fromSelf
+                ? strings.movedItemSHere(outcome.executedCount)
+                : strings.movedItemSToRight(outcome.executedCount))
+          : (fromSelf
+                ? strings.copiedItemSHere(outcome.executedCount)
+                : strings.copiedItemSToRight(outcome.executedCount));
+    } else {
+      message = outcome.queuedTasks > 0
+          ? strings.queuedFileSForTransfer(outcome.queuedTasks)
+          : isMove
+          ? strings.movedItemSHere(outcome.executedCount)
+          : strings.copiedItemSHere(outcome.executedCount);
+    }
+    showTransferOutcomeSnackBar(
+      context,
+      ref,
+      message: message,
+      undoAction: undoAction,
+    );
+  }
+
+  /// Executes a direct left-to-right or right-to-left Split View transfer with
+  /// interactive conflict resolution and Undo recording.
+  static Future<bool> transferBetweenPanes(
+    BuildContext context,
+    WidgetRef ref, {
+    required String srcServerId,
+    required Map<String, List<String>> entriesByDir,
+    required String dstServerId,
+    required String dstDir,
+    required bool isMove,
+    required bool targetIsRightPane,
+    VoidCallback? onCompleted,
+  }) async {
+    final actionableEntries = <String, List<String>>{
+      for (final g in entriesByDir.entries)
+        if (!(srcServerId == dstServerId && isMove && g.key == dstDir))
+          g.key: g.value,
+    };
+    if (actionableEntries.isEmpty || !context.mounted) return false;
+    final undoNotifier = ref.read(desktopFileUndoProvider.notifier);
+    final repo = ref.read(coreRepositoryProvider);
+    final outcome =
+        await BrowserEntryActions.transferGroupsWithConflictResolution(
+          context,
+          ref,
+          srcServerId: srcServerId,
+          entriesByDir: actionableEntries,
+          dstServerId: dstServerId,
+          dstDir: dstDir,
+          isMove: isMove,
+          openTransferDrawer: true,
+        );
+    if (outcome.cancelled) return false;
+    final undoAction = await recordUndoableDesktopTransferWith(
+      undoNotifier: undoNotifier,
+      repo: repo,
+      srcServerId: srcServerId,
+      dstServerId: dstServerId,
+      dstDir: dstDir,
+      isMove: isMove,
+      outcome: outcome,
+    );
+    if (outcome.hasError) {
+      if (outcome.executedCount > 0 && context.mounted) {
+        onCompleted?.call();
+      }
+      return false;
+    }
+    if (context.mounted) {
+      onCompleted?.call();
+    }
+    if (!context.mounted) return outcome.executedCount > 0;
+    final strings = ref.read(appLocalizationsProvider);
+    if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
+      showTransferOutcomeSnackBar(
+        context,
+        ref,
+        message: strings.conflictAllSkipped(outcome.skippedCount),
+      );
+    } else if (outcome.executedCount > 0) {
+      final message = outcome.queuedTasks > 0
+          ? strings.queuedFileSForTransfer(outcome.queuedTasks)
+          : targetIsRightPane
+          ? (isMove
+                ? strings.movedItemSToRight(outcome.executedCount)
+                : strings.copiedItemSToRight(outcome.executedCount))
+          : (isMove
+                ? strings.movedItemSHere(outcome.executedCount)
+                : strings.copiedItemSHere(outcome.executedCount));
+      showTransferOutcomeSnackBar(
+        context,
+        ref,
+        message: message,
+        undoAction: undoAction,
+      );
+    }
+    return outcome.executedCount > 0;
+  }
+
+  /// Displays the shared frosted sort-order popover anchored to [buttonContext].
+  static Future<void> showSortFieldMenu(
+    BuildContext context, {
+    required BuildContext buttonContext,
+    required AppLocalizations strings,
+    required BrowserState state,
+    required ValueChanged<SortField> onSort,
+  }) async {
+    final box = buttonContext.findRenderObject() as RenderBox?;
+    final anchor = box == null
+        ? const Offset(900, 92)
+        : box.localToGlobal(Offset(box.size.width, box.size.height));
+    final picked = await showOrbisFrostedMenu(
+      context: context,
+      anchorPosition: anchor,
+      minWidth: 184,
+      maxWidth: 232,
+      alignRight: true,
+      entries: <OrbisMenuEntry>[
+        for (final (field, label, icon) in <(SortField, String, IconData)>[
+          (SortField.name, strings.sortName, Icons.sort_by_alpha_rounded),
+          (SortField.size, strings.sortSize, Icons.data_usage_rounded),
+          (SortField.modifiedAt, strings.sortModified, Icons.schedule_rounded),
+        ])
+          OrbisMenuAction(
+            OrbisMenuItem(
+              id: field.name,
+              label: label,
+              icon: icon,
+              checked: state.sortField == field,
+              trailingHint: state.sortField == field
+                  ? (state.ascending ? '↑' : '↓')
+                  : null,
+            ),
+          ),
+      ],
+    );
+    if (picked == null) return;
+    for (final field in SortField.values) {
+      if (field.name == picked) {
+        onSort(field);
+        break;
+      }
+    }
+  }
+}

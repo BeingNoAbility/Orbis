@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:orbis/core/bridge/core_repository.dart';
-import 'package:orbis/core/l10n/l10n_provider.dart';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/bridge/core_repository.dart';
+import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/native_file_bridge.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
@@ -15,8 +15,8 @@ import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/preview/sidecar_subtitle_matcher.dart';
-import 'package:orbis/src/rust/models.dart';
 import 'package:orbis/l10n/app_localizations.dart';
+import 'package:orbis/src/rust/models.dart';
 
 /// Threshold above which non-streaming files ask for confirmation before
 /// downloading into the local staging cache for external app opening.
@@ -56,6 +56,22 @@ abstract final class SmartExternalOpener {
     return h > 0 ? '$h:$mm:$ss' : '$mm:$ss';
   }
 
+  static void _handleFallbackClearIfNeeded({
+    required ExternalMediaLaunchResult res,
+    required ExternalPlayerPreference? preferredAndroidPlayer,
+    required bool isAudio,
+    required AppSettingsNotifier settingsNotifier,
+    required AppLocalizations l10n,
+    required ValueChanged<String> notify,
+  }) {
+    if (res.fallbackToChooser && preferredAndroidPlayer != null) {
+      settingsNotifier.clearAndroidExternalPlayer(isAudio: isAudio);
+      notify(
+        l10n.externalPlayerUnavailableFallback(preferredAndroidPlayer.label),
+      );
+    }
+  }
+
   static Future<({Duration? startPosition, int fallbackDurationMs})>
   _resolveSavedResume({
     required CoreRepository repo,
@@ -83,8 +99,10 @@ abstract final class SmartExternalOpener {
             durMs = saved.durationMs;
           }
         }
-      } catch (_) {
-        // Best-effort lookup must never delay or fail external playback launch.
+      } catch (error) {
+        if (kDebugMode) {
+          debugPrint('SmartExternalOpener: resume lookup skipped: $error');
+        }
       }
     }
     return (startPosition: startPos, fallbackDurationMs: durMs);
@@ -144,7 +162,10 @@ abstract final class SmartExternalOpener {
         endBy: result.endBy,
         fallbackToChooser: result.fallbackToChooser,
       );
-    } catch (_) {
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('SmartExternalOpener: failed to save progress: $error');
+      }
       return result;
     }
   }
@@ -169,9 +190,6 @@ abstract final class SmartExternalOpener {
     final revNotifier = ref.read(playbackProgressRevisionProvider.notifier);
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
     final appSettings = ref.read(appSettingsProvider);
-    final customPlayer = appSettings.externalPlayerPath;
-    final customCacheDir = appSettings.tempCacheDir;
-    final syncProgress = appSettings.externalPlayerSyncProgress;
 
     void notify(String msg) {
       if (onStatusMessage != null) {
@@ -203,175 +221,225 @@ abstract final class SmartExternalOpener {
                 : appSettings.androidExternalVideoPlayer)
           : null;
 
-      void handleFallbackClearIfNeeded(ExternalMediaLaunchResult res) {
-        if (res.fallbackToChooser && preferredAndroidPlayer != null) {
-          settingsNotifier.clearAndroidExternalPlayer(isAudio: isAudio);
-          notify(
-            l10n.externalPlayerUnavailableFallback(
-              preferredAndroidPlayer.label,
-            ),
-          );
-        }
-      }
-
-      // 1. Local file -> direct OS open (zero download).
       if (target.isLocal) {
-        if (isMedia) {
-          final resume = await _resolveSavedResume(
-            repo: repo,
-            serverId: serverId,
-            entry: entry,
-            initialPosition: initialPosition,
-            knownDuration: knownDuration,
-          );
-          if (!context.mounted) {
-            return const ExternalMediaLaunchResult(launched: false);
-          }
-          final launchResult = await NativeFileBridge.openLocalFileForResult(
-            target.url,
-            mimeType: target.mimeType,
-            startPosition: resume.startPosition,
-            expectResult: syncProgress,
-            preferredPackage: preferredAndroidPlayer?.packageName,
-            preferredActivity: preferredAndroidPlayer?.activityName,
-          );
-          handleFallbackClearIfNeeded(launchResult);
-          if (!launchResult.launched && context.mounted) {
-            notify(l10n.couldNotOpenWithA(entry.name));
-            return launchResult;
-          }
-          return await _handleExternalProgressReturn(
-            repo: repo,
-            revNotifier: revNotifier,
-            serverId: serverId,
-            entry: entry,
-            result: launchResult,
-            syncEnabled: syncProgress,
-            fallbackDurationMs: resume.fallbackDurationMs,
-            l10n: l10n,
-            notify: notify,
-          );
-        }
-        final ok = await NativeFileBridge.openWithNativeApp(
-          target.url,
-          mimeType: target.mimeType,
-        );
-        if (!ok && context.mounted) {
-          notify(l10n.couldNotOpenWithA(entry.name));
-        }
-        return ExternalMediaLaunchResult(launched: ok);
-      }
-
-      // 2. Video / Audio -> direct upstream URL passthrough first (zero download!).
-      if (isMedia) {
-        final resume = await _resolveSavedResume(
+        return await _openLocalTarget(
+          context: context,
           repo: repo,
+          revNotifier: revNotifier,
+          settingsNotifier: settingsNotifier,
+          l10n: l10n,
           serverId: serverId,
           entry: entry,
+          target: target,
+          isMedia: isMedia,
+          isAudio: isAudio,
+          preferredAndroidPlayer: preferredAndroidPlayer,
           initialPosition: initialPosition,
           knownDuration: knownDuration,
+          syncProgress: appSettings.externalPlayerSyncProgress,
+          notify: notify,
         );
-        if (!context.mounted) {
-          return const ExternalMediaLaunchResult(launched: false);
-        }
-        final headers = _headersMap(target.headers);
-        final canDirectWithHeaders =
-            !target.requiresAuth &&
-            (target.isDirectPassthrough ||
-                (!kIsWeb && Platform.isAndroid) ||
-                (_isDesktopHost &&
-                    await _desktopPlayerSupportsHeaders(customPlayer)));
+      }
 
-        if (canDirectWithHeaders) {
-          final isVideo =
-              entry.fileType == FileType.video ||
-              target.mimeType.startsWith('video/');
-          final companions = isVideo
-              ? await _resolveCompanionTracks(
-                  repo: repo,
-                  customCacheDir: customCacheDir,
-                  serverId: serverId,
-                  entry: entry,
-                  password: password,
-                )
-              : const _ResolvedCompanions();
-          if (!context.mounted) {
-            return const ExternalMediaLaunchResult(launched: false);
-          }
-          final attachCount =
-              companions.subtitles.length + companions.audios.length;
-          notify(
-            attachCount > 0
-                ? l10n.launchingExternalPlayerWithDirect(attachCount)
-                : l10n.passingDirectStreamLinkTo,
-          );
-          final launchResult =
-              await NativeFileBridge.openExternalMediaUrlForResult(
-                target.url,
-                mimeType: target.mimeType,
-                title: entry.name,
-                headers: headers,
-                customPlayerPath: customPlayer,
-                subtitleTracks: companions.subtitles,
-                audioTracks: companions.audios,
-                startPosition: resume.startPosition,
-                expectResult: syncProgress,
-                preferredPackage: preferredAndroidPlayer?.packageName,
-                preferredActivity: preferredAndroidPlayer?.activityName,
-              );
-          handleFallbackClearIfNeeded(launchResult);
-          if (!launchResult.launched && context.mounted) {
-            return await _showStreamFallbackDialog(
-              context: context,
-              ref: ref,
-              repo: repo,
-              revNotifier: revNotifier,
-              serverId: serverId,
-              entry: entry,
-              target: target,
-              customPlayer: customPlayer,
-              openTransferDrawerOnDownload: openTransferDrawerOnDownload,
-              notify: notify,
-              companions: companions,
-              startPosition: resume.startPosition,
-              fallbackDurationMs: resume.fallbackDurationMs,
-              syncProgress: syncProgress,
-              preferredAndroidPlayer: preferredAndroidPlayer,
-              isAudio: isAudio,
-              reason: l10n.couldNotLaunchAnExternal,
-            );
-          }
-          return await _handleExternalProgressReturn(
+      if (isMedia) {
+        return await _openRemoteMediaTarget(
+          context: context,
+          ref: ref,
+          repo: repo,
+          revNotifier: revNotifier,
+          settingsNotifier: settingsNotifier,
+          l10n: l10n,
+          serverId: serverId,
+          entry: entry,
+          target: target,
+          password: password,
+          customPlayer: appSettings.externalPlayerPath,
+          customCacheDir: appSettings.tempCacheDir,
+          openTransferDrawerOnDownload: openTransferDrawerOnDownload,
+          initialPosition: initialPosition,
+          knownDuration: knownDuration,
+          syncProgress: appSettings.externalPlayerSyncProgress,
+          preferredAndroidPlayer: preferredAndroidPlayer,
+          isAudio: isAudio,
+          notify: notify,
+        );
+      }
+
+      return await _openDocumentTarget(
+        context: context,
+        ref: ref,
+        settingsNotifier: settingsNotifier,
+        l10n: l10n,
+        serverId: serverId,
+        entry: entry,
+        target: target,
+        openTransferDrawerOnDownload: openTransferDrawerOnDownload,
+        notify: notify,
+      );
+    } catch (error) {
+      if (context.mounted) {
+        notify(formatCoreError(error, l10n));
+      }
+      return const ExternalMediaLaunchResult(launched: false);
+    }
+  }
+
+  static Future<ExternalMediaLaunchResult> _openLocalTarget({
+    required BuildContext context,
+    required CoreRepository repo,
+    required PlaybackProgressRevisionNotifier revNotifier,
+    required AppSettingsNotifier settingsNotifier,
+    required AppLocalizations l10n,
+    required String serverId,
+    required FileEntry entry,
+    required ExternalLaunchTarget target,
+    required bool isMedia,
+    required bool isAudio,
+    required ExternalPlayerPreference? preferredAndroidPlayer,
+    required Duration? initialPosition,
+    required Duration? knownDuration,
+    required bool syncProgress,
+    required ValueChanged<String> notify,
+  }) async {
+    if (isMedia) {
+      final resume = await _resolveSavedResume(
+        repo: repo,
+        serverId: serverId,
+        entry: entry,
+        initialPosition: initialPosition,
+        knownDuration: knownDuration,
+      );
+      if (!context.mounted) {
+        return const ExternalMediaLaunchResult(launched: false);
+      }
+      final launchResult = await NativeFileBridge.openLocalFileForResult(
+        target.url,
+        mimeType: target.mimeType,
+        startPosition: resume.startPosition,
+        expectResult: syncProgress,
+        preferredPackage: preferredAndroidPlayer?.packageName,
+        preferredActivity: preferredAndroidPlayer?.activityName,
+      );
+      _handleFallbackClearIfNeeded(
+        res: launchResult,
+        preferredAndroidPlayer: preferredAndroidPlayer,
+        isAudio: isAudio,
+        settingsNotifier: settingsNotifier,
+        l10n: l10n,
+        notify: notify,
+      );
+      if (!launchResult.launched && context.mounted) {
+        notify(l10n.couldNotOpenWithA(entry.name));
+        return launchResult;
+      }
+      return _handleExternalProgressReturn(
+        repo: repo,
+        revNotifier: revNotifier,
+        serverId: serverId,
+        entry: entry,
+        result: launchResult,
+        syncEnabled: syncProgress,
+        fallbackDurationMs: resume.fallbackDurationMs,
+        l10n: l10n,
+        notify: notify,
+      );
+    }
+    final ok = await NativeFileBridge.openWithNativeApp(
+      target.url,
+      mimeType: target.mimeType,
+    );
+    if (!ok && context.mounted) {
+      notify(l10n.couldNotOpenWithA(entry.name));
+    }
+    return ExternalMediaLaunchResult(launched: ok);
+  }
+
+  static Future<ExternalMediaLaunchResult> _openRemoteMediaTarget({
+    required BuildContext context,
+    required WidgetRef ref,
+    required CoreRepository repo,
+    required PlaybackProgressRevisionNotifier revNotifier,
+    required AppSettingsNotifier settingsNotifier,
+    required AppLocalizations l10n,
+    required String serverId,
+    required FileEntry entry,
+    required ExternalLaunchTarget target,
+    required String? password,
+    required String customPlayer,
+    required String customCacheDir,
+    required bool openTransferDrawerOnDownload,
+    required Duration? initialPosition,
+    required Duration? knownDuration,
+    required bool syncProgress,
+    required ExternalPlayerPreference? preferredAndroidPlayer,
+    required bool isAudio,
+    required ValueChanged<String> notify,
+  }) async {
+    final resume = await _resolveSavedResume(
+      repo: repo,
+      serverId: serverId,
+      entry: entry,
+      initialPosition: initialPosition,
+      knownDuration: knownDuration,
+    );
+    if (!context.mounted) {
+      return const ExternalMediaLaunchResult(launched: false);
+    }
+    final headers = _headersMap(target.headers);
+    final canDirectWithHeaders =
+        !target.requiresAuth &&
+        (target.isDirectPassthrough ||
+            (!kIsWeb && Platform.isAndroid) ||
+            (_isDesktopHost &&
+                await _desktopPlayerSupportsHeaders(customPlayer)));
+
+    final isVideo =
+        entry.fileType == FileType.video ||
+        target.mimeType.startsWith('video/');
+    final companions = isVideo
+        ? await _resolveCompanionTracks(
             repo: repo,
-            revNotifier: revNotifier,
+            customCacheDir: customCacheDir,
             serverId: serverId,
             entry: entry,
-            result: launchResult,
-            syncEnabled: syncProgress,
-            fallbackDurationMs: resume.fallbackDurationMs,
-            l10n: l10n,
-            notify: notify,
-          );
-        }
+            password: password,
+          )
+        : const _ResolvedCompanions();
+    if (!context.mounted) {
+      return const ExternalMediaLaunchResult(launched: false);
+    }
 
-        // Auth-required WebDAV or unsupported header target: NEVER silently
-        // download gigabytes — present clear, instant choices.
-        final isVideo =
-            entry.fileType == FileType.video ||
-            target.mimeType.startsWith('video/');
-        final companions = isVideo
-            ? await _resolveCompanionTracks(
-                repo: repo,
-                customCacheDir: customCacheDir,
-                serverId: serverId,
-                entry: entry,
-                password: password,
-              )
-            : const _ResolvedCompanions();
-        if (!context.mounted) {
-          return const ExternalMediaLaunchResult(launched: false);
-        }
-        return await _showStreamFallbackDialog(
+    if (canDirectWithHeaders) {
+      final attachCount =
+          companions.subtitles.length + companions.audios.length;
+      notify(
+        attachCount > 0
+            ? l10n.launchingExternalPlayerWithDirect(attachCount)
+            : l10n.passingDirectStreamLinkTo,
+      );
+      final launchResult = await NativeFileBridge.openExternalMediaUrlForResult(
+        target.url,
+        mimeType: target.mimeType,
+        title: entry.name,
+        headers: headers,
+        customPlayerPath: customPlayer,
+        subtitleTracks: companions.subtitles,
+        audioTracks: companions.audios,
+        startPosition: resume.startPosition,
+        expectResult: syncProgress,
+        preferredPackage: preferredAndroidPlayer?.packageName,
+        preferredActivity: preferredAndroidPlayer?.activityName,
+      );
+      _handleFallbackClearIfNeeded(
+        res: launchResult,
+        preferredAndroidPlayer: preferredAndroidPlayer,
+        isAudio: isAudio,
+        settingsNotifier: settingsNotifier,
+        l10n: l10n,
+        notify: notify,
+      );
+      if (!launchResult.launched && context.mounted) {
+        return _showStreamFallbackDialog(
           context: context,
           ref: ref,
           repo: repo,
@@ -388,85 +456,122 @@ abstract final class SmartExternalOpener {
           syncProgress: syncProgress,
           preferredAndroidPlayer: preferredAndroidPlayer,
           isAudio: isAudio,
-          reason: target.requiresAuth
-              ? l10n.thisStreamRequiresAuthenticationRaw(target.providerLabel)
-              : l10n.thisStreamRequiresCustomHttp,
+          reason: l10n.couldNotLaunchAnExternal,
         );
       }
+      return _handleExternalProgressReturn(
+        repo: repo,
+        revNotifier: revNotifier,
+        serverId: serverId,
+        entry: entry,
+        result: launchResult,
+        syncEnabled: syncProgress,
+        fallbackDurationMs: resume.fallbackDurationMs,
+        l10n: l10n,
+        notify: notify,
+      );
+    }
 
-      // 3. Non-streaming documents: confirm before downloading large files (> 50 MiB).
-      final effectiveBytes = entry.size > 0 ? entry.size : target.size;
-      if (effectiveBytes > kExternalDownloadConfirmThresholdBytes) {
-        final decision = await showDialog<String>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: Row(
-              children: [
-                Icon(
-                  Icons.open_in_new_rounded,
-                  color: Theme.of(ctx).colorScheme.primary,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    l10n.largeFileExternalOpen,
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                    ),
+    return _showStreamFallbackDialog(
+      context: context,
+      ref: ref,
+      repo: repo,
+      revNotifier: revNotifier,
+      serverId: serverId,
+      entry: entry,
+      target: target,
+      customPlayer: customPlayer,
+      openTransferDrawerOnDownload: openTransferDrawerOnDownload,
+      notify: notify,
+      companions: companions,
+      startPosition: resume.startPosition,
+      fallbackDurationMs: resume.fallbackDurationMs,
+      syncProgress: syncProgress,
+      preferredAndroidPlayer: preferredAndroidPlayer,
+      isAudio: isAudio,
+      reason: target.requiresAuth
+          ? l10n.thisStreamRequiresAuthenticationRaw(target.providerLabel)
+          : l10n.thisStreamRequiresCustomHttp,
+    );
+  }
+
+  static Future<ExternalMediaLaunchResult> _openDocumentTarget({
+    required BuildContext context,
+    required WidgetRef ref,
+    required AppSettingsNotifier settingsNotifier,
+    required AppLocalizations l10n,
+    required String serverId,
+    required FileEntry entry,
+    required ExternalLaunchTarget target,
+    required bool openTransferDrawerOnDownload,
+    required ValueChanged<String> notify,
+  }) async {
+    final effectiveBytes = entry.size > 0 ? entry.size : target.size;
+    if (effectiveBytes > kExternalDownloadConfirmThresholdBytes) {
+      final decision = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Row(
+            children: [
+              Icon(
+                Icons.open_in_new_rounded,
+                color: Theme.of(ctx).colorScheme.primary,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  l10n.largeFileExternalOpen,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-              ],
-            ),
-            content: Text(
-              l10n.isNonStreamingFilesMust(
-                entry.name,
-                formatFileSize(effectiveBytes),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop('cancel'),
-                child: Text(l10n.cancel),
-              ),
-              if (target.url.startsWith('http'))
-                OutlinedButton(
-                  onPressed: () => Navigator.of(ctx).pop('copy'),
-                  child: Text(l10n.copyLink),
-                ),
-              FilledButton(
-                onPressed: () => Navigator.of(ctx).pop('download'),
-                child: Text(l10n.downloadOpen),
               ),
             ],
           ),
-        );
-        if (!context.mounted || decision == null || decision == 'cancel') {
-          return const ExternalMediaLaunchResult(launched: false);
-        }
-        if (decision == 'copy') {
-          await Clipboard.setData(ClipboardData(text: target.url));
-          notify(l10n.linkCopied);
-          return const ExternalMediaLaunchResult(launched: false);
-        }
-      }
-
-      return await _downloadAndOpenLocal(
-        context: context,
-        ref: ref,
-        serverId: serverId,
-        entry: entry,
-        mimeType: target.mimeType,
-        openTransferDrawerOnDownload: openTransferDrawerOnDownload,
-        notify: notify,
-        settingsNotifier: settingsNotifier,
+          content: Text(
+            l10n.isNonStreamingFilesMust(
+              entry.name,
+              formatFileSize(effectiveBytes),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('cancel'),
+              child: Text(l10n.cancel),
+            ),
+            if (target.url.startsWith('http'))
+              OutlinedButton(
+                onPressed: () => Navigator.of(ctx).pop('copy'),
+                child: Text(l10n.copyLink),
+              ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop('download'),
+              child: Text(l10n.downloadOpen),
+            ),
+          ],
+        ),
       );
-    } catch (error) {
-      if (context.mounted) {
-        notify(error.toString());
+      if (!context.mounted || decision == null || decision == 'cancel') {
+        return const ExternalMediaLaunchResult(launched: false);
       }
-      return const ExternalMediaLaunchResult(launched: false);
+      if (decision == 'copy') {
+        await Clipboard.setData(ClipboardData(text: target.url));
+        notify(l10n.linkCopied);
+        return const ExternalMediaLaunchResult(launched: false);
+      }
     }
+
+    return _downloadAndOpenLocal(
+      context: context,
+      ref: ref,
+      serverId: serverId,
+      entry: entry,
+      mimeType: target.mimeType,
+      openTransferDrawerOnDownload: openTransferDrawerOnDownload,
+      notify: notify,
+      settingsNotifier: settingsNotifier,
+    );
   }
 
   static Future<bool> _desktopPlayerSupportsHeaders(
@@ -514,109 +619,145 @@ abstract final class SmartExternalOpener {
           ).take(2).toList(growable: false);
 
       final subtitles = <ExternalCompanionTrack>[];
-
       for (final candidate in subCandidates) {
-        try {
-          final resolved = await repo
-              .resolveExternalLaunchTarget(
-                serverId: serverId,
-                path: candidate.entry.path,
-                password: password,
-              )
-              .timeout(const Duration(milliseconds: 1500));
-          if (resolved.isLocal) {
-            subtitles.add(
-              ExternalCompanionTrack(
-                uriOrPath: resolved.url,
-                title: candidate.entry.name,
-                isLocalFile: true,
-              ),
-            );
-          } else if (!resolved.requiresAuth && resolved.isDirectPassthrough) {
-            subtitles.add(
-              ExternalCompanionTrack(
-                uriOrPath: resolved.url,
-                title: candidate.entry.name,
-              ),
-            );
-          } else if ((candidate.entry.size == 0 ||
-                  candidate.entry.size <= 5 * 1024 * 1024) &&
-              resolved.url.startsWith('http')) {
-            // Tiny auth-gated subtitle (<5 MiB, typically ~50 KB): stage locally
-            // in milliseconds while keeping the gigabyte video 100% direct-URL!
-            final staged = await _stageTinySubtitleFile(
-              serverId: serverId,
-              entry: candidate.entry,
-              url: resolved.url,
-              headers: _headersMap(resolved.headers),
-              customCacheDir: customCacheDir,
-            );
-            if (staged != null) {
-              subtitles.add(
-                ExternalCompanionTrack(
-                  uriOrPath: staged,
-                  title: candidate.entry.name,
-                  isLocalFile: true,
-                ),
-              );
-            } else if (resolved.fallbackProxyUrl != null &&
-                resolved.fallbackProxyUrl!.isNotEmpty &&
-                _isDesktopHost) {
-              subtitles.add(
-                ExternalCompanionTrack(
-                  uriOrPath: resolved.fallbackProxyUrl!,
-                  title: candidate.entry.name,
-                ),
-              );
-            }
-          }
-        } catch (_) {
-          // Best-effort companion resolution must never block opening the video.
+        final track = await _resolveSubtitleTrack(
+          repo: repo,
+          customCacheDir: customCacheDir,
+          serverId: serverId,
+          entry: candidate.entry,
+          password: password,
+        );
+        if (track != null) {
+          subtitles.add(track);
         }
       }
 
       final audios = <ExternalCompanionTrack>[];
       for (final audEntry in audioCandidates) {
-        try {
-          final resolved = await repo
-              .resolveExternalLaunchTarget(
-                serverId: serverId,
-                path: audEntry.path,
-                password: password,
-              )
-              .timeout(const Duration(milliseconds: 1500));
-          if (resolved.isLocal) {
-            audios.add(
-              ExternalCompanionTrack(
-                uriOrPath: resolved.url,
-                title: audEntry.name,
-                isLocalFile: true,
-              ),
-            );
-          } else if (!resolved.requiresAuth && resolved.isDirectPassthrough) {
-            audios.add(
-              ExternalCompanionTrack(
-                uriOrPath: resolved.url,
-                title: audEntry.name,
-              ),
-            );
-          } else if (resolved.fallbackProxyUrl != null &&
-              resolved.fallbackProxyUrl!.isNotEmpty &&
-              _isDesktopHost) {
-            audios.add(
-              ExternalCompanionTrack(
-                uriOrPath: resolved.fallbackProxyUrl!,
-                title: audEntry.name,
-              ),
-            );
-          }
-        } catch (_) {}
+        final track = await _resolveAudioTrack(
+          repo: repo,
+          serverId: serverId,
+          entry: audEntry,
+          password: password,
+        );
+        if (track != null) {
+          audios.add(track);
+        }
       }
 
       return _ResolvedCompanions(subtitles: subtitles, audios: audios);
-    } catch (_) {
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('SmartExternalOpener: companion lookup skipped: $error');
+      }
       return const _ResolvedCompanions();
     }
+  }
+
+  static Future<ExternalCompanionTrack?> _resolveSubtitleTrack({
+    required CoreRepository repo,
+    required String customCacheDir,
+    required String serverId,
+    required FileEntry entry,
+    String? password,
+  }) async {
+    try {
+      final resolved = await repo
+          .resolveExternalLaunchTarget(
+            serverId: serverId,
+            path: entry.path,
+            password: password,
+          )
+          .timeout(const Duration(milliseconds: 1500));
+      if (resolved.isLocal) {
+        return ExternalCompanionTrack(
+          uriOrPath: resolved.url,
+          title: entry.name,
+          isLocalFile: true,
+        );
+      }
+      if (!resolved.requiresAuth && resolved.isDirectPassthrough) {
+        return ExternalCompanionTrack(
+          uriOrPath: resolved.url,
+          title: entry.name,
+        );
+      }
+      if ((entry.size == 0 || entry.size <= 5 * 1024 * 1024) &&
+          resolved.url.startsWith('http')) {
+        // Tiny auth-gated subtitle (<5 MiB, typically ~50 KB): stage locally
+        // in milliseconds while keeping the gigabyte video 100% direct-URL.
+        final staged = await _stageTinySubtitleFile(
+          serverId: serverId,
+          entry: entry,
+          url: resolved.url,
+          headers: _headersMap(resolved.headers),
+          customCacheDir: customCacheDir,
+        );
+        if (staged != null) {
+          return ExternalCompanionTrack(
+            uriOrPath: staged,
+            title: entry.name,
+            isLocalFile: true,
+          );
+        }
+        if (resolved.fallbackProxyUrl != null &&
+            resolved.fallbackProxyUrl!.isNotEmpty &&
+            _isDesktopHost) {
+          return ExternalCompanionTrack(
+            uriOrPath: resolved.fallbackProxyUrl!,
+            title: entry.name,
+          );
+        }
+      }
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('SmartExternalOpener: subtitle resolve skipped: $error');
+      }
+    }
+    return null;
+  }
+
+  static Future<ExternalCompanionTrack?> _resolveAudioTrack({
+    required CoreRepository repo,
+    required String serverId,
+    required FileEntry entry,
+    String? password,
+  }) async {
+    try {
+      final resolved = await repo
+          .resolveExternalLaunchTarget(
+            serverId: serverId,
+            path: entry.path,
+            password: password,
+          )
+          .timeout(const Duration(milliseconds: 1500));
+      if (resolved.isLocal) {
+        return ExternalCompanionTrack(
+          uriOrPath: resolved.url,
+          title: entry.name,
+          isLocalFile: true,
+        );
+      }
+      if (!resolved.requiresAuth && resolved.isDirectPassthrough) {
+        return ExternalCompanionTrack(
+          uriOrPath: resolved.url,
+          title: entry.name,
+        );
+      }
+      if (resolved.fallbackProxyUrl != null &&
+          resolved.fallbackProxyUrl!.isNotEmpty &&
+          _isDesktopHost) {
+        return ExternalCompanionTrack(
+          uriOrPath: resolved.fallbackProxyUrl!,
+          title: entry.name,
+        );
+      }
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('SmartExternalOpener: audio resolve skipped: $error');
+      }
+    }
+    return null;
   }
 
   static Future<String?> _stageTinySubtitleFile({
@@ -642,7 +783,7 @@ abstract final class SmartExternalOpener {
         ..connectionTimeout = const Duration(seconds: 4);
       try {
         final req = await client.getUrl(Uri.parse(url));
-        headers.forEach((k, v) => req.headers.set(k, v));
+        headers.forEach(req.headers.set);
         final resp = await req.close().timeout(const Duration(seconds: 5));
         if (resp.statusCode < 200 || resp.statusCode >= 300) return null;
         final sink = file.openWrite();
@@ -667,52 +808,43 @@ abstract final class SmartExternalOpener {
         } finally {
           try {
             await sink.close();
-          } catch (_) {}
+          } catch (error) {
+            if (kDebugMode) {
+              debugPrint('SmartExternalOpener: subtitle sink close: $error');
+            }
+          }
           if (!succeeded) {
             try {
-              if (file.existsSync()) file.deleteSync();
-            } catch (_) {}
+              if (await file.exists()) {
+                await file.delete();
+              }
+            } catch (error) {
+              if (kDebugMode) {
+                debugPrint('SmartExternalOpener: subtitle cleanup: $error');
+              }
+            }
           }
         }
         return succeeded ? localPath : null;
       } finally {
         client.close(force: true);
       }
-    } catch (_) {
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('SmartExternalOpener: subtitle stage skipped: $error');
+      }
       return null;
     }
   }
 
-  static Future<ExternalMediaLaunchResult> _showStreamFallbackDialog({
+  static Future<String?> _promptStreamFallbackChoice({
     required BuildContext context,
-    required WidgetRef ref,
-    required CoreRepository repo,
-    required PlaybackProgressRevisionNotifier revNotifier,
-    required String serverId,
-    required FileEntry entry,
-    required ExternalLaunchTarget target,
-    required String customPlayer,
-    required bool openTransferDrawerOnDownload,
-    required ValueChanged<String> notify,
+    required AppLocalizations l10n,
     required String reason,
-    _ResolvedCompanions companions = const _ResolvedCompanions(),
-    Duration? startPosition,
-    int fallbackDurationMs = 0,
-    bool syncProgress = true,
-    ExternalPlayerPreference? preferredAndroidPlayer,
-    bool isAudio = false,
-  }) async {
-    final l10n = ref.read(appLocalizationsProvider);
-    final settingsNotifier = ref.read(appSettingsProvider.notifier);
-    final sizeText = (entry.size > 0 ? entry.size : target.size) > 0
-        ? ' (${formatFileSize(entry.size > 0 ? entry.size : target.size)})'
-        : '';
-    final canUseDesktopProxy =
-        _isDesktopHost &&
-        target.fallbackProxyUrl != null &&
-        target.fallbackProxyUrl!.isNotEmpty;
-
-    final action = await showDialog<String>(
+    required String sizeText,
+    required bool canUseDesktopProxy,
+  }) {
+    return showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Row(
@@ -783,6 +915,103 @@ abstract final class SmartExternalOpener {
         ],
       ),
     );
+  }
+
+  static Future<ExternalMediaLaunchResult> _launchExternalStreamUrl({
+    required CoreRepository repo,
+    required PlaybackProgressRevisionNotifier revNotifier,
+    required AppSettingsNotifier settingsNotifier,
+    required AppLocalizations l10n,
+    required String serverId,
+    required FileEntry entry,
+    required String url,
+    required String mimeType,
+    required String customPlayer,
+    required _ResolvedCompanions companions,
+    required Duration? startPosition,
+    required int fallbackDurationMs,
+    required bool syncProgress,
+    required ExternalPlayerPreference? preferredAndroidPlayer,
+    required bool isAudio,
+    required String launchFailureMessage,
+    required ValueChanged<String> notify,
+    Map<String, String> headers = const <String, String>{},
+  }) async {
+    final launchResult = await NativeFileBridge.openExternalMediaUrlForResult(
+      url,
+      mimeType: mimeType,
+      title: entry.name,
+      headers: headers,
+      customPlayerPath: customPlayer,
+      subtitleTracks: companions.subtitles,
+      audioTracks: companions.audios,
+      startPosition: startPosition,
+      expectResult: syncProgress,
+      preferredPackage: preferredAndroidPlayer?.packageName,
+      preferredActivity: preferredAndroidPlayer?.activityName,
+    );
+    _handleFallbackClearIfNeeded(
+      res: launchResult,
+      preferredAndroidPlayer: preferredAndroidPlayer,
+      isAudio: isAudio,
+      settingsNotifier: settingsNotifier,
+      l10n: l10n,
+      notify: notify,
+    );
+    if (!launchResult.launched) {
+      notify(launchFailureMessage);
+      return launchResult;
+    }
+    return _handleExternalProgressReturn(
+      repo: repo,
+      revNotifier: revNotifier,
+      serverId: serverId,
+      entry: entry,
+      result: launchResult,
+      syncEnabled: syncProgress,
+      fallbackDurationMs: fallbackDurationMs,
+      l10n: l10n,
+      notify: notify,
+    );
+  }
+
+  static Future<ExternalMediaLaunchResult> _showStreamFallbackDialog({
+    required BuildContext context,
+    required WidgetRef ref,
+    required CoreRepository repo,
+    required PlaybackProgressRevisionNotifier revNotifier,
+    required String serverId,
+    required FileEntry entry,
+    required ExternalLaunchTarget target,
+    required String customPlayer,
+    required bool openTransferDrawerOnDownload,
+    required ValueChanged<String> notify,
+    required String reason,
+    _ResolvedCompanions companions = const _ResolvedCompanions(),
+    Duration? startPosition,
+    int fallbackDurationMs = 0,
+    bool syncProgress = true,
+    ExternalPlayerPreference? preferredAndroidPlayer,
+    bool isAudio = false,
+  }) async {
+    final l10n = ref.read(appLocalizationsProvider);
+    final settingsNotifier = ref.read(appSettingsProvider.notifier);
+    final effectiveSize = entry.size > 0 ? entry.size : target.size;
+    final sizeText = effectiveSize > 0
+        ? ' (${formatFileSize(effectiveSize)})'
+        : '';
+    final canUseDesktopProxy =
+        _isDesktopHost &&
+        target.fallbackProxyUrl != null &&
+        target.fallbackProxyUrl!.isNotEmpty;
+
+    final action = await _promptStreamFallbackChoice(
+      context: context,
+      l10n: l10n,
+      reason: reason,
+      sizeText: sizeText,
+      canUseDesktopProxy: canUseDesktopProxy,
+    );
 
     if (!context.mounted || action == null || action == 'cancel') {
       return const ExternalMediaLaunchResult(launched: false);
@@ -793,73 +1022,45 @@ abstract final class SmartExternalOpener {
       return const ExternalMediaLaunchResult(launched: false);
     }
     if (action == 'proxy' && target.fallbackProxyUrl != null) {
-      final launchResult = await NativeFileBridge.openExternalMediaUrlForResult(
-        target.fallbackProxyUrl!,
-        mimeType: target.mimeType,
-        title: entry.name,
-        customPlayerPath: customPlayer,
-        subtitleTracks: companions.subtitles,
-        audioTracks: companions.audios,
-        startPosition: startPosition,
-        expectResult: syncProgress,
-        preferredPackage: preferredAndroidPlayer?.packageName,
-        preferredActivity: preferredAndroidPlayer?.activityName,
-      );
-      if (launchResult.fallbackToChooser && preferredAndroidPlayer != null) {
-        settingsNotifier.clearAndroidExternalPlayer(isAudio: isAudio);
-        notify(
-          l10n.externalPlayerUnavailableFallback(preferredAndroidPlayer.label),
-        );
-      }
-      if (!launchResult.launched) {
-        notify(l10n.couldNotLaunchExternalPlayer);
-        return launchResult;
-      }
-      return _handleExternalProgressReturn(
+      return _launchExternalStreamUrl(
         repo: repo,
         revNotifier: revNotifier,
+        settingsNotifier: settingsNotifier,
+        l10n: l10n,
         serverId: serverId,
         entry: entry,
-        result: launchResult,
-        syncEnabled: syncProgress,
+        url: target.fallbackProxyUrl!,
+        mimeType: target.mimeType,
+        customPlayer: customPlayer,
+        companions: companions,
+        startPosition: startPosition,
         fallbackDurationMs: fallbackDurationMs,
-        l10n: l10n,
+        syncProgress: syncProgress,
+        preferredAndroidPlayer: preferredAndroidPlayer,
+        isAudio: isAudio,
+        launchFailureMessage: l10n.couldNotLaunchExternalPlayer,
         notify: notify,
       );
     }
     if (action == 'direct_anyway') {
-      final launchResult = await NativeFileBridge.openExternalMediaUrlForResult(
-        target.url,
-        mimeType: target.mimeType,
-        title: entry.name,
-        headers: _headersMap(target.headers),
-        customPlayerPath: customPlayer,
-        subtitleTracks: companions.subtitles,
-        audioTracks: companions.audios,
-        startPosition: startPosition,
-        expectResult: syncProgress,
-        preferredPackage: preferredAndroidPlayer?.packageName,
-        preferredActivity: preferredAndroidPlayer?.activityName,
-      );
-      if (launchResult.fallbackToChooser && preferredAndroidPlayer != null) {
-        settingsNotifier.clearAndroidExternalPlayer(isAudio: isAudio);
-        notify(
-          l10n.externalPlayerUnavailableFallback(preferredAndroidPlayer.label),
-        );
-      }
-      if (!launchResult.launched) {
-        notify(l10n.couldNotLaunchExternalPlayerShort);
-        return launchResult;
-      }
-      return _handleExternalProgressReturn(
+      return _launchExternalStreamUrl(
         repo: repo,
         revNotifier: revNotifier,
+        settingsNotifier: settingsNotifier,
+        l10n: l10n,
         serverId: serverId,
         entry: entry,
-        result: launchResult,
-        syncEnabled: syncProgress,
+        url: target.url,
+        mimeType: target.mimeType,
+        headers: _headersMap(target.headers),
+        customPlayer: customPlayer,
+        companions: companions,
+        startPosition: startPosition,
         fallbackDurationMs: fallbackDurationMs,
-        l10n: l10n,
+        syncProgress: syncProgress,
+        preferredAndroidPlayer: preferredAndroidPlayer,
+        isAudio: isAudio,
+        launchFailureMessage: l10n.couldNotLaunchExternalPlayerShort,
         notify: notify,
       );
     }
@@ -931,12 +1132,14 @@ abstract final class SmartExternalOpener {
         preferredPackage: preferredAndroidPlayer?.packageName,
         preferredActivity: preferredAndroidPlayer?.activityName,
       );
-      if (res.fallbackToChooser && preferredAndroidPlayer != null) {
-        settingsNotifier.clearAndroidExternalPlayer(isAudio: isAudio);
-        notify(
-          l10n.externalPlayerUnavailableFallback(preferredAndroidPlayer.label),
-        );
-      }
+      _handleFallbackClearIfNeeded(
+        res: res,
+        preferredAndroidPlayer: preferredAndroidPlayer,
+        isAudio: isAudio,
+        settingsNotifier: settingsNotifier,
+        l10n: l10n,
+        notify: notify,
+      );
       if (!res.launched && context.mounted) {
         notify(l10n.couldNotOpenInA(entry.name));
       }

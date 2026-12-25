@@ -19,6 +19,7 @@ import 'package:orbis/features/servers/local_openlist_dialog.dart';
 import 'package:orbis/features/servers/server_form_dialog.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 
 /// Top-level "All Locations" hub displayed when clicking **全部位置** in the
 /// Desktop sidebar, clicking the root hub crumb, or navigating Up from `/`.
@@ -61,36 +62,80 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    strings.allLocations,
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    strings.browseAllConnectedCloudSites,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            FilledButton.tonalIcon(
-              onPressed: () => ServerFormDialog.show(context),
-              icon: const Icon(Icons.add_rounded, size: 18),
-              label: Text(strings.addSite),
-            ),
-          ],
-        ),
+        _buildHubHeader(context, theme, scheme, strings),
         const SizedBox(height: 20),
+        _buildCloudSitesSection(
+          context: context,
+          theme: theme,
+          scheme: scheme,
+          strings: strings,
+          servers: servers,
+          activeId: activeId,
+          caps: caps,
+        ),
+        if (defaultLocalRoots.isNotEmpty || visibleLocalRoots.isNotEmpty) ...[
+          const SizedBox(height: 24),
+          _buildLocalDrivesSection(
+            context: context,
+            ref: ref,
+            strings: strings,
+            visibleLocalRoots: visibleLocalRoots,
+            hiddenDefaults: hiddenDefaults,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildHubHeader(
+    BuildContext context,
+    ThemeData theme,
+    ColorScheme scheme,
+    AppLocalizations strings,
+  ) {
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                strings.allLocations,
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                strings.browseAllConnectedCloudSites,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+        FilledButton.tonalIcon(
+          onPressed: () => unawaited(ServerFormDialog.show(context)),
+          icon: const Icon(Icons.add_rounded, size: 18),
+          label: Text(strings.addSite),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCloudSitesSection({
+    required BuildContext context,
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required AppLocalizations strings,
+    required List<ServerConfig> servers,
+    required String? activeId,
+    required PlatformCapabilities caps,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
         _SectionLabel(
           icon: Icons.cloud_outlined,
           label: strings.cloudSitesCount(servers.length),
@@ -132,12 +177,14 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
                     runSpacing: 8,
                     children: [
                       FilledButton.icon(
-                        onPressed: () => LocalOpenListDialog.show(context),
+                        onPressed: () =>
+                            unawaited(LocalOpenListDialog.show(context)),
                         icon: const Icon(Icons.hub_rounded, size: 18),
                         label: Text(strings.localCloudAggregationService),
                       ),
                       OutlinedButton.icon(
-                        onPressed: () => ServerFormDialog.show(context),
+                        onPressed: () =>
+                            unawaited(ServerFormDialog.show(context)),
                         icon: const Icon(Icons.add_rounded, size: 18),
                         label: Text(strings.addSite),
                       ),
@@ -160,99 +207,105 @@ class DesktopAllLocationsHubView extends ConsumerWidget {
                 ),
             ],
           ),
-        if (defaultLocalRoots.isNotEmpty || visibleLocalRoots.isNotEmpty) ...[
-          const SizedBox(height: 24),
-          Row(
-            children: [
-              Expanded(
-                child: _SectionLabel(
-                  icon: Icons.storage_rounded,
-                  label: strings.localDrivesCountHeader(
-                    visibleLocalRoots.length,
-                  ),
-                ),
+      ],
+    );
+  }
+
+  Widget _buildLocalDrivesSection({
+    required BuildContext context,
+    required WidgetRef ref,
+    required AppLocalizations strings,
+    required List<ManagedLocalRootEntry> visibleLocalRoots,
+    required List<LocalRootEntry> hiddenDefaults,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: _SectionLabel(
+                icon: Icons.storage_rounded,
+                label: strings.localDrivesCountHeader(visibleLocalRoots.length),
               ),
-              Builder(
-                builder: (btnCtx) => TextButton.icon(
-                  onPressed: () {
-                    final box = btnCtx.findRenderObject() as RenderBox?;
-                    final pos = box == null
-                        ? const Offset(360, 320)
-                        : box.localToGlobal(
-                            Offset(box.size.width, box.size.height),
-                          );
-                    unawaited(showManageLocalRootsMenu(context, ref, pos));
+            ),
+            Builder(
+              builder: (btnCtx) => TextButton.icon(
+                onPressed: () {
+                  final box = btnCtx.findRenderObject() as RenderBox?;
+                  final pos = box == null
+                      ? const Offset(360, 320)
+                      : box.localToGlobal(
+                          Offset(box.size.width, box.size.height),
+                        );
+                  unawaited(showManageLocalRootsMenu(context, ref, pos));
+                },
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: Text(strings.addOrRestoreLocalFolders),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (visibleLocalRoots.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppTheme.panelSurface(context),
+              borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+              border: Border.all(color: AppTheme.hairline(context)),
+            ),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final picked = await NativeFileBridge.pickDirectoryPath(
+                      title: strings.chooseFolderToPin,
+                    );
+                    if (picked != null && picked.trim().isNotEmpty) {
+                      ref
+                          .read(appSettingsProvider.notifier)
+                          .addCustomLocalRoot(picked);
+                    }
                   },
-                  icon: const Icon(Icons.add_rounded, size: 17),
-                  label: Text(strings.addOrRestoreLocalFolders),
+                  icon: const Icon(Icons.create_new_folder_outlined, size: 17),
+                  label: Text(strings.pinLocalFolder),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          if (visibleLocalRoots.isEmpty)
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: AppTheme.panelSurface(context),
-                borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                border: Border.all(color: AppTheme.hairline(context)),
-              ),
-              child: Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      final picked = await NativeFileBridge.pickDirectoryPath(
-                        title: strings.chooseFolderToPin,
-                      );
-                      if (picked != null && picked.trim().isNotEmpty) {
-                        ref
-                            .read(appSettingsProvider.notifier)
-                            .addCustomLocalRoot(picked);
-                      }
-                    },
+                if (hiddenDefaults.isNotEmpty)
+                  FilledButton.tonalIcon(
+                    onPressed: () => ref
+                        .read(appSettingsProvider.notifier)
+                        .restoreAllLocalRoots(),
                     icon: const Icon(
-                      Icons.create_new_folder_outlined,
+                      Icons.settings_backup_restore_rounded,
                       size: 17,
                     ),
-                    label: Text(strings.pinLocalFolder),
-                  ),
-                  if (hiddenDefaults.isNotEmpty)
-                    FilledButton.tonalIcon(
-                      onPressed: () => ref
-                          .read(appSettingsProvider.notifier)
-                          .restoreAllLocalRoots(),
-                      icon: const Icon(
-                        Icons.settings_backup_restore_rounded,
-                        size: 17,
-                      ),
-                      label: Text(strings.restoreAllDefaults),
-                    ),
-                ],
-              ),
-            )
-          else
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                for (final item in visibleLocalRoots)
-                  _HubLocalCard(
-                    icon: localRootIcon(item.root.kind, rounded: true),
-                    title: localRootLabel(item.root, strings),
-                    path: item.root.path,
-                    openLabel: strings.open,
-                    removeLabel: strings.removeFromSidebarTitle,
-                    removeTooltip: strings.removeFromSidebar,
-                    onTap: () => onOpenLocalRoot(item.root),
-                    onRemove: () => removeManagedLocalRoot(ref, item),
+                    label: Text(strings.restoreAllDefaults),
                   ),
               ],
             ),
-        ],
+          )
+        else
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              for (final item in visibleLocalRoots)
+                _HubLocalCard(
+                  icon: localRootIcon(item.root.kind, rounded: true),
+                  title: localRootLabel(item.root, strings),
+                  path: item.root.path,
+                  openLabel: strings.open,
+                  removeLabel: strings.removeFromSidebarTitle,
+                  removeTooltip: strings.removeFromSidebar,
+                  onTap: () => onOpenLocalRoot(item.root),
+                  onRemove: () => removeManagedLocalRoot(ref, item),
+                ),
+            ],
+          ),
       ],
     );
   }
@@ -286,73 +339,9 @@ class _HubSiteCard extends ConsumerWidget {
     return SizedBox(
       width: 276,
       child: GestureDetector(
-        onSecondaryTapDown: (d) async {
-          final action = await showOrbisFrostedMenu(
-            context: context,
-            anchorPosition: d.globalPosition,
-            entries: <OrbisMenuEntry>[
-              OrbisMenuAction(
-                OrbisMenuItem(
-                  id: 'open',
-                  label: strings.open,
-                  icon: Icons.folder_open_rounded,
-                ),
-              ),
-              OrbisMenuAction(
-                OrbisMenuItem(
-                  id: 'edit',
-                  label: strings.editSite,
-                  icon: Icons.edit_outlined,
-                ),
-              ),
-              const OrbisMenuDivider(),
-              OrbisMenuAction(
-                OrbisMenuItem(
-                  id: 'delete',
-                  label: strings.deleteSite,
-                  icon: Icons.delete_outline_rounded,
-                  destructive: true,
-                ),
-              ),
-            ],
-          );
-          if (!context.mounted || action == null) return;
-          if (action == 'open') {
-            onTap();
-          } else if (action == 'edit') {
-            await ServerFormDialog.show(context, existing: server);
-          } else if (action == 'delete') {
-            final messenger = ScaffoldMessenger.maybeOf(context);
-            final serverListNotifier = ref.read(serverListProvider.notifier);
-            final confirmed = await showDialog<bool>(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                title: Text(strings.confirmDeleteTitle),
-                content: Text(strings.confirmDeleteBody(server.name)),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(ctx).pop(false),
-                    child: Text(strings.cancel),
-                  ),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: Theme.of(ctx).colorScheme.error,
-                      foregroundColor: Theme.of(ctx).colorScheme.onError,
-                    ),
-                    onPressed: () => Navigator.of(ctx).pop(true),
-                    child: Text(strings.delete),
-                  ),
-                ],
-              ),
-            );
-            if (confirmed == true) {
-              await serverListNotifier.remove(server.id);
-              if (messenger != null && messenger.mounted) {
-                messenger.hideCurrentSnackBar();
-              }
-            }
-          }
-        },
+        onSecondaryTapDown: (d) => unawaited(
+          _showSiteCardMenu(context, ref, d.globalPosition, strings),
+        ),
         child: Semantics(
           selected: active,
           child: Material(
@@ -424,7 +413,7 @@ class _HubSiteCard extends ConsumerWidget {
                                     style: theme.textTheme.labelSmall?.copyWith(
                                       color: scheme.onSecondaryContainer,
                                       fontWeight: FontWeight.w700,
-                                      fontSize: 10.5,
+                                      fontSize: 11.0,
                                     ),
                                   ),
                                 ),
@@ -463,6 +452,79 @@ class _HubSiteCard extends ConsumerWidget {
       ),
     );
   }
+
+  Future<void> _showSiteCardMenu(
+    BuildContext context,
+    WidgetRef ref,
+    Offset anchorPosition,
+    AppLocalizations strings,
+  ) async {
+    final action = await showOrbisFrostedMenu(
+      context: context,
+      anchorPosition: anchorPosition,
+      entries: <OrbisMenuEntry>[
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'open',
+            label: strings.open,
+            icon: Icons.folder_open_rounded,
+          ),
+        ),
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'edit',
+            label: strings.editSite,
+            icon: Icons.edit_outlined,
+          ),
+        ),
+        const OrbisMenuDivider(),
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'delete',
+            label: strings.deleteSite,
+            icon: Icons.delete_outline_rounded,
+            destructive: true,
+          ),
+        ),
+      ],
+    );
+    if (!context.mounted || action == null) return;
+    if (action == 'open') {
+      onTap();
+    } else if (action == 'edit') {
+      await ServerFormDialog.show(context, existing: server);
+    } else if (action == 'delete') {
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      final serverListNotifier = ref.read(serverListProvider.notifier);
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(strings.confirmDeleteTitle),
+          content: Text(strings.confirmDeleteBody(server.name)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(strings.cancel),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(ctx).colorScheme.error,
+                foregroundColor: Theme.of(ctx).colorScheme.onError,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(strings.delete),
+            ),
+          ],
+        ),
+      );
+      if (confirmed == true) {
+        await serverListNotifier.remove(server.id);
+        if (messenger != null && messenger.mounted) {
+          messenger.hideCurrentSnackBar();
+        }
+      }
+    }
+  }
 }
 
 class _HubLocalCard extends ConsumerWidget {
@@ -495,8 +557,8 @@ class _HubLocalCard extends ConsumerWidget {
         .watch(storageSpaceProvider((serverId: kLocalServerId, path: path)))
         .value;
     final badgeColor = isDark
-        ? const Color(0xFF14B8A6)
-        : const Color(0xFF0F766E);
+        ? OrbisPalettes.tealAccent
+        : OrbisPalettes.infoLight;
     return SizedBox(
       width: 262,
       child: GestureDetector(

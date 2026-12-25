@@ -1,13 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/form_factor.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/platform/shortcut_matcher.dart';
@@ -18,95 +17,23 @@ import 'package:orbis/core/providers/local_openlist_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_details_table.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_drag_drop.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_folder_drop_target.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_grid_view.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
-import 'package:orbis/features/browser/widgets/file_list_tile.dart';
-import 'package:orbis/src/rust/models.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_viewport_drop_overlay.dart';
 import 'package:orbis/l10n/app_localizations.dart';
+import 'package:orbis/src/rust/models.dart';
 
-/// Shared double-click activation threshold across Primary & Secondary Desktop panes.
-const int kDesktopDoubleClickMs = 380;
-
-/// Unified selection mutation result for Desktop list/grid clicks & keyboard nav.
-class DesktopSelectionUpdate {
-  /// Creates a selection update snapshot.
-  const DesktopSelectionUpdate({
-    required this.selectedPaths,
-    required this.focusedIndex,
-    required this.anchorPath,
-    this.shouldActivate = false,
-  });
-
-  /// Next selected entry paths.
-  final Set<String> selectedPaths;
-
-  /// Next active virtual keyboard cursor index (`null` when cleared).
-  final int? focusedIndex;
-
-  /// Next Shift-range anchor entry path (`null` when cleared).
-  final String? anchorPath;
-
-  /// True when the interaction should activate (open/preview) the target entry.
-  final bool shouldActivate;
-}
-
-/// Computes unified Primary + Secondary selection state for keyboard arrow /
-/// Home / End navigation inside a Composite Listbox viewport.
-DesktopSelectionUpdate computeDesktopKeyboardNavigation({
-  required List<FileEntry> visibleEntries,
-  required Set<String> currentSelectedPaths,
-  required int? currentFocusedIndex,
-  required String? currentAnchorPath,
-  required int nextIndex,
-  required bool extendSelection,
-}) {
-  if (visibleEntries.isEmpty) {
-    return const DesktopSelectionUpdate(
-      selectedPaths: <String>{},
-      focusedIndex: null,
-      anchorPath: null,
-    );
-  }
-  final clamped = nextIndex.clamp(0, visibleEntries.length - 1);
-  if (extendSelection) {
-    var anchorIdx = currentAnchorPath != null
-        ? visibleEntries.indexWhere((e) => e.path == currentAnchorPath)
-        : -1;
-    if (anchorIdx < 0) {
-      anchorIdx = (currentFocusedIndex ?? clamped).clamp(
-        0,
-        visibleEntries.length - 1,
-      );
-    }
-    final start = anchorIdx < clamped ? anchorIdx : clamped;
-    final end = anchorIdx > clamped ? anchorIdx : clamped;
-    final nextSelected = <String>{
-      for (var i = start; i <= end; i++) visibleEntries[i].path,
-    };
-    return DesktopSelectionUpdate(
-      selectedPaths: nextSelected,
-      focusedIndex: clamped,
-      anchorPath: visibleEntries[anchorIdx].path,
-    );
-  }
-  final target = visibleEntries[clamped];
-  return DesktopSelectionUpdate(
-    selectedPaths: <String>{target.path},
-    focusedIndex: clamped,
-    anchorPath: target.path,
-  );
-}
+export 'desktop_selection_model.dart'
+    show
+        DesktopSelectionUpdate,
+        computeDesktopKeyboardNavigation,
+        kDesktopDoubleClickMs;
 
 /// Shared Desktop file viewport powering BOTH Primary Explorer and Secondary
-/// Split View panes:
-/// - Details table ([DesktopSortHeader] + `ListView.builder`) and Poster/Thumbnail
-///   `GridView.builder` with `Ctrl/Cmd + Wheel` live tile zoom
-/// - Unified Loading / Empty / Hidden-dotfiles / 2FA & Folder-Password error card
-///   / 200-item incremental pagination footer / blank-area context menu
-/// - Composite Listbox keyboard focus (`↑/↓`, `Shift+↑/↓`, `Home/End`, `Enter`,
-///   `Shift+F10` / `ContextMenu`) with WCAG AA focus outlines and exact auto-scroll
-/// - In-app native Flutter drag-and-drop (`Draggable` rows/cards, subfolder
-///   `DragTarget`, and full-pane `DragTarget` for left ↔ right transfers)
+/// Split View panes.
 class DesktopFileViewport extends ConsumerStatefulWidget {
   /// Creates a shared desktop file viewport.
   const DesktopFileViewport({
@@ -173,9 +100,7 @@ class DesktopFileViewport extends ConsumerStatefulWidget {
   /// Scroll controller shared with the owning tab/pane.
   final ScrollController scrollController;
 
-  /// Monotonically incremented by the owning shell whenever a cached tab
-  /// snapshot is restored so [DesktopFileViewport] skips its post-frame
-  /// scroll-to-top reset and preserves the tab's restored scroll offset.
+  /// Monotonically incremented when restoring cached tab scroll offset.
   final int scrollRestoreGeneration;
 
   /// Composite Listbox focus node (single Tab stop for the whole file surface).
@@ -280,20 +205,13 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
   _dragHoverFeedback =
       ValueNotifier<({Object owner, DesktopDropDecision decision})?>(null);
   bool _viewportFocused = false;
-  bool _surfaceDropHovering = false;
-  bool _surfaceDropIsMove = false;
-  bool _surfaceDropRejected = false;
-  int _surfaceDropCount = 0;
-  DesktopDragPayload? _surfaceTrackedPayload;
   double _lastViewportWidth = 0;
 
-  // Cross-pane-safe edge auto-scroll state (driven by DesktopDragSession).
   Ticker? _autoScrollTicker;
   Duration _lastAutoScrollElapsed = Duration.zero;
   bool _rehitScheduled = false;
   int _autoScrollLoadMoreRequestedCount = -1;
 
-  // Type-ahead quick-jump state (800ms sliding prefix window).
   String _typeAheadBuffer = '';
   Timer? _typeAheadTimer;
 
@@ -346,7 +264,6 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
     _autoScrollTicker = null;
     _typeAheadTimer?.cancel();
     _typeAheadTimer = null;
-    _stopSurfaceTracking();
     _dragHoverFeedback.dispose();
     super.dispose();
   }
@@ -370,8 +287,6 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
     if (box == null || !box.hasSize || !box.attached) return 0;
     final local = box.globalToLocal(globalPos);
     final size = box.size;
-    // Strictly require pointer inside THIS viewport's bounds so dragging near
-    // the edge of the opposite split pane never scrolls this viewport.
     if (local.dx < 0 ||
         local.dx > size.width ||
         local.dy < 0 ||
@@ -477,53 +392,6 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
       }
     } else {
       _stopAutoScroll();
-    }
-  }
-
-  void _startSurfaceTracking(DesktopDragPayload payload) {
-    if (_surfaceTrackedPayload == null) {
-      HardwareKeyboard.instance.addHandler(_onSurfaceHardwareKey);
-    }
-    _surfaceTrackedPayload = payload;
-  }
-
-  void _stopSurfaceTracking() {
-    final payload = _surfaceTrackedPayload;
-    if (payload != null) {
-      payload.clearHover(this);
-      HardwareKeyboard.instance.removeHandler(_onSurfaceHardwareKey);
-      _surfaceTrackedPayload = null;
-    }
-  }
-
-  bool _onSurfaceHardwareKey(KeyEvent event) {
-    final payload = _surfaceTrackedPayload;
-    if (payload == null || !mounted) return false;
-    _applySurfaceDecision(
-      payload,
-      _evaluateDropForDir(payload, widget.state.path),
-    );
-    return false;
-  }
-
-  void _applySurfaceDecision(
-    DesktopDragPayload payload,
-    DesktopDropDecision decision,
-  ) {
-    payload.reportHover(this, decision);
-    final nextRejected =
-        !decision.accepted && isHardDropRejection(decision.reason);
-    if (mounted &&
-        (_surfaceDropHovering != decision.accepted ||
-            _surfaceDropIsMove != decision.isMove ||
-            _surfaceDropRejected != nextRejected ||
-            _surfaceDropCount != payload.entries.length)) {
-      setState(() {
-        _surfaceDropHovering = decision.accepted;
-        _surfaceDropIsMove = decision.isMove;
-        _surfaceDropRejected = nextRejected;
-        _surfaceDropCount = payload.entries.length;
-      });
     }
   }
 
@@ -694,10 +562,8 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
-    if (ModalRoute.of(context)?.isCurrent == false) {
-      return KeyEventResult.ignored;
-    }
-    if (_isAnyTextFieldFocused()) {
+    if (ModalRoute.of(context)?.isCurrent == false ||
+        _isAnyTextFieldFocused()) {
       return KeyEventResult.ignored;
     }
 
@@ -709,7 +575,6 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
         HardwareKeyboard.instance.isMetaPressed;
     final isAlt = HardwareKeyboard.instance.isAltPressed;
 
-    // Escape clears active type-ahead prefix first without clearing selection.
     if (event is KeyDownEvent &&
         key == LogicalKeyboardKey.escape &&
         _typeAheadBuffer.isNotEmpty) {
@@ -717,7 +582,6 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
       return KeyEventResult.handled;
     }
 
-    // Context menu shortcut: Shift+F10 or dedicated ContextMenu key.
     if (event is KeyDownEvent &&
         ((key == LogicalKeyboardKey.f10 && isShift) ||
             key == LogicalKeyboardKey.contextMenu)) {
@@ -732,26 +596,10 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
       return KeyEventResult.handled;
     }
 
-    if (entries.isEmpty) {
-      return KeyEventResult.ignored;
-    }
+    if (entries.isEmpty) return KeyEventResult.ignored;
 
-    // ArrowDown / ArrowUp / Home / End composite listbox navigation.
     if (!isCtrlOrMeta && !isAlt && widget.onKeyboardMoveFocus != null) {
-      int? nextIdx;
-      if (key == LogicalKeyboardKey.arrowDown) {
-        nextIdx = widget.focusedIndex == null
-            ? 0
-            : (widget.focusedIndex! + 1).clamp(0, entries.length - 1);
-      } else if (key == LogicalKeyboardKey.arrowUp) {
-        nextIdx = widget.focusedIndex == null
-            ? entries.length - 1
-            : (widget.focusedIndex! - 1).clamp(0, entries.length - 1);
-      } else if (key == LogicalKeyboardKey.home) {
-        nextIdx = 0;
-      } else if (key == LogicalKeyboardKey.end) {
-        nextIdx = entries.length - 1;
-      }
+      final nextIdx = _resolveNavigationKeyIndex(key, entries.length);
       if (nextIdx != null) {
         widget.onKeyboardMoveFocus!(nextIdx, extendSelection: isShift);
         scrollIndexIntoView(nextIdx, touchFriendly: touchFriendly);
@@ -759,8 +607,6 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
       }
     }
 
-    // Enter activates focused entry only when the viewport listbox itself holds
-    // primary focus (never hijacking Enter from a focused trailing ⋮ button).
     if (event is KeyDownEvent &&
         widget.viewportFocusNode.hasPrimaryFocus &&
         (key == LogicalKeyboardKey.enter ||
@@ -779,61 +625,86 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
       }
     }
 
-    // Type-ahead quick jump (800ms sliding prefix window) when viewport holds
-    // primary focus and the pressed key does not collide with any File Manager shortcut.
     if (event is KeyDownEvent &&
         widget.viewportFocusNode.hasPrimaryFocus &&
         !isCtrlOrMeta &&
         !isAlt &&
         widget.onKeyboardMoveFocus != null) {
-      final ch = event.character;
-      if (ch != null && ch.isNotEmpty) {
-        final code = ch.codeUnitAt(0);
-        final printable = _typeAheadBuffer.isEmpty
-            ? (code > 0x20 && code != 0x7F)
-            : (code >= 0x20 && code != 0x7F);
-        if (printable) {
-          final shortcuts = ref.read(appSettingsProvider).shortcuts;
-          for (final id in kFileManagerShortcutIds) {
-            final spec = shortcuts[id] ?? defaultAppShortcuts[id];
-            if (ShortcutMatcher.matchesEvent(event, spec)) {
-              return KeyEventResult.ignored;
-            }
-          }
-          final lowerCh = ch.toLowerCase();
-          final candidate = _typeAheadBuffer + lowerCh;
-          var matchedIdx = entries.indexWhere(
-            (e) => e.name.toLowerCase().startsWith(candidate),
-          );
-          var nextBuffer = candidate;
-          if (matchedIdx < 0 &&
-              _typeAheadBuffer.isNotEmpty &&
-              _isRepeatedUnit(candidate, lowerCh)) {
-            final start = ((widget.focusedIndex ?? -1) + 1) % entries.length;
-            for (var offset = 0; offset < entries.length; offset += 1) {
-              final idx = (start + offset) % entries.length;
-              if (entries[idx].name.toLowerCase().startsWith(lowerCh)) {
-                matchedIdx = idx;
-                break;
-              }
-            }
-            nextBuffer = lowerCh;
-          }
-          if (matchedIdx >= 0) {
-            widget.onKeyboardMoveFocus!(matchedIdx, extendSelection: false);
-            scrollIndexIntoView(matchedIdx, touchFriendly: touchFriendly);
-          }
-          _typeAheadTimer?.cancel();
-          _typeAheadTimer = Timer(const Duration(milliseconds: 800), () {
-            if (mounted) _resetTypeAhead();
-          });
-          setState(() => _typeAheadBuffer = nextBuffer);
-          return KeyEventResult.handled;
-        }
-      }
+      return _handleTypeAheadKey(
+        event,
+        entries: entries,
+        touchFriendly: touchFriendly,
+      );
     }
 
     return KeyEventResult.ignored;
+  }
+
+  int? _resolveNavigationKeyIndex(LogicalKeyboardKey key, int count) {
+    if (key == LogicalKeyboardKey.arrowDown) {
+      return widget.focusedIndex == null
+          ? 0
+          : (widget.focusedIndex! + 1).clamp(0, count - 1);
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      return widget.focusedIndex == null
+          ? count - 1
+          : (widget.focusedIndex! - 1).clamp(0, count - 1);
+    }
+    if (key == LogicalKeyboardKey.home) return 0;
+    if (key == LogicalKeyboardKey.end) return count - 1;
+    return null;
+  }
+
+  KeyEventResult _handleTypeAheadKey(
+    KeyDownEvent event, {
+    required List<FileEntry> entries,
+    required bool touchFriendly,
+  }) {
+    final ch = event.character;
+    if (ch == null || ch.isEmpty) return KeyEventResult.ignored;
+    final code = ch.codeUnitAt(0);
+    final printable = _typeAheadBuffer.isEmpty
+        ? (code > 0x20 && code != 0x7F)
+        : (code >= 0x20 && code != 0x7F);
+    if (!printable) return KeyEventResult.ignored;
+
+    final shortcuts = ref.read(appSettingsProvider).shortcuts;
+    for (final id in kFileManagerShortcutIds) {
+      final spec = shortcuts[id] ?? defaultAppShortcuts[id];
+      if (ShortcutMatcher.matchesEvent(event, spec)) {
+        return KeyEventResult.ignored;
+      }
+    }
+    final lowerCh = ch.toLowerCase();
+    final candidate = _typeAheadBuffer + lowerCh;
+    var matchedIdx = entries.indexWhere(
+      (e) => e.name.toLowerCase().startsWith(candidate),
+    );
+    var nextBuffer = candidate;
+    if (matchedIdx < 0 &&
+        _typeAheadBuffer.isNotEmpty &&
+        _isRepeatedUnit(candidate, lowerCh)) {
+      final start = ((widget.focusedIndex ?? -1) + 1) % entries.length;
+      for (var offset = 0; offset < entries.length; offset += 1) {
+        final idx = (start + offset) % entries.length;
+        if (entries[idx].name.toLowerCase().startsWith(lowerCh)) {
+          matchedIdx = idx;
+          break;
+        }
+      }
+      nextBuffer = lowerCh;
+    }
+    if (matchedIdx >= 0) {
+      widget.onKeyboardMoveFocus!(matchedIdx, extendSelection: false);
+      scrollIndexIntoView(matchedIdx, touchFriendly: touchFriendly);
+    }
+    _typeAheadTimer?.cancel();
+    _typeAheadTimer = Timer(const Duration(milliseconds: 800), () {
+      if (mounted) _resetTypeAhead();
+    });
+    setState(() => _typeAheadBuffer = nextBuffer);
+    return KeyEventResult.handled;
   }
 
   static bool _isRepeatedUnit(String value, String unit) {
@@ -844,6 +715,25 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
       if (!value.startsWith(unit, i)) return false;
     }
     return true;
+  }
+
+  ({double sizeW, double modW}) _computeColumnWidths(double maxWidth) {
+    if (widget.sizeColWidth != null && widget.modifiedColWidth != null) {
+      final maxExtra = (maxWidth - 220).clamp(160.0, 520.0);
+      var sizeW = widget.sizeColWidth!;
+      var modW = widget.modifiedColWidth!;
+      if (sizeW + modW > maxExtra) {
+        final ratio = maxExtra / (sizeW + modW);
+        sizeW = (sizeW * ratio).clamp(64.0, 220.0);
+        modW = (modW * ratio).clamp(96.0, 280.0);
+      }
+      return (sizeW: sizeW, modW: modW);
+    }
+    final maxExtra = (maxWidth - 200).clamp(140.0, 320.0);
+    return (
+      sizeW: (maxExtra * 0.42).clamp(64.0, 112.0),
+      modW: (maxExtra * 0.58).clamp(96.0, 168.0),
+    );
   }
 
   @override
@@ -860,51 +750,7 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
     if (widget.showInlineErrorState &&
         (state.error != null || state.errorMessage != null) &&
         !state.hasLoaded) {
-      final formatted = formatCoreError(
-        state.error ?? state.errorMessage!,
-        strings,
-      );
-      return Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                formatted,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.center,
-                children: [
-                  if (state.requires2fa && widget.onVerify2fa != null)
-                    FilledButton.icon(
-                      onPressed: widget.onVerify2fa,
-                      icon: const Icon(Icons.verified_user_outlined, size: 16),
-                      label: Text(strings.verifyTwoFactorAction),
-                    ),
-                  if (state.requiresPassword && widget.onUnlockPassword != null)
-                    FilledButton.icon(
-                      onPressed: widget.onUnlockPassword,
-                      icon: const Icon(Icons.lock_open_rounded, size: 16),
-                      label: Text(strings.unlock),
-                    ),
-                  if (widget.onRetry != null)
-                    OutlinedButton.icon(
-                      onPressed: widget.onRetry,
-                      icon: const Icon(Icons.refresh_rounded, size: 16),
-                      label: Text(strings.retry),
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      );
+      return _buildInlineErrorState(theme, scheme, strings, state);
     }
 
     final isTouchPrimary = PlatformCapabilities.resolve(
@@ -934,24 +780,7 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
       child: LayoutBuilder(
         builder: (context, constraints) {
           _lastViewportWidth = constraints.maxWidth;
-          late final double effSizeW;
-          late final double effModW;
-          if (widget.sizeColWidth != null && widget.modifiedColWidth != null) {
-            final maxExtra = (constraints.maxWidth - 220).clamp(160.0, 520.0);
-            var sizeW = widget.sizeColWidth!;
-            var modW = widget.modifiedColWidth!;
-            if (sizeW + modW > maxExtra) {
-              final ratio = maxExtra / (sizeW + modW);
-              sizeW = (sizeW * ratio).clamp(64.0, 220.0);
-              modW = (modW * ratio).clamp(96.0, 280.0);
-            }
-            effSizeW = sizeW;
-            effModW = modW;
-          } else {
-            final maxExtra = (constraints.maxWidth - 200).clamp(140.0, 320.0);
-            effSizeW = (maxExtra * 0.42).clamp(64.0, 112.0);
-            effModW = (maxExtra * 0.58).clamp(96.0, 168.0);
-          }
+          final cols = _computeColumnWidths(constraints.maxWidth);
 
           Widget surfaceBody = GestureDetector(
             key: _surfaceKey,
@@ -971,8 +800,8 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
             child: _buildEntriesSurface(
               context,
               strings: strings,
-              sizeColWidth: effSizeW,
-              modifiedColWidth: effModW,
+              sizeColWidth: cols.sizeW,
+              modifiedColWidth: cols.modW,
               touchFriendly: isTouchPrimary,
               srcCanMove: srcPerms.canMove,
             ),
@@ -981,18 +810,18 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
           if (widget.enableDragDrop &&
               widget.serverId != null &&
               widget.onAcceptDrop != null) {
-            surfaceBody = _wrapViewportDropTarget(
-              context,
+            surfaceBody = DesktopViewportSurfaceDropTarget(
+              targetPath: widget.state.path,
               strings: strings,
+              evaluateDrop: (payload) =>
+                  _evaluateDropForDir(payload, widget.state.path),
+              onAcceptDrop: widget.onAcceptDrop!,
               child: surfaceBody,
             );
           }
 
           final showTopLoadingBar =
               state.isLoading && state.hasLoaded && state.entries.isNotEmpty;
-          // Keep a stable Stack around `surfaceBody` so toggling the 2px top
-          // loading bar or type-ahead badge never unmounts ListView/GridView
-          // or resets scroll offset / keyboard focus.
           surfaceBody = Stack(
             fit: StackFit.expand,
             children: [
@@ -1007,42 +836,7 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
                   ),
                 ),
               if (_typeAheadBuffer.isNotEmpty)
-                Positioned(
-                  right: 16,
-                  bottom: 16,
-                  child: IgnorePointer(
-                    child: AppTheme.frostedPanel(
-                      context,
-                      borderRadius: AppTheme.radiusMd,
-                      blurSigma: 14,
-                      elevated: true,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.keyboard_rounded,
-                              size: 14,
-                              color: scheme.primary,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              _typeAheadBuffer,
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: scheme.onSurface,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+                _buildTypeAheadBadge(context, theme, scheme),
             ],
           );
 
@@ -1052,8 +846,8 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
                 DesktopSortHeader(
                   field: state.sortField,
                   ascending: state.ascending,
-                  sizeWidth: effSizeW,
-                  modifiedWidth: effModW,
+                  sizeWidth: cols.sizeW,
+                  modifiedWidth: cols.modW,
                   onSort: widget.onSort,
                   onResizeSize: widget.onResizeSize,
                   onResizeModified: widget.onResizeModified,
@@ -1069,162 +863,92 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
     );
   }
 
-  Widget _wrapViewportDropTarget(
-    BuildContext context, {
-    required AppLocalizations strings,
-    required Widget child,
-  }) {
-    final scheme = Theme.of(context).colorScheme;
-    final dstLabel = widget.state.path == '/'
-        ? strings.home
-        : widget.state.path.split('/').where((s) => s.isNotEmpty).lastOrNull ??
-              widget.state.path;
-    return DragTarget<DesktopDragPayload>(
-      onWillAcceptWithDetails: (details) {
-        final decision = _evaluateDropForDir(details.data, widget.state.path);
-        final track =
-            decision.accepted ||
-            decision.canAcceptWithCopyModifier ||
-            isHardDropRejection(decision.reason);
-        if (track) {
-          _startSurfaceTracking(details.data);
-          _applySurfaceDecision(details.data, decision);
-        }
-        return track;
-      },
-      onMove: (details) {
-        if (_surfaceTrackedPayload == null) return;
-        _applySurfaceDecision(
-          details.data,
-          _evaluateDropForDir(details.data, widget.state.path),
-        );
-      },
-      onLeave: (_) {
-        _stopSurfaceTracking();
-        if ((_surfaceDropHovering || _surfaceDropRejected) && mounted) {
-          setState(() {
-            _surfaceDropHovering = false;
-            _surfaceDropRejected = false;
-          });
-        }
-      },
-      onAcceptWithDetails: (details) {
-        _stopSurfaceTracking();
-        if ((_surfaceDropHovering || _surfaceDropRejected) && mounted) {
-          setState(() {
-            _surfaceDropHovering = false;
-            _surfaceDropRejected = false;
-          });
-        }
-        final decision = _evaluateDropForDir(details.data, widget.state.path);
-        if (!decision.accepted) return;
-        unawaited(
-          widget.onAcceptDrop!(
-            details.data,
-            widget.state.path,
-            decision.isMove,
-          ),
-        );
-      },
-      builder: (context, _, _) {
-        if (!_surfaceDropHovering && !_surfaceDropRejected) return child;
-        if (_surfaceDropRejected) {
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              child,
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: scheme.error.withValues(alpha: 0.05),
-                      border: Border.all(
-                        color: scheme.error.withValues(alpha: 0.65),
-                        width: 2,
-                      ),
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          );
-        }
-        final accent = _surfaceDropIsMove ? scheme.primary : scheme.secondary;
-        final onAccent = _surfaceDropIsMove
-            ? scheme.onPrimary
-            : scheme.onSecondary;
-        final bannerText = _surfaceDropIsMove
-            ? strings.dragMoveItemsTo(_surfaceDropCount, dstLabel)
-            : strings.dragCopyItemsTo(_surfaceDropCount, dstLabel);
-        return Stack(
-          fit: StackFit.expand,
+  Widget _buildInlineErrorState(
+    ThemeData theme,
+    ColorScheme scheme,
+    AppLocalizations strings,
+    BrowserState state,
+  ) {
+    final formatted = formatCoreError(
+      state.error ?? state.errorMessage!,
+      strings,
+    );
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            child,
-            Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.06),
-                    border: Border.all(
-                      color: accent.withValues(alpha: 0.72),
-                      width: 2,
-                    ),
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                  ),
-                ),
-              ),
+            Text(
+              formatted,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
             ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 14,
-              child: IgnorePointer(
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 7,
-                    ),
-                    decoration: BoxDecoration(
-                      color: accent,
-                      borderRadius: BorderRadius.circular(999),
-                      boxShadow: <BoxShadow>[
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.22),
-                          blurRadius: 12,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _surfaceDropIsMove
-                              ? Icons.drive_file_move_outlined
-                              : Icons.copy_rounded,
-                          size: 15,
-                          color: onAccent,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          bannerText,
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(
-                                color: onAccent,
-                                fontWeight: FontWeight.w700,
-                              ),
-                        ),
-                      ],
-                    ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                if (state.requires2fa && widget.onVerify2fa != null)
+                  FilledButton.icon(
+                    onPressed: widget.onVerify2fa,
+                    icon: const Icon(Icons.verified_user_outlined, size: 16),
+                    label: Text(strings.verifyTwoFactorAction),
                   ),
-                ),
-              ),
+                if (state.requiresPassword && widget.onUnlockPassword != null)
+                  FilledButton.icon(
+                    onPressed: widget.onUnlockPassword,
+                    icon: const Icon(Icons.lock_open_rounded, size: 16),
+                    label: Text(strings.unlock),
+                  ),
+                if (widget.onRetry != null)
+                  OutlinedButton.icon(
+                    onPressed: widget.onRetry,
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: Text(strings.retry),
+                  ),
+              ],
             ),
           ],
-        );
-      },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTypeAheadBadge(
+    BuildContext context,
+    ThemeData theme,
+    ColorScheme scheme,
+  ) {
+    return Positioned(
+      right: 16,
+      bottom: 16,
+      child: IgnorePointer(
+        child: AppTheme.frostedPanel(
+          context,
+          borderRadius: AppTheme.radiusMd,
+          blurSigma: 14,
+          elevated: true,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.keyboard_rounded, size: 14, color: scheme.primary),
+                const SizedBox(width: 6),
+                Text(
+                  _typeAheadBuffer,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1275,22 +999,55 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
       );
     }
 
+    Widget wrapItem(BuildContext ctx, FileEntry entry, Widget child) =>
+        _wrapItemWithDragAndDrop(
+          ctx,
+          entry: entry,
+          strings: strings,
+          touchFriendly: touchFriendly,
+          srcCanMove: srcCanMove,
+          child: child,
+        );
+
     return widget.viewMode == DesktopViewMode.details
-        ? _buildDetailsList(
-            context,
-            visible,
+        ? DesktopDetailsTable(
+            entries: visible,
             strings: strings,
+            scrollController: widget.scrollController,
+            viewportFocusNode: widget.viewportFocusNode,
+            viewportFocused: _viewportFocused,
+            selectedPaths: widget.selectedPaths,
+            focusedIndex: widget.focusedIndex,
             sizeColWidth: sizeColWidth,
             modifiedColWidth: modifiedColWidth,
             touchFriendly: touchFriendly,
-            srcCanMove: srcCanMove,
+            showLoadMore: widget.showLoadMore,
+            isLoadingMore: widget.state.isLoadingMore,
+            onLoadMore: widget.onLoadMore,
+            onItemTap: widget.onItemTap,
+            onItemActivate: widget.onItemActivate,
+            onItemContextMenu: widget.onItemContextMenu,
+            onItemMiddleClick: widget.onItemMiddleClick,
+            wrapItem: wrapItem,
           )
-        : _buildThumbnailGrid(
-            context,
-            visible,
+        : DesktopGridView(
+            entries: visible,
             strings: strings,
-            touchFriendly: touchFriendly,
-            srcCanMove: srcCanMove,
+            serverId: widget.serverId,
+            scrollController: widget.scrollController,
+            viewportFocusNode: widget.viewportFocusNode,
+            viewportFocused: _viewportFocused,
+            selectedPaths: widget.selectedPaths,
+            focusedIndex: widget.focusedIndex,
+            gridTileExtent: widget.gridTileExtent,
+            onGridTileExtentChanged: widget.onGridTileExtentChanged,
+            showLoadMore: widget.showLoadMore,
+            isLoadingMore: widget.state.isLoadingMore,
+            onLoadMore: widget.onLoadMore,
+            onItemTap: widget.onItemTap,
+            onItemContextMenu: widget.onItemContextMenu,
+            onItemMiddleClick: widget.onItemMiddleClick,
+            wrapItem: wrapItem,
           );
   }
 
@@ -1302,7 +1059,7 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
     required bool srcCanMove,
     required Widget child,
   }) {
-    Widget result = _TrackedViewportItem(
+    Widget result = TrackedViewportItem(
       entryPath: entry.path,
       registry: _itemContexts,
       child: child,
@@ -1317,8 +1074,6 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
       data: payload,
       touchPrimary: touchFriendly,
       dragAnchorStrategy: pointerDragAnchorStrategy,
-      // Keep hit-testing locked strictly to the real pointer location while
-      // visually offsetting the floating pill out of the cursor's way.
       feedbackOffset: Offset.zero,
       onDragStarted: () => _dragHoverFeedback.value = null,
       onDragEnd: (_) => _dragHoverFeedback.value = null,
@@ -1335,7 +1090,7 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
     );
 
     if (entry.isDir && widget.onAcceptDrop != null) {
-      result = _DesktopFolderDropTarget(
+      result = DesktopFolderDropTarget(
         folderEntry: entry,
         serverId: widget.serverId!,
         strings: strings,
@@ -1354,553 +1109,5 @@ class DesktopFileViewportState extends ConsumerState<DesktopFileViewport>
     }
 
     return result;
-  }
-
-  Widget _buildDetailsList(
-    BuildContext context,
-    List<FileEntry> entries, {
-    required AppLocalizations strings,
-    required double sizeColWidth,
-    required double modifiedColWidth,
-    required bool touchFriendly,
-    required bool srcCanMove,
-  }) {
-    final rowExtent = (touchFriendly ? 50.0 : AppTheme.desktopRowHeight) + 4.0;
-    return NotificationListener<ScrollNotification>(
-      onNotification: (notification) {
-        if (widget.showLoadMore &&
-            !widget.state.isLoadingMore &&
-            notification.metrics.extentAfter < 500) {
-          widget.onLoadMore();
-        }
-        return false;
-      },
-      child: Scrollbar(
-        controller: widget.scrollController,
-        interactive: true,
-        child: ListView.builder(
-          controller: widget.scrollController,
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          itemExtent: rowExtent,
-          itemCount: entries.length + (widget.showLoadMore ? 1 : 0),
-          itemBuilder: (context, index) {
-            if (index >= entries.length) {
-              return DesktopLoadMoreRow(
-                isLoading: widget.state.isLoadingMore,
-                onLoadMore: widget.onLoadMore,
-              );
-            }
-            final entry = entries[index];
-            final isSelected = widget.selectedPaths.contains(entry.path);
-            final isFocused = _viewportFocused && widget.focusedIndex == index;
-            final tile = DesktopMiddleClickDetector(
-              onMiddleClick: entry.isDir && widget.onItemMiddleClick != null
-                  ? () => widget.onItemMiddleClick!(entry)
-                  : null,
-              child: GestureDetector(
-                onSecondaryTapDown: (details) {
-                  if (DesktopDragCancelGuard.isSecondaryTapSuppressed) return;
-                  if (!widget.viewportFocusNode.hasPrimaryFocus) {
-                    widget.viewportFocusNode.requestFocus();
-                  }
-                  widget.onItemContextMenu(details.globalPosition, entry);
-                },
-                child: FileListTile(
-                  entry: entry,
-                  strings: strings,
-                  tabular: true,
-                  touchFriendly: touchFriendly,
-                  sizeColumnWidth: sizeColWidth,
-                  modifiedColumnWidth: modifiedColWidth,
-                  selected: isSelected,
-                  focused: isFocused,
-                  canRequestFocus: false,
-                  onTap: () {
-                    if (!widget.viewportFocusNode.hasPrimaryFocus) {
-                      widget.viewportFocusNode.requestFocus();
-                    }
-                    widget.onItemTap(index, entry);
-                  },
-                  onActivate: () => widget.onItemActivate(entry),
-                  onMorePressed: (pos) => widget.onItemContextMenu(pos, entry),
-                ),
-              ),
-            );
-            return _wrapItemWithDragAndDrop(
-              context,
-              entry: entry,
-              strings: strings,
-              touchFriendly: touchFriendly,
-              srcCanMove: srcCanMove,
-              child: tile,
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  Widget _buildThumbnailGrid(
-    BuildContext context,
-    List<FileEntry> entries, {
-    required AppLocalizations strings,
-    required bool touchFriendly,
-    required bool srcCanMove,
-  }) {
-    return NotificationListener<ScrollNotification>(
-      onNotification: (notification) {
-        if (widget.showLoadMore &&
-            !widget.state.isLoadingMore &&
-            notification.metrics.extentAfter < 600) {
-          widget.onLoadMore();
-        }
-        return false;
-      },
-      child: Listener(
-        onPointerSignal: (signal) {
-          if (signal is PointerScrollEvent) {
-            final keys = HardwareKeyboard.instance.logicalKeysPressed;
-            final ctrlOrMeta =
-                keys.contains(LogicalKeyboardKey.controlLeft) ||
-                keys.contains(LogicalKeyboardKey.controlRight) ||
-                keys.contains(LogicalKeyboardKey.metaLeft) ||
-                keys.contains(LogicalKeyboardKey.metaRight);
-            if (ctrlOrMeta) {
-              widget.onGridTileExtentChanged(
-                (widget.gridTileExtent - signal.scrollDelta.dy * 0.25).clamp(
-                  128.0,
-                  260.0,
-                ),
-              );
-            }
-          }
-        },
-        child: Scrollbar(
-          controller: widget.scrollController,
-          interactive: true,
-          child: GridView.builder(
-            controller: widget.scrollController,
-            padding: const EdgeInsets.all(14),
-            gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: widget.gridTileExtent,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              // 0.72 matches 2:3 vertical movie/anime posters + 2-line caption.
-              childAspectRatio: 0.72,
-            ),
-            itemCount: entries.length + (widget.showLoadMore ? 1 : 0),
-            itemBuilder: (context, index) {
-              if (index >= entries.length) {
-                return Center(
-                  child: widget.state.isLoadingMore
-                      ? const CircularProgressIndicator(strokeWidth: 2)
-                      : OutlinedButton.icon(
-                          onPressed: widget.onLoadMore,
-                          icon: const Icon(Icons.expand_more_rounded, size: 18),
-                          label: Text(strings.loadMore),
-                        ),
-                );
-              }
-              final entry = entries[index];
-              final isSelected = widget.selectedPaths.contains(entry.path);
-              final isFocused =
-                  _viewportFocused && widget.focusedIndex == index;
-              final card = RepaintBoundary(
-                child: DesktopMiddleClickDetector(
-                  onMiddleClick: entry.isDir && widget.onItemMiddleClick != null
-                      ? () => widget.onItemMiddleClick!(entry)
-                      : null,
-                  child: DesktopGridFileCard(
-                    entry: entry,
-                    serverId: widget.serverId,
-                    selected: isSelected,
-                    focused: isFocused,
-                    canRequestFocus: false,
-                    onTap: () {
-                      if (!widget.viewportFocusNode.hasPrimaryFocus) {
-                        widget.viewportFocusNode.requestFocus();
-                      }
-                      widget.onItemTap(index, entry);
-                    },
-                    onSecondaryTapDown: (details) {
-                      if (DesktopDragCancelGuard.isSecondaryTapSuppressed) {
-                        return;
-                      }
-                      if (!widget.viewportFocusNode.hasPrimaryFocus) {
-                        widget.viewportFocusNode.requestFocus();
-                      }
-                      widget.onItemContextMenu(details.globalPosition, entry);
-                    },
-                  ),
-                ),
-              );
-              return _wrapItemWithDragAndDrop(
-                context,
-                entry: entry,
-                strings: strings,
-                touchFriendly: touchFriendly,
-                srcCanMove: srcCanMove,
-                child: card,
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TrackedViewportItem extends StatefulWidget {
-  const _TrackedViewportItem({
-    required this.entryPath,
-    required this.registry,
-    required this.child,
-  });
-
-  final String entryPath;
-  final Map<String, BuildContext> registry;
-  final Widget child;
-
-  @override
-  State<_TrackedViewportItem> createState() => _TrackedViewportItemState();
-}
-
-class _TrackedViewportItemState extends State<_TrackedViewportItem> {
-  @override
-  void initState() {
-    super.initState();
-    widget.registry[widget.entryPath] = context;
-  }
-
-  @override
-  void didUpdateWidget(covariant _TrackedViewportItem oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.entryPath != widget.entryPath) {
-      if (identical(widget.registry[oldWidget.entryPath], context)) {
-        widget.registry.remove(oldWidget.entryPath);
-      }
-      widget.registry[widget.entryPath] = context;
-    }
-  }
-
-  @override
-  void dispose() {
-    if (identical(widget.registry[widget.entryPath], context)) {
-      widget.registry.remove(widget.entryPath);
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
-}
-
-class _DesktopFolderDropTarget extends ConsumerStatefulWidget {
-  const _DesktopFolderDropTarget({
-    required this.folderEntry,
-    required this.serverId,
-    required this.strings,
-    required this.compactCard,
-    required this.evaluateDrop,
-    required this.onAcceptDrop,
-    required this.child,
-  });
-
-  final FileEntry folderEntry;
-  final String serverId;
-  final AppLocalizations strings;
-  final bool compactCard;
-  final DesktopDropDecision Function(
-    DesktopDragPayload payload,
-    AccountPermissions? dstPerms, {
-    bool? copyModifierPressed,
-  })
-  evaluateDrop;
-  final void Function(DesktopDragPayload payload, bool isMove) onAcceptDrop;
-  final Widget child;
-
-  @override
-  ConsumerState<_DesktopFolderDropTarget> createState() =>
-      _DesktopFolderDropTargetState();
-}
-
-class _DesktopFolderDropTargetState
-    extends ConsumerState<_DesktopFolderDropTarget> {
-  bool _hovering = false;
-  bool _hoverMove = true;
-  bool _hoverRejected = false;
-  bool _watchLocalPermsDuringDrag = false;
-  DesktopDragPayload? _trackedPayload;
-
-  @override
-  void initState() {
-    super.initState();
-    DesktopDragSession.isActive.addListener(_onDragSessionChanged);
-  }
-
-  @override
-  void dispose() {
-    DesktopDragSession.isActive.removeListener(_onDragSessionChanged);
-    _stopTracking();
-    super.dispose();
-  }
-
-  void _onDragSessionChanged() {
-    if (!mounted) return;
-    if (!DesktopDragSession.isActive.value &&
-        (_watchLocalPermsDuringDrag ||
-            _hovering ||
-            _hoverRejected ||
-            _trackedPayload != null)) {
-      _stopTracking();
-      setState(() {
-        _watchLocalPermsDuringDrag = false;
-        _hovering = false;
-        _hoverRejected = false;
-      });
-    }
-  }
-
-  void _startTracking(DesktopDragPayload payload) {
-    final wasNull = _trackedPayload == null;
-    if (wasNull) {
-      HardwareKeyboard.instance.addHandler(_onHardwareKey);
-    }
-    _trackedPayload = payload;
-    if (widget.serverId == kLocalServerId &&
-        !_watchLocalPermsDuringDrag &&
-        mounted) {
-      // Trigger lazy watch of local subfolder permissions and retain it for
-      // the remainder of the active drag session so re-entering never evicts it.
-      setState(() => _watchLocalPermsDuringDrag = true);
-    }
-  }
-
-  void _stopTracking() {
-    final payload = _trackedPayload;
-    if (payload != null) {
-      payload.clearHover(this);
-      HardwareKeyboard.instance.removeHandler(_onHardwareKey);
-      _trackedPayload = null;
-    }
-  }
-
-  bool _onHardwareKey(KeyEvent event) {
-    final payload = _trackedPayload;
-    if (payload == null || !mounted) return false;
-    _applyDecision(
-      payload,
-      widget.evaluateDrop(payload, _resolveFolderPerms()),
-    );
-    return false;
-  }
-
-  void _applyDecision(
-    DesktopDragPayload payload,
-    DesktopDropDecision decision,
-  ) {
-    payload.reportHover(this, decision);
-    final nextRejected =
-        !decision.accepted && isHardDropRejection(decision.reason);
-    if (mounted &&
-        (_hovering != decision.accepted ||
-            _hoverMove != decision.isMove ||
-            _hoverRejected != nextRejected)) {
-      setState(() {
-        _hovering = decision.accepted;
-        _hoverMove = decision.isMove;
-        _hoverRejected = nextRejected;
-      });
-    }
-  }
-
-  AccountPermissions? _resolveFolderPerms() {
-    if (widget.serverId != kLocalServerId) {
-      return ref.read(serverPermissionsProvider(widget.serverId)).value;
-    }
-    return ref
-        .read(
-          pathPermissionsProvider((
-            serverId: kLocalServerId,
-            path: widget.folderEntry.path,
-          )),
-        )
-        .value;
-  }
-
-  Future<void> _acceptAfterResolvingLocalPerms(
-    DesktopDragPayload payload, {
-    required bool copyModifierPressed,
-  }) async {
-    final key = (serverId: kLocalServerId, path: widget.folderEntry.path);
-    AccountPermissions resolved;
-    try {
-      resolved = await ref.read(pathPermissionsProvider(key).future);
-    } catch (_) {
-      resolved = loadingReadOnlyPermissions;
-    }
-    if (!mounted) return;
-    final decision = widget.evaluateDrop(
-      payload,
-      resolved,
-      copyModifierPressed: copyModifierPressed,
-    );
-    if (!decision.accepted) return;
-    widget.onAcceptDrop(payload, decision.isMove);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if ((_trackedPayload != null || _watchLocalPermsDuringDrag) &&
-        widget.serverId == kLocalServerId) {
-      final key = (serverId: kLocalServerId, path: widget.folderEntry.path);
-      ref.watch(pathPermissionsProvider(key));
-      ref.listen<AsyncValue<AccountPermissions>>(pathPermissionsProvider(key), (
-        _,
-        next,
-      ) {
-        final payload = _trackedPayload;
-        if (payload != null && mounted && next.hasValue) {
-          _applyDecision(payload, widget.evaluateDrop(payload, next.value));
-        }
-      });
-    }
-    final scheme = Theme.of(context).colorScheme;
-    return DragTarget<DesktopDragPayload>(
-      onWillAcceptWithDetails: (details) {
-        final decision = widget.evaluateDrop(
-          details.data,
-          _resolveFolderPerms(),
-        );
-        // Occlude outer viewport DragTarget on hard rejections (readonly /
-        // self / descendant / offline) so dropping never falls through to parent.
-        final track =
-            decision.accepted ||
-            decision.canAcceptWithCopyModifier ||
-            isHardDropRejection(decision.reason);
-        if (track) {
-          _startTracking(details.data);
-          _applyDecision(details.data, decision);
-        }
-        return track;
-      },
-      onMove: (details) {
-        if (_trackedPayload == null) return;
-        _applyDecision(
-          details.data,
-          widget.evaluateDrop(details.data, _resolveFolderPerms()),
-        );
-      },
-      onLeave: (_) {
-        _stopTracking();
-        if ((_hovering || _hoverRejected) && mounted) {
-          setState(() {
-            _hovering = false;
-            _hoverRejected = false;
-          });
-        }
-      },
-      onAcceptWithDetails: (details) {
-        _stopTracking();
-        if ((_hovering || _hoverRejected) && mounted) {
-          setState(() {
-            _hovering = false;
-            _hoverRejected = false;
-          });
-        }
-        final cachedPerms = _resolveFolderPerms();
-        if (widget.serverId == kLocalServerId && cachedPerms == null) {
-          final copyPressed = isDesktopCopyModifierPressed(
-            platform: Theme.of(context).platform,
-          );
-          unawaited(
-            _acceptAfterResolvingLocalPerms(
-              details.data,
-              copyModifierPressed: copyPressed,
-            ),
-          );
-          return;
-        }
-        final decision = widget.evaluateDrop(details.data, cachedPerms);
-        if (!decision.accepted) return;
-        widget.onAcceptDrop(details.data, decision.isMove);
-      },
-      builder: (context, _, _) {
-        if (!_hovering && !_hoverRejected) return widget.child;
-        if (_hoverRejected) {
-          return Stack(
-            fit: StackFit.passthrough,
-            children: [
-              widget.child,
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: scheme.error.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                      border: Border.all(
-                        color: scheme.error.withValues(alpha: 0.78),
-                        width: 1.8,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          );
-        }
-        final accent = _hoverMove ? scheme.primary : scheme.secondary;
-        final onAccent = _hoverMove ? scheme.onPrimary : scheme.onSecondary;
-        final hint = _hoverMove
-            ? widget.strings.dragMoveSingleTo(widget.folderEntry.name)
-            : widget.strings.dragCopySingleTo(widget.folderEntry.name);
-        return Stack(
-          fit: StackFit.passthrough,
-          children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                border: Border.all(color: accent, width: 2),
-              ),
-              child: widget.child,
-            ),
-            Positioned(
-              left: 6,
-              right: widget.compactCard ? 6 : 44,
-              top: 0,
-              bottom: 0,
-              child: IgnorePointer(
-                child: Align(
-                  alignment: widget.compactCard
-                      ? Alignment.center
-                      : Alignment.centerRight,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: accent,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      hint,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: onAccent,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 11,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
   }
 }

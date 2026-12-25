@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/theme/orbis_palettes.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/src/rust/models.dart';
@@ -199,8 +200,8 @@ class DesktopInspectorPane extends ConsumerWidget {
                           size: 16,
                           color: isFavorite
                               ? (theme.brightness == Brightness.dark
-                                    ? const Color(0xFFE5A42B)
-                                    : const Color(0xFFB45309))
+                                    ? OrbisPalettes.warningDark
+                                    : OrbisPalettes.warningLight)
                               : null,
                         ),
                         label: Text(

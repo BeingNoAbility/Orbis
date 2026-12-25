@@ -4,54 +4,36 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/form_factor.dart';
-import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/platform/platform_capabilities.dart';
 import 'package:orbis/core/platform/shortcut_matcher.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
-import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/local_openlist_provider.dart';
-import 'package:orbis/core/providers/offline_download_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dart';
-import 'package:orbis/features/browser/shells/desktop/desktop_context_menus.dart';
-import 'package:orbis/features/browser/shells/desktop/desktop_drag_drop.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_file_undo.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_file_viewport.dart';
-import 'package:orbis/features/browser/shells/desktop/desktop_hub_views.dart';
-import 'package:orbis/features/browser/shells/desktop/desktop_inspector_pane.dart';
-import 'package:orbis/features/browser/shells/desktop/desktop_sidebar.dart';
-import 'package:orbis/features/browser/shells/desktop/desktop_split_pane.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_pane_action_coordinator.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_shell_content.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_shell_menus.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_shell_panels.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_shell_toolbar.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_tab_controller.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
-import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
 import 'package:orbis/features/browser/widgets/orbis_dialogs.dart';
-import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
-import 'package:orbis/features/browser/widgets/orbis_share_dialog.dart';
-import 'package:orbis/features/servers/server_form_dialog.dart';
-import 'package:orbis/features/transfers/offline_download_dialog.dart';
 import 'package:orbis/features/transfers/transfers_panel.dart';
-import 'package:orbis/src/rust/models.dart';
 import 'package:orbis/l10n/app_localizations.dart';
+import 'package:orbis/src/rust/models.dart';
 
-/// Wide-window 2B Modern Frosted / Fluent Mica Explorer shell:
-/// - Ambient Mica gradient canvas with floating frosted-glass panels
-/// - Single-pass BackdropFilter ONLY on outer panes (never inside scrolling items)
-/// - Isolated multi-tab state (path, loaded pages/sort snapshot, selection,
-///   back/forward history, local filter, and scroll offset per tab)
-/// - Details table & Thumbnail Grid view toggle, Inspector pane, Transfer drawer
-part 'desktop/desktop_shell_tabs.dart';
-part 'desktop/desktop_shell_toolbar.dart';
-part 'desktop/desktop_shell_content.dart';
-part 'desktop/desktop_shell_actions.dart';
-
+/// Wide-window Modern Frosted / Fluent Mica Explorer shell with multi-tab
+/// state, split view, inspector pane, and transfer drawer.
 class DesktopShell extends ConsumerStatefulWidget {
   /// Creates the shell.
   const DesktopShell({required this.onOpenEntry, super.key});
@@ -78,75 +60,41 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   );
   final ScrollController _scrollController = ScrollController();
 
-  double _gridTileExtent = 184;
-
-  DesktopViewMode get _viewMode => ref.read(browserGridViewProvider)
-      ? DesktopViewMode.grid
-      : DesktopViewMode.details;
-
-  void _toggleViewMode() {
-    ref.read(browserGridViewProvider.notifier).toggle();
-  }
-
   final ValueNotifier<({double? size, double? modified})> _dragColWidths =
       ValueNotifier<({double? size, double? modified})>((
         size: null,
         modified: null,
       ));
-  Timer? _colPersistTimer;
   final ValueNotifier<double?> _dragSplitRatio = ValueNotifier<double?>(null);
+
+  late final DesktopTabController _tabController = DesktopTabController(
+    onStateChanged: () {
+      if (mounted) setState(() {});
+    },
+  );
+
+  Timer? _colPersistTimer;
   Timer? _splitPersistTimer;
+  double _gridTileExtent = 184;
   bool _inspectorOpen = false;
   bool _splitViewOpen = false;
   bool _showHiddenFiles = false;
   bool _narrowPrimarySearchOpen = false;
-  bool _restoringTabServer = false;
-  bool _applyingNavEntry = false;
-  int _navGeneration = 0;
-  int _tabScrollRestoreGen = 0;
-  ({
-    int tabId,
-    int gen,
-    DesktopNavEntry target,
-    DesktopNavEntry stackEntry,
-    DesktopNavEntry origin,
-    bool isBack,
-  })?
-  _pendingHistoryNav;
   DateTime? _lastEntryMenuAt;
-  String? _lastTappedPath;
-  DateTime? _lastTapAt;
   int _speedLimitBps = 0;
 
-  int _nextTabId = 2;
-  final List<DesktopBrowserTab> _tabs = <DesktopBrowserTab>[
-    DesktopBrowserTab(id: 1, path: '/'),
-  ];
-  int _activeTabIndex = 0;
-  String _lastPath = '/';
+  DesktopViewMode get _viewMode => ref.read(browserGridViewProvider)
+      ? DesktopViewMode.grid
+      : DesktopViewMode.details;
 
-  DesktopBrowserTab get _activeTab {
-    if (_activeTabIndex >= _tabs.length) {
-      _activeTabIndex = _tabs.length - 1;
-    }
-    return _tabs[_activeTabIndex];
-  }
+  void _toggleViewMode() => ref.read(browserGridViewProvider.notifier).toggle();
 
-  DesktopContentSection get _section => _activeTab.section;
-
-  Set<String> get _selectedPaths => _activeTab.selectedPaths;
+  bool _isMounted() => mounted;
 
   @override
   void initState() {
     super.initState();
-    // Hydrate initial tab from live browser state so rotating a tablet from
-    // MobileShell (/Movies) into DesktopShell preserves the tab title & path.
-    final initialBrowser = ref.read(browserProvider);
-    final initialServerId = ref.read(activeServerIdProvider);
-    _tabs[0]
-      ..serverId = initialServerId
-      ..path = initialBrowser.path;
-    _lastPath = initialBrowser.path;
+    _tabController.initFromBrowser(ref);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final capsOverride = ref.read(platformCapabilitiesOverrideProvider);
@@ -184,16 +132,33 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     if (_splitViewOpen == open) return;
     setState(() {
       _splitViewOpen = open;
-      if (open) {
-        _inspectorOpen = false;
-      }
+      if (open) _inspectorOpen = false;
     });
     if (!open) {
       ref.read(secondaryPaneServerIdProvider.notifier).select(null);
     }
   }
 
-  void _updateState(VoidCallback fn) => setState(fn);
+  void _toggleInspector(BuildContext context) {
+    final next = !_inspectorOpen;
+    setState(() => _inspectorOpen = next);
+    if (next && _splitViewOpen) _setSplitViewOpen(false);
+    if (next && MediaQuery.sizeOf(context).width < 1480) {
+      ref.read(transferDrawerProvider.notifier).setOpen(false);
+    }
+  }
+
+  void _toggleTransferDrawer() {
+    final opening = !ref.read(transferDrawerProvider);
+    ref.read(transferDrawerProvider.notifier).setOpen(opening);
+    if (opening) {
+      final width = MediaQuery.sizeOf(context).width;
+      if (width < 1480 && _inspectorOpen) {
+        setState(() => _inspectorOpen = false);
+      }
+      if (width < 1560 && _splitViewOpen) _setSplitViewOpen(false);
+    }
+  }
 
   bool _isAnyTextFieldFocused() {
     if (_searchFocus.hasFocus) return true;
@@ -203,12 +168,166 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         ctx.findAncestorWidgetOfExactType<EditableText>() != null;
   }
 
-  @override
-  Widget build(BuildContext context) {
+  void _clearFilterState({bool reloadIfSearching = true}) {
+    final activeTab = _tabController.activeTab;
+    if (_search.text.isNotEmpty || activeTab.localFilter.isNotEmpty) {
+      _search.clear();
+      if (mounted) {
+        setState(() {
+          activeTab.localFilter = '';
+          activeTab.searchText = '';
+        });
+      } else {
+        activeTab.localFilter = '';
+        activeTab.searchText = '';
+      }
+    }
+    if (reloadIfSearching && ref.read(browserProvider).isSearching) {
+      unawaited(ref.read(browserProvider.notifier).clearSearch());
+    }
+  }
+
+  void _resizeDesktopColumns({double? sizeDelta, double? modifiedDelta}) {
+    final settings = ref.read(appSettingsProvider);
+    final current = _dragColWidths.value;
+    var sizeW = current.size ?? settings.desktopSizeColWidth;
+    var modW = current.modified ?? settings.desktopModifiedColWidth;
+    if (sizeDelta != null) {
+      sizeW = (sizeW - sizeDelta).clamp(72.0, 220.0);
+    }
+    if (modifiedDelta != null) {
+      modW = (modW - modifiedDelta).clamp(116.0, 280.0);
+    }
+    _dragColWidths.value = (size: sizeW, modified: modW);
+    _colPersistTimer?.cancel();
+    _colPersistTimer = Timer(const Duration(milliseconds: 220), () {
+      if (!mounted) return;
+      ref
+          .read(appSettingsProvider.notifier)
+          .setDesktopColumnWidths(sizeWidth: sizeW, modifiedWidth: modW);
+    });
+  }
+
+  void _resetDesktopColumns() {
+    _colPersistTimer?.cancel();
+    _dragColWidths.value = (size: 108, modified: 172);
+    ref
+        .read(appSettingsProvider.notifier)
+        .setDesktopColumnWidths(sizeWidth: 108, modifiedWidth: 172);
+  }
+
+  void _resizeSplitRatio({
+    required double dx,
+    required double splitTotalWidth,
+    required double effectiveMin,
+  }) {
+    if (splitTotalWidth <= 0) return;
+    final maxPrimaryW = splitTotalWidth - effectiveMin;
+    if (maxPrimaryW <= effectiveMin) return;
+    final currentRatio =
+        (_dragSplitRatio.value ??
+                ref.read(appSettingsProvider).desktopSplitRatio)
+            .clamp(0.25, 0.75);
+    final currentPrimaryW = (splitTotalWidth * currentRatio).clamp(
+      effectiveMin,
+      maxPrimaryW,
+    );
+    final nextPrimaryW = (currentPrimaryW + dx).clamp(
+      effectiveMin,
+      maxPrimaryW,
+    );
+    final nextRatio = (nextPrimaryW / splitTotalWidth).clamp(0.25, 0.75);
+    _dragSplitRatio.value = nextRatio;
+    _splitPersistTimer?.cancel();
+    _splitPersistTimer = Timer(const Duration(milliseconds: 220), () {
+      if (!mounted) return;
+      ref.read(appSettingsProvider.notifier).setDesktopSplitRatio(nextRatio);
+      _dragSplitRatio.value = null;
+    });
+  }
+
+  void _resetSplitRatio() {
+    _splitPersistTimer?.cancel();
+    _dragSplitRatio.value = null;
+    ref.read(appSettingsProvider.notifier).setDesktopSplitRatio(0.5);
+  }
+
+  void _open(FileEntry entry) {
+    BrowserEntryActions.openEntry(
+      context,
+      ref,
+      entry,
+      onOpenEntry: widget.onOpenEntry,
+      onEnteredDir: () {
+        if (!mounted) return;
+        _clearFilterState(reloadIfSearching: false);
+        _tabController.clearSelection();
+      },
+    );
+  }
+
+  Future<void> _promptCustomSpeedLimit(BuildContext context) async {
+    final strings = ref.read(appLocalizationsProvider);
+    final currentMb = _speedLimitBps > 0
+        ? (_speedLimitBps / (1024 * 1024)).toStringAsFixed(1)
+        : '';
+    final raw = await showOrbisTextDialog(
+      context: context,
+      strings: strings,
+      title: strings.customTransferSpeedLimit,
+      label: strings.limitInMbS0,
+      initial: currentMb,
+    );
+    if (raw == null || !mounted) return;
+    final parsed = double.tryParse(raw.trim());
+    if (parsed == null || parsed < 0) return;
+    final bps = parsed <= 0 ? 0 : (parsed * 1024 * 1024).round();
+    setState(() => _speedLimitBps = bps);
+    await ref.read(transferListProvider.notifier).setSpeedLimit(bps);
+  }
+
+  Future<void> _transferToSplitPane(
+    BuildContext context,
+    List<FileEntry> targets, {
+    required bool isMove,
+  }) async {
+    final srcSid = ref.read(activeServerIdProvider);
+    final splitServerId = ref.read(secondaryPaneServerIdProvider);
+    final splitPath = ref
+        .read(directoryPaneProvider(BrowserPaneId.secondary))
+        .path;
+    if (srcSid == null || splitServerId == null || targets.isEmpty) return;
+    final grouped = BrowserEntryActions.groupEntriesByParentDir(
+      targets,
+      fallbackDir: ref.read(browserProvider).path,
+    );
+    await DesktopPaneActionCoordinator.transferBetweenPanes(
+      context,
+      ref,
+      srcServerId: srcSid,
+      entriesByDir: grouped,
+      dstServerId: splitServerId,
+      dstDir: splitPath,
+      isMove: isMove,
+      targetIsRightPane: true,
+      onCompleted: _tabController.clearSelection,
+    );
+  }
+
+  void _registerListeners(BuildContext context) {
     ref.listen<BrowserState>(browserProvider, (prev, next) {
-      _syncSelectionForState(next);
-      _syncActiveTab(next);
-      _syncNavHistory(next);
+      final isLocal = ref.read(isLocalStorageActiveProvider);
+      _tabController.syncSelectionForState(
+        next,
+        isLocal: isLocal,
+        showHiddenFiles: _showHiddenFiles,
+      );
+      _tabController.syncActiveTab(ref, next);
+      _tabController.syncNavHistory(
+        ref,
+        next,
+        onClearFilter: () => _clearFilterState(reloadIfSearching: false),
+      );
       if (prev?.isSearching == true && !next.isSearching && !next.isLoading) {
         _clearFilterState(reloadIfSearching: false);
       }
@@ -246,36 +365,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         }
       }
     });
-    // When the active site changes (adding/deleting/switching a site), always
-    // clear stale search filters, selection, and snapshot unless we are
-    // restoring a saved tab's own server context.
     ref.listen<String?>(activeServerIdProvider, (prev, next) {
-      if (prev == next || _restoringTabServer) return;
-      _navGeneration += 1;
-      _pendingHistoryNav = null;
-      final defaultPath = next == null
-          ? '/'
-          : defaultRootPathForServer(
-              serverId: next,
-              localRoots: ref.read(localRootsProvider),
-              isAndroid: ref.read(isAndroidHostProvider),
-            );
-      setState(() {
-        _activeTab.serverId = next;
-        _activeTab.path = defaultPath;
-        _activeTab.snapshot = null;
-        _activeTab.selectedPaths.clear();
-        _activeTab.selectionAnchorPath = null;
-        _activeTab.focusedIndex = null;
-        _activeTab.localFilter = '';
-        _activeTab.searchText = '';
-        _lastPath = defaultPath;
-        _search.clear();
-      });
+      if (prev == next) return;
+      _tabController.handleActiveServerChanged(
+        ref,
+        next,
+        searchController: _search,
+      );
     });
-    // Invalidate cached snapshots in non-active tabs and prune/rewrite tab
-    // navigation history whenever any file action, Undo, Redo, or Delete
-    // mutates, removes, or relocates directories on their site.
     ref.listen<DesktopFileUndoState>(desktopFileUndoProvider, (prev, next) {
       if (prev?.lastMutationEpoch == next.lastMutationEpoch) return;
       final sid = next.lastMutationServerId;
@@ -283,25 +380,48 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           (next.lastMutationDirs.isNotEmpty ||
               next.lastRemovedDirs.isNotEmpty ||
               next.lastRelocatedDirs.isNotEmpty)) {
-        _syncTabsForDirectoryMutations(
+        _tabController.syncTabsForDirectoryMutations(
+          ref,
           sid,
           affectedDirs: next.lastMutationDirs,
           removedDirs: next.lastRemovedDirs,
           relocatedDirs: next.lastRelocatedDirs,
+          isMounted: _isMounted,
         );
       }
     });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _registerListeners(context);
     final drawerOpen = ref.watch(transferDrawerProvider);
     final state = ref.watch(browserProvider);
     final perms = ref.watch(activeDirectoryPermissionsProvider);
-    if (_activeTab.trackedNavEntry == null) {
-      _syncNavHistory(state);
+    final isLocal = ref.watch(isLocalStorageActiveProvider);
+    if (_tabController.activeTab.trackedNavEntry == null) {
+      _tabController.syncNavHistory(
+        ref,
+        state,
+        onClearFilter: () => _clearFilterState(reloadIfSearching: false),
+      );
     }
-    final inFiles = _section == DesktopContentSection.files;
+    final inFiles = _tabController.section == DesktopContentSection.files;
     final visibleEntries = inFiles
-        ? _visibleEntries(state)
+        ? DesktopPaneActionCoordinator.filterVisibleEntries(
+            state: state,
+            isLocal: isLocal,
+            showHiddenFiles: _showHiddenFiles,
+            localFilter: _tabController.activeTab.localFilter,
+          )
         : const <FileEntry>[];
-    final selected = inFiles ? _selectedEntries(state) : const <FileEntry>[];
+    final selected = inFiles
+        ? _tabController.selectedEntries(
+            state,
+            isLocal: isLocal,
+            showHiddenFiles: _showHiddenFiles,
+          )
+        : const <FileEntry>[];
     final inspectedEntry = inFiles
         ? (selected.length == 1
               ? selected.first
@@ -316,564 +436,742 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     SingleActivator bind(String id, SingleActivator fallback) =>
         ShortcutMatcher.parseActivator(customShortcuts[id]) ?? fallback;
 
+    void openNewTab() {
+      if (!_isAnyTextFieldFocused()) {
+        _tabController.openNewTab(
+          ref,
+          searchController: _search,
+          scrollController: _scrollController,
+        );
+      }
+    }
+
+    void closeCurrentTab() {
+      if (!_isAnyTextFieldFocused() && _tabController.tabs.length > 1) {
+        _tabController.closeTab(
+          ref,
+          _tabController.activeTabIndex,
+          searchController: _search,
+          scrollController: _scrollController,
+          isMounted: _isMounted,
+        );
+      }
+    }
+
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         bind(
           'newTab',
           const SingleActivator(LogicalKeyboardKey.keyT, control: true),
-        ): () {
-          if (!_isAnyTextFieldFocused()) _openNewTab();
-        },
-        const SingleActivator(LogicalKeyboardKey.keyT, meta: true): () {
-          if (!_isAnyTextFieldFocused()) _openNewTab();
-        },
+        ): openNewTab,
+        const SingleActivator(LogicalKeyboardKey.keyT, meta: true): openNewTab,
         bind(
           'closeTab',
           const SingleActivator(LogicalKeyboardKey.keyW, control: true),
-        ): () {
-          if (!_isAnyTextFieldFocused() && _tabs.length > 1) {
-            _closeTab(_activeTabIndex);
-          }
-        },
-        const SingleActivator(LogicalKeyboardKey.keyW, meta: true): () {
-          if (!_isAnyTextFieldFocused() && _tabs.length > 1) {
-            _closeTab(_activeTabIndex);
-          }
-        },
+        ): closeCurrentTab,
+        const SingleActivator(LogicalKeyboardKey.keyW, meta: true):
+            closeCurrentTab,
       },
       child: Focus(
         focusNode: _shellFocus,
         autofocus: true,
         skipTraversal: true,
-        onKeyEvent: (node, event) => _handleKeyEvent(context, event, state),
+        onKeyEvent: (node, event) =>
+            _dispatchKeyEvent(context, event, state, selected),
         child: Scaffold(
           backgroundColor: Colors.transparent,
           body: AppTheme.micaBackdrop(
             context,
             child: LayoutBuilder(
-              builder: (context, constraints) {
-                // On 1366px-class laptops, avoid squeezing the center file
-                // pane by rendering Inspector and Transfers mutually
-                // exclusively when width < 1480px.
-                final canShowBothSidePanes = constraints.maxWidth >= 1480;
-                final showSplit =
-                    inFiles && _splitViewOpen && constraints.maxWidth >= 960;
-                final activeServerId = ref.watch(activeServerIdProvider);
-                final splitServerId =
-                    ref.watch(secondaryPaneServerIdProvider) ?? kLocalServerId;
-                final splitPath = ref.watch(
-                  directoryPaneProvider(BrowserPaneId.secondary)
-                      .select((s) => s.path),
-                );
-                final secondaryPerms = showSplit
-                    ? (ref
-                              .watch(
-                                pathPermissionsProvider((
-                                  serverId: splitServerId,
-                                  path: splitPath,
-                                )),
-                              )
-                              .value ??
-                          loadingReadOnlyPermissions)
-                    : loadingReadOnlyPermissions;
-                final canCopyToSplit =
-                    showSplit &&
-                    activeServerId != null &&
-                    canAcceptTransferInto(
-                      srcServerId: activeServerId,
-                      dstServerId: splitServerId,
-                      isMove: false,
-                      dstPerms: secondaryPerms,
-                    );
-                final canMoveToSplit =
-                    showSplit &&
-                    activeServerId != null &&
-                    perms.canMove &&
-                    canAcceptTransferInto(
-                      srcServerId: activeServerId,
-                      dstServerId: splitServerId,
-                      isMove: true,
-                      dstPerms: secondaryPerms,
-                    );
-                final showTransfers =
-                    drawerOpen && (!showSplit || constraints.maxWidth >= 1560);
-                final showInspector =
-                    inFiles &&
-                    _inspectorOpen &&
-                    !showSplit &&
-                    (canShowBothSidePanes || !showTransfers);
-                final serversList =
-                    ref.watch(serverListProvider).value ??
-                    const <ServerConfig>[];
-                final localRootsList = ref.watch(localRootsProvider);
-                final libraryState = ref.watch(libraryProvider);
-                final strings = ref.watch(appLocalizationsProvider);
-                final statusCustomSummary = switch (_section) {
-                  DesktopContentSection.files => null,
-                  DesktopContentSection.hub => strings.cloudSitesLocalLocations(
-                    serversList.length,
-                    localRootsList.length,
-                  ),
-                  DesktopContentSection.favorites => strings.favorites(
-                    libraryState.favorites.length,
-                  ),
-                  DesktopContentSection.history => strings.recentItems(
-                    libraryState.history.length,
-                  ),
-                };
-                return Padding(
-                  padding: const EdgeInsets.all(AppTheme.gutter),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 238,
-                        child: AppTheme.frostedPanel(
-                          context,
-                          enableBlur: false,
-                          child: DesktopSiteSidebar(
-                            section: _section,
-                            transfersOpen: drawerOpen,
-                            onSelectSection: _openSection,
-                            onOpenLocation: _openLocation,
-                            onMiddleClickLocation: (sid, path) =>
-                                _openFolderInNewTab(serverId: sid, path: path),
-                            onDropToLocation:
-                                (payload, dstSid, dstDir, isMove) =>
-                                    _handleDropIntoSidebar(
-                                      context,
-                                      payload,
-                                      dstServerId: dstSid,
-                                      dstDir: dstDir,
-                                      isMove: isMove,
-                                    ),
-                            onToggleTransfers: _toggleTransferDrawer,
-                            pinnedFolders: libraryState
-                                .favoritesFor(activeServerId)
-                                .where((f) => f.isDir)
-                                .map((f) => f.toFileEntry())
-                                .toList(growable: false),
-                            onOpenPinned: (path) {
-                              final sid = activeServerId;
-                              if (sid != null) {
-                                _openLocation(sid, path);
-                              }
-                            },
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: AppTheme.gutter),
-                      Expanded(
-                        child: LayoutBuilder(
-                          builder: (context, paneConstraints) {
-                            final persistedSplitRatio = ref.watch(
-                              appSettingsProvider.select(
-                                (s) => s.desktopSplitRatio,
-                              ),
-                            );
-                            final primaryPane = FocusScope(
-                              node: _primaryScopeNode,
-                              child: Listener(
-                                behavior: HitTestBehavior.translucent,
-                                onPointerDown: (event) {
-                                  if (_splitScopeNode.hasFocus) {
-                                    _primaryViewportFocus.requestFocus();
-                                  }
-                                  if (event.buttons == kBackMouseButton) {
-                                    _navigateBack();
-                                  } else if (event.buttons ==
-                                      kForwardMouseButton) {
-                                    _navigateForward();
-                                  }
-                                },
-                                child: AppTheme.frostedPanel(
-                                  context,
-                                  elevated: true,
-                                  enableBlur: false,
-                                  child: Column(
-                                    children: [
-                                      DesktopTabStrip(
-                                        tabs: _tabs,
-                                        activeTabIndex: _activeTabIndex,
-                                        onSwitchTab: _switchTab,
-                                        onCloseTab: _closeTab,
-                                        onNewTab: _openNewTab,
-                                        splitViewOpen:
-                                            inFiles && _splitViewOpen,
-                                        onToggleSplitView: inFiles
-                                            ? () {
-                                                final next = !_splitViewOpen;
-                                                _setSplitViewOpen(next);
-                                                if (next &&
-                                                    MediaQuery.sizeOf(context)
-                                                            .width <
-                                                        1560) {
-                                                  ref
-                                                      .read(
-                                                        transferDrawerProvider
-                                                            .notifier,
-                                                      )
-                                                      .setOpen(false);
-                                                }
-                                              }
-                                            : null,
-                                      ),
-                                      const Divider(height: 1),
-                                      _toolbar(context),
-                                      const Divider(height: 1),
-                                      if (inFiles && state.errorMessage != null)
-                                        BrowserErrorBanner(
-                                          paneId: BrowserPaneId.primary,
-                                          error: state.error,
-                                          rawError: state.errorMessage!,
-                                          requiresPassword:
-                                              state.requiresPassword,
-                                          requires2fa: state.requires2fa,
-                                          currentPath: state.path,
-                                          failedTargetPath:
-                                              state.pendingTargetPath,
-                                        ),
-                                      Expanded(child: _content(context)),
-                                      if (_section ==
-                                              DesktopContentSection.files &&
-                                          _selectedPaths.isNotEmpty) ...[
-                                        const Divider(height: 1),
-                                        DesktopSelectionBar(
-                                          selected: selected,
-                                          canRename: perms.canRename,
-                                          canMove: perms.canMove,
-                                          canDelete: perms.canDelete,
-                                          onCopy: () =>
-                                              _stageEntriesToClipboard(
-                                                selected,
-                                                isCut: false,
-                                              ),
-                                          onCopyTo: selected.isNotEmpty
-                                              ? () => unawaited(
-                                                  _promptMoveEntry(
-                                                    context,
-                                                    selected.first,
-                                                    isCopy: true,
-                                                  ),
-                                                )
-                                              : null,
-                                          onCut: () => _stageEntriesToClipboard(
-                                            selected,
-                                            isCut: true,
-                                          ),
-                                          onMoveTo: selected.isNotEmpty
-                                              ? () => unawaited(
-                                                  _promptMoveEntry(
-                                                    context,
-                                                    selected.first,
-                                                  ),
-                                                )
-                                              : null,
-                                          onCopyToSplit:
-                                              canCopyToSplit &&
-                                                  selected.isNotEmpty
-                                              ? () => unawaited(
-                                                  _transferToSplitPane(
-                                                    context,
-                                                    selected,
-                                                    isMove: false,
-                                                  ),
-                                                )
-                                              : null,
-                                          onMoveToSplit:
-                                              canMoveToSplit &&
-                                                  selected.isNotEmpty
-                                              ? () => unawaited(
-                                                  _transferToSplitPane(
-                                                    context,
-                                                    selected,
-                                                    isMove: true,
-                                                  ),
-                                                )
-                                              : null,
-                                          onDownload: () => unawaited(
-                                            _batchDownload(
-                                              context,
-                                              ref,
-                                              selected,
-                                            ),
-                                          ),
-                                          onRename: (entry) => _promptRename(
-                                            context,
-                                            ref,
-                                            entry,
-                                          ),
-                                          onDelete: () => unawaited(
-                                            _confirmAndDelete(
-                                              context,
-                                              selected,
-                                            ),
-                                          ),
-                                          onClear: _clearSelection,
-                                        ),
-                                      ],
-                                      const Divider(height: 1),
-                                      DesktopStatusBar(
-                                        state: state,
-                                        selected: selected,
-                                        speedLimitBps: _speedLimitBps,
-                                        customSummary: statusCustomSummary,
-                                        onOpenTransfers: () {
-                                          ref
-                                              .read(
-                                                transferDrawerProvider.notifier,
-                                              )
-                                              .setOpen(true);
-                                          if (MediaQuery.sizeOf(context).width <
-                                                  1560 &&
-                                              _splitViewOpen) {
-                                            _setSplitViewOpen(false);
-                                          }
-                                        },
-                                        onSelectSpeedLimit: (bps) async {
-                                          if (bps < 0) {
-                                            await _promptCustomSpeedLimit(
-                                              context,
-                                            );
-                                            return;
-                                          }
-                                          setState(() => _speedLimitBps = bps);
-                                          await ref
-                                              .read(
-                                                transferListProvider.notifier,
-                                              )
-                                              .setSpeedLimit(bps);
-                                        },
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            );
-                            return ValueListenableBuilder<double?>(
-                              valueListenable: _dragSplitRatio,
-                              builder: (context, dragRatio, _) {
-                                const handleW = AppTheme.gutter;
-                                final splitTotalWidth = math.max(
-                                  0.0,
-                                  paneConstraints.maxWidth - handleW,
-                                );
-                                final effectiveMin = math.min(
-                                  280.0,
-                                  splitTotalWidth / 2,
-                                );
-                                final ratio = (dragRatio ?? persistedSplitRatio)
-                                    .clamp(0.25, 0.75);
-                                final renderedPrimaryW = showSplit
-                                    ? (splitTotalWidth * ratio).clamp(
-                                        effectiveMin,
-                                        splitTotalWidth - effectiveMin,
-                                      )
-                                    : paneConstraints.maxWidth;
-                                final renderedSecondaryW = showSplit
-                                    ? math.max(
-                                        0.0,
-                                        splitTotalWidth - renderedPrimaryW,
-                                      )
-                                    : 0.0;
-                                return Row(
-                                  children: [
-                                    SizedBox(
-                                      width: renderedPrimaryW,
-                                      child: primaryPane,
-                                    ),
-                                    if (showSplit) ...[
-                                      DesktopSplitResizeHandle(
-                                        width: handleW,
-                                        tooltip: strings.dragToResizeSplitPanes,
-                                        onDragDelta: (dx) => _resizeSplitRatio(
-                                          dx: dx,
-                                          splitTotalWidth: splitTotalWidth,
-                                          effectiveMin: effectiveMin,
-                                        ),
-                                        onReset: _resetSplitRatio,
-                                      ),
-                                      SizedBox(
-                                        width: renderedSecondaryW,
-                                        child: AppTheme.frostedPanel(
-                                          context,
-                                          elevated: true,
-                                          enableBlur: false,
-                                          child: DesktopSecondaryPane(
-                                            primaryServerId: ref.watch(
-                                              activeServerIdProvider,
-                                            ),
-                                            primaryPath: state.path,
-                                            showHiddenFiles: _showHiddenFiles,
-                                            focusScopeNode: _splitScopeNode,
-                                            onOpenFolderInNewTab: (sid, path) =>
-                                                _openFolderInNewTab(
-                                                  serverId: sid,
-                                                  path: path,
-                                                ),
-                                            onOpenEntry: (sid, entry) {
-                                              if (!entry.isDir) {
-                                                ScaffoldMessenger.maybeOf(
-                                                  context,
-                                                )?.hideCurrentSnackBar();
-                                              }
-                                              if (sid ==
-                                                  ref.read(
-                                                    activeServerIdProvider,
-                                                  )) {
-                                                widget.onOpenEntry(entry);
-                                              } else if (GoRouter.maybeOf(
-                                                    context,
-                                                  ) !=
-                                                  null) {
-                                                BrowserEntryActions.openEntry(
-                                                  context,
-                                                  ref,
-                                                  entry,
-                                                  serverIdOverride: sid,
-                                                );
-                                              } else {
-                                                widget.onOpenEntry(entry);
-                                              }
-                                            },
-                                            onLocationChanged: (_, _) {},
-                                            onTransferToPrimary:
-                                                ({
-                                                  required String srcServerId,
-                                                  required String srcDir,
-                                                  required List<String> names,
-                                                  required bool isMove,
-                                                }) => _transferEntriesToPrimary(
-                                                  context,
-                                                  srcServerId: srcServerId,
-                                                  entriesByDir:
-                                                      <String, List<String>>{
-                                                        srcDir: names,
-                                                      },
-                                                  isMove: isMove,
-                                                ),
-                                            onTransferGroupsToPrimary:
-                                                ({
-                                                  required String srcServerId,
-                                                  required Map<
-                                                    String,
-                                                    List<String>
-                                                  >
-                                                  entriesByDir,
-                                                  required bool isMove,
-                                                }) => _transferEntriesToPrimary(
-                                                  context,
-                                                  srcServerId: srcServerId,
-                                                  entriesByDir: entriesByDir,
-                                                  isMove: isMove,
-                                                ),
-                                            onClose: () =>
-                                                _setSplitViewOpen(false),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                );
-                              },
-                            );
-                          },
-                        ),
-                      ),
-                      if (showInspector) ...[
-                        const SizedBox(width: AppTheme.gutter),
-                        SizedBox(
-                          width: 284,
-                          child: AppTheme.frostedPanel(
-                            context,
-                            enableBlur: false,
-                            child: DesktopInspectorPane(
-                              entry: inspectedEntry,
-                              selectedEntries: selected,
-                              canRename: perms.canRename,
-                              canDelete: perms.canDelete,
-                              onClose: () =>
-                                  setState(() => _inspectorOpen = false),
-                              onOpen: inspectedEntry == null
-                                  ? null
-                                  : () => _open(inspectedEntry),
-                              onDownload:
-                                  inspectedEntry == null ||
-                                      ref.watch(isLocalStorageActiveProvider)
-                                  ? null
-                                  : () => _enqueueDownload(
-                                      context,
-                                      ref,
-                                      inspectedEntry,
-                                    ),
-                              onShare:
-                                  inspectedEntry == null || inspectedEntry.isDir
-                                  ? null
-                                  : () => unawaited(
-                                      _openShareDialog(context, inspectedEntry),
-                                    ),
-                              isFavorite:
-                                  inspectedEntry != null &&
-                                  activeServerId != null &&
-                                  libraryState.isFavorite(
-                                    activeServerId,
-                                    inspectedEntry.path,
-                                  ),
-                              onToggleFavorite:
-                                  inspectedEntry == null ||
-                                      activeServerId == null
-                                  ? null
-                                  : () => ref
-                                        .read(libraryProvider.notifier)
-                                        .toggleFavorite(
-                                          serverId: activeServerId,
-                                          entry: inspectedEntry,
-                                        ),
-                              onRename: inspectedEntry == null
-                                  ? null
-                                  : () => _promptRename(
-                                      context,
-                                      ref,
-                                      inspectedEntry,
-                                    ),
-                              onDelete: inspectedEntry == null
-                                  ? null
-                                  : () => unawaited(
-                                      _confirmAndDelete(context, <FileEntry>[
-                                        inspectedEntry,
-                                      ]),
-                                    ),
-                              onBatchDownload:
-                                  ref.watch(isLocalStorageActiveProvider)
-                                  ? null
-                                  : () => unawaited(
-                                      _batchDownload(context, ref, selected),
-                                    ),
-                              onBatchDelete: () => unawaited(
-                                _confirmAndDelete(context, selected),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                      if (showTransfers) ...[
-                        const SizedBox(width: AppTheme.gutter),
-                        SizedBox(
-                          width: 304,
-                          child: AppTheme.frostedPanel(
-                            context,
-                            enableBlur: false,
-                            child: const TransfersPanel(compact: true),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                );
-              },
+              builder: (context, constraints) => _buildWorkspaceLayout(
+                context,
+                constraints: constraints,
+                state: state,
+                perms: perms,
+                inFiles: inFiles,
+                drawerOpen: drawerOpen,
+                selected: selected,
+                inspectedEntry: inspectedEntry,
+              ),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  KeyEventResult _dispatchKeyEvent(
+    BuildContext context,
+    KeyEvent event,
+    BrowserState state,
+    List<FileEntry> selected,
+  ) {
+    final activeSid = ref.read(activeServerIdProvider);
+    return handleDesktopShellKeyEvent(
+      context,
+      event,
+      DesktopShellKeyContext(
+        ref: ref,
+        state: state,
+        section: _tabController.section,
+        searchController: _search,
+        searchFocus: _searchFocus,
+        shellFocus: _shellFocus,
+        primaryViewportFocus: _primaryViewportFocus,
+        splitScopeNode: _splitScopeNode,
+        splitViewOpen: _splitViewOpen,
+        narrowPrimarySearchOpen: _narrowPrimarySearchOpen,
+        activeLocalFilter: _tabController.activeTab.localFilter,
+        selectedPaths: _tabController.selectedPaths,
+        selectedEntries: selected,
+        onClearFilter: ({bool reloadIfSearching = true}) =>
+            _clearFilterState(reloadIfSearching: reloadIfSearching),
+        onCloseNarrowSearch: () =>
+            setState(() => _narrowPrimarySearchOpen = false),
+        onOpenNarrowSearch: () {
+          if (!_narrowPrimarySearchOpen) {
+            setState(() => _narrowPrimarySearchOpen = true);
+          }
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _searchFocus.requestFocus();
+          });
+        },
+        onToggleTransfers: _toggleTransferDrawer,
+        onSetSplitViewOpen: _setSplitViewOpen,
+        onToggleInspector: () => _toggleInspector(context),
+        onToggleViewMode: _toggleViewMode,
+        onNavigateBack: () => _tabController.navigateBack(
+          ref,
+          onClearFilter: ({required reloadIfSearching}) =>
+              _clearFilterState(reloadIfSearching: reloadIfSearching),
+          isMounted: _isMounted,
+        ),
+        onNavigateForward: () => _tabController.navigateForward(
+          ref,
+          onClearFilter: ({required reloadIfSearching}) =>
+              _clearFilterState(reloadIfSearching: reloadIfSearching),
+          isMounted: _isMounted,
+        ),
+        onOpenHub: () => _tabController.openSection(
+          ref,
+          DesktopContentSection.hub,
+          onClearFilter: ({required reloadIfSearching}) =>
+              _clearFilterState(reloadIfSearching: reloadIfSearching),
+          isMounted: _isMounted,
+        ),
+        onClearSelection: _tabController.clearSelection,
+        onSelectAll: () => _tabController.selectAll(
+          state,
+          isLocal: ref.read(isLocalStorageActiveProvider),
+          showHiddenFiles: _showHiddenFiles,
+        ),
+        onStageClipboard: (targets, {required bool isCut}) =>
+            DesktopPaneActionCoordinator.stageEntriesToClipboard(
+              context,
+              ref,
+              serverId: activeSid,
+              fallbackDir: state.path,
+              targets: targets,
+              isCut: isCut,
+            ),
+        onPasteClipboard: () => unawaited(
+          DesktopPaneActionCoordinator.pasteRemoteClipboard(context, ref),
+        ),
+        onNewFolder: () => unawaited(
+          DesktopPaneActionCoordinator.promptNewFolder(
+            context,
+            ref,
+            paneId: BrowserPaneId.primary,
+          ),
+        ),
+        onRename: (entry) => unawaited(
+          DesktopPaneActionCoordinator.promptRename(
+            context,
+            ref,
+            paneId: BrowserPaneId.primary,
+            entry: entry,
+          ),
+        ),
+        onDelete: (entries) => unawaited(
+          DesktopPaneActionCoordinator.confirmAndDelete(
+            context,
+            ref,
+            paneId: BrowserPaneId.primary,
+            entries: entries,
+            serverId: activeSid,
+            onDeleted: _tabController.clearSelection,
+          ),
+        ),
+        onOpenEntry: _open,
+      ),
+    );
+  }
+
+  Widget _buildWorkspaceLayout(
+    BuildContext context, {
+    required BoxConstraints constraints,
+    required BrowserState state,
+    required AccountPermissions perms,
+    required bool inFiles,
+    required bool drawerOpen,
+    required List<FileEntry> selected,
+    required FileEntry? inspectedEntry,
+  }) {
+    final canShowBothSidePanes = constraints.maxWidth >= 1480;
+    final showSplit = inFiles && _splitViewOpen && constraints.maxWidth >= 960;
+    final activeServerId = ref.watch(activeServerIdProvider);
+    final splitServerId =
+        ref.watch(secondaryPaneServerIdProvider) ?? kLocalServerId;
+    final splitPath = ref.watch(
+      directoryPaneProvider(BrowserPaneId.secondary).select((s) => s.path),
+    );
+    final secondaryPerms = showSplit
+        ? (ref
+                  .watch(
+                    pathPermissionsProvider((
+                      serverId: splitServerId,
+                      path: splitPath,
+                    )),
+                  )
+                  .value ??
+              loadingReadOnlyPermissions)
+        : loadingReadOnlyPermissions;
+    final canCopyToSplit =
+        showSplit &&
+        activeServerId != null &&
+        canAcceptTransferInto(
+          srcServerId: activeServerId,
+          dstServerId: splitServerId,
+          isMove: false,
+          dstPerms: secondaryPerms,
+        );
+    final canMoveToSplit =
+        showSplit &&
+        activeServerId != null &&
+        perms.canMove &&
+        canAcceptTransferInto(
+          srcServerId: activeServerId,
+          dstServerId: splitServerId,
+          isMove: true,
+          dstPerms: secondaryPerms,
+        );
+    final showTransfers =
+        drawerOpen && (!showSplit || constraints.maxWidth >= 1560);
+    final showInspector =
+        inFiles &&
+        _inspectorOpen &&
+        !showSplit &&
+        (canShowBothSidePanes || !showTransfers);
+    final serversList =
+        ref.watch(serverListProvider).value ?? const <ServerConfig>[];
+    final localRootsList = ref.watch(localRootsProvider);
+    final libraryState = ref.watch(libraryProvider);
+    final strings = ref.watch(appLocalizationsProvider);
+    final statusCustomSummary = switch (_tabController.section) {
+      DesktopContentSection.files => null,
+      DesktopContentSection.hub => strings.cloudSitesLocalLocations(
+        serversList.length,
+        localRootsList.length,
+      ),
+      DesktopContentSection.favorites => strings.favorites(
+        libraryState.favorites.length,
+      ),
+      DesktopContentSection.history => strings.recentItems(
+        libraryState.history.length,
+      ),
+    };
+
+    return Padding(
+      padding: const EdgeInsets.all(AppTheme.gutter),
+      child: Row(
+        children: [
+          DesktopSidebarPanelHost(
+            activeServerId: activeServerId,
+            drawerOpen: drawerOpen,
+            libraryState: libraryState,
+            tabController: _tabController,
+            searchController: _search,
+            scrollController: _scrollController,
+            onClearFilter: ({required reloadIfSearching}) =>
+                _clearFilterState(reloadIfSearching: reloadIfSearching),
+            onToggleTransfers: _toggleTransferDrawer,
+            isMounted: _isMounted,
+          ),
+          const SizedBox(width: AppTheme.gutter),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, paneConstraints) => _buildCenterSplitArea(
+                context,
+                paneConstraints: paneConstraints,
+                strings: strings,
+                state: state,
+                perms: perms,
+                inFiles: inFiles,
+                showSplit: showSplit,
+                canCopyToSplit: canCopyToSplit,
+                canMoveToSplit: canMoveToSplit,
+                selected: selected,
+                statusCustomSummary: statusCustomSummary,
+              ),
+            ),
+          ),
+          if (showInspector) ...[
+            const SizedBox(width: AppTheme.gutter),
+            DesktopInspectorPanelHost(
+              inspectedEntry: inspectedEntry,
+              selected: selected,
+              perms: perms,
+              activeServerId: activeServerId,
+              libraryState: libraryState,
+              state: state,
+              onClose: () => setState(() => _inspectorOpen = false),
+              onOpen: _open,
+              onClearSelection: _tabController.clearSelection,
+            ),
+          ],
+          if (showTransfers) ...[
+            const SizedBox(width: AppTheme.gutter),
+            SizedBox(
+              width: 304,
+              child: AppTheme.frostedPanel(
+                context,
+                enableBlur: false,
+                child: const TransfersPanel(compact: true),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCenterSplitArea(
+    BuildContext context, {
+    required BoxConstraints paneConstraints,
+    required AppLocalizations strings,
+    required BrowserState state,
+    required AccountPermissions perms,
+    required bool inFiles,
+    required bool showSplit,
+    required bool canCopyToSplit,
+    required bool canMoveToSplit,
+    required List<FileEntry> selected,
+    required String? statusCustomSummary,
+  }) {
+    final persistedSplitRatio = ref.watch(
+      appSettingsProvider.select((s) => s.desktopSplitRatio),
+    );
+    final primaryPane = _buildPrimaryPane(
+      context,
+      state: state,
+      perms: perms,
+      inFiles: inFiles,
+      canCopyToSplit: canCopyToSplit,
+      canMoveToSplit: canMoveToSplit,
+      selected: selected,
+      statusCustomSummary: statusCustomSummary,
+    );
+    return ValueListenableBuilder<double?>(
+      valueListenable: _dragSplitRatio,
+      builder: (context, dragRatio, _) {
+        const handleW = AppTheme.gutter;
+        final splitTotalWidth = math.max(
+          0.0,
+          paneConstraints.maxWidth - handleW,
+        );
+        final effectiveMin = math.min(280.0, splitTotalWidth / 2);
+        final ratio = (dragRatio ?? persistedSplitRatio).clamp(0.25, 0.75);
+        final renderedPrimaryW = showSplit
+            ? (splitTotalWidth * ratio).clamp(
+                effectiveMin,
+                splitTotalWidth - effectiveMin,
+              )
+            : paneConstraints.maxWidth;
+        final renderedSecondaryW = showSplit
+            ? math.max(0.0, splitTotalWidth - renderedPrimaryW)
+            : 0.0;
+        return Row(
+          children: [
+            SizedBox(width: renderedPrimaryW, child: primaryPane),
+            if (showSplit) ...[
+              DesktopSplitResizeHandle(
+                width: handleW,
+                tooltip: strings.dragToResizeSplitPanes,
+                onDragDelta: (dx) => _resizeSplitRatio(
+                  dx: dx,
+                  splitTotalWidth: splitTotalWidth,
+                  effectiveMin: effectiveMin,
+                ),
+                onReset: _resetSplitRatio,
+              ),
+              SizedBox(
+                width: renderedSecondaryW,
+                child: DesktopSecondarySplitHost(
+                  state: state,
+                  showHiddenFiles: _showHiddenFiles,
+                  splitScopeNode: _splitScopeNode,
+                  onOpenFolderInNewTab: (sid, path) =>
+                      _tabController.openFolderInNewTab(
+                        ref,
+                        serverId: sid,
+                        path: path,
+                        searchController: _search,
+                        scrollController: _scrollController,
+                      ),
+                  onOpenPrimaryEntry: widget.onOpenEntry,
+                  onClose: () => _setSplitViewOpen(false),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildPrimaryPane(
+    BuildContext context, {
+    required BrowserState state,
+    required AccountPermissions perms,
+    required bool inFiles,
+    required bool canCopyToSplit,
+    required bool canMoveToSplit,
+    required List<FileEntry> selected,
+    required String? statusCustomSummary,
+  }) {
+    final activeTab = _tabController.activeTab;
+    return FocusScope(
+      node: _primaryScopeNode,
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (event) {
+          if (_splitScopeNode.hasFocus) _primaryViewportFocus.requestFocus();
+          if (event.buttons == kBackMouseButton) {
+            _tabController.navigateBack(
+              ref,
+              onClearFilter: ({required reloadIfSearching}) =>
+                  _clearFilterState(reloadIfSearching: reloadIfSearching),
+              isMounted: _isMounted,
+            );
+          } else if (event.buttons == kForwardMouseButton) {
+            _tabController.navigateForward(
+              ref,
+              onClearFilter: ({required reloadIfSearching}) =>
+                  _clearFilterState(reloadIfSearching: reloadIfSearching),
+              isMounted: _isMounted,
+            );
+          }
+        },
+        child: AppTheme.frostedPanel(
+          context,
+          elevated: true,
+          enableBlur: false,
+          child: Column(
+            children: [
+              DesktopTabStrip(
+                tabs: _tabController.tabs,
+                activeTabIndex: _tabController.activeTabIndex,
+                onSwitchTab: (index) => _tabController.switchTab(
+                  ref,
+                  index,
+                  searchController: _search,
+                  scrollController: _scrollController,
+                  isMounted: _isMounted,
+                ),
+                onCloseTab: (index) => _tabController.closeTab(
+                  ref,
+                  index,
+                  searchController: _search,
+                  scrollController: _scrollController,
+                  isMounted: _isMounted,
+                ),
+                onNewTab: () => _tabController.openNewTab(
+                  ref,
+                  searchController: _search,
+                  scrollController: _scrollController,
+                ),
+                splitViewOpen: inFiles && _splitViewOpen,
+                onToggleSplitView: inFiles
+                    ? () {
+                        final next = !_splitViewOpen;
+                        _setSplitViewOpen(next);
+                        if (next && MediaQuery.sizeOf(context).width < 1560) {
+                          ref
+                              .read(transferDrawerProvider.notifier)
+                              .setOpen(false);
+                        }
+                      }
+                    : null,
+              ),
+              const Divider(height: 1),
+              _buildPrimaryToolbar(context, state, activeTab),
+              const Divider(height: 1),
+              if (inFiles && state.errorMessage != null)
+                BrowserErrorBanner(
+                  paneId: BrowserPaneId.primary,
+                  error: state.error,
+                  rawError: state.errorMessage!,
+                  requiresPassword: state.requiresPassword,
+                  requires2fa: state.requires2fa,
+                  currentPath: state.path,
+                  failedTargetPath: state.pendingTargetPath,
+                ),
+              Expanded(child: _buildPrimaryContent(context, activeTab)),
+              if (inFiles && _tabController.selectedPaths.isNotEmpty) ...[
+                const Divider(height: 1),
+                DesktopPrimarySelectionBar(
+                  selected: selected,
+                  state: state,
+                  perms: perms,
+                  canCopyToSplit: canCopyToSplit,
+                  canMoveToSplit: canMoveToSplit,
+                  onTransferToSplit: (targets, {required bool isMove}) =>
+                      _transferToSplitPane(context, targets, isMove: isMove),
+                  onClearSelection: _tabController.clearSelection,
+                ),
+              ],
+              const Divider(height: 1),
+              DesktopStatusBar(
+                state: state,
+                selected: selected,
+                speedLimitBps: _speedLimitBps,
+                customSummary: statusCustomSummary,
+                onOpenTransfers: () {
+                  ref.read(transferDrawerProvider.notifier).setOpen(true);
+                  if (MediaQuery.sizeOf(context).width < 1560 &&
+                      _splitViewOpen) {
+                    _setSplitViewOpen(false);
+                  }
+                },
+                onSelectSpeedLimit: (bps) async {
+                  if (bps < 0) {
+                    await _promptCustomSpeedLimit(context);
+                    return;
+                  }
+                  setState(() => _speedLimitBps = bps);
+                  await ref
+                      .read(transferListProvider.notifier)
+                      .setSpeedLimit(bps);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPrimaryToolbar(
+    BuildContext context,
+    BrowserState state,
+    DesktopBrowserTab activeTab,
+  ) {
+    return DesktopShellToolbar(
+      section: _tabController.section,
+      searchController: _search,
+      searchFocus: _searchFocus,
+      activeLocalFilter: activeTab.localFilter,
+      canGoBackHistory: activeTab.navBackStack.isNotEmpty,
+      canGoForwardHistory: activeTab.navForwardStack.isNotEmpty,
+      showHiddenFiles: _showHiddenFiles,
+      inspectorOpen: _inspectorOpen,
+      narrowSearchOpen: _narrowPrimarySearchOpen,
+      onNavigateBack: () => _tabController.navigateBack(
+        ref,
+        onClearFilter: ({required reloadIfSearching}) =>
+            _clearFilterState(reloadIfSearching: reloadIfSearching),
+        isMounted: _isMounted,
+      ),
+      onNavigateForward: () => _tabController.navigateForward(
+        ref,
+        onClearFilter: ({required reloadIfSearching}) =>
+            _clearFilterState(reloadIfSearching: reloadIfSearching),
+        isMounted: _isMounted,
+      ),
+      onOpenHub: () => _tabController.openSection(
+        ref,
+        DesktopContentSection.hub,
+        onClearFilter: ({required reloadIfSearching}) =>
+            _clearFilterState(reloadIfSearching: reloadIfSearching),
+        isMounted: _isMounted,
+      ),
+      onSearchTextChanged: (value) => setState(() {
+        activeTab.localFilter = value.trim();
+        activeTab.searchText = value;
+      }),
+      onClearSearch: ({required bool closeNarrow}) {
+        _search.clear();
+        setState(() {
+          activeTab.localFilter = '';
+          activeTab.searchText = '';
+          if (closeNarrow) _narrowPrimarySearchOpen = false;
+        });
+        unawaited(ref.read(browserProvider.notifier).clearSearch());
+      },
+      onOpenNarrowSearch: () {
+        setState(() => _narrowPrimarySearchOpen = true);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _searchFocus.requestFocus();
+        });
+      },
+      onToggleHiddenFiles: () =>
+          setState(() => _showHiddenFiles = !_showHiddenFiles),
+      onToggleViewMode: _toggleViewMode,
+      onToggleInspector: () => _toggleInspector(context),
+      onPromptUpload: () => unawaited(
+        BrowserEntryActions.promptUpload(
+          context,
+          ref,
+          currentDir: state.path,
+          allowManualPathFallback: true,
+          openTransferDrawer: true,
+        ),
+      ),
+      onPromptNewFolder: () => unawaited(
+        DesktopPaneActionCoordinator.promptNewFolder(
+          context,
+          ref,
+          paneId: BrowserPaneId.primary,
+        ),
+      ),
+      onDropIntoPrimary: (payload, dstDir, {required bool isMove}) =>
+          DesktopPaneActionCoordinator.handlePaneDrop(
+            context,
+            ref,
+            payload: payload,
+            dstServerId: ref.read(activeServerIdProvider),
+            dstDir: dstDir,
+            isMove: isMove,
+            targetPane: BrowserPaneId.primary,
+            onClearSelection: payload.sourcePane == BrowserPaneId.primary
+                ? _tabController.clearSelection
+                : null,
+          ),
+    );
+  }
+
+  Widget _buildPrimaryContent(
+    BuildContext context,
+    DesktopBrowserTab activeTab,
+  ) {
+    return DesktopShellContent(
+      section: _tabController.section,
+      activeTab: activeTab,
+      showHiddenFiles: _showHiddenFiles,
+      scrollController: _scrollController,
+      scrollRestoreGeneration: _tabController.tabScrollRestoreGeneration,
+      viewportFocusNode: _primaryViewportFocus,
+      gridTileExtent: _gridTileExtent,
+      dragColWidths: _dragColWidths,
+      onGridTileExtentChanged: (next) => setState(() => _gridTileExtent = next),
+      onResizeSizeColumn: (dx) => _resizeDesktopColumns(sizeDelta: dx),
+      onResizeModifiedColumn: (dx) => _resizeDesktopColumns(modifiedDelta: dx),
+      onResetColumnWidths: _resetDesktopColumns,
+      onShowHiddenFiles: () => setState(() => _showHiddenFiles = true),
+      onOpenLocation: (sid, path) => _tabController.openLocation(
+        ref,
+        sid,
+        path,
+        onClearFilter: ({required reloadIfSearching}) =>
+            _clearFilterState(reloadIfSearching: reloadIfSearching),
+        isMounted: _isMounted,
+      ),
+      onOpenSection: (next) => _tabController.openSection(
+        ref,
+        next,
+        onClearFilter: ({required reloadIfSearching}) =>
+            _clearFilterState(reloadIfSearching: reloadIfSearching),
+        isMounted: _isMounted,
+      ),
+      onOpenEntry: widget.onOpenEntry,
+      onItemTap: (browserState, index, entry) => _tabController.handleRowTap(
+        browserState,
+        index,
+        entry,
+        isLocal: ref.read(isLocalStorageActiveProvider),
+        showHiddenFiles: _showHiddenFiles,
+        onActivate: _open,
+      ),
+      onItemActivate: _open,
+      onOpenFolderInNewTab: (sid, path) => _tabController.openFolderInNewTab(
+        ref,
+        serverId: sid,
+        path: path,
+        searchController: _search,
+        scrollController: _scrollController,
+      ),
+      onItemContextMenu: (pos, entry) {
+        _lastEntryMenuAt = DateTime.now();
+        unawaited(
+          showPrimaryEntryContextMenuAndHandle(
+            context: context,
+            ref: ref,
+            globalPosition: pos,
+            entry: entry,
+            splitViewOpen: _splitViewOpen,
+            showHiddenFiles: _showHiddenFiles,
+            tabController: _tabController,
+            onOpen: _open,
+            onPreview: widget.onOpenEntry,
+            onInspect: (target) => setState(() {
+              _tabController.selectedPaths
+                ..clear()
+                ..add(target.path);
+              _inspectorOpen = true;
+            }),
+            onTransferToSplitPane: _transferToSplitPane,
+          ),
+        );
+      },
+      onBlankContextMenu: (pos) {
+        final last = _lastEntryMenuAt;
+        if (last != null &&
+            DateTime.now().difference(last).inMilliseconds < 250) {
+          return;
+        }
+        unawaited(
+          showPrimaryBlankContextMenuAndHandle(
+            context: context,
+            ref: ref,
+            globalPosition: pos,
+            viewMode: _viewMode,
+            showHiddenFiles: _showHiddenFiles,
+            tabController: _tabController,
+            onToggleViewMode: _toggleViewMode,
+          ),
+        );
+      },
+      onKeyboardMoveFocus:
+          (visible, nextIndex, {required bool extendSelection}) {
+            final update = computeDesktopKeyboardNavigation(
+              visibleEntries: visible,
+              currentSelectedPaths: _tabController.selectedPaths,
+              currentFocusedIndex: activeTab.focusedIndex,
+              currentAnchorPath: activeTab.selectionAnchorPath,
+              nextIndex: nextIndex,
+              extendSelection: extendSelection,
+            );
+            setState(() {
+              _tabController.selectedPaths
+                ..clear()
+                ..addAll(update.selectedPaths);
+              activeTab.focusedIndex = update.focusedIndex;
+              activeTab.selectionAnchorPath = update.anchorPath;
+            });
+          },
+      onAcceptDrop: (payload, dstDir, {required bool isMove}) =>
+          DesktopPaneActionCoordinator.handlePaneDrop(
+            context,
+            ref,
+            payload: payload,
+            dstServerId: ref.read(activeServerIdProvider),
+            dstDir: dstDir,
+            isMove: isMove,
+            targetPane: BrowserPaneId.primary,
+            onClearSelection: payload.sourcePane == BrowserPaneId.primary
+                ? _tabController.clearSelection
+                : null,
+          ),
     );
   }
 }

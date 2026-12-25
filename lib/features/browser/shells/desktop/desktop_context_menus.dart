@@ -1,16 +1,17 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 import 'package:orbis/src/rust/models.dart';
-import 'package:orbis/core/l10n/l10n_provider.dart';
 
-/// Displays the Option A unified anchored frosted-glass context menu for a file
-/// or folder row/card and returns the chosen action identifier.
+/// Displays the unified anchored frosted-glass context menu for a file or
+/// folder row/card and returns the chosen action identifier.
 Future<String?> showDesktopEntryContextMenu({
   required BuildContext context,
   required WidgetRef ref,
@@ -38,9 +39,55 @@ Future<String?> showDesktopEntryContextMenu({
     activeServerId: activeServerId,
     activePerms: perms,
   );
-  String? hint(String id) => shortcuts[id];
 
   final entries = <OrbisMenuEntry>[
+    ..._buildEntryTransferMenuItems(
+      strings: strings,
+      shortcuts: shortcuts,
+      entry: entry,
+      perms: perms,
+      clip: clip,
+      canPasteHere: canPasteHere,
+      canCopyToOtherPane: canCopyToOtherPane,
+      canMoveToOtherPane: canMoveToOtherPane,
+      copyToOtherLabel: copyToOtherLabel,
+      moveToOtherLabel: moveToOtherLabel,
+    ),
+    const OrbisMenuDivider(),
+    ..._buildEntryMetadataMenuItems(
+      strings: strings,
+      shortcuts: shortcuts,
+      entry: entry,
+      activeServerId: activeServerId,
+      perms: perms,
+      isStarred: isStarred,
+      showInspect: showInspect,
+    ),
+  ];
+
+  return showOrbisFrostedMenu(
+    context: context,
+    anchorPosition: globalPosition,
+    entries: entries,
+    minWidth: 224,
+    maxWidth: 280,
+  );
+}
+
+List<OrbisMenuEntry> _buildEntryTransferMenuItems({
+  required AppLocalizations strings,
+  required Map<String, String> shortcuts,
+  required FileEntry entry,
+  required AccountPermissions perms,
+  required RemoteClipboardState? clip,
+  required bool canPasteHere,
+  required bool canCopyToOtherPane,
+  required bool canMoveToOtherPane,
+  required String? copyToOtherLabel,
+  required String? moveToOtherLabel,
+}) {
+  String? hint(String id) => shortcuts[id];
+  return <OrbisMenuEntry>[
     OrbisMenuAction(
       OrbisMenuItem(
         id: entry.isDir ? 'open' : 'preview',
@@ -82,8 +129,8 @@ Future<String?> showDesktopEntryContextMenu({
         OrbisMenuItem(
           id: 'remote_paste',
           label: clip.isCut
-              ? (strings.pasteHereMove(clip.names.length))
-              : (strings.pasteHereCopy(clip.names.length)),
+              ? strings.pasteHereMove(clip.names.length)
+              : strings.pasteHereCopy(clip.names.length),
           icon: Icons.content_paste_rounded,
           trailingHint: hint('paste') ?? 'Ctrl+V',
         ),
@@ -119,7 +166,20 @@ Future<String?> showDesktopEntryContextMenu({
           icon: Icons.drive_file_move_rounded,
         ),
       ),
-    const OrbisMenuDivider(),
+  ];
+}
+
+List<OrbisMenuEntry> _buildEntryMetadataMenuItems({
+  required AppLocalizations strings,
+  required Map<String, String> shortcuts,
+  required FileEntry entry,
+  required String? activeServerId,
+  required AccountPermissions perms,
+  required bool isStarred,
+  required bool showInspect,
+}) {
+  String? hint(String id) => shortcuts[id];
+  return <OrbisMenuEntry>[
     if (activeServerId != null && activeServerId != kLocalServerId)
       OrbisMenuAction(
         OrbisMenuItem(
@@ -147,9 +207,7 @@ Future<String?> showDesktopEntryContextMenu({
     OrbisMenuAction(
       OrbisMenuItem(
         id: 'pin',
-        label: isStarred
-            ? (strings.removeFromFavorites)
-            : (strings.addToFavorites),
+        label: isStarred ? strings.removeFromFavorites : strings.addToFavorites,
         icon: isStarred ? Icons.star_rounded : Icons.star_border_rounded,
       ),
     ),
@@ -183,17 +241,9 @@ Future<String?> showDesktopEntryContextMenu({
       ),
     ],
   ];
-
-  return showOrbisFrostedMenu(
-    context: context,
-    anchorPosition: globalPosition,
-    entries: entries,
-    minWidth: 224,
-    maxWidth: 280,
-  );
 }
 
-/// Displays the Option A unified anchored frosted-glass context menu for blank
+/// Displays the unified anchored frosted-glass context menu for blank
 /// whitespace inside the Desktop file pane.
 Future<String?> showDesktopBlankContextMenu({
   required BuildContext context,
@@ -232,8 +282,8 @@ Future<String?> showDesktopBlankContextMenu({
         OrbisMenuItem(
           id: 'remote_paste',
           label: clip.isCut
-              ? (strings.pasteHereMove(clip.names.length))
-              : (strings.pasteHereCopy(clip.names.length)),
+              ? strings.pasteHereMove(clip.names.length)
+              : strings.pasteHereCopy(clip.names.length),
           icon: Icons.content_paste_rounded,
           trailingHint: shortcuts['paste'] ?? 'Ctrl+V',
         ),

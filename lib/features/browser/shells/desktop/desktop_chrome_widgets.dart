@@ -3,14 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
-import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
-import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
+
+export 'desktop_status_bar.dart' show DesktopStatusBar;
 
 /// Multi-tab strip across the top of the Desktop file pane.
 class DesktopTabStrip extends ConsumerWidget {
@@ -394,7 +394,7 @@ class _ColumnResizeHandleState extends State<_ColumnResizeHandle> {
                     ? scheme.primary
                     : (Theme.of(context).brightness == Brightness.dark
                           ? Colors.white.withValues(alpha: 0.24)
-                          : const Color(0xFF0F172A).withValues(alpha: 0.22)),
+                          : MicaPalette.lightInkDark.withValues(alpha: 0.22)),
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -535,7 +535,7 @@ class _DesktopSplitResizeHandleState extends State<DesktopSplitResizeHandle> {
                       ? scheme.primary
                       : (Theme.of(context).brightness == Brightness.dark
                             ? Colors.white.withValues(alpha: 0.22)
-                            : const Color(0xFF0F172A).withValues(alpha: 0.18)),
+                            : MicaPalette.lightInkDark.withValues(alpha: 0.18)),
                   borderRadius: BorderRadius.circular(999),
                 ),
               ),
@@ -915,276 +915,6 @@ class DesktopSelectionBar extends ConsumerWidget {
             icon: const Icon(Icons.close, size: 16),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// Bottom status bar displaying item count, selection bytes, SWR cache badge,
-/// clickable active transfer counter, and frosted global speed limit menu.
-class DesktopStatusBar extends ConsumerWidget {
-  /// Creates the status bar.
-  const DesktopStatusBar({
-    required this.state,
-    required this.selected,
-    required this.speedLimitBps,
-    required this.onSelectSpeedLimit,
-    this.onOpenTransfers,
-    this.customSummary,
-    super.key,
-  });
-
-  /// Current directory state.
-  final BrowserState state;
-
-  /// Currently selected entries.
-  final List<FileEntry> selected;
-
-  /// Active global speed limit in bytes/sec (`0` = unlimited).
-  final int speedLimitBps;
-
-  /// Called when user selects a preset (`>= 0`) or custom speed (`-1`).
-  final ValueChanged<int> onSelectSpeedLimit;
-
-  /// Called when user clicks the active transfers status pill.
-  final VoidCallback? onOpenTransfers;
-
-  /// Optional override summary shown in non-file views (Hub / Favorites / History).
-  final String? customSummary;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final runningCount = ref.watch(runningTransferCountProvider);
-    final totalBytes = selected.fold<int>(
-      0,
-      (sum, e) => sum + (e.isDir ? 0 : e.size),
-    );
-    final strings = ref.watch(appLocalizationsProvider);
-    final speedLabel = speedLimitBps <= 0
-        ? (strings.speedUnlimited)
-        : (strings.capS(formatFileSize(speedLimitBps)));
-
-    return Container(
-      height: 32,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      color: AppTheme.chromeSurface(context),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final showCacheBadge = state.fromCache && constraints.maxWidth >= 380;
-          final compactSpeed = constraints.maxWidth < 260;
-          return Row(
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    if (customSummary != null)
-                      Flexible(
-                        child: Text(
-                          customSummary!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      )
-                    else ...[
-                      Flexible(
-                        child: Text(
-                          state.total > state.entries.length
-                              ? (strings.loadedOf(
-                                  state.entries.length,
-                                  state.total,
-                                ))
-                              : (strings.items(state.entries.length)),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                      if (selected.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            strings.selectedItemsWithDetail(
-                              selected.length,
-                              totalBytes > 0
-                                  ? ' (${formatFileSize(totalBytes)})'
-                                  : '',
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: scheme.primary,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                      if (showCacheBadge) ...[
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.primary.withValues(alpha: 0.10),
-                              borderRadius: BorderRadius.circular(
-                                AppTheme.radiusSm,
-                              ),
-                            ),
-                            child: Text(
-                              strings.swrCache,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.primary,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              if (runningCount > 0) ...[
-                InkWell(
-                  borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-                  onTap: onOpenTransfers,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.swap_vert_rounded,
-                          size: 14,
-                          color: scheme.secondary,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          strings.active(runningCount),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: scheme.secondary,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              Builder(
-                builder: (btnCtx) => Tooltip(
-                  message: speedLabel,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-                    onTap: () async {
-                      final box = btnCtx.findRenderObject() as RenderBox?;
-                      final anchor = box != null
-                          ? box.localToGlobal(Offset(box.size.width, 0))
-                          : const Offset(300, 300);
-                      final picked = await showOrbisFrostedMenu(
-                        context: context,
-                        anchorPosition: anchor,
-                        alignRight: true,
-                        minWidth: 176,
-                        maxWidth: 220,
-                        entries: <OrbisMenuEntry>[
-                          OrbisMenuHeader(strings.transferSpeedCap),
-                          OrbisMenuAction(
-                            OrbisMenuItem(
-                              id: '0',
-                              label: strings.unlimited,
-                              checked: speedLimitBps <= 0,
-                            ),
-                          ),
-                          OrbisMenuAction(
-                            OrbisMenuItem(
-                              id: '${1024 * 1024}',
-                              label: '1 MB/s',
-                              checked: speedLimitBps == 1024 * 1024,
-                            ),
-                          ),
-                          OrbisMenuAction(
-                            OrbisMenuItem(
-                              id: '${5 * 1024 * 1024}',
-                              label: '5 MB/s',
-                              checked: speedLimitBps == 5 * 1024 * 1024,
-                            ),
-                          ),
-                          OrbisMenuAction(
-                            OrbisMenuItem(
-                              id: '${10 * 1024 * 1024}',
-                              label: '10 MB/s',
-                              checked: speedLimitBps == 10 * 1024 * 1024,
-                            ),
-                          ),
-                          OrbisMenuAction(
-                            OrbisMenuItem(
-                              id: '${50 * 1024 * 1024}',
-                              label: '50 MB/s',
-                              checked: speedLimitBps == 50 * 1024 * 1024,
-                            ),
-                          ),
-                          const OrbisMenuDivider(),
-                          OrbisMenuAction(
-                            OrbisMenuItem(
-                              id: '-1',
-                              label: strings.customSpeed,
-                              icon: Icons.tune_rounded,
-                            ),
-                          ),
-                        ],
-                      );
-                      if (picked == null) return;
-                      final parsed = int.tryParse(picked);
-                      if (parsed != null) onSelectSpeedLimit(parsed);
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.speed_outlined,
-                            size: 14,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                          if (!compactSpeed) ...[
-                            const SizedBox(width: 4),
-                            Text(
-                              speedLabel,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
       ),
     );
   }

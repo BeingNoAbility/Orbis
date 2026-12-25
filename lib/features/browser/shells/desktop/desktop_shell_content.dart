@@ -1,9 +1,90 @@
-part of '../desktop_shell.dart';
+import 'dart:async';
 
-/// Main file area host: delegates file listing/grid/drag-drop/keyboard nav to
-/// [DesktopFileViewport] while keeping Hub & Library views clean.
-extension _DesktopShellContent on _DesktopShellState {
-  Widget _content(BuildContext context) {
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
+import 'package:orbis/core/providers/browser_provider.dart';
+import 'package:orbis/core/providers/server_provider.dart';
+import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_drag_drop.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_file_viewport.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_hub_views.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_pane_action_coordinator.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
+import 'package:orbis/features/servers/server_form_dialog.dart';
+import 'package:orbis/l10n/app_localizations.dart';
+import 'package:orbis/src/rust/models.dart';
+
+/// Main center content host for [DesktopShell]: renders Hub, Favorites/History,
+/// No-Sites Empty State, or the shared [DesktopFileViewport].
+class DesktopShellContent extends ConsumerWidget {
+  /// Creates the primary desktop shell content host.
+  const DesktopShellContent({
+    required this.section,
+    required this.activeTab,
+    required this.showHiddenFiles,
+    required this.scrollController,
+    required this.scrollRestoreGeneration,
+    required this.viewportFocusNode,
+    required this.gridTileExtent,
+    required this.dragColWidths,
+    required this.onGridTileExtentChanged,
+    required this.onResizeSizeColumn,
+    required this.onResizeModifiedColumn,
+    required this.onResetColumnWidths,
+    required this.onShowHiddenFiles,
+    required this.onOpenLocation,
+    required this.onOpenSection,
+    required this.onOpenEntry,
+    required this.onItemTap,
+    required this.onItemActivate,
+    required this.onOpenFolderInNewTab,
+    required this.onItemContextMenu,
+    required this.onBlankContextMenu,
+    required this.onKeyboardMoveFocus,
+    required this.onAcceptDrop,
+    super.key,
+  });
+
+  final DesktopContentSection section;
+  final DesktopBrowserTab activeTab;
+  final bool showHiddenFiles;
+  final ScrollController scrollController;
+  final int scrollRestoreGeneration;
+  final FocusNode viewportFocusNode;
+  final double gridTileExtent;
+  final ValueListenable<({double? size, double? modified})> dragColWidths;
+  final ValueChanged<double> onGridTileExtentChanged;
+  final ValueChanged<double> onResizeSizeColumn;
+  final ValueChanged<double> onResizeModifiedColumn;
+  final VoidCallback onResetColumnWidths;
+  final VoidCallback onShowHiddenFiles;
+  final void Function(String serverId, String path) onOpenLocation;
+  final ValueChanged<DesktopContentSection> onOpenSection;
+  final ValueChanged<FileEntry> onOpenEntry;
+  final void Function(BrowserState state, int index, FileEntry entry) onItemTap;
+  final ValueChanged<FileEntry> onItemActivate;
+  final void Function(String serverId, String path) onOpenFolderInNewTab;
+  final void Function(Offset pos, FileEntry entry) onItemContextMenu;
+  final ValueChanged<Offset> onBlankContextMenu;
+  final void Function(
+    List<FileEntry> visible,
+    int nextIndex, {
+    required bool extendSelection,
+  })
+  onKeyboardMoveFocus;
+  final Future<void> Function(
+    DesktopDragPayload payload,
+    String dstDir, {
+    required bool isMove,
+  })
+  onAcceptDrop;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(browserProvider);
     final notifier = ref.read(browserProvider.notifier);
     final (persistedSizeColW, persistedModColW) = ref.watch(
@@ -18,28 +99,28 @@ extension _DesktopShellContent on _DesktopShellState {
     final perms = ref.watch(activeDirectoryPermissionsProvider);
     final strings = ref.watch(appLocalizationsProvider);
 
-    if (_section == DesktopContentSection.hub) {
+    if (section == DesktopContentSection.hub) {
       return DesktopAllLocationsHubView(
-        onOpenSite: (server) => _openLocation(server.id, '/'),
-        onOpenLocalRoot: (root) => _openLocation(kLocalServerId, root.path),
+        onOpenSite: (server) => onOpenLocation(server.id, '/'),
+        onOpenLocalRoot: (root) => onOpenLocation(kLocalServerId, root.path),
       );
     }
-    if (_section == DesktopContentSection.favorites ||
-        _section == DesktopContentSection.history) {
+    if (section == DesktopContentSection.favorites ||
+        section == DesktopContentSection.history) {
       return DesktopLibraryView(
-        activeTab: _section == DesktopContentSection.favorites ? 0 : 1,
-        onChangeTab: (tab) => _openSection(
+        activeTab: section == DesktopContentSection.favorites ? 0 : 1,
+        onChangeTab: (tab) => onOpenSection(
           tab == 0
               ? DesktopContentSection.favorites
               : DesktopContentSection.history,
         ),
-        onOpenFolder: (serverId, path) => _openLocation(serverId, path),
+        onOpenFolder: onOpenLocation,
         onOpenFile: (serverId, entry) {
           if (!entry.isDir) {
             ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
           }
           ref.read(activeServerIdProvider.notifier).select(serverId);
-          widget.onOpenEntry(entry);
+          onOpenEntry(entry);
         },
       );
     }
@@ -47,23 +128,28 @@ extension _DesktopShellContent on _DesktopShellState {
     if (!isLocal &&
         servers.isEmpty &&
         !ref.watch(serverListProvider).isLoading) {
-      return _buildNoSitesEmptyState(context, strings);
+      return _NoSitesEmptyState(l10n: strings);
     }
 
-    final visible = _visibleEntries(state);
+    final visible = DesktopPaneActionCoordinator.filterVisibleEntries(
+      state: state,
+      isLocal: isLocal,
+      showHiddenFiles: showHiddenFiles,
+      localFilter: activeTab.localFilter,
+    );
     final hiddenOnly =
         isLocal &&
-        !_showHiddenFiles &&
-        _activeTab.localFilter.isEmpty &&
+        !showHiddenFiles &&
+        activeTab.localFilter.isEmpty &&
         !state.isSearching;
-    final showLoadMore = _activeTab.localFilter.isEmpty && state.hasMore;
+    final showLoadMore = activeTab.localFilter.isEmpty && state.hasMore;
     final isGrid = ref.watch(browserGridViewProvider);
     final currentViewMode = isGrid
         ? DesktopViewMode.grid
         : DesktopViewMode.details;
 
     return ValueListenableBuilder<({double? size, double? modified})>(
-      valueListenable: _dragColWidths,
+      valueListenable: dragColWidths,
       builder: (context, dragCols, _) {
         final sizeColW = dragCols.size ?? persistedSizeColW;
         final modColW = dragCols.modified ?? persistedModColW;
@@ -72,65 +158,58 @@ extension _DesktopShellContent on _DesktopShellState {
           serverId: activeServerId,
           state: state,
           visibleEntries: visible,
-          selectedPaths: _selectedPaths,
-          focusedIndex: _activeTab.focusedIndex,
+          selectedPaths: activeTab.selectedPaths,
+          focusedIndex: activeTab.focusedIndex,
           viewMode: currentViewMode,
-          scrollController: _scrollController,
-          scrollRestoreGeneration: _tabScrollRestoreGen,
-          viewportFocusNode: _primaryViewportFocus,
+          scrollController: scrollController,
+          scrollRestoreGeneration: scrollRestoreGeneration,
+          viewportFocusNode: viewportFocusNode,
           autofocusViewport: true,
-          gridTileExtent: _gridTileExtent,
-          onGridTileExtentChanged: (next) =>
-              _updateState(() => _gridTileExtent = next),
+          gridTileExtent: gridTileExtent,
+          onGridTileExtentChanged: onGridTileExtentChanged,
           sizeColWidth: sizeColW,
           modifiedColWidth: modColW,
-          onResizeSize: (dx) => _resizeDesktopColumns(sizeDelta: dx),
-          onResizeModified: (dx) => _resizeDesktopColumns(modifiedDelta: dx),
-          onResetColumnWidths: _resetDesktopColumns,
+          onResizeSize: onResizeSizeColumn,
+          onResizeModified: onResizeModifiedColumn,
+          onResetColumnWidths: onResetColumnWidths,
           showLoadMore: showLoadMore,
           showHiddenOnlyHint: hiddenOnly,
-          onShowHiddenFiles: () => _updateState(() => _showHiddenFiles = true),
+          onShowHiddenFiles: onShowHiddenFiles,
           directoryPermissions: perms,
           onSort: notifier.sortBy,
           onLoadMore: () => unawaited(notifier.loadMore()),
-          onItemTap: (index, entry) => _handleRowTap(state, index, entry),
-          onItemActivate: _open,
+          onItemTap: (index, entry) => onItemTap(state, index, entry),
+          onItemActivate: onItemActivate,
           onItemMiddleClick: (entry) {
             if (!entry.isDir) return;
             final sid = ref.read(activeServerIdProvider);
             if (sid != null) {
-              _openFolderInNewTab(serverId: sid, path: entry.path);
+              onOpenFolderInNewTab(sid, entry.path);
             }
           },
-          onItemContextMenu: (pos, entry) =>
-              unawaited(_showContextMenu(context, pos, entry)),
-          onBlankContextMenu: (pos) =>
-              unawaited(_showBlankContextMenu(context, pos)),
-          onKeyboardMoveFocus: (nextIndex, {required bool extendSelection}) {
-            final update = computeDesktopKeyboardNavigation(
-              visibleEntries: visible,
-              currentSelectedPaths: _selectedPaths,
-              currentFocusedIndex: _activeTab.focusedIndex,
-              currentAnchorPath: _activeTab.selectionAnchorPath,
-              nextIndex: nextIndex,
-              extendSelection: extendSelection,
-            );
-            _updateState(() {
-              _selectedPaths
-                ..clear()
-                ..addAll(update.selectedPaths);
-              _activeTab.focusedIndex = update.focusedIndex;
-              _activeTab.selectionAnchorPath = update.anchorPath;
-            });
-          },
+          onItemContextMenu: onItemContextMenu,
+          onBlankContextMenu: onBlankContextMenu,
+          onKeyboardMoveFocus: (nextIndex, {required bool extendSelection}) =>
+              onKeyboardMoveFocus(
+                visible,
+                nextIndex,
+                extendSelection: extendSelection,
+              ),
           onAcceptDrop: (payload, dstDir, isMove) =>
-              _handleDropIntoPrimary(context, payload, dstDir, isMove: isMove),
+              onAcceptDrop(payload, dstDir, isMove: isMove),
         );
       },
     );
   }
+}
 
-  Widget _buildNoSitesEmptyState(BuildContext context, AppLocalizations l10n) {
+class _NoSitesEmptyState extends StatelessWidget {
+  const _NoSitesEmptyState({required this.l10n});
+
+  final AppLocalizations l10n;
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return Center(
@@ -164,12 +243,12 @@ extension _DesktopShellContent on _DesktopShellState {
                 alignment: WrapAlignment.center,
                 children: [
                   FilledButton.icon(
-                    onPressed: () => ServerFormDialog.show(context),
+                    onPressed: () => unawaited(ServerFormDialog.show(context)),
                     icon: const Icon(Icons.add_rounded, size: 18),
                     label: Text(l10n.addFirstSite),
                   ),
                   OutlinedButton.icon(
-                    onPressed: () => context.push('/onboarding'),
+                    onPressed: () => unawaited(context.push('/onboarding')),
                     icon: const Icon(Icons.auto_awesome_outlined, size: 17),
                     label: Text(l10n.openSetupWizard),
                   ),
@@ -180,21 +259,5 @@ extension _DesktopShellContent on _DesktopShellState {
         ),
       ),
     );
-  }
-
-  List<FileEntry> _visibleEntries(BrowserState state) {
-    final isLocal = ref.read(isLocalStorageActiveProvider);
-    final filter = _activeTab.localFilter;
-    Iterable<FileEntry> list = state.entries;
-    if (isLocal && !_showHiddenFiles && !state.isSearching) {
-      list = list.where((e) => !e.name.startsWith('.'));
-    }
-    if (filter.isEmpty) {
-      return list is List<FileEntry> ? list : list.toList(growable: false);
-    }
-    final needle = filter.toLowerCase();
-    return list
-        .where((e) => e.name.toLowerCase().contains(needle))
-        .toList(growable: false);
   }
 }
