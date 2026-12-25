@@ -324,7 +324,7 @@ void main() {
           coreRepositoryProvider.overrideWithValue(repo),
           secretStoreProvider.overrideWithValue(vault),
           playerBackendFactoryProvider.overrideWithValue(
-            () => _PreviewFakePlayerBackend(),
+            _PreviewFakePlayerBackend.new,
           ),
         ],
       );
@@ -801,7 +801,7 @@ void main() {
               ),
             ),
             playerBackendFactoryProvider.overrideWithValue(
-              () => _PreviewFakePlayerBackend(),
+              _PreviewFakePlayerBackend.new,
             ),
           ],
         );

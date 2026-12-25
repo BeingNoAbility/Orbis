@@ -116,7 +116,7 @@ abstract final class BatchConflictResolver {
       dstDir: dstDir,
     );
     final conflictByKey = probed.conflictByKey;
-    var preflightProbeFailed = probed.preflightProbeFailed;
+    final preflightProbeFailed = probed.preflightProbeFailed;
 
     final hasDuplicateNamesAcrossBatch = _hasDuplicateNamesAcrossBatch(
       nonEmptyGroups,

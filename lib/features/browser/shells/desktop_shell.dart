@@ -524,8 +524,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         activeLocalFilter: _tabController.activeTab.localFilter,
         selectedPaths: _tabController.selectedPaths,
         selectedEntries: selected,
-        onClearFilter: ({bool reloadIfSearching = true}) =>
-            _clearFilterState(reloadIfSearching: reloadIfSearching),
+        onClearFilter: _clearFilterState,
         onCloseNarrowSearch: () =>
             setState(() => _narrowPrimarySearchOpen = false),
         onOpenNarrowSearch: () {
@@ -542,21 +541,18 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         onToggleViewMode: _toggleViewMode,
         onNavigateBack: () => _tabController.navigateBack(
           ref,
-          onClearFilter: ({required reloadIfSearching}) =>
-              _clearFilterState(reloadIfSearching: reloadIfSearching),
+          onClearFilter: _clearFilterState,
           isMounted: _isMounted,
         ),
         onNavigateForward: () => _tabController.navigateForward(
           ref,
-          onClearFilter: ({required reloadIfSearching}) =>
-              _clearFilterState(reloadIfSearching: reloadIfSearching),
+          onClearFilter: _clearFilterState,
           isMounted: _isMounted,
         ),
         onOpenHub: () => _tabController.openSection(
           ref,
           DesktopContentSection.hub,
-          onClearFilter: ({required reloadIfSearching}) =>
-              _clearFilterState(reloadIfSearching: reloadIfSearching),
+          onClearFilter: _clearFilterState,
           isMounted: _isMounted,
         ),
         onClearSelection: _tabController.clearSelection,
@@ -692,8 +688,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             tabController: _tabController,
             searchController: _search,
             scrollController: _scrollController,
-            onClearFilter: ({required reloadIfSearching}) =>
-                _clearFilterState(reloadIfSearching: reloadIfSearching),
+            onClearFilter: _clearFilterState,
             onToggleTransfers: _toggleTransferDrawer,
             isMounted: _isMounted,
           ),
@@ -849,15 +844,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           if (event.buttons == kBackMouseButton) {
             _tabController.navigateBack(
               ref,
-              onClearFilter: ({required reloadIfSearching}) =>
-                  _clearFilterState(reloadIfSearching: reloadIfSearching),
+              onClearFilter: _clearFilterState,
               isMounted: _isMounted,
             );
           } else if (event.buttons == kForwardMouseButton) {
             _tabController.navigateForward(
               ref,
-              onClearFilter: ({required reloadIfSearching}) =>
-                  _clearFilterState(reloadIfSearching: reloadIfSearching),
+              onClearFilter: _clearFilterState,
               isMounted: _isMounted,
             );
           }
@@ -978,21 +971,18 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       narrowSearchOpen: _narrowPrimarySearchOpen,
       onNavigateBack: () => _tabController.navigateBack(
         ref,
-        onClearFilter: ({required reloadIfSearching}) =>
-            _clearFilterState(reloadIfSearching: reloadIfSearching),
+        onClearFilter: _clearFilterState,
         isMounted: _isMounted,
       ),
       onNavigateForward: () => _tabController.navigateForward(
         ref,
-        onClearFilter: ({required reloadIfSearching}) =>
-            _clearFilterState(reloadIfSearching: reloadIfSearching),
+        onClearFilter: _clearFilterState,
         isMounted: _isMounted,
       ),
       onOpenHub: () => _tabController.openSection(
         ref,
         DesktopContentSection.hub,
-        onClearFilter: ({required reloadIfSearching}) =>
-            _clearFilterState(reloadIfSearching: reloadIfSearching),
+        onClearFilter: _clearFilterState,
         isMounted: _isMounted,
       ),
       onSearchTextChanged: (value) => setState(() {
@@ -1072,15 +1062,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         ref,
         sid,
         path,
-        onClearFilter: ({required reloadIfSearching}) =>
-            _clearFilterState(reloadIfSearching: reloadIfSearching),
+        onClearFilter: _clearFilterState,
         isMounted: _isMounted,
       ),
       onOpenSection: (next) => _tabController.openSection(
         ref,
         next,
-        onClearFilter: ({required reloadIfSearching}) =>
-            _clearFilterState(reloadIfSearching: reloadIfSearching),
+        onClearFilter: _clearFilterState,
         isMounted: _isMounted,
       ),
       onOpenEntry: widget.onOpenEntry,

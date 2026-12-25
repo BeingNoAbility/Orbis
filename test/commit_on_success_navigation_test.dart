@@ -1503,9 +1503,7 @@ void main() {
             secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
-            allFilesPermissionProvider.overrideWith(
-              () => _AlwaysGrantedAllFiles(),
-            ),
+            allFilesPermissionProvider.overrideWith(_AlwaysGrantedAllFiles.new),
             appLocalizationsProvider.overrideWithValue(
               l10nForLocale(const Locale('en')),
             ),
@@ -1641,9 +1639,7 @@ void main() {
             secretStoreProvider.overrideWithValue(MemorySecretStore()),
             settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
             libraryStorageProvider.overrideWithValue(MemoryLibraryStorage()),
-            allFilesPermissionProvider.overrideWith(
-              () => _AlwaysGrantedAllFiles(),
-            ),
+            allFilesPermissionProvider.overrideWith(_AlwaysGrantedAllFiles.new),
             appLocalizationsProvider.overrideWithValue(
               l10nForLocale(const Locale('en')),
             ),

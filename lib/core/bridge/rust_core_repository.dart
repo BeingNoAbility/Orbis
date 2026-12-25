@@ -28,10 +28,10 @@ class _ManagedFrbBroadcastStream<T> {
         if (identical(_controller, controller)) {
           _controller = null;
         }
-        final sub = _subscription;
+        final cancelFuture = _subscription?.cancel();
         _subscription = null;
-        if (sub != null) {
-          unawaited(sub.cancel());
+        if (cancelFuture != null) {
+          unawaited(cancelFuture);
         }
         if (!controller.isClosed) {
           unawaited(controller.close());
@@ -65,11 +65,11 @@ class _ManagedFrbBroadcastStream<T> {
 
   Future<void> reset() async {
     final controller = _controller;
-    final sub = _subscription;
     _controller = null;
+    final cancelFuture = _subscription?.cancel();
     _subscription = null;
-    if (sub != null) {
-      await sub.cancel();
+    if (cancelFuture != null) {
+      await cancelFuture;
     }
     if (controller != null && !controller.isClosed) {
       await controller.close();

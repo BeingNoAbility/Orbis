@@ -749,7 +749,7 @@ void main() {
       // Must render 10-foot Dark Cinema TvSettingsView even under system light theme.
       expect(find.byType(TvSettingsView), findsOneWidget);
       final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
-      expect(scaffold.backgroundColor, const Color(0xFF070C16));
+      expect(scaffold.backgroundColor, TvPalette.canvas);
 
       // Retired dual-engine Player Engine card must not appear on TV.
       expect(find.text('Player Engine'), findsNothing);

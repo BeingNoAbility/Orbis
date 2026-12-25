@@ -2047,7 +2047,7 @@ void main() {
           _file('readme.txt'),
         ];
         int? focusedIdx;
-        var currentShortcuts = <String, String>{
+        final currentShortcuts = <String, String>{
           ...defaultAppShortcuts,
           // Rebind a File Manager shortcut to single key 'R' to test yield!
           'rename': 'R',

@@ -297,7 +297,7 @@ class TvMediaGrid extends ConsumerWidget {
               autofocus: true,
               onDirectionalKey: (e) => _handleSingleActionKey(
                 e,
-                onMoveUp: () => coordinator.sitePillNode.requestFocus(),
+                onMoveUp: coordinator.sitePillNode.requestFocus,
               ),
               onPressed: onOpenPairing,
             ),
