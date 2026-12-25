@@ -4,16 +4,16 @@
 //! one-time random `token` and a 6-digit `pin`:
 //! * `GET /pair/{token}` serves a self-contained mobile HTML form so any phone
 //!   browser (or Orbis Mobile) can scan the TV QR code and push a server config.
-//! * `POST /pair/{token}` validates `token` + `pin`, accepts the JSON server
-//!   payload, notifies the TV listener, and marks the session consumed (`410 Gone`
-//!   on any replay).
+//! * `POST /pair/{token}` validates `token` + `pin` + `server_type` (with an 8 KiB
+//!   body cap), accepts the JSON server payload, notifies the TV listener, and marks
+//!   the session consumed (`410 Gone` on any replay).
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
@@ -51,6 +51,7 @@ fn default_root() -> String {
 
 const MAX_FAILED_PIN_ATTEMPTS: usize = 5;
 const PAIRING_TTL: Duration = Duration::from_secs(300);
+const MAX_PAIRING_BODY_BYTES: usize = 8 * 1024;
 
 #[derive(Clone)]
 struct PairingState {
@@ -76,6 +77,14 @@ pub struct PairingServer {
     abort_handle: tokio::task::AbortHandle,
 }
 
+impl std::fmt::Debug for PairingServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairingServer")
+            .field("addr", &self.addr)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Drop for PairingServer {
     fn drop(&mut self) {
         self.shutdown();
@@ -93,10 +102,7 @@ impl PairingServer {
             .map_err(|e| CoreError::Io(format!("failed to read pairing addr: {e}")))?;
 
         let token = Uuid::new_v4().simple().to_string();
-        let pin_bytes = Uuid::new_v4();
-        let raw = pin_bytes.as_bytes();
-        let pin_num = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) % 1_000_000;
-        let pin = format!("{pin_num:06}");
+        let pin = crate::crypto::random_6digit_pin()?;
 
         let received = Arc::new(Mutex::new(None));
         let notify = Arc::new(Notify::new());
@@ -114,6 +120,7 @@ impl PairingServer {
 
         let app = Router::new()
             .route("/pair/{token}", get(handle_form).post(handle_submit))
+            .layer(DefaultBodyLimit::max(MAX_PAIRING_BODY_BYTES))
             .with_state(state);
 
         let join = runtime.spawn(async move {
@@ -166,8 +173,6 @@ impl PairingServer {
         loop {
             let notified = self.notify.notified();
             tokio::pin!(notified);
-            // Register waiter BEFORE inspecting state so a concurrent `notify_waiters()`
-            // can never be lost between state check and `.await`.
             notified.as_mut().enable();
             if let Some(cfg) = self.received.lock().await.clone() {
                 return Some(cfg);
@@ -192,8 +197,15 @@ fn prefers_zh(headers: &HeaderMap) -> bool {
     headers
         .get(axum::http::header::ACCEPT_LANGUAGE)
         .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_ascii_lowercase().contains("zh"))
-        .unwrap_or(false)
+        .is_some_and(|s| s.to_ascii_lowercase().contains("zh"))
+}
+
+fn parse_pairing_server_type(raw: &str) -> Option<ServerType> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "openlist" => Some(ServerType::OpenList),
+        "webdav" => Some(ServerType::WebDav),
+        _ => None,
+    }
 }
 
 async fn handle_form(
@@ -255,8 +267,6 @@ async fn handle_submit(
         Err(e) => return (StatusCode::BAD_REQUEST, format!("invalid json: {e}")).into_response(),
     };
     {
-        // Serialize PIN verification + attempt accounting so concurrent bursts
-        // cannot slip past `MAX_FAILED_PIN_ATTEMPTS`.
         let _pin_guard = state.pin_lock.lock().await;
         if state.consumed.load(Ordering::SeqCst) {
             let msg = if zh {
@@ -294,6 +304,14 @@ async fn handle_submit(
             return (StatusCode::UNAUTHORIZED, msg).into_response();
         }
     }
+    let Some(server_type) = parse_pairing_server_type(&payload.server_type) else {
+        let msg = if zh {
+            "协议类型无效，仅支持 openlist 或 webdav"
+        } else {
+            "server_type must be 'openlist' or 'webdav'"
+        };
+        return (StatusCode::BAD_REQUEST, msg).into_response();
+    };
     let trimmed_url = payload.base_url.trim();
     if trimmed_url.is_empty() {
         let msg = if zh {
@@ -328,11 +346,6 @@ async fn handle_submit(
     }
 
     let now = now_ms();
-    let server_type = if payload.server_type.eq_ignore_ascii_case("webdav") {
-        ServerType::WebDav
-    } else {
-        ServerType::OpenList
-    };
     let name = if payload.name.trim().is_empty() {
         "TV Paired Server".to_string()
     } else {

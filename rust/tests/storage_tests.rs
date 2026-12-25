@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use rust_lib_orbis::error::CoreError;
+use rust_lib_orbis::error::{CoreError, CoreErrorCode};
 use rust_lib_orbis::models::{
     AccountPermissions, Capabilities, FileType, ResolvedStream, ServerConfig, ServerType,
     TransferDirection, TransferStatus, TransferTask,
@@ -297,10 +297,9 @@ async fn openlist_password_error_maps_to_password_required() {
         CoreError::PasswordRequired(path) => assert_eq!(path, "/Private"),
         other => panic!("expected PasswordRequired, got {other:?}"),
     }
-    assert_eq!(
-        CoreError::PasswordRequired("/Private".to_string()).to_ffi_string(),
-        "[PASSWORD_REQUIRED] /Private"
-    );
+    let ffi = CoreError::PasswordRequired("/Private".to_string()).to_ffi_error();
+    assert_eq!(ffi.code, CoreErrorCode::PasswordRequired);
+    assert_eq!(ffi.message, "/Private");
 }
 
 #[tokio::test]
@@ -724,10 +723,9 @@ async fn webdav_search_is_unsupported() {
         .await
         .expect_err("must be unsupported");
     assert!(matches!(err, CoreError::Unsupported(_)));
-    assert_eq!(
-        err.to_ffi_string(),
-        "[UNSUPPORTED] server-side search not supported"
-    );
+    let ffi = err.to_ffi_error();
+    assert_eq!(ffi.code, CoreErrorCode::Unsupported);
+    assert_eq!(ffi.message, "server-side search not supported");
 }
 
 #[tokio::test]
@@ -742,6 +740,7 @@ async fn transfer_task_defaults_are_frb_friendly() {
         total_bytes: i64::MAX,
         transferred_bytes: 0,
         status: TransferStatus::Pending,
+        error_code: None,
         error_message: None,
         etag: None,
         created_at: 0,
@@ -982,12 +981,12 @@ async fn openlist_non_json_502_maps_to_upstream_error() {
 
 #[tokio::test]
 async fn openlist_permissions_and_403_variants_map_accurately() {
-    let ro = rust_lib_orbis::models::AccountPermissions::from_openlist_mask(0, 256);
+    let ro = AccountPermissions::from_openlist_mask(0, 256);
     assert!(ro.is_read_only);
     assert!(!ro.can_write);
     assert!(!ro.can_offline_dl);
 
-    let rw = rust_lib_orbis::models::AccountPermissions::from_openlist_mask(0, 50173);
+    let rw = AccountPermissions::from_openlist_mask(0, 50173);
     assert!(!rw.is_read_only);
     assert!(rw.can_write);
     assert!(rw.can_rename);
@@ -996,7 +995,7 @@ async fn openlist_permissions_and_403_variants_map_accurately() {
     assert!(rw.can_delete);
     assert!(rw.can_offline_dl);
 
-    let admin = rust_lib_orbis::models::AccountPermissions::from_openlist_mask(2, 0);
+    let admin = AccountPermissions::from_openlist_mask(2, 0);
     assert!(!admin.is_read_only);
     assert!(admin.can_write && admin.can_offline_dl);
 
@@ -1183,7 +1182,7 @@ async fn webdav_permissions_parses_options_allow_read_only_rw_and_fallback() {
     let fb_dav = WebDavProvider::new(webdav_config(&fallback_server.uri())).expect("fb dav");
     assert_eq!(
         fb_dav.permissions().await.expect("fb perms"),
-        rust_lib_orbis::models::AccountPermissions::full_no_offline()
+        AccountPermissions::full_no_offline()
     );
 }
 
@@ -1215,7 +1214,7 @@ async fn openlist_permissions_does_not_cache_transient_failure() {
                 ResponseTemplate::new(200).set_body_json(serde_json::json!({
                     "code": 200,
                     "message": "success",
-                    "data": { "username": "ro", "role": 0, "permission": 0 }
+                    "data": { "username": "admin", "role": 2, "permission": 0 }
                 }))
             }
         }
@@ -1231,14 +1230,15 @@ async fn openlist_permissions_does_not_cache_transient_failure() {
         .await;
 
     let driver = OpenListProvider::new(openlist_config(&server.uri())).expect("ol");
-    // First attempt fails -> returns fallback without permanently caching it.
+    // First attempt fails -> fails closed (read-only) without permanently caching it.
     let first = driver.permissions().await.expect("first");
-    assert!(!first.is_read_only);
-    // Second attempt retries /api/me -> converges to real read-only permissions & caches them.
+    assert!(first.is_read_only);
+    assert!(!first.can_write);
+    // Second attempt retries /api/me -> converges to real admin permissions & caches them.
     let second = driver.permissions().await.expect("second");
-    assert!(second.is_read_only);
-    assert!(!second.can_write);
-    assert!(!second.can_delete);
+    assert!(!second.is_read_only);
+    assert!(second.can_write);
+    assert!(second.can_delete);
     // Third call hits cache (total /api/me calls == 2).
     let third = driver.permissions().await.expect("third");
     assert_eq!(third, second);
@@ -2060,13 +2060,14 @@ async fn openlist_live_server_2fa_and_space_e2e() {
         .await
         .expect("init_core");
 
-    // 6a. test_server_connection_with_otp without OTP -> [TWO_FACTOR_REQUIRED]
+    // 6a. test_server_connection_with_otp without OTP -> TwoFactorRequired
     let err_no_otp = core_api::test_server_connection_with_otp(live_cfg(), None, None)
         .await
         .expect_err("test_server_connection_with_otp without OTP must require 2FA");
-    assert!(
-        err_no_otp.contains("[TWO_FACTOR_REQUIRED]"),
-        "expected [TWO_FACTOR_REQUIRED], got: {err_no_otp}"
+    assert_eq!(
+        err_no_otp.code,
+        CoreErrorCode::TwoFactorRequired,
+        "expected TwoFactorRequired, got: {err_no_otp:?}"
     );
 
     // 6b. test_server_connection_with_otp with real OTP -> returns capabilities + JWT!
@@ -2113,9 +2114,10 @@ async fn openlist_live_server_2fa_and_space_e2e() {
         core_api::list_directory(stored.id.clone(), "/local_disk".into(), 1, 50, true, None)
             .await
             .expect_err("cleared JWT must require 2FA");
-    assert!(
-        ffi_2fa_err.contains("[TWO_FACTOR_REQUIRED]"),
-        "expected [TWO_FACTOR_REQUIRED], got: {ffi_2fa_err}"
+    assert_eq!(
+        ffi_2fa_err.code,
+        CoreErrorCode::TwoFactorRequired,
+        "expected TwoFactorRequired, got: {ffi_2fa_err:?}"
     );
     let runtime_code = generate_current_totp_code(&totp_secret).expect("runtime totp");
     let runtime_jwt = core_api::submit_server_2fa(stored.id.clone(), runtime_code)
@@ -2160,4 +2162,110 @@ async fn openlist_live_server_2fa_and_space_e2e() {
         root_space.total_bytes / (1024 * 1024 * 1024),
         root_space.mount_count,
     );
+}
+
+#[tokio::test]
+async fn openlist_copy_overwrite_preserves_destination_if_copy_fails() {
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/fs/mkdir"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 200, "message": "ok", "data": null
+        })))
+        .mount(&server)
+        .await;
+
+    // Staging copy fails (e.g., quota exceeded / 500).
+    Mock::given(method("POST"))
+        .and(path("/api/fs/copy"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 500, "message": "upstream copy failed", "data": null
+        })))
+        .mount(&server)
+        .await;
+
+    // Staging list returns empty so cleanup removes ONLY the empty staging dir.
+    Mock::given(method("POST"))
+        .and(path("/api/fs/list"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 200, "message": "ok", "data": { "content": [], "total": 0 }
+        })))
+        .mount(&server)
+        .await;
+
+    // Destination file MUST NEVER be deleted when staging copy fails!
+    Mock::given(method("POST"))
+        .and(path("/api/fs/remove"))
+        .and(body_partial_json(json!({ "names": ["existing.mkv"] })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 200, "message": "ok", "data": null
+        })))
+        .expect(0)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/fs/remove"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "code": 200, "message": "ok", "data": null
+        })))
+        .mount(&server)
+        .await;
+
+    let driver = provider(&server.uri());
+    let err = driver
+        .copy_item_resolved("/Src", "/Dst", "existing.mkv", "existing.mkv", true)
+        .await
+        .expect_err("failed staging copy must return Err without deleting destination");
+    assert!(
+        err.to_string().contains("upstream copy failed"),
+        "got {err}"
+    );
+}
+
+#[tokio::test]
+async fn openlist_and_webdav_reject_invalid_entry_names_and_webdav_filters_403_propstat() {
+    let ol = provider("http://127.0.0.1:9");
+    assert!(ol.rename("/a/file.txt", "../escape").await.is_err());
+    assert!(ol.delete("/a", &["sub/file".into()]).await.is_err());
+    assert!(ol.copy_items("/a", "/b", &["..".into()]).await.is_err());
+
+    let wd = dav("http://127.0.0.1:9");
+    assert!(wd.rename("/a/file.txt", "bad\\name").await.is_err());
+    assert!(wd.delete("/a", &[".".into()]).await.is_err());
+
+    // WebDAV XML parser must ignore properties inside non-200 propstat (e.g., 403/404).
+    let server = MockServer::start().await;
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/Files/</D:href>
+    <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/Files/report.pdf</D:href>
+    <D:propstat>
+      <D:prop><D:getcontentlength>2048</D:getcontentlength></D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+    <D:propstat>
+      <D:prop><D:getcontentlength>999999999</D:getcontentlength><D:resourcetype><D:collection/></D:resourcetype></D:prop>
+      <D:status>HTTP/1.1 403 Forbidden</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>"#;
+    Mock::given(method("PROPFIND"))
+        .and(path("/Files/"))
+        .respond_with(ResponseTemplate::new(207).set_body_string(xml))
+        .mount(&server)
+        .await;
+
+    let page = dav(&server.uri())
+        .list_dir("/Files", 1, 50, true, None)
+        .await
+        .expect("propfind");
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].size, 2048);
+    assert!(!page.entries[0].is_dir);
 }

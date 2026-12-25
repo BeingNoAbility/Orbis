@@ -270,7 +270,7 @@ async fn a03_and_d19_proxy_range_zero_416_and_decode_text() {
             ResolvedStream {
                 url: format!("local://{}", file_path.display()),
                 headers: Default::default(),
-                content_length: Some(gbk_bytes.len() as i64),
+                content_length: Some(i64::try_from(gbk_bytes.len()).unwrap()),
                 accept_ranges: true,
                 expires_at: None,
             },
@@ -777,7 +777,7 @@ async fn d19_large_utf8_cjk_decode_text_preserves_utf8_and_signals_truncation() 
             ResolvedStream {
                 url: format!("local://{}", local_file.display()),
                 headers: Default::default(),
-                content_length: Some(big_bytes.len() as i64),
+                content_length: Some(i64::try_from(big_bytes.len()).unwrap()),
                 accept_ranges: true,
                 expires_at: None,
             },
@@ -790,7 +790,7 @@ async fn d19_large_utf8_cjk_decode_text_preserves_utf8_and_signals_truncation() 
             ResolvedStream {
                 url: format!("{}/large_cjk.txt", mock_http.uri()),
                 headers: Default::default(),
-                content_length: Some(big_bytes.len() as i64),
+                content_length: Some(i64::try_from(big_bytes.len()).unwrap()),
                 accept_ranges: true,
                 expires_at: None,
             },
@@ -868,8 +868,11 @@ async fn a13_local_unicode_case_only_rename() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a10_proxy_small_tail_probe_keeps_sequential_readahead_accurate() {
     let total_len: usize = 512 * 1024;
-    let payload: Arc<Vec<u8>> =
-        Arc::new((0..total_len).map(|i| ((i * 31 + 7) % 251) as u8).collect());
+    let payload: Arc<Vec<u8>> = Arc::new(
+        (0..total_len)
+            .map(|i| u8::try_from((i * 31 + 7) % 251).unwrap())
+            .collect(),
+    );
 
     struct PatternRangeResponder(Arc<Vec<u8>>);
     impl Respond for PatternRangeResponder {
@@ -919,7 +922,7 @@ async fn a10_proxy_small_tail_probe_keeps_sequential_readahead_accurate() {
         .register_stream(ResolvedStream {
             url: format!("{}/movie.mkv", upstream.uri()),
             headers: Default::default(),
-            content_length: Some(total_len as i64),
+            content_length: Some(i64::try_from(total_len).unwrap()),
             accept_ranges: true,
             expires_at: None,
         })
@@ -1044,27 +1047,47 @@ impl StorageProvider for DelayedStubProvider {
 /// `Cancelled` precedence, cleans up the `.part` file, and `remove_task` stays deleted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a07_a09_cancel_after_pause_cleans_part_and_does_not_revive_removed_task() {
-    let upstream = MockServer::start().await;
-    let body = vec![0xABu8; 64 * 1024];
-    Mock::given(method("GET"))
-        .and(path("/slow.bin"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_delay(Duration::from_millis(350))
-                .insert_header("content-length", body.len().to_string().as_str())
-                .set_body_bytes(body),
+    use axum::{extract::State, http::StatusCode, routing::get, Router};
+    use tokio::net::TcpListener;
+    use tokio::sync::Notify;
+
+    #[derive(Clone)]
+    struct GateState {
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+    }
+
+    async fn slow_handler(State(st): State<GateState>) -> Vec<u8> {
+        st.started.notify_one();
+        st.release.notified().await;
+        vec![0xABu8; 64 * 1024]
+    }
+
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let app = Router::new()
+        .route(
+            "/slow.bin",
+            get(slow_handler).head(|| async { StatusCode::OK }),
         )
-        .mount(&upstream)
-        .await;
+        .with_state(GateState {
+            started: Arc::clone(&started),
+            release: Arc::clone(&release),
+        });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
 
     let db = Arc::new(Database::open_in_memory().expect("db"));
-    let cfg = mock_openlist_config(&upstream.uri());
+    let cfg = mock_openlist_config(&format!("http://{addr}"));
     db.upsert_server(&cfg).expect("upsert server");
     let manager = TransferManager::new(Arc::clone(&db), reqwest::Client::new());
 
     let provider: Arc<dyn StorageProvider> = Arc::new(DelayedStubProvider {
         resolved: ResolvedStream {
-            url: format!("{}/slow.bin", upstream.uri()),
+            url: format!("http://{addr}/slow.bin"),
             headers: vec![],
             content_length: Some(64 * 1024),
             accept_ranges: true,
@@ -1088,8 +1111,10 @@ async fn a07_a09_cancel_after_pause_cleans_part_and_does_not_revive_removed_task
         )
         .expect("enqueue");
 
-    // Let worker transition to Running and start the delayed upstream GET.
-    tokio::time::sleep(Duration::from_millis(60)).await;
+    // Deterministic wait until the worker actually hits upstream (zero blind sleeps).
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("worker must start upstream GET");
     manager.pause_task(&task.id).expect("pause");
     manager.cancel_task(&task.id).expect("cancel after pause");
 
@@ -1108,8 +1133,6 @@ async fn a07_a09_cancel_after_pause_cleans_part_and_does_not_revive_removed_task
         saw_cancelled,
         "cancel-after-pause must terminate as Cancelled"
     );
-    // Give filesystem cleanup a brief moment to complete
-    tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(
         !std::path::Path::new(&part_file).exists(),
         ".part file must be removed on cancel"
@@ -1120,7 +1143,13 @@ async fn a07_a09_cancel_after_pause_cleans_part_and_does_not_revive_removed_task
     assert_eq!(row.status, TransferStatus::Cancelled);
 
     manager.remove_task(&task.id).expect("remove");
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    // Unblock the detached upstream handler and yield so any stray callbacks would have run.
+    release.notify_waiters();
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    server_task.abort();
+
     let after = manager.list_tasks().expect("list after remove");
     assert!(
         after.iter().all(|t| t.id != task.id),

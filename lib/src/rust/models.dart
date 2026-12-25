@@ -3,6 +3,7 @@
 
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
+import 'error.dart';
 import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
@@ -230,31 +231,14 @@ class DirUpdatedEvent {
 
 /// Resolved external-app launch metadata for smart direct-passthrough vs download fallback.
 class ExternalLaunchTarget {
-  /// Local OS file path when `is_local == true`, otherwise the upstream direct URL.
   final String url;
-
-  /// Required HTTP headers (e.g. `Authorization`, `Referer`, `User-Agent`) when non-empty.
   final List<HeaderPair> headers;
-
-  /// True when the item is already a local OS file (`LOCAL_SERVER_ID`).
   final bool isLocal;
-
-  /// True when an external player can stream `url` directly with zero custom headers & zero proxy.
   final bool isDirectPassthrough;
-
-  /// True when `headers` includes `Authorization` (e.g. authenticated WebDAV).
   final bool requiresAuth;
-
-  /// Inferred MIME type (e.g. `"video/*"`, `"audio/*"`, `"application/pdf"`).
   final String mimeType;
-
-  /// Optional loopback proxy URL registered on-demand (safe Desktop fallback when headers are required).
   final String? fallbackProxyUrl;
-
-  /// File size in bytes when known (`0` if unknown).
   final PlatformInt64 size;
-
-  /// Human-readable protocol label (`"Local"`, `"OpenList"`, `"WebDAV"`).
   final String providerLabel;
 
   const ExternalLaunchTarget({
@@ -416,8 +400,6 @@ class LocalOpenListConfigPatch {
 /// Result returned when starting the Desktop Local OpenList sidecar engine.
 class LocalOpenListStartResult {
   final LocalOpenListStatus status;
-
-  /// Returned ONLY during first-time initialization so Flutter stores it in OS Keychain.
   final String? initialAdminPassword;
 
   const LocalOpenListStartResult({
@@ -547,13 +529,6 @@ class LocalRootEntry {
 }
 
 /// Server-side OpenList offline download task.
-///
-/// OpenList `state` codes:
-/// `0 = Pending`, `1 = Running`, `2 = Succeeded`, `3 = Canceling`,
-/// `4 = Canceled`, `5 = Errored`, `6 = Failing`, `7 = Failed`,
-/// `8 = WaitingRetry`, `9 = BeforeRetry`.
-/// Note: when `total_bytes == -1` (unknown Content-Length), `state == 2`
-/// can legitimately occur with `progress == 0.0`.
 class OfflineDownloadTask {
   final String id;
   final String name;
@@ -664,13 +639,8 @@ class PlaybackProgress {
 
 /// Per-item execution plan produced after resolving any name conflicts.
 class ResolvedTransferItem {
-  /// Original entry name inside `src_dir`.
   final String srcName;
-
-  /// Target entry name inside `dst_dir` (equals `src_name` unless "Keep both" renamed it).
   final String dstName;
-
-  /// Whether an existing target at `dst_dir/dst_name` should be replaced.
   final bool overwrite;
 
   const ResolvedTransferItem({
@@ -752,9 +722,7 @@ class ServerConfig {
           updatedAt == other.updatedAt;
 }
 
-/// Result returned by `test_server_connection_with_otp`, carrying the detected
-/// protocol capabilities plus an optional freshly minted OpenList JWT so saving
-/// immediately reuses the verified 2FA session without asking for a second code.
+/// Result returned by `test_server_connection_with_otp`.
 class ServerConnectionTestResult {
   final Capabilities capabilities;
   final String? authToken;
@@ -829,19 +797,10 @@ enum SidecarPhase {
 /// Reported total, used, and free byte counts for a local volume, OpenList
 /// mounted storage(s), or RFC 4331 WebDAV quota endpoint.
 class StorageSpaceInfo {
-  /// Total capacity in bytes (`> 0` when reported).
   final PlatformInt64 totalBytes;
-
-  /// Used bytes (`>= 0`).
   final PlatformInt64 usedBytes;
-
-  /// Available / free bytes (`>= 0`).
   final PlatformInt64 freeBytes;
-
-  /// True when OpenList aggregated capacity across multiple mounted storages.
   final bool isAggregated;
-
-  /// Number of distinct mounts contributing to the reported capacity (`>= 1`).
   final int mountCount;
 
   const StorageSpaceInfo({
@@ -872,35 +831,16 @@ class StorageSpaceInfo {
           mountCount == other.mountCount;
 }
 
-/// Metadata describing a single destination filename collision detected before
-/// executing a copy, move, paste, split-pane transfer, or upload.
+/// Metadata describing a single destination filename collision detected before transfer.
 class TransferConflictInfo {
-  /// Colliding entry name (basename).
   final String name;
-
-  /// True when source and destination point to the exact same storage & directory
-  /// (overwrite must be disabled to prevent self-destruction).
   final bool isSameLocation;
-
-  /// True when the source item is a directory.
   final bool srcIsDir;
-
-  /// Source file size in bytes (`0` for directories or when unknown).
   final PlatformInt64 srcSize;
-
-  /// Source last-modified timestamp in Unix seconds (`0` when unknown).
   final PlatformInt64 srcModifiedAt;
-
-  /// True when the existing destination entry is a directory.
   final bool dstIsDir;
-
-  /// Existing destination file size in bytes (`0` for directories or when unknown).
   final PlatformInt64 dstSize;
-
-  /// Existing destination last-modified timestamp in Unix seconds (`0` when unknown).
   final PlatformInt64 dstModifiedAt;
-
-  /// Guaranteed-unused target filename in the destination directory for "Keep both".
   final String suggestedRename;
 
   const TransferConflictInfo({
@@ -952,6 +892,7 @@ class TransferProgressEvent {
   final PlatformInt64 totalBytes;
   final PlatformInt64 speedBytesPerSec;
   final TransferStatus status;
+  final CoreErrorCode? errorCode;
   final String? errorMessage;
 
   const TransferProgressEvent({
@@ -960,6 +901,7 @@ class TransferProgressEvent {
     required this.totalBytes,
     required this.speedBytesPerSec,
     required this.status,
+    this.errorCode,
     this.errorMessage,
   });
 
@@ -970,6 +912,7 @@ class TransferProgressEvent {
       totalBytes.hashCode ^
       speedBytesPerSec.hashCode ^
       status.hashCode ^
+      errorCode.hashCode ^
       errorMessage.hashCode;
 
   @override
@@ -982,12 +925,13 @@ class TransferProgressEvent {
           totalBytes == other.totalBytes &&
           speedBytesPerSec == other.speedBytesPerSec &&
           status == other.status &&
+          errorCode == other.errorCode &&
           errorMessage == other.errorMessage;
 }
 
 enum TransferStatus { pending, running, paused, completed, failed, cancelled }
 
-/// A queued download/upload job.
+/// A queued download/upload/relay job.
 class TransferTask {
   final String id;
   final String serverId;
@@ -998,6 +942,7 @@ class TransferTask {
   final PlatformInt64 totalBytes;
   final PlatformInt64 transferredBytes;
   final TransferStatus status;
+  final CoreErrorCode? errorCode;
   final String? errorMessage;
   final String? etag;
   final PlatformInt64 createdAt;
@@ -1013,6 +958,7 @@ class TransferTask {
     required this.totalBytes,
     required this.transferredBytes,
     required this.status,
+    this.errorCode,
     this.errorMessage,
     this.etag,
     required this.createdAt,
@@ -1030,6 +976,7 @@ class TransferTask {
       totalBytes.hashCode ^
       transferredBytes.hashCode ^
       status.hashCode ^
+      errorCode.hashCode ^
       errorMessage.hashCode ^
       etag.hashCode ^
       createdAt.hashCode ^
@@ -1049,6 +996,7 @@ class TransferTask {
           totalBytes == other.totalBytes &&
           transferredBytes == other.transferredBytes &&
           status == other.status &&
+          errorCode == other.errorCode &&
           errorMessage == other.errorMessage &&
           etag == other.etag &&
           createdAt == other.createdAt &&

@@ -1,0 +1,11 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-print-in-tests = true
+too-many-arguments-threshold = 7
+cognitive-complexity-threshold = 25
+disallowed-methods = [
+  { path = "std::env::temp_dir", reason = "Use app-private data_dir staging instead of shared system temp_dir" },
+  { path = "std::mem::zeroed", reason = "Use std::mem::MaybeUninit::zeroed() with explicit initialization checks" },
+]

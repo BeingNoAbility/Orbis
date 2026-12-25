@@ -5,39 +5,38 @@ use std::time::Instant;
 
 use bytes::BytesMut;
 use tokio::io::AsyncReadExt;
-use tokio::sync::broadcast;
 
-use crate::db::Database;
 use crate::error::{CoreError, CoreResult};
 use crate::models::{TransferProgressEvent, TransferStatus};
 use crate::storage::provider::StorageProvider;
-use crate::transfer::aimd::TaskControl;
-use crate::transfer::limiter::SharedRateLimiter;
+use crate::transfer::context::{compute_speed_bps, TransferContext};
 use crate::transfer::manager::{now_ms, PROGRESS_INTERVAL_MS};
 
 /// Streaming upload read buffer size (64 KiB — keeps RAM flat even for 50 GiB uploads).
 const UPLOAD_CHUNK_BYTES: usize = 64 * 1024;
 
 /// Zero-copy streaming upload: reads 64 KiB chunks from disk directly into the HTTP request body.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_streaming_upload(
-    db: &Arc<Database>,
+    ctx: &TransferContext,
     provider: Arc<dyn StorageProvider>,
-    task_id: &str,
     local_path: &str,
     remote_path: &str,
     total_bytes: i64,
-    control: &Arc<TaskControl>,
-    rate_limiter: &Arc<SharedRateLimiter>,
-    tx: &broadcast::Sender<TransferProgressEvent>,
 ) -> CoreResult<(i64, i64)> {
-    db.update_transfer_status(task_id, TransferStatus::Running, None, now_ms())?;
-    let _ = tx.send(TransferProgressEvent {
-        task_id: task_id.to_string(),
+    let tid_init = ctx.task_id.clone();
+    let ts_init = now_ms();
+    ctx.db
+        .run_blocking(move |db| {
+            db.update_transfer_status(&tid_init, TransferStatus::Running, None, None, ts_init)
+        })
+        .await?;
+    let _ = ctx.tx.send(TransferProgressEvent {
+        task_id: ctx.task_id.clone(),
         transferred_bytes: 0,
         total_bytes,
         speed_bytes_per_sec: 0,
         status: TransferStatus::Running,
+        error_code: None,
         error_message: None,
     });
 
@@ -45,11 +44,7 @@ pub(crate) async fn run_streaming_upload(
         .await
         .map_err(|e| CoreError::Io(format!("failed to open {local_path}: {e}")))?;
 
-    let db_stream = Arc::clone(db);
-    let control_stream = Arc::clone(control);
-    let limiter_stream = Arc::clone(rate_limiter);
-    let tx_stream = tx.clone();
-    let tid = task_id.to_string();
+    let ctx_stream = ctx.clone();
 
     let stream = futures_util::stream::try_unfold(
         (
@@ -60,13 +55,9 @@ pub(crate) async fn run_streaming_upload(
             0i64,
         ),
         move |(mut f, mut buf, mut sent, mut last_flush, mut last_bytes)| {
-            let db_c = Arc::clone(&db_stream);
-            let ctrl_c = Arc::clone(&control_stream);
-            let lim_c = Arc::clone(&limiter_stream);
-            let tx_c = tx_stream.clone();
-            let tid_c = tid.clone();
+            let ctx_c = ctx_stream.clone();
             async move {
-                if ctrl_c.is_stopped() {
+                if ctx_c.control.is_stopped() {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::Interrupted,
                         "upload stopped",
@@ -80,27 +71,39 @@ pub(crate) async fn run_streaming_upload(
                     return Ok(None);
                 }
                 let chunk = buf.split().freeze();
-                lim_c.acquire(n, &ctrl_c).await;
-                sent += n as i64;
-                if last_flush.elapsed().as_millis() >= PROGRESS_INTERVAL_MS {
-                    let secs = last_flush.elapsed().as_secs_f64().max(0.001);
-                    let speed = ((sent - last_bytes) as f64 / secs) as i64;
+                ctx_c.rate_limiter.acquire(n, &ctx_c.control).await;
+                let n_i64 = i64::try_from(n).unwrap_or(i64::MAX);
+                sent = sent.saturating_add(n_i64);
+                let elapsed = last_flush.elapsed();
+                if elapsed.as_millis() >= PROGRESS_INTERVAL_MS {
+                    let speed = compute_speed_bps(sent.saturating_sub(last_bytes), elapsed);
                     last_flush = Instant::now();
                     last_bytes = sent;
-                    let _ = db_c.update_transfer_progress(
-                        &tid_c,
-                        sent,
-                        total_bytes,
-                        TransferStatus::Running,
-                        None,
-                        now_ms(),
-                    );
-                    let _ = tx_c.send(TransferProgressEvent {
-                        task_id: tid_c,
+                    let tid_db = ctx_c.task_id.clone();
+                    let ts = now_ms();
+                    let _ = ctx_c
+                        .db
+                        .run_blocking(move |db| {
+                            db.update_transfer_progress(
+                                &tid_db,
+                                &crate::db::repository::TransferProgressUpdate {
+                                    transferred_bytes: sent,
+                                    total_bytes,
+                                    status: TransferStatus::Running,
+                                    error_code: None,
+                                    error_message: None,
+                                    updated_at: ts,
+                                },
+                            )
+                        })
+                        .await;
+                    let _ = ctx_c.tx.send(TransferProgressEvent {
+                        task_id: ctx_c.task_id,
                         transferred_bytes: sent,
                         total_bytes,
                         speed_bytes_per_sec: speed,
                         status: TransferStatus::Running,
+                        error_code: None,
                         error_message: None,
                     });
                 }
@@ -110,12 +113,10 @@ pub(crate) async fn run_streaming_upload(
     );
 
     let body = reqwest::Body::wrap_stream(stream);
-    match provider
-        .upload_stream(remote_path, body, total_bytes.max(0) as u64)
-        .await
-    {
+    let content_len = u64::try_from(total_bytes).unwrap_or(0);
+    match provider.upload_stream(remote_path, body, content_len).await {
         Ok(()) => Ok((total_bytes, total_bytes)),
-        Err(_) if control.is_stopped() => Err(CoreError::Cancelled),
+        Err(_) if ctx.control.is_stopped() => Err(CoreError::Cancelled),
         Err(err) => Err(err),
     }
 }

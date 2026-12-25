@@ -1,10 +1,14 @@
-//! Directory browsing (SWR cache), search, file mutations, sorting, and cache management.
+//! Directory browsing (SWR cache), search, file mutations, and cache management.
 
 use std::sync::Arc;
 
 use crate::api_domain::{core, require_id};
 use crate::error::{CoreError, CoreResult};
-use crate::models::*;
+use crate::models::{
+    join_virtual_path, parent_virtual_path, validate_entry_name, validate_virtual_path, CacheStats,
+    DirPage, DirUpdatedEvent, LOCAL_SERVER_ID,
+};
+use crate::storage::local::validate_local_virtual_path;
 use crate::transfer::manager::now_ms;
 
 /// Freshness window for the first page of a directory listing (60 seconds).
@@ -13,7 +17,15 @@ pub(crate) const DIR_CACHE_TTL_MS: i64 = 60_000;
 /// Maximum age for serving stale directory cache while revalidating in background (24 hours).
 const DIR_CACHE_STALE_TTL_MS: i64 = 24 * 60 * 60 * 1_000;
 
-pub async fn list_directory(
+fn validate_server_path(server_id: &str, raw: &str) -> CoreResult<String> {
+    if server_id == LOCAL_SERVER_ID {
+        validate_local_virtual_path(raw)
+    } else {
+        validate_virtual_path(raw)
+    }
+}
+
+pub(crate) async fn list_directory(
     server_id: String,
     path: String,
     page: i32,
@@ -23,7 +35,7 @@ pub async fn list_directory(
 ) -> CoreResult<DirPage> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
-    let normalized = normalize_virtual_path(&path);
+    let normalized = validate_server_path(&server_id, &path)?;
     let page = page.max(1);
     if server_id == LOCAL_SERVER_ID {
         if refresh {
@@ -39,8 +51,6 @@ pub async fn list_directory(
             .await;
     }
     if refresh && page == 1 {
-        // Manual refresh penetrates negative cover misses, child-folder cover listings,
-        // and any cached remote archive indexes under this directory.
         core.bump_dir_cache_generation(&server_id, &normalized)
             .await;
         core.invalidate_cover_misses_prefix(&server_id, &normalized)
@@ -69,11 +79,12 @@ pub async fn list_directory(
     if !refresh && page == 1 && explicit_password.is_none() {
         let now = now_ms();
         let cache_satisfies = |row: &crate::db::repository::DirCacheRow| -> bool {
+            let len_i64 = i64::try_from(row.entries.len()).unwrap_or(i64::MAX);
             if per_page <= 0 {
-                (row.entries.len() as i64) >= row.total
+                len_i64 >= row.total
             } else {
                 let needed = row.total.min(i64::from(per_page));
-                (row.entries.len() as i64) >= needed
+                len_i64 >= needed
             }
         };
         let sid_r = server_id.clone();
@@ -98,21 +109,19 @@ pub async fn list_directory(
                     let sid = server_id.clone();
                     let dir = normalized.clone();
                     let pwd = effective_password.clone();
-                    let swr_per_page = if (row.entries.len() as i64) >= row.total
-                        && row.total > i64::from(per_page.max(1))
-                    {
-                        0
-                    } else {
-                        per_page
-                    };
+                    let row_len_i64 = i64::try_from(row.entries.len()).unwrap_or(i64::MAX);
+                    let swr_per_page =
+                        if row_len_i64 >= row.total && row.total > i64::from(per_page.max(1)) {
+                            0
+                        } else {
+                            per_page
+                        };
                     core.runtime.spawn(async move {
                         if let Ok(provider) = core_bg.provider_for(&sid).await {
                             if let Ok(fresh) = provider
                                 .list_dir(&dir, 1, swr_per_page, true, pwd.as_deref())
                                 .await
                             {
-                                // Discard stale SWR results if any mutation or refresh invalidated
-                                // this directory while the background fetch was in flight.
                                 let current_gen =
                                     core_bg.current_dir_cache_generation(&sid, &dir).await;
                                 if current_gen == swr_start_gen {
@@ -206,7 +215,7 @@ pub async fn list_directory(
     }
 }
 
-pub async fn search_files(
+pub(crate) async fn search_files(
     server_id: String,
     parent: String,
     keyword: String,
@@ -220,18 +229,14 @@ pub async fn search_files(
         ));
     }
     let core = core()?;
+    let norm_parent = validate_server_path(&server_id, &parent)?;
     let provider = core.provider_for(&server_id).await?;
     provider
-        .search(
-            &normalize_virtual_path(&parent),
-            keyword.trim(),
-            page.max(1),
-            per_page.max(1),
-        )
+        .search(&norm_parent, keyword.trim(), page.max(1), per_page.max(1))
         .await
 }
 
-pub async fn create_folder(server_id: String, path: String) -> CoreResult<()> {
+pub(crate) async fn create_folder(server_id: String, path: String) -> CoreResult<()> {
     require_id(&server_id, "server_id")?;
     if path
         .replace('\\', "/")
@@ -242,7 +247,7 @@ pub async fn create_folder(server_id: String, path: String) -> CoreResult<()> {
             "folder path must not contain '.' or '..' segments".into(),
         ));
     }
-    let target = normalize_virtual_path(&path);
+    let target = validate_server_path(&server_id, &path)?;
     if target == "/" {
         return Err(CoreError::InvalidArgument(
             "folder path must not be root '/'".into(),
@@ -260,13 +265,17 @@ pub async fn create_folder(server_id: String, path: String) -> CoreResult<()> {
         .await
 }
 
-pub async fn rename_item(server_id: String, path: String, new_name: String) -> CoreResult<()> {
+pub(crate) async fn rename_item(
+    server_id: String,
+    path: String,
+    new_name: String,
+) -> CoreResult<()> {
     require_id(&server_id, "server_id")?;
     let cleaned_name = new_name.trim();
-    crate::storage::local::validate_entry_name(cleaned_name)?;
+    validate_entry_name(cleaned_name)?;
     let core = core()?;
     let provider = core.provider_for(&server_id).await?;
-    let target = normalize_virtual_path(&path);
+    let target = validate_server_path(&server_id, &path)?;
     provider.rename(&target, cleaned_name).await?;
     let parent = parent_virtual_path(&target);
     let renamed = join_virtual_path(&parent, cleaned_name);
@@ -289,7 +298,7 @@ pub async fn rename_item(server_id: String, path: String, new_name: String) -> C
         .await
 }
 
-pub async fn delete_items(
+pub(crate) async fn delete_items(
     server_id: String,
     dir_path: String,
     names: Vec<String>,
@@ -299,11 +308,11 @@ pub async fn delete_items(
         return Ok(());
     }
     for name in &names {
-        crate::storage::local::validate_entry_name(name)?;
+        validate_entry_name(name)?;
     }
     let core = core()?;
     let provider = core.provider_for(&server_id).await?;
-    let dir = normalize_virtual_path(&dir_path);
+    let dir = validate_server_path(&server_id, &dir_path)?;
     provider.delete(&dir, &names).await?;
     core.bump_dir_cache_generation(&server_id, &dir).await;
     core.invalidate_cover_misses_prefix(&server_id, &dir).await;
@@ -327,7 +336,7 @@ pub async fn delete_items(
         .await
 }
 
-pub async fn copy_items(
+pub(crate) async fn copy_items(
     server_id: String,
     src_dir: String,
     dst_dir: String,
@@ -338,12 +347,12 @@ pub async fn copy_items(
         return Ok(());
     }
     for name in &names {
-        crate::storage::local::validate_entry_name(name)?;
+        validate_entry_name(name)?;
     }
     let core = core()?;
     let provider = core.provider_for(&server_id).await?;
-    let src = normalize_virtual_path(&src_dir);
-    let dst = normalize_virtual_path(&dst_dir);
+    let src = validate_server_path(&server_id, &src_dir)?;
+    let dst = validate_server_path(&server_id, &dst_dir)?;
     provider.copy_items(&src, &dst, &names).await?;
     core.bump_dir_cache_generation(&server_id, &dst).await;
     core.invalidate_cover_misses_prefix(&server_id, &dst).await;
@@ -366,7 +375,7 @@ pub async fn copy_items(
         .await
 }
 
-pub async fn move_items(
+pub(crate) async fn move_items(
     server_id: String,
     src_dir: String,
     dst_dir: String,
@@ -377,12 +386,12 @@ pub async fn move_items(
         return Ok(());
     }
     for name in &names {
-        crate::storage::local::validate_entry_name(name)?;
+        validate_entry_name(name)?;
     }
     let core = core()?;
     let provider = core.provider_for(&server_id).await?;
-    let src = normalize_virtual_path(&src_dir);
-    let dst = normalize_virtual_path(&dst_dir);
+    let src = validate_server_path(&server_id, &src_dir)?;
+    let dst = validate_server_path(&server_id, &dst_dir)?;
     provider.move_items(&src, &dst, &names).await?;
     core.bump_dir_cache_generation(&server_id, &src).await;
     core.bump_dir_cache_generation(&server_id, &dst).await;
@@ -412,7 +421,7 @@ pub async fn move_items(
         .await
 }
 
-pub async fn get_cache_stats() -> CoreResult<CacheStats> {
+pub(crate) async fn get_cache_stats() -> CoreResult<CacheStats> {
     let core = core()?;
     let (dir_cache_entries, dir_cache_bytes) =
         core.db.run_blocking(|db| db.dir_cache_stats()).await?;
@@ -424,14 +433,14 @@ pub async fn get_cache_stats() -> CoreResult<CacheStats> {
     })
 }
 
-pub async fn clear_dir_cache() -> CoreResult<i64> {
+pub(crate) async fn clear_dir_cache() -> CoreResult<i64> {
     let core = core()?;
     core.bump_all_dir_cache_generations().await;
     core.clear_all_cover_misses().await;
     core.db.run_blocking(|db| db.clear_all_dir_cache()).await
 }
 
-pub async fn clear_archive_cache() -> CoreResult<i64> {
+pub(crate) async fn clear_archive_cache() -> CoreResult<i64> {
     let core = core()?;
     Ok(core.clear_archive_cache().await)
 }

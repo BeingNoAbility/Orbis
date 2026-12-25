@@ -1,8 +1,7 @@
 //! Deterministic, pure chunk planning.
 //!
-//! [`plan_chunks`] is a total function: same inputs, same output, no I/O, no
-//! randomness. Stage 2's concurrent Range downloader reuses it verbatim, which is
-//! why it is covered by an exhaustive unit-test matrix already in Stage 1.
+//! [`plan_chunks`] is a total, overflow-safe function: identical inputs always
+//! yield identical chunk ranges without I/O or randomness.
 
 /// One HTTP `Range: bytes=start-end` slice (inclusive on both ends).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,27 +11,44 @@ pub struct ChunkPlan {
     pub end: i64,
 }
 
-/// Splits `total_bytes` into at most `max_concurrency` evenly sized chunks.
+/// Splits `total_bytes` into at most `max_concurrency` evenly sized chunks using
+/// overflow-safe `u64::div_ceil` arithmetic.
 ///
 /// Returns an empty vector for non-positive sizes.
 pub fn plan_chunks(total_bytes: i64, min_chunk_size: i64, max_concurrency: i32) -> Vec<ChunkPlan> {
-    if total_bytes <= 0 {
+    let Ok(total_u64) = u64::try_from(total_bytes) else {
+        return Vec::new();
+    };
+    if total_u64 == 0 {
         return Vec::new();
     }
-    let min_chunk = min_chunk_size.max(1);
-    let max_conc = max_concurrency.max(1) as i64;
-    let by_size = (total_bytes + min_chunk - 1) / min_chunk;
+    let min_chunk = u64::try_from(min_chunk_size).unwrap_or(1).max(1);
+    let max_conc = u64::try_from(max_concurrency).unwrap_or(1).max(1);
+    let by_size = total_u64.div_ceil(min_chunk);
     let count = by_size.min(max_conc).max(1);
-    let chunk_size = (total_bytes + count - 1) / count;
+    let chunk_size = total_u64.div_ceil(count);
 
-    let mut plans = Vec::with_capacity(count as usize);
-    let mut start = 0i64;
+    let cap = usize::try_from(count).unwrap_or(16).min(1024);
+    let mut plans = Vec::with_capacity(cap);
+    let mut start = 0u64;
     let mut index = 0i32;
-    while start < total_bytes {
-        let end = (start + chunk_size - 1).min(total_bytes - 1);
-        plans.push(ChunkPlan { index, start, end });
-        start = end + 1;
-        index += 1;
+    while start < total_u64 {
+        let end = start
+            .saturating_add(chunk_size)
+            .saturating_sub(1)
+            .min(total_u64 - 1);
+        let start_i64 = i64::try_from(start).unwrap_or(i64::MAX);
+        let end_i64 = i64::try_from(end).unwrap_or(i64::MAX);
+        plans.push(ChunkPlan {
+            index,
+            start: start_i64,
+            end: end_i64,
+        });
+        if end == total_u64 - 1 {
+            break;
+        }
+        start = end.saturating_add(1);
+        index = index.saturating_add(1);
     }
     plans
 }
@@ -112,7 +128,6 @@ mod tests {
     #[test]
     fn non_divisible_puts_remainder_in_last_chunk() {
         let plans = plan_chunks(10, 3, 3);
-        // by_size = ceil(10/3) = 4, count = min(4, 3) = 3, chunk_size = ceil(10/3) = 4
         assert_eq!(plans.len(), 3);
         assert_eq!(
             plans[0],
@@ -200,7 +215,7 @@ mod tests {
                     "total={total} conc={concurrency}"
                 );
                 for (i, plan) in plans.iter().enumerate() {
-                    assert_eq!(plan.index, i as i32);
+                    assert_eq!(plan.index, i32::try_from(i).unwrap());
                     assert!(plan.start <= plan.end);
                     if i > 0 {
                         assert_eq!(
@@ -212,6 +227,17 @@ mod tests {
                 }
                 assert_eq!(total_covered(&plans, total), total);
             }
+        }
+    }
+
+    #[test]
+    fn handles_i64_max_without_overflow() {
+        let plans = plan_chunks(i64::MAX, 2 * 1024 * 1024, 4);
+        assert_eq!(plans.len(), 4);
+        assert_eq!(plans[0].start, 0);
+        assert_eq!(plans[3].end, i64::MAX - 1);
+        for i in 1..plans.len() {
+            assert_eq!(plans[i].start, plans[i - 1].end + 1);
         }
     }
 

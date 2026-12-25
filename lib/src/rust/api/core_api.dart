@@ -3,6 +3,7 @@
 
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
+import '../error.dart';
 import '../frb_generated.dart';
 import '../models.dart';
 
@@ -13,6 +14,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 /// Initializes the global core (idempotent).
 Future<void> initCore({required String dataDir}) =>
     RustLib.instance.api.crateApiCoreApiInitCore(dataDir: dataDir);
+
+/// Gracefully shuts down the global core, stopping proxy/sidecar/pairing servers and streams.
+Future<void> shutdownCore() =>
+    RustLib.instance.api.crateApiCoreApiShutdownCore();
 
 /// Lists configured sites.
 Future<List<ServerConfig>> listServers() =>
@@ -67,7 +72,7 @@ Future<void> setServerSecret({
 );
 
 /// Hydrates the 32-byte (64-hex) OS-Keychain-backed encryption key used to seal
-/// `folder_passwords` rows at rest in SQLite.
+/// `folder_passwords` rows at rest in SQLite and transparently upgrades legacy rows.
 Future<void> setFolderVaultKey({required String hexKey}) =>
     RustLib.instance.api.crateApiCoreApiSetFolderVaultKey(hexKey: hexKey);
 
@@ -357,7 +362,8 @@ Future<void> clearTransfers() =>
 Stream<TransferProgressEvent> subscribeTransferProgress() =>
     RustLib.instance.api.crateApiCoreApiSubscribeTransferProgress();
 
-List<LocalRootEntry> listLocalRoots() =>
+/// Discovers quick-access host local roots asynchronously without blocking the UI thread.
+Future<List<LocalRootEntry>> listLocalRoots() =>
     RustLib.instance.api.crateApiCoreApiListLocalRoots();
 
 Future<List<TransferTask>> transferItems({
@@ -441,21 +447,6 @@ Future<List<FileEntry>> sortFileEntriesAsync({
 
 Future<List<String>> classifyEntryBucketsAsync({required List<String> names}) =>
     RustLib.instance.api.crateApiCoreApiClassifyEntryBucketsAsync(names: names);
-
-List<FileEntry> sortFileEntries({
-  required List<FileEntry> entries,
-  required String sortBy,
-  required bool ascending,
-  String? locale,
-}) => RustLib.instance.api.crateApiCoreApiSortFileEntries(
-  entries: entries,
-  sortBy: sortBy,
-  ascending: ascending,
-  locale: locale,
-);
-
-List<String> classifyEntryBuckets({required List<String> names}) =>
-    RustLib.instance.api.crateApiCoreApiClassifyEntryBuckets(names: names);
 
 Future<String?> resolveFolderCover({
   required String serverId,

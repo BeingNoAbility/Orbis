@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
 
+import 'error.dart';
 import 'frb_generated.dart';
 import 'models.dart';
 
@@ -54,7 +55,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_box_autoadd_bool(dynamic raw);
 
   @protected
+  CoreErrorCode dco_decode_box_autoadd_core_error_code(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_i_32(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
   LocalOpenListConfigPatch dco_decode_box_autoadd_local_open_list_config_patch(
@@ -71,10 +78,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StorageSpaceInfo dco_decode_box_autoadd_storage_space_info(dynamic raw);
 
   @protected
+  int dco_decode_box_autoadd_u_16(dynamic raw);
+
+  @protected
   CacheStats dco_decode_cache_stats(dynamic raw);
 
   @protected
   Capabilities dco_decode_capabilities(dynamic raw);
+
+  @protected
+  CoreErrorCode dco_decode_core_error_code(dynamic raw);
+
+  @protected
+  CoreFfiError dco_decode_core_ffi_error(dynamic raw);
 
   @protected
   DirPage dco_decode_dir_page(dynamic raw);
@@ -165,7 +181,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
+  CoreErrorCode? dco_decode_opt_box_autoadd_core_error_code(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
   PlaybackProgress? dco_decode_opt_box_autoadd_playback_progress(dynamic raw);
@@ -175,6 +197,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StorageSpaceInfo? dco_decode_opt_box_autoadd_storage_space_info(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_16(dynamic raw);
 
   @protected
   PairingSessionInfo dco_decode_pairing_session_info(dynamic raw);
@@ -221,6 +246,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TransferTask dco_decode_transfer_task(dynamic raw);
 
   @protected
+  int dco_decode_u_16(dynamic raw);
+
+  @protected
   int dco_decode_u_8(dynamic raw);
 
   @protected
@@ -264,7 +292,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  CoreErrorCode sse_decode_box_autoadd_core_error_code(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
   LocalOpenListConfigPatch sse_decode_box_autoadd_local_open_list_config_patch(
@@ -287,10 +323,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  int sse_decode_box_autoadd_u_16(SseDeserializer deserializer);
+
+  @protected
   CacheStats sse_decode_cache_stats(SseDeserializer deserializer);
 
   @protected
   Capabilities sse_decode_capabilities(SseDeserializer deserializer);
+
+  @protected
+  CoreErrorCode sse_decode_core_error_code(SseDeserializer deserializer);
+
+  @protected
+  CoreFfiError sse_decode_core_ffi_error(SseDeserializer deserializer);
 
   @protected
   DirPage sse_decode_dir_page(SseDeserializer deserializer);
@@ -403,7 +448,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  CoreErrorCode? sse_decode_opt_box_autoadd_core_error_code(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
   PlaybackProgress? sse_decode_opt_box_autoadd_playback_progress(
@@ -419,6 +472,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StorageSpaceInfo? sse_decode_opt_box_autoadd_storage_space_info(
     SseDeserializer deserializer,
   );
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer);
 
   @protected
   PairingSessionInfo sse_decode_pairing_session_info(
@@ -473,6 +529,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TransferTask sse_decode_transfer_task(SseDeserializer deserializer);
 
   @protected
+  int sse_decode_u_16(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_u_8(SseDeserializer deserializer);
 
   @protected
@@ -524,7 +583,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_core_error_code(
+    CoreErrorCode self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_local_open_list_config_patch(
@@ -551,10 +622,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_cache_stats(CacheStats self, SseSerializer serializer);
 
   @protected
   void sse_encode_capabilities(Capabilities self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_core_error_code(CoreErrorCode self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_core_ffi_error(CoreFfiError self, SseSerializer serializer);
 
   @protected
   void sse_encode_dir_page(DirPage self, SseSerializer serializer);
@@ -695,7 +775,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_core_error_code(
+    CoreErrorCode? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_playback_progress(
@@ -714,6 +806,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     StorageSpaceInfo? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer);
 
   @protected
   void sse_encode_pairing_session_info(
@@ -783,6 +878,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_transfer_task(TransferTask self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_16(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_8(int self, SseSerializer serializer);

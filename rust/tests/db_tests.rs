@@ -1,6 +1,8 @@
 //! Database integration tests: WAL pragmas, CRUD, cascades and cache behaviour.
 
+use rust_lib_orbis::db::repository::TransferProgressUpdate;
 use rust_lib_orbis::db::Database;
+use rust_lib_orbis::error::{CoreError, CoreErrorCode};
 use rust_lib_orbis::models::{
     infer_file_type, join_virtual_path, normalize_virtual_path, FileEntry, FileType,
     PlaybackProgress, ServerConfig, ServerType, TransferDirection, TransferStatus, TransferTask,
@@ -47,6 +49,7 @@ fn sample_task(id: &str, server_id: &str) -> TransferTask {
         total_bytes: 4096,
         transferred_bytes: 0,
         status: TransferStatus::Pending,
+        error_code: None,
         error_message: None,
         etag: Some("\"abc\"".to_string()),
         created_at: 1_700_000_000_000,
@@ -76,13 +79,18 @@ fn server_crud_round_trip() {
     assert_eq!(stored.base_url, "http://127.0.0.1:5244");
     assert_eq!(stored.root_path, "/");
     assert_eq!(stored.max_concurrency, 4);
+    assert!(
+        stored.password.is_empty(),
+        "upsert_server must scrub plaintext password before SQLite storage"
+    );
 
     let fetched = db.get_server("s1").expect("get").expect("present");
     assert_eq!(fetched.name, "Site s1");
     assert_eq!(fetched.server_type, ServerType::OpenList);
     assert_eq!(fetched.username, "admin");
+    assert!(fetched.password.is_empty());
 
-    let mut updated = fetched.clone();
+    let mut updated = fetched;
     updated.name = "Renamed".to_string();
     updated.server_type = ServerType::WebDav;
     updated.updated_at = 1_700_000_100_000;
@@ -110,6 +118,7 @@ fn rejects_empty_server_id() {
 #[test]
 fn deleting_server_cascades_dir_cache_and_transfers() {
     let db = Database::open_in_memory().expect("memory db");
+    db.set_folder_key([0x11u8; 32]).expect("set folder key");
     db.upsert_server(&sample_server("s1"))
         .expect("insert server");
 
@@ -233,11 +242,14 @@ fn transfer_task_lifecycle_and_chunks() {
 
     db.update_transfer_progress(
         "t1",
-        2048,
-        4096,
-        TransferStatus::Running,
-        None,
-        1_700_000_001_000,
+        &TransferProgressUpdate {
+            transferred_bytes: 2048,
+            total_bytes: 4096,
+            status: TransferStatus::Running,
+            error_code: None,
+            error_message: None,
+            updated_at: 1_700_000_001_000,
+        },
     )
     .expect("progress");
     let running = db.get_transfer_task("t1").expect("get").expect("present");
@@ -248,12 +260,14 @@ fn transfer_task_lifecycle_and_chunks() {
     db.update_transfer_status(
         "t1",
         TransferStatus::Failed,
+        Some(CoreErrorCode::Io),
         Some("boom"),
         1_700_000_002_000,
     )
     .expect("status");
     let failed = db.get_transfer_task("t1").expect("get").expect("present");
     assert_eq!(failed.status, TransferStatus::Failed);
+    assert_eq!(failed.error_code, Some(CoreErrorCode::Io));
     assert_eq!(failed.error_message.as_deref(), Some("boom"));
     assert_eq!(
         failed.transferred_bytes, 2048,
@@ -317,6 +331,7 @@ fn playback_progress_round_trip() {
 #[test]
 fn folder_password_round_trip() {
     let db = Database::open_in_memory().expect("memory db");
+    db.set_folder_key([0x22u8; 32]).expect("set folder key");
     db.upsert_server(&sample_server("s1"))
         .expect("insert server");
 
@@ -352,6 +367,7 @@ fn path_helpers_stay_normalized() {
 #[test]
 fn folder_password_longest_prefix_match() {
     let db = Database::open_in_memory().unwrap();
+    db.set_folder_key([0x33u8; 32]).unwrap();
     db.upsert_server(&sample_server("s1")).unwrap();
     db.save_folder_password("s1", "/Private", "root-secret", 100)
         .unwrap();
@@ -386,7 +402,7 @@ fn folder_password_is_sealed_at_rest_when_vault_key_is_set() {
     let db_path = dir.path().join("vault.sqlite3");
     let db = Database::open(&db_path).unwrap();
     let key = [0xA5u8; 32];
-    db.set_folder_key(key);
+    db.set_folder_key(key).unwrap();
     db.upsert_server(&sample_server("s1")).unwrap();
     db.save_folder_password("s1", "/Secret", "ultra-secret-folder-pass", 500)
         .unwrap();
@@ -533,17 +549,17 @@ async fn wal_read_write_split_handles_concurrent_blocking_stress() {
     db.upsert_server(&sample_server("s1")).unwrap();
 
     let mut handles = Vec::new();
-    for w in 0..4 {
+    for w in 0_i32..4 {
         let db = Arc::clone(&db);
         handles.push(tokio::spawn(async move {
-            for i in 0..25 {
+            for i in 0_i32..25 {
                 let path = format!("/Movies/w{w}_{i}.mkv");
                 let p = PlaybackProgress {
                     server_id: "s1".to_string(),
                     remote_path: path,
-                    position_ms: (i as i64 + 1) * 1000,
+                    position_ms: i64::from(i + 1) * 1000,
                     duration_ms: 60_000,
-                    updated_at: (w * 100 + i) as i64,
+                    updated_at: i64::from(w * 100 + i),
                 };
                 db.run_blocking(move |d| d.save_playback_progress(&p))
                     .await
@@ -707,4 +723,112 @@ fn dir_cache_subtree_and_direct_children_invalidation_escapes_wildcards() {
         .get_dir_cache("s1", "/Shows", 2_000, None)
         .unwrap()
         .is_some());
+}
+
+#[test]
+fn folder_password_fails_closed_without_vault_key() {
+    let db = Database::open_in_memory().unwrap();
+    db.upsert_server(&sample_server("s1")).unwrap();
+    let err = db
+        .save_folder_password("s1", "/Private", "never-plaintext", 100)
+        .expect_err("saving folder password without vault key must fail closed");
+    assert!(matches!(err, CoreError::InvalidArgument(_)), "got {err:?}");
+}
+
+#[test]
+fn folder_password_v2_aad_prevents_row_swap_and_upgrades_legacy_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("reseal.sqlite3");
+    let db = Database::open(&db_path).unwrap();
+    db.upsert_server(&sample_server("s1")).unwrap();
+
+    let key = [0x7Bu8; 32];
+    {
+        let raw = rusqlite::Connection::open(&db_path).unwrap();
+        raw.execute(
+            "INSERT INTO folder_passwords (server_id, path_prefix, password, updated_at)
+             VALUES ('s1', '/LegacyPlain', 'plain-legacy-pw', 100)",
+            [],
+        )
+        .unwrap();
+    }
+
+    let upgraded = db.set_folder_key(key).expect("set_folder_key reseal");
+    assert_eq!(upgraded, 1);
+    assert_eq!(
+        db.get_folder_password("s1", "/LegacyPlain")
+            .unwrap()
+            .as_deref(),
+        Some("plain-legacy-pw")
+    );
+
+    {
+        let raw = rusqlite::Connection::open(&db_path).unwrap();
+        let stored_blob: String = raw
+            .query_row(
+                "SELECT password FROM folder_passwords WHERE server_id = 's1' AND path_prefix = '/LegacyPlain'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            stored_blob.starts_with("enc:v2:"),
+            "resealed row must use enc:v2:, got {stored_blob}"
+        );
+        raw.execute(
+            "INSERT INTO folder_passwords (server_id, path_prefix, password, updated_at)
+             VALUES ('s1', '/SwappedRow', ?1, 200)",
+            rusqlite::params![stored_blob],
+        )
+        .unwrap();
+    }
+    assert!(
+        db.get_folder_password("s1", "/SwappedRow")
+            .unwrap()
+            .is_none(),
+        "transplanting enc:v2: ciphertext to a different path_prefix must fail AAD authentication"
+    );
+}
+
+#[test]
+fn database_rejects_future_schema_downgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("future.sqlite3");
+    {
+        let _db = Database::open(&db_path).unwrap();
+    }
+    {
+        let raw = rusqlite::Connection::open(&db_path).unwrap();
+        raw.pragma_update(None, "user_version", 999_i32).unwrap();
+    }
+    let err = Database::open(&db_path)
+        .expect_err("opening a database with newer user_version must fail closed");
+    assert!(
+        err.to_string().contains("999"),
+        "expected future version diagnostic, got: {err}"
+    );
+}
+
+#[test]
+fn upsert_server_scrubs_password_in_sqlite() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("scrub.sqlite3");
+    let db = Database::open(&db_path).unwrap();
+    let mut cfg = sample_server("s-scrub");
+    cfg.password = "super-sensitive-plaintext".to_string();
+    let stored = db.upsert_server(&cfg).unwrap();
+    assert!(stored.password.is_empty());
+
+    let raw = rusqlite::Connection::open(&db_path).unwrap();
+    let raw_pw: String = raw
+        .query_row(
+            "SELECT password FROM servers WHERE id = 's-scrub'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(
+        raw_pw.is_empty(),
+        "servers.password column in SQLite must always be empty"
+    );
 }

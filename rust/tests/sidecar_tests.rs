@@ -1,11 +1,8 @@
-#[cfg(unix)]
 use std::io::Write;
 #[cfg(unix)]
 use std::path::Path;
 
-#[cfg(unix)]
 use flate2::write::GzEncoder;
-#[cfg(unix)]
 use flate2::Compression;
 #[cfg(unix)]
 use md5::{Digest, Md5};
@@ -14,9 +11,7 @@ use rust_lib_orbis::sidecar::{
     apply_mirror_prefix, extract_version_from_output, find_available_port, generate_admin_password,
     parse_md5_for_asset, patch_openlist_config, release_asset_name, SidecarManager,
 };
-#[cfg(unix)]
 use wiremock::matchers::{method, path};
-#[cfg(unix)]
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[test]
@@ -149,11 +144,19 @@ if args[0] == "version":
     print("Version: v4.2.10-mock")
     sys.exit(0)
 
-if args[0] == "admin" and len(args) >= 3 and args[1] == "set":
+if args[0] == "admin" and len(args) >= 2 and args[1] == "set":
+    pwd = os.environ.get("OPENLIST_ADMIN_PASSWORD", "")
+    if not pwd:
+        sys.stderr.write("missing OPENLIST_ADMIN_PASSWORD env var\n")
+        sys.exit(2)
+    # Security invariant: password must NEVER be passed via argv (visible in ps/proc).
+    if pwd in args:
+        sys.stderr.write("secret leaked into argv\n")
+        sys.exit(3)
     data_dir = get_data_dir()
     os.makedirs(data_dir, exist_ok=True)
     with open(os.path.join(data_dir, "data.db"), "w") as f:
-        f.write(args[2])
+        f.write(pwd)
     cfg_path = os.path.join(data_dir, "config.json")
     if not os.path.exists(cfg_path):
         with open(cfg_path, "w") as f:
@@ -200,13 +203,12 @@ if args[0] == "server":
     .to_string()
 }
 
-#[cfg(unix)]
 fn build_tar_gz_bytes(entry_name: &str, payload: &[u8]) -> Vec<u8> {
     let mut gz = GzEncoder::new(Vec::new(), Compression::default());
     {
         let mut tar = tar::Builder::new(&mut gz);
         let mut header = tar::Header::new_gnu();
-        header.set_size(payload.len() as u64);
+        header.set_size(u64::try_from(payload.len()).unwrap());
         header.set_mode(0o755);
         header.set_cksum();
         tar.append_data(&mut header, entry_name, payload).unwrap();
@@ -215,7 +217,6 @@ fn build_tar_gz_bytes(entry_name: &str, payload: &[u8]) -> Vec<u8> {
     gz.finish().unwrap()
 }
 
-#[cfg(unix)]
 fn build_zip_bytes(entry_name: &str, payload: &[u8]) -> Vec<u8> {
     let cursor = std::io::Cursor::new(Vec::new());
     let mut writer = zip::ZipWriter::new(cursor);
@@ -388,12 +389,15 @@ async fn sidecar_full_lifecycle_install_md5_start_lan_reset_stop_and_import() {
     assert!(!Path::new(&uninstalled.data_dir).exists());
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn sidecar_install_fails_closed_when_checksum_is_missing() {
     let root = tempfile::tempdir().unwrap();
     let asset = release_asset_name(std::env::consts::OS, std::env::consts::ARCH).unwrap();
-    let archive_bytes = build_tar_gz_bytes("openlist", b"#!/bin/sh\necho v4.2.10\n");
+    let archive_bytes = if asset.ends_with(".zip") {
+        build_zip_bytes("openlist.exe", b"mock-binary-payload")
+    } else {
+        build_tar_gz_bytes("openlist", b"#!/bin/sh\necho v4.2.10\n")
+    };
 
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -436,6 +440,35 @@ async fn sidecar_install_fails_closed_when_checksum_is_missing() {
         !mgr.status().await.installed,
         "binary must not be extracted when checksum verification fails"
     );
+}
+
+#[tokio::test]
+async fn sidecar_rejects_ssrf_and_non_http_mirror_prefixes() {
+    let root = tempfile::tempdir().unwrap();
+    let mgr = SidecarManager::new(root.path().to_path_buf(), reqwest::Client::new());
+
+    for bad_mirror in [
+        "http://127.0.0.1:8080",
+        "http://localhost:9000",
+        "http://169.254.169.254/latest/meta-data",
+        "http://[::1]:8080",
+        "file:///etc/passwd",
+        "ftp://mirror.example.com",
+    ] {
+        let err = mgr
+            .update_config(LocalOpenListConfigPatch {
+                preferred_port: None,
+                bind_lan: None,
+                auto_start: None,
+                mirror_prefix: Some(bad_mirror.to_string()),
+            })
+            .await
+            .expect_err("dangerous mirror prefix must be rejected");
+        assert!(
+            err.to_string().to_lowercase().contains("mirror"),
+            "expected mirror rejection for {bad_mirror}, got: {err}"
+        );
+    }
 }
 
 #[tokio::test]

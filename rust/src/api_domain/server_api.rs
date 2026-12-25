@@ -2,20 +2,30 @@
 
 use std::sync::Arc;
 
+use zeroize::Zeroizing;
+
 use crate::api_domain::{core, require_id};
 use crate::error::{CoreError, CoreResult};
-use crate::models::*;
+use crate::models::{
+    validate_http_base_url, validate_virtual_path, AccountPermissions, Capabilities,
+    OfflineDownloadTask, PairingSessionInfo, ServerConfig, ServerConnectionTestResult, ServerType,
+    ShareLinkInfo, StorageSpaceInfo, LOCAL_SERVER_ID,
+};
 use crate::proxy::pairing::PairingServer;
 use crate::state::AppCore;
+use crate::storage::local::validate_local_virtual_path;
 use crate::transfer::manager::now_ms;
 
-pub async fn list_servers() -> CoreResult<Vec<ServerConfig>> {
+pub(crate) async fn list_servers() -> CoreResult<Vec<ServerConfig>> {
     let core = core()?;
     core.db.run_blocking(|db| db.list_servers()).await
 }
 
-pub async fn upsert_server(mut config: ServerConfig) -> CoreResult<ServerConfig> {
+pub(crate) async fn upsert_server(mut config: ServerConfig) -> CoreResult<ServerConfig> {
     let core = core()?;
+    validate_http_base_url(&config.base_url)?;
+    // Scrub plaintext password before touching SQLite (credentials live strictly in OS Keychain).
+    config.password.clear();
     if config.created_at <= 0 {
         config.created_at = now_ms();
     }
@@ -35,7 +45,7 @@ pub async fn upsert_server(mut config: ServerConfig) -> CoreResult<ServerConfig>
     Ok(stored)
 }
 
-pub async fn delete_server(server_id: String) -> CoreResult<()> {
+pub(crate) async fn delete_server(server_id: String) -> CoreResult<()> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
     core.clear_server_secret(&server_id).await;
@@ -44,64 +54,66 @@ pub async fn delete_server(server_id: String) -> CoreResult<()> {
         .await
 }
 
-pub async fn reorder_servers(ordered_ids: Vec<String>) -> CoreResult<()> {
+pub(crate) async fn reorder_servers(ordered_ids: Vec<String>) -> CoreResult<()> {
     let core = core()?;
     core.db
         .run_blocking(move |db| db.reorder_servers(&ordered_ids))
         .await
 }
 
-pub async fn set_server_auth_token(server_id: String, token: String) -> CoreResult<()> {
+pub(crate) async fn set_server_auth_token(server_id: String, token: String) -> CoreResult<()> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
     core.set_server_auth_token(&server_id, token).await;
     Ok(())
 }
 
-pub async fn set_server_totp_secret(server_id: String, totp_secret: String) -> CoreResult<()> {
+pub(crate) async fn set_server_totp_secret(
+    server_id: String,
+    totp_secret: String,
+) -> CoreResult<()> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
     core.set_server_totp_secret(&server_id, totp_secret).await;
     Ok(())
 }
 
-pub async fn submit_server_2fa(server_id: String, otp_code: String) -> CoreResult<String> {
+pub(crate) async fn submit_server_2fa(server_id: String, otp_code: String) -> CoreResult<String> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
     core.submit_server_2fa(&server_id, &otp_code).await
 }
 
-pub async fn set_server_secret(server_id: String, password: String) -> CoreResult<()> {
+pub(crate) async fn set_server_secret(server_id: String, password: String) -> CoreResult<()> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
     core.set_server_secret(&server_id, password).await;
     Ok(())
 }
 
-pub async fn set_folder_vault_key(hex_key: String) -> CoreResult<()> {
+pub(crate) async fn set_folder_vault_key(hex_key: String) -> CoreResult<()> {
     let bytes = crate::crypto::hex_decode(hex_key.trim()).ok_or_else(|| {
         CoreError::InvalidArgument("folder vault key must be valid hex".to_string())
     })?;
-    if bytes.len() != 32 {
-        return Err(CoreError::InvalidArgument(
-            "folder vault key must decode to 32 bytes".to_string(),
-        ));
-    }
-    let mut key = [0u8; 32];
-    key.copy_from_slice(&bytes);
+    let key_arr: [u8; 32] = bytes.try_into().map_err(|_| {
+        CoreError::InvalidArgument("folder vault key must decode to 32 bytes".to_string())
+    })?;
+    let key = Zeroizing::new(key_arr);
     let core = core()?;
-    core.db.set_folder_key(key);
-    Ok(())
+    core.db
+        .run_blocking(move |db| db.set_folder_key(*key).map(|_| ()))
+        .await
 }
 
-pub async fn clear_server_secret(server_id: String) -> CoreResult<()> {
+pub(crate) async fn clear_server_secret(server_id: String) -> CoreResult<()> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
     core.clear_server_secret(&server_id).await;
     Ok(())
 }
 
-pub async fn test_server_connection(config: ServerConfig) -> CoreResult<Capabilities> {
+pub(crate) async fn test_server_connection(config: ServerConfig) -> CoreResult<Capabilities> {
+    validate_http_base_url(&config.base_url)?;
     let provider = match AppCore::global() {
         Ok(c) => c.build_provider(&config)?,
         Err(_) => crate::storage::build_provider(&config)?,
@@ -110,11 +122,12 @@ pub async fn test_server_connection(config: ServerConfig) -> CoreResult<Capabili
     Ok(provider.capabilities())
 }
 
-pub async fn test_server_connection_with_otp(
+pub(crate) async fn test_server_connection_with_otp(
     config: ServerConfig,
     otp_code: Option<String>,
     totp_secret: Option<String>,
 ) -> CoreResult<ServerConnectionTestResult> {
+    validate_http_base_url(&config.base_url)?;
     let clean_totp = totp_secret
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
@@ -147,22 +160,22 @@ pub async fn test_server_connection_with_otp(
     })
 }
 
-pub async fn get_storage_space(
+pub(crate) async fn get_storage_space(
     server_id: String,
     path: Option<String>,
 ) -> CoreResult<Option<StorageSpaceInfo>> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
     let provider = core.provider_for(&server_id).await?;
-    let target = path
-        .map(|p| p.trim().to_string())
-        .filter(|p| !p.is_empty())
-        .map(|p| normalize_virtual_path(&p))
-        .unwrap_or_else(|| "/".to_string());
+    let target = match path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()) {
+        Some(p) if server_id == LOCAL_SERVER_ID => validate_local_virtual_path(&p)?,
+        Some(p) => validate_virtual_path(&p)?,
+        None => "/".to_string(),
+    };
     provider.storage_space(&target).await
 }
 
-pub async fn get_server_permissions(
+pub(crate) async fn get_server_permissions(
     server_id: String,
     path: Option<String>,
 ) -> CoreResult<AccountPermissions> {
@@ -171,21 +184,29 @@ pub async fn get_server_permissions(
     let provider = core.provider_for(&server_id).await?;
     match path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()) {
         Some(p) => {
-            let normalized = normalize_virtual_path(&p);
+            let normalized = if server_id == LOCAL_SERVER_ID {
+                validate_local_virtual_path(&p)?
+            } else {
+                validate_virtual_path(&p)?
+            };
             provider.path_permissions(&normalized).await
         }
         None => provider.permissions().await,
     }
 }
 
-pub async fn resolve_share_link(
+pub(crate) async fn resolve_share_link(
     server_id: String,
     path: String,
     password: Option<String>,
 ) -> CoreResult<ShareLinkInfo> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
-    let normalized = normalize_virtual_path(&path);
+    let normalized = if server_id == LOCAL_SERVER_ID {
+        validate_local_virtual_path(&path)?
+    } else {
+        validate_virtual_path(&path)?
+    };
     let provider = core.provider_for(&server_id).await?;
     let pwd = match password.filter(|p| !p.is_empty()) {
         Some(p) => Some(p),
@@ -202,14 +223,14 @@ pub async fn resolve_share_link(
         .await
 }
 
-pub async fn list_offline_download_tools(server_id: String) -> CoreResult<Vec<String>> {
+pub(crate) async fn list_offline_download_tools(server_id: String) -> CoreResult<Vec<String>> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
     let provider = core.provider_for(&server_id).await?;
     provider.list_offline_download_tools().await
 }
 
-pub async fn add_offline_download(
+pub(crate) async fn add_offline_download(
     server_id: String,
     path: String,
     urls: Vec<String>,
@@ -218,21 +239,21 @@ pub async fn add_offline_download(
 ) -> CoreResult<Vec<OfflineDownloadTask>> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
-    let normalized = normalize_virtual_path(&path);
+    let normalized = validate_virtual_path(&path)?;
     let provider = core.provider_for(&server_id).await?;
     provider
         .add_offline_download(&normalized, &urls, &tool, &delete_policy)
         .await
 }
 
-pub async fn list_offline_tasks(server_id: String) -> CoreResult<Vec<OfflineDownloadTask>> {
+pub(crate) async fn list_offline_tasks(server_id: String) -> CoreResult<Vec<OfflineDownloadTask>> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
     let provider = core.provider_for(&server_id).await?;
     provider.list_offline_tasks().await
 }
 
-pub async fn cancel_offline_task(server_id: String, tid: String) -> CoreResult<()> {
+pub(crate) async fn cancel_offline_task(server_id: String, tid: String) -> CoreResult<()> {
     require_id(&server_id, "server_id")?;
     require_id(&tid, "tid")?;
     let core = core()?;
@@ -240,7 +261,7 @@ pub async fn cancel_offline_task(server_id: String, tid: String) -> CoreResult<(
     provider.cancel_offline_task(&tid).await
 }
 
-pub async fn delete_offline_task(server_id: String, tid: String) -> CoreResult<()> {
+pub(crate) async fn delete_offline_task(server_id: String, tid: String) -> CoreResult<()> {
     require_id(&server_id, "server_id")?;
     require_id(&tid, "tid")?;
     let core = core()?;
@@ -248,7 +269,7 @@ pub async fn delete_offline_task(server_id: String, tid: String) -> CoreResult<(
     provider.delete_offline_task(&tid).await
 }
 
-pub async fn retry_offline_task(server_id: String, tid: String) -> CoreResult<()> {
+pub(crate) async fn retry_offline_task(server_id: String, tid: String) -> CoreResult<()> {
     require_id(&server_id, "server_id")?;
     require_id(&tid, "tid")?;
     let core = core()?;
@@ -256,14 +277,14 @@ pub async fn retry_offline_task(server_id: String, tid: String) -> CoreResult<()
     provider.retry_offline_task(&tid).await
 }
 
-pub async fn clear_done_offline_tasks(server_id: String) -> CoreResult<()> {
+pub(crate) async fn clear_done_offline_tasks(server_id: String) -> CoreResult<()> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
     let provider = core.provider_for(&server_id).await?;
     provider.clear_done_offline_tasks().await
 }
 
-pub async fn start_tv_pairing() -> CoreResult<PairingSessionInfo> {
+pub(crate) async fn start_tv_pairing() -> CoreResult<PairingSessionInfo> {
     let core = core()?;
     let _ = core.take_paired_tv_server().await;
     let server = Arc::new(PairingServer::start(&core.runtime, "0.0.0.0:0").await?);
@@ -287,13 +308,13 @@ pub async fn start_tv_pairing() -> CoreResult<PairingSessionInfo> {
     Ok(info)
 }
 
-pub async fn stop_tv_pairing() -> CoreResult<()> {
+pub(crate) async fn stop_tv_pairing() -> CoreResult<()> {
     let core = core()?;
     core.clear_pairing_server().await;
     Ok(())
 }
 
-pub async fn take_paired_tv_server() -> CoreResult<Option<ServerConfig>> {
+pub(crate) async fn take_paired_tv_server() -> CoreResult<Option<ServerConfig>> {
     let core = core()?;
     Ok(core.take_paired_tv_server().await)
 }

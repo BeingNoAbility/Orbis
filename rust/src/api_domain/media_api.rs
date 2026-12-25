@@ -5,15 +5,27 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::api_domain::fs_api::DIR_CACHE_TTL_MS;
-
 use crate::api_domain::{core, require_id, ProviderStreamResolver};
 use crate::archive::{extract_zip_entry, peek_zip_entries, ArchiveEntry};
 use crate::error::{CoreError, CoreResult};
-use crate::models::*;
+use crate::models::{
+    detect_folder_cover, infer_mime_type, join_virtual_path, validate_virtual_path,
+    ArchiveEntryInfo, ExternalLaunchTarget, FileEntry, PlaybackProgress, ResolvedStream,
+    ServerType, LOCAL_SERVER_ID,
+};
 use crate::state::{AppCore, CachedArchive};
+use crate::storage::local::validate_local_virtual_path;
 use crate::transfer::manager::now_ms;
 
-pub async fn resolve_proxied_url(
+fn validate_media_path(server_id: &str, raw: &str) -> CoreResult<String> {
+    if server_id == LOCAL_SERVER_ID {
+        validate_local_virtual_path(raw)
+    } else {
+        validate_virtual_path(raw)
+    }
+}
+
+pub(crate) async fn resolve_proxied_url(
     server_id: String,
     path: String,
     password: Option<String>,
@@ -21,7 +33,7 @@ pub async fn resolve_proxied_url(
 ) -> CoreResult<String> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
-    let normalized = normalize_virtual_path(&path);
+    let normalized = validate_media_path(&server_id, &path)?;
     let sid_r = server_id.clone();
     let norm_r = normalized.clone();
     let explicit_pwd = password.filter(|p| !p.is_empty());
@@ -32,10 +44,7 @@ pub async fn resolve_proxied_url(
                 Some(p) => Some(p),
                 None => db.get_folder_password_for_path(&sid_r, &norm_r)?,
             };
-            let insecure = db
-                .get_server(&sid_r)?
-                .map(|s| s.allow_insecure_tls)
-                .unwrap_or(false);
+            let insecure = db.get_server(&sid_r)?.is_some_and(|s| s.allow_insecure_tls);
             Ok((pwd, insecure))
         })
         .await?;
@@ -86,10 +95,7 @@ async fn get_or_peek_archive(
                 Some(p) => Some(p),
                 None => db.get_folder_password_for_path(&sid_r, &norm_r)?,
             };
-            let insecure = db
-                .get_server(&sid_r)?
-                .map(|s| s.allow_insecure_tls)
-                .unwrap_or(false);
+            let insecure = db.get_server(&sid_r)?.is_some_and(|s| s.allow_insecure_tls);
             Ok((pwd, insecure))
         })
         .await?;
@@ -125,14 +131,14 @@ async fn get_or_peek_archive(
     Ok(cached)
 }
 
-pub async fn peek_archive(
+pub(crate) async fn peek_archive(
     server_id: String,
     remote_path: String,
     password: Option<String>,
 ) -> CoreResult<Vec<ArchiveEntryInfo>> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
-    let normalized = normalize_virtual_path(&remote_path);
+    let normalized = validate_media_path(&server_id, &remote_path)?;
     let cached = get_or_peek_archive(&core, &server_id, &normalized, password).await?;
     Ok(cached
         .entries
@@ -148,7 +154,7 @@ pub async fn peek_archive(
         .collect())
 }
 
-pub async fn extract_archive_entry(
+pub(crate) async fn extract_archive_entry(
     server_id: String,
     remote_path: String,
     entry_name: String,
@@ -156,7 +162,7 @@ pub async fn extract_archive_entry(
 ) -> CoreResult<Vec<u8>> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
-    let normalized = normalize_virtual_path(&remote_path);
+    let normalized = validate_media_path(&server_id, &remote_path)?;
     let was_cached = core
         .get_cached_archive(&server_id, &normalized)
         .await
@@ -170,7 +176,6 @@ pub async fn extract_archive_entry(
     match extract_zip_entry(&core.http, &cached.proxied_stream, &target).await {
         Ok(bytes) => Ok(bytes),
         Err(first_err) if was_cached => {
-            // Stale remote archive (e.g. overwritten externally): evict cache and retry once fresh.
             core.invalidate_archive_cache_prefix(&server_id, &normalized)
                 .await;
             let fresh = get_or_peek_archive(&core, &server_id, &normalized, password).await?;
@@ -187,9 +192,9 @@ pub async fn extract_archive_entry(
     }
 }
 
-pub async fn save_playback_progress(mut progress: PlaybackProgress) -> CoreResult<()> {
+pub(crate) async fn save_playback_progress(mut progress: PlaybackProgress) -> CoreResult<()> {
     require_id(&progress.server_id, "server_id")?;
-    progress.remote_path = normalize_virtual_path(&progress.remote_path);
+    progress.remote_path = validate_media_path(&progress.server_id, &progress.remote_path)?;
     if progress.updated_at <= 0 {
         progress.updated_at = now_ms();
     }
@@ -199,36 +204,36 @@ pub async fn save_playback_progress(mut progress: PlaybackProgress) -> CoreResul
         .await
 }
 
-pub async fn get_playback_progress(
+pub(crate) async fn get_playback_progress(
     server_id: String,
     remote_path: String,
 ) -> CoreResult<Option<PlaybackProgress>> {
     require_id(&server_id, "server_id")?;
-    let normalized = normalize_virtual_path(&remote_path);
+    let normalized = validate_media_path(&server_id, &remote_path)?;
     let core = core()?;
     core.db
         .run_blocking(move |db| db.get_playback_progress(&server_id, &normalized))
         .await
 }
 
-pub async fn list_recent_playback_progress(
+pub(crate) async fn list_recent_playback_progress(
     server_id: String,
     limit: i32,
 ) -> CoreResult<Vec<PlaybackProgress>> {
     require_id(&server_id, "server_id")?;
     let core = core()?;
-    let cap = limit.clamp(1, 50) as usize;
+    let cap = usize::try_from(limit.clamp(1, 50)).unwrap_or(50);
     core.db
         .run_blocking(move |db| db.list_recent_playback_progress(&server_id, cap))
         .await
 }
 
-pub async fn resolve_folder_cover(
+pub(crate) async fn resolve_folder_cover(
     server_id: String,
     dir_path: String,
 ) -> CoreResult<Option<String>> {
     require_id(&server_id, "server_id")?;
-    let norm_path = normalize_virtual_path(&dir_path);
+    let norm_path = validate_media_path(&server_id, &dir_path)?;
     let core = core()?;
     if core.has_recent_cover_miss(&server_id, &norm_path).await {
         return Ok(None);
@@ -245,10 +250,7 @@ pub async fn resolve_folder_cover(
             .run_blocking(move |db| {
                 let pw = db.get_folder_password_for_path(&sid, &np)?;
                 let cached = db.get_dir_cache(&sid, &np, ts, Some(DIR_CACHE_TTL_MS))?;
-                let insecure = db
-                    .get_server(&sid)?
-                    .map(|s| s.allow_insecure_tls)
-                    .unwrap_or(false);
+                let insecure = db.get_server(&sid)?.is_some_and(|s| s.allow_insecure_tls);
                 Ok((pw, cached, insecure))
             })
             .await?
@@ -259,10 +261,11 @@ pub async fn resolve_folder_cover(
     let mut truncated = false;
 
     if let Some(cached) = cached_opt {
-        if let Some(found) = crate::models::detect_folder_cover(&cached.entries) {
+        let cached_len = i64::try_from(cached.entries.len()).unwrap_or(i64::MAX);
+        if let Some(found) = detect_folder_cover(&cached.entries) {
             cover_entry = Some(found.clone());
             needs_scan = false;
-        } else if cached.entries.len() as i64 >= cached.total && cached.total >= 0 {
+        } else if cached_len >= cached.total && cached.total >= 0 {
             needs_scan = false;
         } else {
             truncated = true;
@@ -270,11 +273,23 @@ pub async fn resolve_folder_cover(
     }
 
     if needs_scan {
+        // Capture directory invalidation generation BEFORE fetching so a concurrent
+        // delete/rename/refresh cannot have its cache invalidated and then clobbered.
+        let fetch_start_gen = core
+            .current_dir_cache_generation(&server_id, &norm_path)
+            .await;
         let page = provider
             .list_dir(&norm_path, 1, 200, false, folder_pw.as_deref())
             .await?;
-        let is_complete = !page.has_more && (page.entries.len() as i64 >= page.total);
-        if server_id != LOCAL_SERVER_ID && is_complete {
+        let entries_len = i64::try_from(page.entries.len()).unwrap_or(i64::MAX);
+        let is_complete = !page.has_more && entries_len >= page.total;
+        if server_id != LOCAL_SERVER_ID
+            && is_complete
+            && core
+                .current_dir_cache_generation(&server_id, &norm_path)
+                .await
+                == fetch_start_gen
+        {
             let sid = server_id.clone();
             let np = norm_path.clone();
             let entries_w = page.entries.clone();
@@ -285,7 +300,7 @@ pub async fn resolve_folder_cover(
                 .run_blocking(move |db| db.put_dir_cache(&sid, &np, &entries_w, total_w, ts))
                 .await;
         }
-        if let Some(found) = crate::models::detect_folder_cover(&page.entries) {
+        if let Some(found) = detect_folder_cover(&page.entries) {
             cover_entry = Some(found.clone());
         } else if !is_complete {
             truncated = true;
@@ -306,7 +321,7 @@ pub async fn resolve_folder_cover(
             "fanart.jpg",
         ];
         for candidate in DIRECT_PROBE_COVERS {
-            let candidate_path = crate::models::join_virtual_path(&norm_path, candidate);
+            let candidate_path = join_virtual_path(&norm_path, candidate);
             if let Ok(entry) = provider.stat(&candidate_path, folder_pw.as_deref()).await {
                 if !entry.is_dir {
                     cover_entry = Some(entry);
@@ -344,20 +359,21 @@ pub async fn resolve_folder_cover(
     Ok(Some(url))
 }
 
-pub async fn resolve_external_launch_target(
+pub(crate) async fn resolve_external_launch_target(
     server_id: String,
     path: String,
     password: Option<String>,
 ) -> CoreResult<ExternalLaunchTarget> {
     require_id(&server_id, "server_id")?;
-    let normalized = normalize_virtual_path(&path);
+    let normalized = validate_media_path(&server_id, &path)?;
     let mime_type = infer_mime_type(&normalized);
 
     if server_id == LOCAL_SERVER_ID {
         let fs_path = crate::storage::local::local_virtual_to_fs_path(&normalized);
         let size = tokio::fs::metadata(&fs_path)
             .await
-            .map(|m| m.len() as i64)
+            .ok()
+            .and_then(|m| i64::try_from(m.len()).ok())
             .unwrap_or(0);
         return Ok(ExternalLaunchTarget {
             url: fs_path.to_string_lossy().to_string(),
@@ -387,10 +403,7 @@ pub async fn resolve_external_launch_target(
             Ok((cfg, pwd))
         })
         .await?;
-    let allow_insecure_tls = server_cfg
-        .as_ref()
-        .map(|s| s.allow_insecure_tls)
-        .unwrap_or(false);
+    let allow_insecure_tls = server_cfg.as_ref().is_some_and(|s| s.allow_insecure_tls);
     let provider_label = match server_cfg.as_ref().map(|s| s.server_type) {
         Some(ServerType::WebDav) => "WebDAV".to_string(),
         _ => "OpenList".to_string(),

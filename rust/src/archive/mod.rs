@@ -3,8 +3,8 @@
 //! Supports:
 //! - Standard ZIP and ZIP64 (>4 GiB archive offsets, sizes, and entry counts)
 //! - UTF-8 (bit 11) and legacy non-UTF-8 CJK archive filenames (GB18030/GBK & Shift-JIS)
-//! - CRC-32 integrity verification on extracted entries (`STORE` & `DEFLATE`)
-//! - Strict streaming length caps & 64 MiB decompression cap to prevent OOM / zip bombs
+//! - Unconditional CRC-32 integrity verification on extracted entries (`STORE` & `DEFLATE`)
+//! - Strict `206 Content-Range` offset validation and 64 MiB decompression cap
 
 use std::io::Read;
 
@@ -66,8 +66,8 @@ pub async fn peek_zip_entries(
     let eocd_rel = find_eocd(&tail).ok_or_else(|| {
         CoreError::InvalidArgument("ZIP End of Central Directory not found".to_string())
     })?;
-    let mut cd_size = read_u32_le(&tail, eocd_rel + 12)? as u64;
-    let mut cd_offset = read_u32_le(&tail, eocd_rel + 16)? as u64;
+    let mut cd_size = u64::from(read_u32_le(&tail, eocd_rel + 12)?);
+    let mut cd_offset = u64::from(read_u32_le(&tail, eocd_rel + 16)?);
 
     // Resolve ZIP64 End of Central Directory Locator + Record if 32-bit sentinels are present.
     if (cd_size == u64::from(U32_SENTINEL) || cd_offset == u64::from(U32_SENTINEL))
@@ -185,16 +185,17 @@ pub async fn extract_zip_entry(
         ));
     }
 
-    // Fetch local file header (30 bytes) + generous allowance for filename/extra + compressed data.
+    // Fetch local file header (30 bytes) + allowance for filename/extra + compressed data.
     let total_len = resolve_total_len(http, stream).await?;
     if local_off >= total_len {
         return Err(CoreError::InvalidArgument(
             "ZIP local file header offset exceeds archive size".to_string(),
         ));
     }
+    let name_len_u64 = u64::try_from(entry.name.len()).unwrap_or(u64::MAX);
     let probe_end = local_off
         .saturating_add(30)
-        .saturating_add(entry.name.len() as u64)
+        .saturating_add(name_len_u64)
         .saturating_add(512)
         .saturating_add(comp_len);
     let clamped_end = probe_end.min(total_len.saturating_sub(1));
@@ -217,8 +218,8 @@ pub async fn extract_zip_entry(
     } else {
         local_crc32
     };
-    let name_len = read_u16_le(&raw, 26)? as usize;
-    let extra_len = read_u16_le(&raw, 28)? as usize;
+    let name_len = usize::from(read_u16_le(&raw, 26)?);
+    let extra_len = usize::from(read_u16_le(&raw, 28)?);
     let data_start = 30usize
         .checked_add(name_len)
         .and_then(|v| v.checked_add(extra_len))
@@ -238,7 +239,10 @@ pub async fn extract_zip_entry(
     } else {
         // Local header extra field exceeded our initial 512-byte speculative allowance:
         // issue a second exact Range fetch for the payload bytes.
-        let abs_start = local_off.checked_add(data_start as u64).ok_or_else(|| {
+        let data_start_u64 = u64::try_from(data_start).map_err(|_| {
+            CoreError::InvalidArgument("ZIP local payload offset overflow".to_string())
+        })?;
+        let abs_start = local_off.checked_add(data_start_u64).ok_or_else(|| {
             CoreError::InvalidArgument("ZIP local payload offset overflow".to_string())
         })?;
         let abs_end = abs_start.checked_add(comp_len).ok_or_else(|| {
@@ -255,14 +259,16 @@ pub async fn extract_zip_entry(
     let out = match entry.compression_method {
         0 => compressed,
         8 => {
-            let cap_hint = (uncomp_len.min(MAX_EXTRACT_BYTES)) as usize;
+            let cap_hint =
+                usize::try_from(uncomp_len.min(MAX_EXTRACT_BYTES)).unwrap_or(4 * 1024 * 1024);
             tokio::task::spawn_blocking(move || -> CoreResult<Vec<u8>> {
-                let mut decoder = DeflateDecoder::new(&compressed[..]).take(MAX_EXTRACT_BYTES + 1);
+                let mut decoder =
+                    DeflateDecoder::new(compressed.as_slice()).take(MAX_EXTRACT_BYTES + 1);
                 let mut out = Vec::with_capacity(cap_hint.min(4 * 1024 * 1024));
                 decoder
                     .read_to_end(&mut out)
                     .map_err(|e| CoreError::Io(format!("deflate decode failed: {e}")))?;
-                if (out.len() as u64) > MAX_EXTRACT_BYTES {
+                if u64::try_from(out.len()).unwrap_or(u64::MAX) > MAX_EXTRACT_BYTES {
                     return Err(CoreError::Unsupported(format!(
                         "decompressed archive entry exceeds maximum preview size ({} MiB)",
                         MAX_EXTRACT_BYTES / (1024 * 1024)
@@ -280,14 +286,13 @@ pub async fn extract_zip_entry(
         }
     };
 
-    if expected_crc32 != 0 {
-        let actual_crc32 = crc32fast::hash(&out);
-        if actual_crc32 != expected_crc32 {
-            return Err(CoreError::Io(format!(
-                "ZIP CRC-32 checksum mismatch for '{}' (expected {expected_crc32:#010x}, got {actual_crc32:#010x})",
-                entry.name
-            )));
-        }
+    // Always verify CRC-32 (including entries claiming crc32 == 0 for non-empty data).
+    let actual_crc32 = crc32fast::hash(&out);
+    if actual_crc32 != expected_crc32 {
+        return Err(CoreError::Io(format!(
+            "ZIP CRC-32 checksum mismatch for '{}' (expected {expected_crc32:#010x}, got {actual_crc32:#010x})",
+            entry.name
+        )));
     }
 
     Ok(out)
@@ -324,17 +329,19 @@ pub fn decode_zip_filename(raw: &[u8], flags: u16) -> String {
 }
 
 fn is_japanese_kana(c: char) -> bool {
-    matches!(c as u32, 0x3040..=0x309F | 0x30A0..=0x30FF | 0xFF66..=0xFF9F)
+    matches!(u32::from(c), 0x3040..=0x309F | 0x30A0..=0x30FF | 0xFF66..=0xFF9F)
 }
 
 fn is_cjk_ideograph(c: char) -> bool {
-    matches!(c as u32, 0x4E00..=0x9FFF | 0x3400..=0x4DBF)
+    matches!(u32::from(c), 0x4E00..=0x9FFF | 0x3400..=0x4DBF)
 }
 
 async fn resolve_total_len(http: &reqwest::Client, stream: &ResolvedStream) -> CoreResult<u64> {
     if let Some(len) = stream.content_length {
-        if len > 0 {
-            return Ok(len as u64);
+        if let Ok(positive) = u64::try_from(len) {
+            if positive > 0 {
+                return Ok(positive);
+            }
         }
     }
     let mut req = http
@@ -344,6 +351,13 @@ async fn resolve_total_len(http: &reqwest::Client, stream: &ResolvedStream) -> C
         req = req.header(h.name.as_str(), h.value.as_str());
     }
     let resp = req.send().await?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(CoreError::Upstream {
+            status: status.as_u16(),
+            message: format!("archive HEAD probe failed with HTTP {}", status.as_u16()),
+        });
+    }
     resp.headers()
         .get(reqwest::header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
@@ -351,6 +365,39 @@ async fn resolve_total_len(http: &reqwest::Client, stream: &ResolvedStream) -> C
         .ok_or_else(|| {
             CoreError::Unsupported("upstream did not provide Content-Length for archive".into())
         })
+}
+
+fn validate_content_range_start(
+    headers: &reqwest::header::HeaderMap,
+    expected_start: u64,
+) -> CoreResult<()> {
+    let Some(raw) = headers
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return if expected_start == 0 {
+            Ok(())
+        } else {
+            Err(CoreError::Upstream {
+                status: 206,
+                message: "HTTP 206 response missing Content-Range header".to_string(),
+            })
+        };
+    };
+    let parsed_start = raw
+        .trim()
+        .strip_prefix("bytes ")
+        .and_then(|rest| rest.split_once('-'))
+        .and_then(|(start_str, _)| start_str.trim().parse::<u64>().ok());
+    if parsed_start != Some(expected_start) {
+        return Err(CoreError::Upstream {
+            status: 206,
+            message: format!(
+                "HTTP 206 Content-Range start mismatch (expected {expected_start}, header '{raw}')"
+            ),
+        });
+    }
+    Ok(())
 }
 
 async fn fetch_range(
@@ -385,19 +432,23 @@ async fn fetch_range(
     }
     let resp = req.send().await?;
     let status = resp.status().as_u16();
-    if status != 206 && !(status == 200 && start == 0) {
+    if status == 206 {
+        validate_content_range_start(resp.headers(), start)?;
+    } else if !(status == 200 && start == 0) {
         return Err(CoreError::Upstream {
             status,
             message: format!("range request bytes={start}-{end} returned {status}"),
         });
     }
-    let mut stream = resp.bytes_stream();
+    let mut body = resp.bytes_stream();
     let mut buf = Vec::with_capacity(want_len.min(256 * 1024));
-    while let Some(chunk_res) = stream.next().await {
+    while let Some(chunk_res) = body.next().await {
         let chunk = chunk_res?;
         if buf.len().saturating_add(chunk.len()) >= want_len {
             let remaining = want_len.saturating_sub(buf.len());
-            buf.extend_from_slice(&chunk[..remaining]);
+            if let Some(slice) = chunk.get(..remaining) {
+                buf.extend_from_slice(slice);
+            }
             break;
         }
         buf.extend_from_slice(&chunk);
@@ -417,9 +468,11 @@ fn find_eocd(buf: &[u8]) -> Option<usize> {
     }
     let max_start = buf.len() - 22;
     for i in (0..=max_start).rev() {
-        if u32::from_le_bytes([buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]) == EOCD_SIGNATURE {
-            let comment_len = u16::from_le_bytes([buf[i + 20], buf[i + 21]]) as usize;
-            if i + 22 + comment_len == buf.len() {
+        let sig_bytes: [u8; 4] = buf.get(i..i + 4)?.try_into().ok()?;
+        if u32::from_le_bytes(sig_bytes) == EOCD_SIGNATURE {
+            let comment_bytes: [u8; 2] = buf.get(i + 20..i + 22)?.try_into().ok()?;
+            let comment_len = usize::from(u16::from_le_bytes(comment_bytes));
+            if i.checked_add(22).and_then(|v| v.checked_add(comment_len)) == Some(buf.len()) {
                 return Some(i);
             }
         }
@@ -445,9 +498,9 @@ pub fn parse_central_directory(cd: &[u8]) -> CoreResult<Vec<ArchiveEntry>> {
         let crc32 = read_u32_le(cd, offset + 16)?;
         let comp32 = read_u32_le(cd, offset + 20)?;
         let uncomp32 = read_u32_le(cd, offset + 24)?;
-        let name_len = read_u16_le(cd, offset + 28)? as usize;
-        let extra_len = read_u16_le(cd, offset + 30)? as usize;
-        let comment_len = read_u16_le(cd, offset + 32)? as usize;
+        let name_len = usize::from(read_u16_le(cd, offset + 28)?);
+        let extra_len = usize::from(read_u16_le(cd, offset + 30)?);
+        let comment_len = usize::from(read_u16_le(cd, offset + 32)?);
         let local_off32 = read_u32_le(cd, offset + 42)?;
 
         let name_start = offset + 46;
@@ -471,8 +524,11 @@ pub fn parse_central_directory(cd: &[u8]) -> CoreResult<Vec<ArchiveEntry>> {
         let mut local_header_offset = u64::from(local_off32);
 
         if uncomp32 == U32_SENTINEL || comp32 == U32_SENTINEL || local_off32 == U32_SENTINEL {
+            let extra_slice = cd.get(name_end..extra_end).ok_or_else(|| {
+                CoreError::InvalidArgument("truncated ZIP64 extra field".to_string())
+            })?;
             parse_zip64_extra(
-                &cd[name_end..extra_end],
+                extra_slice,
                 uncomp32 == U32_SENTINEL,
                 comp32 == U32_SENTINEL,
                 local_off32 == U32_SENTINEL,
@@ -482,7 +538,10 @@ pub fn parse_central_directory(cd: &[u8]) -> CoreResult<Vec<ArchiveEntry>> {
             )?;
         }
 
-        let name = decode_zip_filename(&cd[name_start..name_end], flags);
+        let name_slice = cd.get(name_start..name_end).ok_or_else(|| {
+            CoreError::InvalidArgument("truncated ZIP entry filename".to_string())
+        })?;
+        let name = decode_zip_filename(name_slice, flags);
         let is_dir = name.ends_with('/');
         entries.push(ArchiveEntry {
             name,
@@ -510,16 +569,15 @@ fn parse_zip64_extra(
     let mut pos = 0usize;
     while pos.checked_add(4).is_some_and(|end| end <= extra.len()) {
         let header_id = read_u16_le(extra, pos)?;
-        let data_size = read_u16_le(extra, pos + 2)? as usize;
+        let data_size = usize::from(read_u16_le(extra, pos + 2)?);
         pos += 4;
         let Some(block_end) = pos.checked_add(data_size) else {
             break;
         };
-        if block_end > extra.len() {
+        let Some(block) = extra.get(pos..block_end) else {
             break;
-        }
+        };
         if header_id == ZIP64_EXTRA_HEADER_ID {
-            let block = &extra[pos..block_end];
             let mut cursor = 0usize;
             if need_uncomp && cursor + 8 <= block.len() {
                 *uncompressed_size = read_u64_le(block, cursor)?;
@@ -540,27 +598,28 @@ fn parse_zip64_extra(
 }
 
 fn read_u16_le(buf: &[u8], off: usize) -> CoreResult<u16> {
-    let bytes = off
+    let bytes: [u8; 2] = off
         .checked_add(2)
         .and_then(|end| buf.get(off..end))
+        .and_then(|s| s.try_into().ok())
         .ok_or_else(|| CoreError::InvalidArgument("unexpected EOF reading u16".into()))?;
-    Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
+    Ok(u16::from_le_bytes(bytes))
 }
 
 fn read_u32_le(buf: &[u8], off: usize) -> CoreResult<u32> {
-    let bytes = off
+    let bytes: [u8; 4] = off
         .checked_add(4)
         .and_then(|end| buf.get(off..end))
+        .and_then(|s| s.try_into().ok())
         .ok_or_else(|| CoreError::InvalidArgument("unexpected EOF reading u32".into()))?;
-    Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    Ok(u32::from_le_bytes(bytes))
 }
 
 fn read_u64_le(buf: &[u8], off: usize) -> CoreResult<u64> {
-    let bytes = off
+    let bytes: [u8; 8] = off
         .checked_add(8)
         .and_then(|end| buf.get(off..end))
+        .and_then(|s| s.try_into().ok())
         .ok_or_else(|| CoreError::InvalidArgument("unexpected EOF reading u64".into()))?;
-    Ok(u64::from_le_bytes([
-        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-    ]))
+    Ok(u64::from_le_bytes(bytes))
 }

@@ -233,4 +233,88 @@ async fn swr_serves_stale_cache_immediately_and_refreshes_in_background() {
         refreshed_cover.as_deref(),
         Some("https://cdn.example.com/dune-folder.jpg")
     );
+
+    // 4. Async list_local_roots returns valid roots without blocking.
+    let roots = core_api::list_local_roots().await.unwrap();
+    assert!(!roots.is_empty());
+
+    // 4b. Recursive cross-storage transfer breaks symlink cycles cleanly without looping.
+    #[cfg(unix)]
+    {
+        use rust_lib_orbis::models::{ResolvedTransferItem, LOCAL_SERVER_ID};
+        use rust_lib_orbis::storage::local::fs_path_to_local_virtual;
+        use std::os::unix::fs::symlink;
+
+        let cycle_dir = tempfile::tempdir().unwrap();
+        let src_folder = cycle_dir.path().join("cyclic");
+        std::fs::create_dir(&src_folder).unwrap();
+        std::fs::write(src_folder.join("only.txt"), b"hello-cycle").unwrap();
+        symlink(&src_folder, src_folder.join("loop_back")).unwrap();
+
+        let dav_mock = MockServer::start().await;
+        Mock::given(method("PROPFIND"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&dav_mock)
+            .await;
+        Mock::given(method("MKCOL"))
+            .respond_with(ResponseTemplate::new(201))
+            .mount(&dav_mock)
+            .await;
+        Mock::given(method("PUT"))
+            .respond_with(ResponseTemplate::new(201))
+            .mount(&dav_mock)
+            .await;
+
+        let dav_site = core_api::upsert_server(ServerConfig {
+            id: "srv-cycle-dav".to_string(),
+            name: "Cycle DAV".to_string(),
+            server_type: ServerType::WebDav,
+            base_url: dav_mock.uri(),
+            username: String::new(),
+            password: String::new(),
+            root_path: "/".to_string(),
+            allow_insecure_tls: false,
+            max_concurrency: 2,
+            created_at: 0,
+            updated_at: 0,
+        })
+        .await
+        .unwrap();
+
+        let tasks = core_api::transfer_items_resolved(
+            LOCAL_SERVER_ID.to_string(),
+            fs_path_to_local_virtual(cycle_dir.path()),
+            dav_site.id.clone(),
+            "/".to_string(),
+            vec![ResolvedTransferItem {
+                src_name: "cyclic".to_string(),
+                dst_name: "cyclic".to_string(),
+                overwrite: true,
+            }],
+            false,
+        )
+        .await
+        .expect("symlink cycle must terminate cleanly instead of looping infinitely");
+        assert_eq!(
+            tasks.len(),
+            1,
+            "symlink cycle must visit directory once and enqueue only the single real file"
+        );
+    }
+
+    // 5. shutdown_core cleanly tears down AppCore and allows clean re-initialization.
+    core_api::shutdown_core().await.unwrap();
+    let after_shutdown = core_api::list_servers().await;
+    assert!(
+        after_shutdown.is_err(),
+        "calls after shutdown_core must fail until init_core is invoked again"
+    );
+    core_api::init_core(dir.path().to_string_lossy().to_string())
+        .await
+        .unwrap();
+    let reinitialized = core_api::list_servers().await.unwrap();
+    assert!(
+        reinitialized.iter().any(|s| s.id == saved.id),
+        "re-initialized core must reopen persisted SQLite state"
+    );
 }

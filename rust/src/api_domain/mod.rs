@@ -14,10 +14,10 @@ use crate::models::ResolvedStream;
 use crate::state::AppCore;
 use crate::storage::provider::StorageProvider;
 
-pub mod fs_api;
-pub mod media_api;
-pub mod server_api;
-pub mod transfer_api;
+pub(crate) mod fs_api;
+pub(crate) mod media_api;
+pub(crate) mod server_api;
+pub(crate) mod transfer_api;
 
 pub(crate) struct ProviderStreamResolver {
     pub(crate) provider: Arc<dyn StorageProvider>,

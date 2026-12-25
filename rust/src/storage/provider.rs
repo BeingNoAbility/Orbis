@@ -8,10 +8,7 @@ use crate::models::{
     ShareLinkInfo, StorageSpaceInfo,
 };
 
-/// Everything Orbis can do against a remote site.
-///
-/// Stage 1 ships two implementations (OpenList native REST + WebDAV); Stage 2
-/// adds SMB/SFTP/S3 behind the very same trait.
+/// Unified async operations supported across OpenList, WebDAV, and Local storage providers.
 #[async_trait]
 pub trait StorageProvider: Send + Sync {
     /// Feature matrix of the underlying protocol.

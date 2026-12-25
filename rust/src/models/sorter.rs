@@ -33,10 +33,10 @@ pub fn normalize_locale_tag(raw: Option<&str>) -> String {
     trimmed
 }
 
-static PINYIN_COLLATOR: OnceLock<CollatorBorrowed<'static>> = OnceLock::new();
-static EN_COLLATOR: OnceLock<CollatorBorrowed<'static>> = OnceLock::new();
+static PINYIN_COLLATOR: OnceLock<Option<CollatorBorrowed<'static>>> = OnceLock::new();
+static EN_COLLATOR: OnceLock<Option<CollatorBorrowed<'static>>> = OnceLock::new();
 
-fn build_collator_uncached(normalized: &str) -> CollatorBorrowed<'static> {
+fn build_collator_uncached(normalized: &str) -> Option<CollatorBorrowed<'static>> {
     let locale = Locale::try_from_str(normalized)
         .or_else(|_| Locale::try_from_str("zh-u-co-pinyin"))
         .unwrap_or(Locale::UNKNOWN);
@@ -47,33 +47,37 @@ fn build_collator_uncached(normalized: &str) -> CollatorBorrowed<'static> {
     let mut options = CollatorOptions::default();
     options.strength = Some(Strength::Secondary);
 
-    Collator::try_new(prefs, options).unwrap_or_else(|_| {
+    Collator::try_new(prefs, options).ok().or_else(|| {
         let mut fallback_prefs = CollatorPreferences::default();
         fallback_prefs.numeric_ordering = Some(CollationNumericOrdering::True);
-        Collator::try_new(fallback_prefs, options).expect("default ICU4X collator must initialize")
+        Collator::try_new(fallback_prefs, options).ok()
     })
 }
 
-fn default_pinyin_collator() -> &'static CollatorBorrowed<'static> {
-    PINYIN_COLLATOR.get_or_init(|| build_collator_uncached("zh-u-co-pinyin"))
+fn default_pinyin_collator() -> Option<&'static CollatorBorrowed<'static>> {
+    PINYIN_COLLATOR
+        .get_or_init(|| build_collator_uncached("zh-u-co-pinyin"))
+        .as_ref()
 }
 
 /// Runs `f` with a cached ICU4X collator for common locales (`zh-u-co-pinyin`, `en`),
 /// avoiding per-sort collator allocations on the hot UI path.
 fn with_collator<R>(
     locale_tag: Option<&str>,
-    f: impl FnOnce(&CollatorBorrowed<'static>) -> R,
+    f: impl FnOnce(Option<&CollatorBorrowed<'static>>) -> R,
 ) -> R {
     let normalized = normalize_locale_tag(locale_tag);
     if normalized.eq_ignore_ascii_case("zh-u-co-pinyin") {
         return f(default_pinyin_collator());
     }
     if normalized.eq_ignore_ascii_case("en") || normalized.eq_ignore_ascii_case("en-us") {
-        let coll = EN_COLLATOR.get_or_init(|| build_collator_uncached("en-US"));
+        let coll = EN_COLLATOR
+            .get_or_init(|| build_collator_uncached("en-US"))
+            .as_ref();
         return f(coll);
     }
     let coll = build_collator_uncached(&normalized);
-    f(&coll)
+    f(coll.as_ref())
 }
 
 /// Sorts `entries` in place using Windows Explorer semantics:
@@ -90,7 +94,6 @@ pub fn sort_entries_in_place(
     let key = sort_by.trim().to_ascii_lowercase();
     with_collator(locale_tag, |collator| {
         entries.sort_by(|a, b| {
-            // Directories always float to the top in both directions.
             if a.is_dir != b.is_dir {
                 return if a.is_dir {
                     Ordering::Less
@@ -99,10 +102,11 @@ pub fn sort_entries_in_place(
                 };
             }
 
-            let name_cmp = || {
-                collator
+            let name_cmp = || match collator {
+                Some(coll) => coll
                     .compare(&a.name, &b.name)
-                    .then_with(|| a.name.cmp(&b.name))
+                    .then_with(|| a.name.cmp(&b.name)),
+                None => a.name.cmp(&b.name),
             };
 
             let cmp = match key.as_str() {
@@ -123,9 +127,7 @@ pub fn sort_entries_in_place(
 }
 
 /// Strips leading fansub/release brackets (`[ANi]`, `【字幕组】`, `(2024)`)
-/// and leading decorative punctuation (including CJK quotation marks `「」`/`『』`
-/// without discarding the quoted title text itself) before computing a title's
-/// index bucket.
+/// and leading decorative punctuation before computing a title's index bucket.
 pub fn strip_leading_decorations(raw: &str) -> &str {
     let mut s = raw.trim();
     loop {
@@ -133,11 +135,13 @@ pub fn strip_leading_decorations(raw: &str) -> &str {
         for (open, close) in [('[', ']'), ('【', '】'), ('(', ')'), ('（', '）')] {
             if let Some(after_open) = s.strip_prefix(open) {
                 if let Some(end_idx) = after_open.find(close) {
-                    let rest = after_open[end_idx + close.len_utf8()..].trim_start();
-                    if !rest.is_empty() {
-                        s = rest;
-                        matched = true;
-                        break;
+                    if let Some(tail) = after_open.get(end_idx + close.len_utf8()..) {
+                        let rest = tail.trim_start();
+                        if !rest.is_empty() {
+                            s = rest;
+                            matched = true;
+                            break;
+                        }
                     }
                 }
             }
@@ -166,31 +170,31 @@ fn latin_initial(c: char) -> Option<&'static str> {
         "S", "T", "U", "V", "W", "X", "Y", "Z",
     ];
     if c.is_ascii_alphabetic() {
-        let idx = (c.to_ascii_uppercase() as u8 - b'A') as usize;
-        return Some(LETTERS[idx]);
+        let upper = u8::try_from(u32::from(c.to_ascii_uppercase())).ok()?;
+        let idx = usize::from(upper.checked_sub(b'A')?);
+        return LETTERS.get(idx).copied();
     }
     let mapped = match c {
-        'À'..='Å' | 'à'..='å' => 'A',
-        'Ç' | 'ç' => 'C',
-        'È'..='Ë' | 'è'..='ë' => 'E',
-        'Ì'..='Ï' | 'ì'..='ï' => 'I',
-        'Ñ' | 'ñ' => 'N',
-        'Ò'..='Ö' | 'Ø' | 'ò'..='ö' | 'ø' => 'O',
-        'Ù'..='Ü' | 'ù'..='ü' => 'U',
-        'Ý' | 'ý' | 'ÿ' => 'Y',
+        'À'..='Å' | 'à'..='å' => b'A',
+        'Ç' | 'ç' => b'C',
+        'È'..='Ë' | 'è'..='ë' => b'E',
+        'Ì'..='Ï' | 'ì'..='ï' => b'I',
+        'Ñ' | 'ñ' => b'N',
+        'Ò'..='Ö' | 'Ø' | 'ò'..='ö' | 'ø' => b'O',
+        'Ù'..='Ü' | 'ù'..='ü' => b'U',
+        'Ý' | 'ý' | 'ÿ' => b'Y',
         _ => return None,
     };
-    Some(LETTERS[(mapped as u8 - b'A') as usize])
+    let idx = usize::from(mapped.checked_sub(b'A')?);
+    LETTERS.get(idx).copied()
 }
 
 /// Maps Japanese Hiragana, fullwidth Katakana, and halfwidth Katakana to their
 /// Hepburn Romaji initial letter (`'A'`..=`'Z'`).
 fn japanese_kana_initial(c: char) -> Option<&'static str> {
-    // Normalize Katakana (U+30A1..=U+30F6) to Hiragana (U+3041..=U+3096).
     let h = match c {
-        '\u{30A1}'..='\u{30F6}' => char::from_u32(c as u32 - 0x60)?,
+        '\u{30A1}'..='\u{30F6}' => char::from_u32(u32::from(c).checked_sub(0x60)?)?,
         '\u{3041}'..='\u{3096}' => c,
-        // Halfwidth Katakana
         'ｱ' | 'ｧ' => 'あ',
         'ｲ' | 'ｨ' => 'い',
         'ｳ' | 'ｩ' => 'う',
@@ -266,23 +270,29 @@ const PINYIN_BOUNDARIES: [(&str, &str); 23] = [
 fn pinyin_initial_with(collator: &CollatorBorrowed<'static>, c: char) -> &'static str {
     let mut buf = [0u8; 4];
     let s = c.encode_utf8(&mut buf);
-    if collator.compare(s, PINYIN_BOUNDARIES[0].1) == Ordering::Less {
+    let Some((_, first_boundary)) = PINYIN_BOUNDARIES.first() else {
+        return "#";
+    };
+    if collator.compare(s, first_boundary) == Ordering::Less {
         return "#";
     }
     let mut lo = 0usize;
     let mut hi = PINYIN_BOUNDARIES.len();
     while lo + 1 < hi {
         let mid = lo + (hi - lo) / 2;
-        if collator.compare(s, PINYIN_BOUNDARIES[mid].1) == Ordering::Less {
+        if PINYIN_BOUNDARIES
+            .get(mid)
+            .is_some_and(|(_, boundary)| collator.compare(s, boundary) == Ordering::Less)
+        {
             hi = mid;
         } else {
             lo = mid;
         }
     }
-    PINYIN_BOUNDARIES[lo].0
+    PINYIN_BOUNDARIES.get(lo).map_or("#", |(letter, _)| letter)
 }
 
-fn classify_with(collator: &CollatorBorrowed<'static>, raw_name: &str) -> &'static str {
+fn classify_with(collator: Option<&CollatorBorrowed<'static>>, raw_name: &str) -> &'static str {
     let cleaned = strip_leading_decorations(raw_name);
     let Some(first) = cleaned.chars().next() else {
         return "#";
@@ -296,12 +306,14 @@ fn classify_with(collator: &CollatorBorrowed<'static>, raw_name: &str) -> &'stat
     if let Some(kana) = japanese_kana_initial(first) {
         return kana;
     }
-    let cp = first as u32;
+    let cp = u32::from(first);
     let is_han = (0x4E00..=0x9FFF).contains(&cp)
         || (0x3400..=0x4DBF).contains(&cp)
         || (0xF900..=0xFAFF).contains(&cp);
     if is_han {
-        return pinyin_initial_with(collator, first);
+        if let Some(coll) = collator {
+            return pinyin_initial_with(coll, first);
+        }
     }
     "#"
 }
@@ -360,36 +372,24 @@ mod tests {
         sort_entries_in_place(&mut entries, "name", true, Some("zh-CN"));
         let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
 
-        // Folders first (dianying < wendang).
         assert_eq!(&names[0..2], &["电影", "文档"]);
 
-        // Natural numeric order for Latin & Chinese episode numbers.
         let ep1 = names.iter().position(|n| *n == "EP1.mkv").unwrap();
         let ep2 = names.iter().position(|n| *n == "EP2.mkv").unwrap();
         let ep10 = names.iter().position(|n| *n == "EP10.mkv").unwrap();
-        assert!(
-            ep1 < ep2 && ep2 < ep10,
-            "expected EP1 < EP2 < EP10: {names:?}"
-        );
+        assert!(ep1 < ep2 && ep2 < ep10);
 
         let d1 = names.iter().position(|n| *n == "第1集.mp4").unwrap();
         let d2 = names.iter().position(|n| *n == "第2集.mp4").unwrap();
         let d10 = names.iter().position(|n| *n == "第10集.mp4").unwrap();
-        assert!(
-            d1 < d2 && d2 < d10,
-            "expected 第1集 < 第2集 < 第10集: {names:?}"
-        );
+        assert!(d1 < d2 && d2 < d10);
 
-        // Pinyin order: 阿(a) < 北(bei) < 成(cheng) < 上(shang) < 张(zhang).
         let ali = names.iter().position(|n| *n == "阿狸.txt").unwrap();
         let beijing = names.iter().position(|n| *n == "北京.mkv").unwrap();
         let chengdu = names.iter().position(|n| *n == "成都.mkv").unwrap();
         let shanghai = names.iter().position(|n| *n == "上海.mkv").unwrap();
         let zhangsan = names.iter().position(|n| *n == "张三.txt").unwrap();
-        assert!(
-            ali < beijing && beijing < chengdu && chengdu < shanghai && shanghai < zhangsan,
-            "expected Pinyin order: {names:?}"
-        );
+        assert!(ali < beijing && beijing < chengdu && chengdu < shanghai && shanghai < zhangsan);
     }
 
     #[test]
@@ -408,7 +408,6 @@ mod tests {
 
     #[test]
     fn other_locales_follow_native_collation_rules() {
-        // German: ä sorts alongside a (before b), unlike ASCII/Unicode code point order.
         let mut de_entries = vec![
             file("b.txt", false, 1, 1),
             file("ä.txt", false, 1, 1),
@@ -418,7 +417,6 @@ mod tests {
         let de_names: Vec<&str> = de_entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(de_names, vec!["a.txt", "ä.txt", "b.txt"]);
 
-        // Japanese: あ < い < う and numeric ordering.
         let mut ja_entries = vec![
             file("う2.txt", false, 1, 1),
             file("あ10.txt", false, 1, 1),

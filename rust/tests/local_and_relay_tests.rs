@@ -14,6 +14,7 @@ use rust_lib_orbis::storage::local::{
 };
 use rust_lib_orbis::storage::provider::StorageProvider;
 use rust_lib_orbis::storage::webdav::WebDavProvider;
+use rust_lib_orbis::transfer::context::RelayParams;
 use rust_lib_orbis::transfer::manager::TransferManager;
 use tempfile::tempdir;
 use wiremock::matchers::{method, path};
@@ -88,7 +89,9 @@ async fn local_storage_provider_crud_recursive_copy_move_and_search() {
 #[tokio::test]
 async fn local_proxy_streams_local_files_with_http_206_range() {
     let tmp = tempdir().expect("tempdir");
-    let payload: Vec<u8> = (0..4096).map(|i| (i % 251) as u8).collect();
+    let payload: Vec<u8> = (0..4096_usize)
+        .map(|i| u8::try_from(i % 251).unwrap())
+        .collect();
     let file_path = tmp.path().join("sample.bin");
     std::fs::write(&file_path, &payload).expect("write");
 
@@ -195,18 +198,22 @@ async fn streaming_relay_transfers_bytes_and_preserves_source_on_failure() {
     let dst_provider: Arc<dyn StorageProvider> =
         Arc::new(WebDavProvider::new(dst_cfg.clone()).expect("dst dav"));
 
-    let manager = TransferManager::new(Arc::clone(&db), reqwest::Client::new());
+    let staging_dir = tempdir().expect("staging tempdir");
+    let manager = TransferManager::new(Arc::clone(&db), reqwest::Client::new())
+        .with_staging_dir(staging_dir.path().to_path_buf());
     let mut rx = manager.subscribe();
     let task = manager
         .enqueue_relay(
             &tokio::runtime::Handle::current(),
-            &src_cfg,
-            &dst_cfg,
-            src_provider,
-            dst_provider,
-            "/movie.txt".into(),
-            "/copied.txt".into(),
-            true,
+            RelayParams {
+                src_server: src_cfg.clone(),
+                dst_server: dst_cfg.clone(),
+                src_provider,
+                dst_provider,
+                src_path: "/movie.txt".into(),
+                dst_path: "/copied.txt".into(),
+                move_source: true,
+            },
         )
         .expect("enqueue_relay");
     assert_eq!(task.direction, TransferDirection::Relay);
@@ -221,7 +228,7 @@ async fn streaming_relay_transfers_bytes_and_preserves_source_on_failure() {
                 panic!("relay failed unexpectedly: {:?}", ev.error_message);
             }
             if ev.status == TransferStatus::Completed {
-                assert_eq!(ev.transferred_bytes, payload.len() as i64);
+                assert_eq!(ev.transferred_bytes, i64::try_from(payload.len()).unwrap());
                 break;
             }
         }
@@ -271,13 +278,15 @@ async fn streaming_relay_transfers_bytes_and_preserves_source_on_failure() {
     let fail_task = manager
         .enqueue_relay(
             &tokio::runtime::Handle::current(),
-            &fail_src_cfg,
-            &fail_dst_cfg,
-            Arc::new(WebDavProvider::new(fail_src_cfg.clone()).unwrap()),
-            Arc::new(WebDavProvider::new(fail_dst_cfg.clone()).unwrap()),
-            "/precious.bin".into(),
-            "/precious.bin".into(),
-            true,
+            RelayParams {
+                src_server: fail_src_cfg.clone(),
+                dst_server: fail_dst_cfg.clone(),
+                src_provider: Arc::new(WebDavProvider::new(fail_src_cfg).unwrap()),
+                dst_provider: Arc::new(WebDavProvider::new(fail_dst_cfg).unwrap()),
+                src_path: "/precious.bin".into(),
+                dst_path: "/precious.bin".into(),
+                move_source: true,
+            },
         )
         .expect("enqueue fail relay");
     loop {
@@ -293,7 +302,7 @@ async fn streaming_relay_transfers_bytes_and_preserves_source_on_failure() {
 
 #[tokio::test]
 async fn local_path_permissions_detects_writable_and_read_only_directories() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = tempdir().expect("tempdir");
     let writable_dir = dir.path().join("writable");
     let ro_dir = dir.path().join("readonly_dir");
     std::fs::create_dir_all(&writable_dir).expect("mkdir writable");
@@ -367,7 +376,7 @@ async fn local_path_permissions_detects_writable_and_read_only_directories() {
 
 #[tokio::test]
 async fn local_conflict_resolved_copy_and_move_supports_overwrite_keep_both_and_safety() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = tempdir().expect("tempdir");
     let src_dir = dir.path().join("src");
     let dst_dir = dir.path().join("dst");
     std::fs::create_dir_all(&src_dir).expect("mkdir src");
@@ -441,7 +450,7 @@ async fn local_conflict_resolved_copy_and_move_supports_overwrite_keep_both_and_
 
 #[tokio::test]
 async fn local_copy_rejects_self_nesting_into_subdirectory() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = tempdir().expect("tempdir");
     let src_root = dir.path().join("parent");
     let sub_dir = src_root.join("child");
     std::fs::create_dir_all(&sub_dir).expect("mkdir sub");
@@ -464,7 +473,7 @@ async fn local_copy_rejects_self_nesting_into_subdirectory() {
 
 #[tokio::test]
 async fn local_storage_space_reports_real_volume_capacity() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = tempdir().expect("tempdir");
     let provider = LocalStorageProvider::new();
     let vpath = fs_path_to_local_virtual(dir.path());
     let space = provider
@@ -479,4 +488,33 @@ async fn local_storage_space_reports_real_volume_capacity() {
     assert!(space.free_bytes <= space.total_bytes);
     assert!(!space.is_aggregated);
     assert_eq!(space.mount_count, 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_copy_rejects_self_nesting_through_symlink_into_uncreated_descendant() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempdir().expect("tempdir");
+    let src_root = dir.path().join("alpha");
+    let child = src_root.join("inner");
+    std::fs::create_dir_all(&child).expect("mkdir child");
+    std::fs::write(src_root.join("data.txt"), b"keep").expect("write");
+
+    // Create a symlink outside `alpha` pointing INTO `alpha/inner`.
+    let alias_link = dir.path().join("alias_to_inner");
+    symlink(&child, &alias_link).expect("symlink");
+
+    let provider = LocalStorageProvider::new();
+    let src_parent = fs_path_to_local_virtual(dir.path());
+    let dst_via_symlink = fs_path_to_local_virtual(&alias_link);
+
+    let err = provider
+        .copy_item_resolved(&src_parent, &dst_via_symlink, "alpha", "new_sub", false)
+        .await
+        .expect_err("copying alpha into symlinked descendant must be rejected");
+    assert!(
+        matches!(err, CoreError::InvalidArgument(_)),
+        "expected InvalidArgument for symlink self-nesting, got {err:?}"
+    );
 }

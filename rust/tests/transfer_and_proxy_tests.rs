@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use rust_lib_orbis::db::Database;
+use rust_lib_orbis::error::CoreErrorCode;
 use rust_lib_orbis::models::{
     Capabilities, DirPage, FileEntry, HeaderPair, ResolvedStream, ServerConfig, ServerType,
     TransferStatus,
@@ -118,7 +119,7 @@ fn server_config(id: &str) -> ServerConfig {
 
 fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(5))
+        .connect_timeout(Duration::from_secs(5))
         .build()
         .expect("client")
 }
@@ -182,7 +183,9 @@ fn plan_chunks_handles_every_boundary() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn transfer_manager_downloads_file_and_renames_part() {
     let upstream = MockServer::start().await;
-    let payload: Vec<u8> = (0..4096u32).map(|i| (i % 251) as u8).collect();
+    let payload: Vec<u8> = (0..4096_u32)
+        .map(|i| u8::try_from(i % 251).unwrap())
+        .collect();
     let payload_for_mock = payload.clone();
 
     Mock::given(method("GET"))
@@ -234,7 +237,7 @@ async fn transfer_manager_downloads_file_and_renames_part() {
 
     // Wait for the terminal event.
     let mut final_status = TransferStatus::Pending;
-    let wait = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+    let wait = tokio::time::timeout(Duration::from_secs(20), async {
         while let Ok(event) = progress.recv().await {
             if event.task_id == task.id && event.status.is_terminal() {
                 final_status = event.status;
@@ -306,7 +309,7 @@ async fn transfer_manager_marks_failures_with_ffi_prefix() {
     let mut deadline = 0;
     let mut status = TransferStatus::Pending;
     while deadline < 200 {
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
         status = db
             .get_transfer_task(&task.id)
             .expect("read")
@@ -322,11 +325,14 @@ async fn transfer_manager_marks_failures_with_ffi_prefix() {
         .get_transfer_task(&task.id)
         .expect("read")
         .expect("exists");
-    assert!(stored
-        .error_message
-        .as_deref()
-        .unwrap_or_default()
-        .starts_with("[ERROR]"));
+    assert_eq!(stored.error_code, Some(CoreErrorCode::Upstream));
+    assert!(
+        stored
+            .error_message
+            .as_deref()
+            .is_some_and(|m| !m.is_empty()),
+        "failed task must record diagnostic error_message"
+    );
     assert!(!std::path::Path::new(&part_path_for(&local)).exists());
 }
 
@@ -337,7 +343,7 @@ async fn transfer_manager_marks_failures_with_ffi_prefix() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn proxy_forwards_range_and_custom_headers() {
     let upstream = MockServer::start().await;
-    let full: Vec<u8> = (0..64u32).map(|i| i as u8).collect();
+    let full: Vec<u8> = (0..64_u8).collect();
     let first_ten = full[0..10].to_vec();
 
     Mock::given(method("GET"))
@@ -458,7 +464,7 @@ async fn proxy_streams_full_body_without_range() {
         .register_stream(ResolvedStream {
             url: format!("{}/full.bin", upstream.uri()),
             headers: Vec::new(),
-            content_length: Some(payload.len() as i64),
+            content_length: Some(i64::try_from(payload.len()).unwrap()),
             accept_ranges: true,
             expires_at: None,
         })
@@ -493,7 +499,7 @@ fn stage2_server(id: &str, base_url: &str) -> ServerConfig {
 struct RangeResponder {
     payload: Vec<u8>,
     etag: String,
-    range_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    range_calls: Arc<std::sync::atomic::AtomicUsize>,
     fail_429_first_n: usize,
 }
 
@@ -541,8 +547,8 @@ async fn transfer_manager_concurrent_range_chunks_match_byte_for_byte() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let server = MockServer::start().await;
-    let payload: Vec<u8> = (0..(128 * 1024))
-        .map(|i| ((i * 31 + 7) % 251) as u8)
+    let payload: Vec<u8> = (0..(128 * 1024_usize))
+        .map(|i| u8::try_from((i * 31 + 7) % 251).unwrap())
         .collect();
     let range_calls = Arc::new(AtomicUsize::new(0));
 
@@ -577,7 +583,7 @@ async fn transfer_manager_concurrent_range_chunks_match_byte_for_byte() {
         resolved: ResolvedStream {
             url: format!("{}/big.bin", server.uri()),
             headers: vec![],
-            content_length: Some(payload.len() as i64),
+            content_length: Some(i64::try_from(payload.len()).unwrap()),
             accept_ranges: true,
             expires_at: None,
         },
@@ -621,7 +627,9 @@ async fn transfer_manager_aimd_429_backoff_recovers_and_completes() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let server = MockServer::start().await;
-    let payload: Vec<u8> = (0..(64 * 1024)).map(|i| (i % 199) as u8).collect();
+    let payload: Vec<u8> = (0..(64 * 1024_usize))
+        .map(|i| u8::try_from(i % 199).unwrap())
+        .collect();
     let range_calls = Arc::new(AtomicUsize::new(0));
 
     // First 2 Range requests hit HTTP 429; AIMD backs off and retries.
@@ -656,7 +664,7 @@ async fn transfer_manager_aimd_429_backoff_recovers_and_completes() {
         resolved: ResolvedStream {
             url: format!("{}/rate-limited.bin", server.uri()),
             headers: vec![],
-            content_length: Some(payload.len() as i64),
+            content_length: Some(i64::try_from(payload.len()).unwrap()),
             accept_ranges: true,
             expires_at: None,
         },
@@ -699,7 +707,9 @@ async fn transfer_manager_resumes_matching_etag_and_restarts_on_mismatch() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let server = MockServer::start().await;
-    let payload: Vec<u8> = (0..(64 * 1024)).map(|i| ((i * 13) % 256) as u8).collect();
+    let payload: Vec<u8> = (0..(64 * 1024_usize))
+        .map(|i| u8::try_from((i * 13) % 256).unwrap())
+        .collect();
     let range_calls = Arc::new(AtomicUsize::new(0));
 
     Mock::given(path("/resume.bin"))
@@ -733,9 +743,10 @@ async fn transfer_manager_resumes_matching_etag_and_restarts_on_mismatch() {
         remote_path: "/resume.bin".to_string(),
         local_path: target.to_string_lossy().to_string(),
         file_name: "resume.bin".to_string(),
-        total_bytes: payload.len() as i64,
+        total_bytes: i64::try_from(payload.len()).unwrap(),
         transferred_bytes: 32 * 1024,
         status: TransferStatus::Paused,
+        error_code: None,
         error_message: None,
         etag: Some("\"etag-match\"".to_string()),
         created_at: 1,
@@ -773,7 +784,7 @@ async fn transfer_manager_resumes_matching_etag_and_restarts_on_mismatch() {
         resolved: ResolvedStream {
             url: format!("{}/resume.bin", server.uri()),
             headers: vec![],
-            content_length: Some(payload.len() as i64),
+            content_length: Some(i64::try_from(payload.len()).unwrap()),
             accept_ranges: true,
             expires_at: None,
         },
@@ -820,9 +831,10 @@ async fn transfer_manager_resumes_matching_etag_and_restarts_on_mismatch() {
         remote_path: "/resume-v2.bin".to_string(),
         local_path: target2.to_string_lossy().to_string(),
         file_name: "resume-v2.bin".to_string(),
-        total_bytes: payload.len() as i64,
+        total_bytes: i64::try_from(payload.len()).unwrap(),
         transferred_bytes: 32 * 1024,
         status: TransferStatus::Paused,
+        error_code: None,
         error_message: None,
         etag: Some("\"etag-old\"".to_string()),
         created_at: 2,
@@ -846,7 +858,7 @@ async fn transfer_manager_resumes_matching_etag_and_restarts_on_mismatch() {
         resolved: ResolvedStream {
             url: format!("{}/resume-v2.bin", server.uri()),
             headers: vec![],
-            content_length: Some(payload.len() as i64),
+            content_length: Some(i64::try_from(payload.len()).unwrap()),
             accept_ranges: true,
             expires_at: None,
         },
@@ -884,8 +896,8 @@ async fn proxy_sliding_window_caches_and_prefetches_blocks() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let upstream = MockServer::start().await;
-    let payload: Vec<u8> = (0..(64 * 1024))
-        .map(|i| ((i * 17 + 3) % 251) as u8)
+    let payload: Vec<u8> = (0..(64 * 1024_usize))
+        .map(|i| u8::try_from((i * 17 + 3) % 251).unwrap())
         .collect();
     let range_calls = Arc::new(AtomicUsize::new(0));
 
@@ -920,7 +932,7 @@ async fn proxy_sliding_window_caches_and_prefetches_blocks() {
         .register_stream(ResolvedStream {
             url: format!("{}/movie.mkv", upstream.uri()),
             headers: vec![],
-            content_length: Some(payload.len() as i64),
+            content_length: Some(i64::try_from(payload.len()).unwrap()),
             accept_ranges: true,
             expires_at: None,
         })
@@ -1017,7 +1029,9 @@ async fn proxy_transparently_refreshes_expired_403_link() {
     }
 
     let upstream = MockServer::start().await;
-    let payload: Vec<u8> = (0..(40 * 1024)).map(|i| (i % 233) as u8).collect();
+    let payload: Vec<u8> = (0..(40 * 1024_usize))
+        .map(|i| u8::try_from(i % 233).unwrap())
+        .collect();
     let range_calls = Arc::new(AtomicUsize::new(0));
 
     // Expired link returns 403 Forbidden.
@@ -1063,14 +1077,14 @@ async fn proxy_transparently_refreshes_expired_403_link() {
             ResolvedStream {
                 url: format!("{}/expired.mkv", upstream.uri()),
                 headers: vec![],
-                content_length: Some(payload.len() as i64),
+                content_length: Some(i64::try_from(payload.len()).unwrap()),
                 accept_ranges: true,
                 expires_at: None,
             },
             Arc::new(RefreshingResolver {
                 fresh_url: format!("{}/fresh.mkv", upstream.uri()),
                 refresh_calls: Arc::clone(&refresh_calls),
-                total_len: payload.len() as i64,
+                total_len: i64::try_from(payload.len()).unwrap(),
             }),
         )
         .await;
@@ -1131,7 +1145,7 @@ async fn proxy_manual_redirect_preserves_custom_headers_and_supports_head() {
                 name: "X-Referer-Guard".to_string(),
                 value: "must-survive-302".to_string(),
             }],
-            content_length: Some(payload.len() as i64),
+            content_length: Some(i64::try_from(payload.len()).unwrap()),
             accept_ranges: true,
             expires_at: None,
         })
@@ -1161,8 +1175,8 @@ async fn transfer_manager_streaming_upload_openlist_and_webdav() {
     use wiremock::matchers::body_bytes;
 
     let server = MockServer::start().await;
-    let payload: Vec<u8> = (0..(96 * 1024))
-        .map(|i| ((i * 29 + 5) % 251) as u8)
+    let payload: Vec<u8> = (0..(96 * 1024_usize))
+        .map(|i| u8::try_from((i * 29 + 5) % 251).unwrap())
         .collect();
 
     // OpenList PUT /api/fs/put with File-Path header.
@@ -1256,8 +1270,8 @@ async fn transfer_manager_pause_preserves_part_and_speed_limit_throttles() {
     use std::sync::atomic::AtomicUsize;
 
     let server = MockServer::start().await;
-    let payload: Vec<u8> = (0..(128 * 1024))
-        .map(|i| ((i * 11 + 3) % 251) as u8)
+    let payload: Vec<u8> = (0..(128 * 1024_usize))
+        .map(|i| u8::try_from((i * 11 + 3) % 251).unwrap())
         .collect();
     let range_calls = Arc::new(AtomicUsize::new(0));
 
@@ -1296,7 +1310,7 @@ async fn transfer_manager_pause_preserves_part_and_speed_limit_throttles() {
         resolved: ResolvedStream {
             url: format!("{}/throttled.bin", server.uri()),
             headers: vec![],
-            content_length: Some(payload.len() as i64),
+            content_length: Some(i64::try_from(payload.len()).unwrap()),
             accept_ranges: true,
             expires_at: None,
         },
@@ -1369,8 +1383,8 @@ async fn proxy_open_ended_range_triggers_concurrent_read_ahead() {
 
     // 6 blocks of 32 KiB = 192 KiB.
     let payload: Arc<Vec<u8>> = Arc::new(
-        (0..(6 * 32 * 1024))
-            .map(|i| ((i * 19 + 7) % 251) as u8)
+        (0..(6 * 32 * 1024_usize))
+            .map(|i| u8::try_from((i * 19 + 7) % 251).unwrap())
             .collect(),
     );
     let max_concurrent = Arc::new(AtomicUsize::new(0));
@@ -1453,7 +1467,7 @@ async fn proxy_open_ended_range_triggers_concurrent_read_ahead() {
         .register_stream(ResolvedStream {
             url: format!("http://127.0.0.1:{upstream_port}/remux.mkv"),
             headers: vec![],
-            content_length: Some(payload.len() as i64),
+            content_length: Some(i64::try_from(payload.len()).unwrap()),
             accept_ranges: true,
             expires_at: None,
         })
@@ -1544,7 +1558,7 @@ async fn proxy_strips_authorization_on_cross_origin_302_but_keeps_referer() {
                     value: "https://pan.example.com/".to_string(),
                 },
             ],
-            content_length: Some(payload.len() as i64),
+            content_length: Some(i64::try_from(payload.len()).unwrap()),
             accept_ranges: true,
             expires_at: None,
         })
@@ -1605,7 +1619,9 @@ async fn proxy_concurrent_same_block_no_deadlock_on_cancel() {
     use rust_lib_orbis::proxy::ProxyConfig;
 
     let upstream = MockServer::start().await;
-    let payload: Vec<u8> = (0..(96 * 1024)).map(|i| (i % 251) as u8).collect();
+    let payload: Vec<u8> = (0..(96 * 1024_usize))
+        .map(|i| u8::try_from(i % 251).unwrap())
+        .collect();
     Mock::given(method("GET"))
         .and(path("/shared.mkv"))
         .respond_with(
@@ -1635,7 +1651,7 @@ async fn proxy_concurrent_same_block_no_deadlock_on_cancel() {
         .register_stream(ResolvedStream {
             url: format!("{}/shared.mkv", upstream.uri()),
             headers: vec![],
-            content_length: Some(payload.len() as i64),
+            content_length: Some(i64::try_from(payload.len()).unwrap()),
             accept_ranges: true,
             expires_at: None,
         })
@@ -1711,9 +1727,10 @@ async fn resume_task_on_upload_reuploads_instead_of_downloading() {
         remote_path: "/up.bin".to_string(),
         local_path: local.to_string_lossy().to_string(),
         file_name: "up.bin".to_string(),
-        total_bytes: payload.len() as i64,
+        total_bytes: i64::try_from(payload.len()).unwrap(),
         transferred_bytes: 0,
         status: TransferStatus::Failed,
+        error_code: Some(CoreErrorCode::Network),
         error_message: Some("timeout".to_string()),
         etag: None,
         created_at: 1,
@@ -1780,8 +1797,8 @@ async fn buffered_multichunk_download_preserves_exact_bytes_across_256k_flushes(
     }
 
     // 700 KiB payload (> 2 * 256 KiB flush threshold + partial tail) split over multiple chunks.
-    let payload: Vec<u8> = (0..(700 * 1024))
-        .map(|i| ((i * 31 + 17) & 0xFF) as u8)
+    let payload: Vec<u8> = (0..(700 * 1024_usize))
+        .map(|i| u8::try_from((i * 31 + 17) & 0xFF).unwrap())
         .collect();
     let upstream = MockServer::start().await;
     Mock::given(method("GET"))
@@ -1808,7 +1825,7 @@ async fn buffered_multichunk_download_preserves_exact_bytes_across_256k_flushes(
         resolved: ResolvedStream {
             url: format!("{}/large.bin", upstream.uri()),
             headers: vec![],
-            content_length: Some(payload.len() as i64),
+            content_length: Some(i64::try_from(payload.len()).unwrap()),
             accept_ranges: true,
             expires_at: None,
         },
@@ -1841,37 +1858,54 @@ async fn buffered_multichunk_download_preserves_exact_bytes_across_256k_flushes(
     assert_eq!(downloaded, payload);
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn transfer_manager_enforces_global_max_concurrent_tasks_cap() {
+    use axum::{extract::State, routing::get, Router};
     use rust_lib_orbis::transfer::manager::TransferConfig;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use wiremock::Respond;
+    use tokio::net::TcpListener;
+    use tokio::sync::Barrier;
 
-    struct ConcurrencyProbe {
+    #[derive(Clone)]
+    struct CapState {
         in_flight: Arc<AtomicUsize>,
         peak: Arc<AtomicUsize>,
+        wave1_barrier: Arc<Barrier>,
+        wave2_barrier: Arc<Barrier>,
+        seq: Arc<AtomicUsize>,
     }
 
-    impl Respond for ConcurrencyProbe {
-        fn respond(&self, _req: &wiremock::Request) -> ResponseTemplate {
-            let cur = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
-            self.peak.fetch_max(cur, Ordering::SeqCst);
-            std::thread::sleep(Duration::from_millis(120));
-            self.in_flight.fetch_sub(1, Ordering::SeqCst);
-            ResponseTemplate::new(200).set_body_bytes(vec![0x42u8; 4096])
+    async fn serve_probe(State(st): State<CapState>) -> Vec<u8> {
+        let cur = st.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        st.peak.fetch_max(cur, Ordering::SeqCst);
+        let idx = st.seq.fetch_add(1, Ordering::SeqCst);
+        // Deterministic synchronization: each wave of 2 concurrent downloads meets at a barrier
+        // (zero arbitrary sleeps, guaranteed to exercise full cap=2 concurrency without exceeding it).
+        if idx < 2 {
+            st.wave1_barrier.wait().await;
+        } else {
+            st.wave2_barrier.wait().await;
         }
+        st.in_flight.fetch_sub(1, Ordering::SeqCst);
+        vec![0x42u8; 4096]
     }
 
     let in_flight = Arc::new(AtomicUsize::new(0));
     let peak = Arc::new(AtomicUsize::new(0));
-    let upstream = MockServer::start().await;
-    Mock::given(method("GET"))
-        .respond_with(ConcurrencyProbe {
+    let app = Router::new()
+        .route("/{name}", get(serve_probe))
+        .with_state(CapState {
             in_flight: Arc::clone(&in_flight),
             peak: Arc::clone(&peak),
-        })
-        .mount(&upstream)
-        .await;
+            wave1_barrier: Arc::new(Barrier::new(2)),
+            wave2_barrier: Arc::new(Barrier::new(2)),
+            seq: Arc::new(AtomicUsize::new(0)),
+        });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
 
     let db = Arc::new(Database::open_in_memory().unwrap());
     let cfg = server_config("srv-cap");
@@ -1886,12 +1920,13 @@ async fn transfer_manager_enforces_global_max_concurrent_tasks_cap() {
         },
     );
 
+    let mut rx = manager.subscribe();
     let dir = tempfile::tempdir().unwrap();
-    let mut ids = Vec::new();
+    let mut ids = std::collections::HashSet::new();
     for i in 0..4 {
         let provider: Arc<dyn StorageProvider> = Arc::new(StubProvider {
             resolved: ResolvedStream {
-                url: format!("{}/file-{i}.bin", upstream.uri()),
+                url: format!("http://{addr}/file-{i}.bin"),
                 headers: vec![],
                 content_length: None,
                 accept_ranges: false,
@@ -1908,19 +1943,22 @@ async fn transfer_manager_enforces_global_max_concurrent_tasks_cap() {
                 local.to_string_lossy().to_string(),
             )
             .unwrap();
-        ids.push(task.id);
+        ids.insert(task.id);
     }
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while tokio::time::Instant::now() < deadline {
-        let all_done = ids.iter().all(|id| {
-            db.get_transfer_task(id).unwrap().unwrap().status == TransferStatus::Completed
-        });
-        if all_done {
-            break;
+    let mut remaining = ids.clone();
+    let waited = tokio::time::timeout(Duration::from_secs(10), async {
+        while !remaining.is_empty() {
+            if let Ok(ev) = rx.recv().await {
+                if ev.status == TransferStatus::Completed {
+                    remaining.remove(&ev.task_id);
+                }
+            }
         }
-        tokio::time::sleep(Duration::from_millis(30)).await;
-    }
+    })
+    .await;
+    server_task.abort();
+    assert!(waited.is_ok(), "all 4 downloads must complete cleanly");
 
     for id in &ids {
         assert_eq!(
@@ -1928,10 +1966,10 @@ async fn transfer_manager_enforces_global_max_concurrent_tasks_cap() {
             TransferStatus::Completed
         );
     }
-    assert!(
-        peak.load(Ordering::SeqCst) <= 2,
-        "peak concurrent tasks must be capped at 2, observed {}",
-        peak.load(Ordering::SeqCst)
+    assert_eq!(
+        peak.load(Ordering::SeqCst),
+        2,
+        "peak concurrent tasks must be capped at exactly 2"
     );
 }
 
@@ -1990,4 +2028,195 @@ async fn proxy_caps_streaming_read_when_upstream_ignores_range_with_200_ok() {
     assert_eq!(body.len(), 1024);
     assert!(body.iter().all(|&b| b == 0x5A));
     server_task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn single_stream_rejects_premature_eof_and_preserves_remote_source_on_move() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpListener;
+
+    // Raw TCP listener that promises Content-Length: 4096 but closes the socket after 100 bytes.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let tcp_task = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut req_buf = [0u8; 512];
+            let _ = tokio::io::AsyncReadExt::read(&mut stream, &mut req_buf).await;
+            let header = "HTTP/1.1 200 OK\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n";
+            let _ = stream.write_all(header.as_bytes()).await;
+            let _ = stream.write_all(&[0xABu8; 100]).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    struct CountingDeleteProvider {
+        resolved: ResolvedStream,
+        delete_calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl StorageProvider for CountingDeleteProvider {
+        fn capabilities(&self) -> Capabilities {
+            Capabilities {
+                supports_pagination: false,
+                supports_server_search: false,
+                supports_thumbnails: false,
+                supports_direct_link: true,
+                supports_offline_dl: false,
+            }
+        }
+        async fn test_connection(&self) -> rust_lib_orbis::error::CoreResult<()> {
+            Ok(())
+        }
+        async fn list_dir(
+            &self,
+            _path: &str,
+            _page: i32,
+            _per_page: i32,
+            _refresh: bool,
+            _password: Option<&str>,
+        ) -> rust_lib_orbis::error::CoreResult<DirPage> {
+            Ok(DirPage {
+                path: "/".into(),
+                entries: vec![],
+                total: 0,
+                page: 1,
+                per_page: 0,
+                has_more: false,
+                from_cache: false,
+            })
+        }
+        async fn stat(
+            &self,
+            path: &str,
+            _password: Option<&str>,
+        ) -> rust_lib_orbis::error::CoreResult<FileEntry> {
+            Ok(FileEntry {
+                name: path.into(),
+                path: path.into(),
+                is_dir: false,
+                size: 4096,
+                modified_at: 0,
+                file_type: rust_lib_orbis::models::FileType::Other,
+                thumb_url: None,
+                etag: None,
+                sign: None,
+            })
+        }
+        async fn resolve_stream(
+            &self,
+            _path: &str,
+            _password: Option<&str>,
+        ) -> rust_lib_orbis::error::CoreResult<ResolvedStream> {
+            Ok(self.resolved.clone())
+        }
+        async fn mkdir(&self, _path: &str) -> rust_lib_orbis::error::CoreResult<()> {
+            Ok(())
+        }
+        async fn rename(
+            &self,
+            _path: &str,
+            _new_name: &str,
+        ) -> rust_lib_orbis::error::CoreResult<()> {
+            Ok(())
+        }
+        async fn delete(
+            &self,
+            _dir_path: &str,
+            _names: &[String],
+        ) -> rust_lib_orbis::error::CoreResult<()> {
+            self.delete_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let cfg = server_config("srv-eof");
+    db.upsert_server(&cfg).unwrap();
+    let manager = TransferManager::new(Arc::clone(&db), http_client());
+    let mut rx = manager.subscribe();
+
+    let delete_calls = Arc::new(AtomicUsize::new(0));
+    let provider: Arc<dyn StorageProvider> = Arc::new(CountingDeleteProvider {
+        resolved: ResolvedStream {
+            url: format!("http://{addr}/truncated.bin"),
+            headers: vec![],
+            content_length: Some(4096),
+            accept_ranges: false,
+            expires_at: None,
+        },
+        delete_calls: Arc::clone(&delete_calls),
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("truncated.bin");
+    let task = manager
+        .enqueue_download_with_options(
+            &tokio::runtime::Handle::current(),
+            &cfg,
+            provider,
+            "/truncated.bin".to_string(),
+            target.to_string_lossy().to_string(),
+            true,
+        )
+        .unwrap();
+
+    let mut final_status = TransferStatus::Pending;
+    let _ = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Ok(ev) = rx.recv().await {
+            if ev.task_id == task.id && ev.status.is_terminal() {
+                final_status = ev.status;
+                break;
+            }
+        }
+    })
+    .await;
+    tcp_task.abort();
+
+    assert_eq!(
+        final_status,
+        TransferStatus::Failed,
+        "premature EOF must fail instead of silently finalizing a truncated file"
+    );
+    assert!(
+        !target.exists(),
+        "truncated .part must never be renamed to final target path"
+    );
+    assert_eq!(
+        delete_calls.load(Ordering::SeqCst),
+        0,
+        "source file must NEVER be deleted on truncated Cut+Paste download"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn proxy_shutdown_stops_listener_and_rejects_requests() {
+    let runtime = tokio::runtime::Handle::current();
+    let proxy = LocalProxyServer::start(&runtime).await.unwrap();
+    let probe_url = format!(
+        "http://127.0.0.1:{}/stream/{}/00000000000000000000000000000000",
+        proxy.port(),
+        proxy.access_token()
+    );
+    assert_eq!(
+        http_client()
+            .get(&probe_url)
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16(),
+        404
+    );
+    proxy.shutdown();
+    let mut refused = false;
+    for _ in 0..20 {
+        if http_client().get(&probe_url).send().await.is_err() {
+            refused = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(refused, "proxy listener must close after shutdown()");
 }

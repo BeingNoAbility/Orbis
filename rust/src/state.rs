@@ -1,14 +1,14 @@
-//! Process-wide application state.
+//! Process-wide application state with clean lifecycle initialization and shutdown.
 //!
-//! [`AppCore::init`] is an `async fn` on purpose: it captures the Tokio runtime
-//! handle that flutter_rust_bridge is already driving, so even the *synchronous*
-//! FFI entry points (`subscribe_transfer_progress`, `subscribe_dir_updates`) can
-//! `spawn` onto a live reactor without `"no reactor running"` panics.
+//! [`AppCore::init`] captures the Tokio runtime handle driving `flutter_rust_bridge`
+//! and initializes the SQLite WAL store, loopback proxy, transfer engine, and sidecar.
+//! [`AppCore::shutdown`] gracefully tears down background servers, stops active
+//! streams, and clears the global slot so hot-restarts and tests leave zero leaked tasks.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tokio::sync::{broadcast, watch, Mutex, RwLock};
@@ -29,8 +29,8 @@ use crate::storage::{
 };
 use crate::transfer::manager::{TransferConfig, TransferManager};
 
-static APP_CORE: OnceLock<Arc<AppCore>> = OnceLock::new();
-static APP_CORE_INIT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static APP_CORE: std::sync::RwLock<Option<Arc<AppCore>>> = std::sync::RwLock::new(None);
+static APP_CORE_INIT_LOCK: Mutex<()> = Mutex::const_new(());
 
 /// Maximum number of remote ZIP/CBZ archives cached in RAM (central directory + proxy URL).
 const MAX_CACHED_ARCHIVES: usize = 8;
@@ -48,8 +48,9 @@ pub struct CachedArchive {
     pub cached_at: Instant,
 }
 
-/// Everything the FFI layer needs, created once per process.
+/// Everything the FFI layer needs, created once per active lifecycle.
 pub struct AppCore {
+    pub data_dir: PathBuf,
     pub runtime: tokio::runtime::Handle,
     pub db: Arc<Database>,
     pub http: reqwest::Client,
@@ -59,8 +60,7 @@ pub struct AppCore {
     pub sidecar: Arc<SidecarManager>,
     /// Cached providers keyed by `server_id` so JWT tokens and singleflight locks persist.
     providers: RwLock<HashMap<String, Arc<dyn StorageProvider>>>,
-    /// Monotonic epoch incremented on any credential/config invalidation so an in-flight
-    /// `provider_for()` build can never overwrite `providers` with stale credentials.
+    /// Monotonic epoch incremented on any credential/config invalidation.
     provider_epoch: AtomicU64,
     /// In-memory-only server passwords hydrated from OS Keychain (never written to SQLite).
     server_secrets: RwLock<HashMap<String, String>>,
@@ -77,7 +77,7 @@ pub struct AppCore {
     dir_invalidation_seq: AtomicU64,
     dir_invalidation_watermark: AtomicU64,
     dir_invalidation_marks: Mutex<HashMap<(String, String), u64>>,
-    /// Pre-warmed host local filesystem roots so sync `list_local_roots` never stalls UI thread.
+    /// Pre-warmed host local filesystem roots.
     cached_local_roots: std::sync::RwLock<Option<Vec<LocalRootEntry>>>,
     /// Tracks active Stale-While-Revalidate background refreshes `(server_id, dir_path)`.
     swr_in_flight: Mutex<HashSet<(String, String)>>,
@@ -85,20 +85,23 @@ pub struct AppCore {
     dir_updates: broadcast::Sender<DirUpdatedEvent>,
     /// Active Android TV LAN QR pairing server, if any.
     pairing_server: Mutex<Option<Arc<PairingServer>>>,
-    /// Ephemeral RAM-only handoff slot for a newly paired TV site so Flutter can
-    /// persist its password via OS Keychain instead of writing plaintext to SQLite.
+    /// Ephemeral RAM-only handoff slot for a newly paired TV site.
     paired_tv_server: Mutex<Option<ServerConfig>>,
-    /// Cancellation watch replacing any prior transfer progress FFI forwarder (prevents hot-restart leaks).
+    /// Cancellation watch replacing any prior transfer progress FFI forwarder.
     transfer_stream_cancel: std::sync::Mutex<Option<watch::Sender<bool>>>,
     /// Cancellation watch replacing any prior dir-update FFI forwarder.
     dir_stream_cancel: std::sync::Mutex<Option<watch::Sender<bool>>>,
     /// Cancellation watch replacing any prior sidecar status FFI forwarder.
     sidecar_stream_cancel: std::sync::Mutex<Option<watch::Sender<bool>>>,
+    /// Shutdown signal terminating internal background event listeners.
+    shutdown_tx: watch::Sender<bool>,
 }
 
 impl std::fmt::Debug for AppCore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AppCore").finish_non_exhaustive()
+        f.debug_struct("AppCore")
+            .field("data_dir", &self.data_dir)
+            .finish_non_exhaustive()
     }
 }
 
@@ -106,17 +109,22 @@ impl AppCore {
     /// Initializes the singleton. Calling it concurrently or twice is a no-op (`Ok(())`)
     /// and never leaks duplicate proxy listeners.
     pub async fn init(data_dir: &str) -> CoreResult<()> {
-        if APP_CORE.get().is_some() {
+        if Self::global().is_ok() {
             return Ok(());
         }
         let _init_guard = APP_CORE_INIT_LOCK.lock().await;
-        if APP_CORE.get().is_some() {
+        if Self::global().is_ok() {
             return Ok(());
         }
-        let dir = Path::new(data_dir);
-        std::fs::create_dir_all(dir)
+        let dir = PathBuf::from(data_dir);
+        tokio::fs::create_dir_all(&dir)
+            .await
             .map_err(|e| CoreError::Io(format!("failed to create {data_dir}: {e}")))?;
-        let db = Arc::new(Database::open(&dir.join("orbis.sqlite3"))?);
+        let db_path = dir.join("orbis.sqlite3");
+        let db = tokio::task::spawn_blocking(move || Database::open(&db_path))
+            .await
+            .map_err(|e| CoreError::Database(format!("database open task panicked: {e}")))??;
+        let db = Arc::new(db);
         let runtime = tokio::runtime::Handle::current();
         let http_clients = HttpClients::new()?;
         let http = http_clients.standard.clone();
@@ -127,6 +135,7 @@ impl AppCore {
                 &http_clients,
                 TransferConfig::default(),
             )
+            .with_staging_dir(dir.join("tmp"))
             .with_dir_updates(dir_updates.clone()),
         );
         let proxy = Arc::new(LocalProxyServer::start_with_clients(&runtime, &http_clients).await?);
@@ -134,7 +143,9 @@ impl AppCore {
             dir.join("sidecar").join("openlist"),
             http.clone(),
         ));
+        let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
         let core = Arc::new(Self {
+            data_dir: dir,
             runtime,
             db,
             http,
@@ -160,39 +171,86 @@ impl AppCore {
             transfer_stream_cancel: std::sync::Mutex::new(None),
             dir_stream_cancel: std::sync::Mutex::new(None),
             sidecar_stream_cancel: std::sync::Mutex::new(None),
+            shutdown_tx,
         });
-        let _ = APP_CORE.set(Arc::clone(&core));
-        // Pre-warm host drives/volumes on a blocking thread during startup so UI never blocks.
+        {
+            let mut slot = APP_CORE
+                .write()
+                .map_err(|_| CoreError::Database("AppCore global lock poisoned".to_string()))?;
+            *slot = Some(Arc::clone(&core));
+        }
+
         core.refresh_local_roots();
-        // Automatically clear negative cover misses & archive central-dir entries when
-        // background transfers or mutations report directory changes (`total < 0`).
         let core_ev = Arc::clone(&core);
         let mut rx_ev = core.dir_updates.subscribe();
         core.runtime.spawn(async move {
             loop {
-                match rx_ev.recv().await {
-                    Ok(ev) if ev.total < 0 => {
-                        core_ev
-                            .bump_dir_cache_generation(&ev.server_id, &ev.path)
-                            .await;
-                        core_ev
-                            .invalidate_cover_misses_prefix(&ev.server_id, &ev.path)
-                            .await;
-                        core_ev
-                            .invalidate_archive_cache_prefix(&ev.server_id, &ev.path)
-                            .await;
+                tokio::select! {
+                    biased;
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
                     }
-                    Ok(_) => {}
-                    Err(broadcast::error::RecvError::Lagged(_)) => {
-                        core_ev.bump_all_dir_cache_generations().await;
-                        core_ev.clear_all_cover_misses().await;
-                        let _ = core_ev.clear_archive_cache().await;
+                    msg = rx_ev.recv() => match msg {
+                        Ok(ev) if ev.total < 0 => {
+                            core_ev
+                                .bump_dir_cache_generation(&ev.server_id, &ev.path)
+                                .await;
+                            core_ev
+                                .invalidate_cover_misses_prefix(&ev.server_id, &ev.path)
+                                .await;
+                            core_ev
+                                .invalidate_archive_cache_prefix(&ev.server_id, &ev.path)
+                                .await;
+                        }
+                        Ok(_) => {}
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            core_ev.bump_all_dir_cache_generations().await;
+                            core_ev.clear_all_cover_misses().await;
+                            let _ = core_ev.clear_archive_cache().await;
+                        }
+                        Err(broadcast::error::RecvError::Closed) => break,
                     }
-                    Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
         });
         Ok(())
+    }
+
+    /// Gracefully shuts down the active singleton, stopping the loopback proxy,
+    /// desktop sidecar, pairing server, and all three FFI stream forwarders.
+    pub async fn shutdown() -> CoreResult<()> {
+        let _init_guard = APP_CORE_INIT_LOCK.lock().await;
+        let existing = {
+            let mut slot = APP_CORE
+                .write()
+                .map_err(|_| CoreError::Database("AppCore global lock poisoned".to_string()))?;
+            slot.take()
+        };
+        if let Some(core) = existing {
+            core.cancel_all_streams();
+            let _ = core.shutdown_tx.send(true);
+            core.clear_pairing_server().await;
+            core.proxy.shutdown();
+            let _ = core.sidecar.stop().await;
+        }
+        Ok(())
+    }
+
+    /// Trips all three active FFI stream cancellation watches.
+    pub fn cancel_all_streams(&self) {
+        for slot in [
+            &self.transfer_stream_cancel,
+            &self.dir_stream_cancel,
+            &self.sidecar_stream_cancel,
+        ] {
+            if let Ok(mut guard) = slot.lock() {
+                if let Some(prev) = guard.take() {
+                    let _ = prev.send(true);
+                }
+            }
+        }
     }
 
     /// Asynchronously re-scans host drives/volumes so hot-plugged USB/SD media appear on refresh.
@@ -209,14 +267,16 @@ impl AppCore {
         });
     }
 
-    /// Returns cached local roots without blocking disk I/O (populating once if called before warmup).
-    pub fn local_roots(&self) -> Vec<LocalRootEntry> {
+    /// Returns cached local roots asynchronously (offloading first-time discovery to `spawn_blocking`).
+    pub async fn local_roots_async(&self) -> Vec<LocalRootEntry> {
         if let Ok(guard) = self.cached_local_roots.read() {
             if let Some(ref roots) = *guard {
                 return roots.clone();
             }
         }
-        let discovered = crate::storage::local::list_local_roots();
+        let discovered = tokio::task::spawn_blocking(crate::storage::local::list_local_roots)
+            .await
+            .unwrap_or_default();
         if let Ok(mut guard) = self.cached_local_roots.write() {
             *guard = Some(discovered.clone());
         }
@@ -225,14 +285,15 @@ impl AppCore {
 
     /// Returns the initialized singleton.
     pub fn global() -> CoreResult<Arc<AppCore>> {
-        APP_CORE
-            .get()
-            .cloned()
+        let guard = APP_CORE
+            .read()
+            .map_err(|_| CoreError::Database("AppCore global lock poisoned".to_string()))?;
+        guard
+            .clone()
             .ok_or_else(|| CoreError::InvalidArgument("AppCore is not initialized".to_string()))
     }
 
-    /// Stores a site's password in RAM only (hydrated from OS Keychain) and
-    /// evicts any cached provider so subsequent requests use the fresh secret.
+    /// Stores a site's password in RAM only (hydrated from OS Keychain) and evicts its provider.
     pub async fn set_server_secret(&self, server_id: &str, password: String) {
         {
             let mut secrets = self.server_secrets.write().await;
@@ -294,7 +355,6 @@ impl AppCore {
 
     /// Returns a cached driver for `server_id`, building and caching it on first access
     /// while overlaying any in-memory secret hydrated from the OS Keychain.
-    /// Virtual `LOCAL_SERVER_ID` resolves directly to [`LocalStorageProvider`].
     pub async fn provider_for(&self, server_id: &str) -> CoreResult<Arc<dyn StorageProvider>> {
         if server_id == LOCAL_SERVER_ID {
             if let Some(cached) = self.providers.read().await.get(LOCAL_SERVER_ID).cloned() {
@@ -312,9 +372,11 @@ impl AppCore {
                 return Ok(cached);
             }
             let epoch_before = self.provider_epoch.load(Ordering::SeqCst);
+            let sid = server_id.to_string();
             let mut config = self
                 .db
-                .get_server(server_id)?
+                .run_blocking(move |db| db.get_server(&sid))
+                .await?
                 .ok_or_else(|| CoreError::NotFound(format!("server {server_id}")))?;
             if let Some(secret) = self.server_secrets.read().await.get(server_id) {
                 if !secret.is_empty() {
@@ -331,8 +393,6 @@ impl AppCore {
             let built = self.build_provider_with_auth(&config, initial_token, totp_secret)?;
             let mut cache = self.providers.write().await;
             if self.provider_epoch.load(Ordering::SeqCst) != epoch_before {
-                // Credentials or site config changed concurrently while we were building;
-                // never poison the cache with a stale provider.
                 continue;
             }
             let entry = cache
@@ -340,10 +400,11 @@ impl AppCore {
                 .or_insert_with(|| Arc::clone(&built));
             return Ok(Arc::clone(entry));
         }
-        // Final fallback under rare sustained concurrent mutation: build fresh without caching stale state.
+        let sid = server_id.to_string();
         let mut config = self
             .db
-            .get_server(server_id)?
+            .run_blocking(move |db| db.get_server(&sid))
+            .await?
             .ok_or_else(|| CoreError::NotFound(format!("server {server_id}")))?;
         if let Some(secret) = self.server_secrets.read().await.get(server_id) {
             if !secret.is_empty() {
@@ -360,8 +421,7 @@ impl AppCore {
         self.build_provider_with_auth(&config, initial_token, totp_secret)
     }
 
-    /// Looks up a previously peeked archive's Central Directory + proxy stream,
-    /// automatically evicting entries past [`ARCHIVE_CACHE_TTL`].
+    /// Looks up a previously peeked archive's Central Directory + proxy stream.
     pub async fn get_cached_archive(&self, server_id: &str, path: &str) -> Option<CachedArchive> {
         let mut guard = self.archive_cache.lock().await;
         let pos = guard
@@ -405,13 +465,14 @@ impl AppCore {
 
     /// Returns the number of cached remote archive central directories in RAM.
     pub async fn archive_cache_len(&self) -> i64 {
-        self.archive_cache.lock().await.len() as i64
+        let len = self.archive_cache.lock().await.len();
+        i64::try_from(len).unwrap_or(i64::MAX)
     }
 
     /// Clears every cached remote archive central directory in RAM and returns the cleared count.
     pub async fn clear_archive_cache(&self) -> i64 {
         let mut guard = self.archive_cache.lock().await;
-        let len = guard.len() as i64;
+        let len = i64::try_from(guard.len()).unwrap_or(i64::MAX);
         guard.clear();
         len
     }
@@ -431,8 +492,7 @@ impl AppCore {
             .retain(|(sid, _), _| sid != server_id);
     }
 
-    /// Advances the invalidation generation for `(server_id, dir_prefix)` so any
-    /// in-flight SWR refresh started earlier cannot overwrite fresh mutations.
+    /// Advances the invalidation generation for `(server_id, dir_prefix)`.
     pub async fn bump_dir_cache_generation(&self, server_id: &str, dir_prefix: &str) {
         let norm = crate::models::normalize_virtual_path(dir_prefix);
         let seq = self.dir_invalidation_seq.fetch_add(1, Ordering::SeqCst) + 1;
@@ -444,7 +504,7 @@ impl AppCore {
         marks.insert((server_id.to_string(), norm), seq);
     }
 
-    /// Advances the global directory invalidation watermark (e.g., on clear-all or event lag).
+    /// Advances the global directory invalidation watermark.
     pub async fn bump_all_dir_cache_generations(&self) {
         let seq = self.dir_invalidation_seq.fetch_add(1, Ordering::SeqCst) + 1;
         self.dir_invalidation_watermark.store(seq, Ordering::SeqCst);
@@ -560,8 +620,7 @@ impl AppCore {
         }
     }
 
-    /// Stops and clears the active pairing server ONLY if it is the exact `target` instance,
-    /// preventing a finishing older pairing task from tearing down a newly restarted session.
+    /// Stops and clears the active pairing server ONLY if it is the exact `target` instance.
     pub async fn clear_pairing_server_if_same(&self, target: &Arc<PairingServer>) {
         let mut guard = self.pairing_server.lock().await;
         if guard.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, target)) {
@@ -593,17 +652,17 @@ impl AppCore {
         rx
     }
 
-    /// Cancels any previous transfer progress FFI stream task and returns a fresh cancellation receiver.
+    /// Cancels any previous transfer progress FFI stream task and returns a fresh receiver.
     pub fn reset_transfer_stream_cancel(&self) -> watch::Receiver<bool> {
         Self::reset_cancel_slot(&self.transfer_stream_cancel)
     }
 
-    /// Cancels any previous dir-update FFI stream task and returns a fresh cancellation receiver.
+    /// Cancels any previous dir-update FFI stream task and returns a fresh receiver.
     pub fn reset_dir_stream_cancel(&self) -> watch::Receiver<bool> {
         Self::reset_cancel_slot(&self.dir_stream_cancel)
     }
 
-    /// Cancels any previous sidecar status FFI stream task and returns a fresh cancellation receiver.
+    /// Cancels any previous sidecar status FFI stream task and returns a fresh receiver.
     pub fn reset_sidecar_stream_cancel(&self) -> watch::Receiver<bool> {
         Self::reset_cancel_slot(&self.sidecar_stream_cancel)
     }

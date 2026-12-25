@@ -7,21 +7,22 @@
 //!   directory/metadata reads never stall behind transfer-progress writes.
 //! - Every low-level method on [`Database`] takes a short-lived `std::sync::Mutex`
 //!   guard and drops it before returning (never held across `.await`).
-//! - Async callers in `api/` invoke [`Database::read_async`] / [`Database::write_async`]
-//!   which offload SQL execution onto `tokio::task::spawn_blocking`, keeping Tokio's
-//!   async networking & stream-proxy threads non-blocking.
+//! - Async callers invoke [`Database::run_blocking`] to offload SQL execution onto
+//!   `tokio::task::spawn_blocking`, keeping Tokio's async networking and proxy threads
+//!   non-blocking.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
 
 use rusqlite::{Connection, OpenFlags};
+use zeroize::Zeroizing;
 
 use crate::error::{CoreError, CoreResult};
 
 pub mod repository;
 
 /// Current SQLite schema revision tracked in `PRAGMA user_version`.
-pub const CURRENT_SCHEMA_VERSION: i32 = 4;
+pub const CURRENT_SCHEMA_VERSION: i32 = 5;
 
 /// Migration v1: core 6 tables & indexes.
 const MIGRATION_V1_SQL: &str = r#"
@@ -115,8 +116,8 @@ CREATE TABLE IF NOT EXISTS local_playback_progress (
 pub struct Database {
     writer: Mutex<Connection>,
     reader: Option<Mutex<Connection>>,
-    /// Optional 32-byte key hydrated from OS Keychain to seal `folder_passwords` at rest.
-    folder_key: RwLock<Option<[u8; 32]>>,
+    /// 32-byte key hydrated from OS Keychain to seal `folder_passwords` at rest.
+    folder_key: RwLock<Option<Zeroizing<[u8; 32]>>>,
 }
 
 impl std::fmt::Debug for Database {
@@ -165,15 +166,22 @@ impl Database {
         })
     }
 
-    /// Sets the 32-byte OS-Keychain-backed encryption key for `folder_passwords`.
-    pub fn set_folder_key(&self, key: [u8; 32]) {
-        if let Ok(mut guard) = self.folder_key.write() {
-            *guard = Some(key);
+    /// Sets the 32-byte OS-Keychain-backed encryption key for `folder_passwords` and
+    /// transparently upgrades any legacy plaintext or `enc:v1:` rows to `enc:v2:`.
+    /// Returns the number of legacy rows re-sealed.
+    pub fn set_folder_key(&self, key: [u8; 32]) -> CoreResult<usize> {
+        {
+            let mut guard = self
+                .folder_key
+                .write()
+                .map_err(|_| CoreError::Database("folder key lock poisoned".to_string()))?;
+            *guard = Some(Zeroizing::new(key));
         }
+        self.reseal_legacy_folder_passwords()
     }
 
-    pub(crate) fn folder_key(&self) -> Option<[u8; 32]> {
-        self.folder_key.read().ok().and_then(|g| *g)
+    pub(crate) fn folder_key(&self) -> Option<Zeroizing<[u8; 32]>> {
+        self.folder_key.read().ok().and_then(|g| g.clone())
     }
 
     /// Returns true if this database instance uses a dedicated read-only WAL connection.
@@ -258,6 +266,11 @@ fn configure_and_migrate(conn: &Connection) -> CoreResult<()> {
     conn.execute_batch("PRAGMA synchronous = NORMAL;\nPRAGMA foreign_keys = ON;")?;
 
     let mut version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version > CURRENT_SCHEMA_VERSION {
+        return Err(CoreError::Database(format!(
+            "database schema version {version} is newer than supported version {CURRENT_SCHEMA_VERSION}"
+        )));
+    }
     if version < 1 {
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch(MIGRATION_V1_SQL)?;
@@ -291,7 +304,6 @@ fn configure_and_migrate(conn: &Connection) -> CoreResult<()> {
                 "ALTER TABLE servers ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
                 [],
             )?;
-            // Preserve legacy creation-time ordering monotonically on upgrade.
             let ids: Vec<String> = {
                 let mut stmt =
                     tx.prepare("SELECT id FROM servers ORDER BY created_at ASC, id ASC")?;
@@ -301,11 +313,21 @@ fn configure_and_migrate(conn: &Connection) -> CoreResult<()> {
                 rows
             };
             for (idx, id) in ids.iter().enumerate() {
+                let order = i64::try_from(idx).unwrap_or(i64::MAX);
                 tx.execute(
                     "UPDATE servers SET sort_order = ?1 WHERE id = ?2",
-                    rusqlite::params![idx as i64, id],
+                    rusqlite::params![order, id],
                 )?;
             }
+        }
+        tx.pragma_update(None, "user_version", 4)?;
+        tx.commit()?;
+        version = 4;
+    }
+    if version < 5 {
+        let tx = conn.unchecked_transaction()?;
+        if !column_exists(&tx, "transfer_tasks", "error_code")? {
+            tx.execute("ALTER TABLE transfer_tasks ADD COLUMN error_code TEXT", [])?;
         }
         tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
         tx.commit()?;
