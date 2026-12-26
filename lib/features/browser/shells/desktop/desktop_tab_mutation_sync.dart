@@ -341,14 +341,19 @@ bool _syncInactiveTabForMutation(
   final tabNorm = normalizeBoundaryPath(tab.path);
   final removed = _matchingRemovedFor(tabNorm, removedDirs, caseInsensitive);
   if (removed != null) {
-    tab.path = FileUndoNotifier.clampParentForRemovedDir(
-      serverId: serverId,
-      removedDir: removed,
-      localRoots: localRoots,
-      isAndroid: isAndroid,
-    );
-    tab.snapshot = null;
-    tab.selectedPaths.clear();
+    tab
+      ..path = FileUndoNotifier.clampParentForRemovedDir(
+        serverId: serverId,
+        removedDir: removed,
+        localRoots: localRoots,
+        isAndroid: isAndroid,
+      )
+      ..snapshot = null
+      ..selectedPaths.clear()
+      ..selectionAnchorPath = null
+      ..focusedIndex = null
+      ..searchText = ''
+      ..localFilter = '';
     return true;
   }
   final relocated = resolveRelocatedPath(
@@ -357,9 +362,14 @@ bool _syncInactiveTabForMutation(
     caseInsensitive: caseInsensitive,
   );
   if (relocated != null) {
-    tab.path = relocated;
-    tab.snapshot = null;
-    tab.selectedPaths.clear();
+    tab
+      ..path = relocated
+      ..snapshot = null
+      ..selectedPaths.clear()
+      ..selectionAnchorPath = null
+      ..focusedIndex = null
+      ..searchText = ''
+      ..localFilter = '';
     return true;
   }
   if (tab.snapshot == null) return false;
@@ -379,9 +389,165 @@ bool _syncInactiveTabForMutation(
         );
       });
   if (stale) {
+    if (tab.snapshot!.isSearching) {
+      tab.searchText = '';
+      tab.localFilter = '';
+    }
     tab.snapshot = null;
   }
   return false;
+}
+
+/// Invalidates cached snapshots on inactive Primary tabs whose `(serverId, path)`
+/// is affected by a background [DirUpdatedEvent] (SWR refresh or completed
+/// background upload/download/relay transfer).
+bool invalidateInactiveTabsForDirUpdate({
+  required List<DesktopBrowserTab> tabs,
+  required int activeTabIndex,
+  required DirUpdatedEvent event,
+}) {
+  final caseInsensitive = FileUndoNotifier.isCaseInsensitiveLocalForServer(
+    event.serverId,
+  );
+  final eventNorm = normalizeBoundaryPath(event.path);
+  var invalidatedAny = false;
+  for (var i = 0; i < tabs.length; i += 1) {
+    if (i == activeTabIndex) continue;
+    final tab = tabs[i];
+    if (tab.section != DesktopContentSection.files ||
+        tab.serverId != event.serverId ||
+        tab.snapshot == null) {
+      continue;
+    }
+    final tabNorm = normalizeBoundaryPath(tab.path);
+    final matchesPath = caseInsensitive
+        ? tabNorm.toLowerCase() == eventNorm.toLowerCase()
+        : tabNorm == eventNorm;
+    final affected =
+        event.total < 0 ||
+        tab.snapshot!.isSearching ||
+        matchesPath ||
+        isSameOrInsideStrictDir(
+          tabNorm,
+          eventNorm,
+          caseInsensitive: caseInsensitive,
+        );
+    if (affected) {
+      if (tab.snapshot!.isSearching) {
+        tab.searchText = '';
+        tab.localFilter = '';
+      }
+      tab.snapshot = null;
+      invalidatedAny = true;
+    }
+  }
+  return invalidatedAny;
+}
+
+/// Invalidates cached snapshots on all inactive Primary tabs targeting [serverId]
+/// (e.g. after site edit, 2FA unlock, or Local OpenList sidecar stop).
+bool invalidateInactiveTabsForServer({
+  required List<DesktopBrowserTab> tabs,
+  required int activeTabIndex,
+  required String serverId,
+}) {
+  var invalidatedAny = false;
+  for (var i = 0; i < tabs.length; i += 1) {
+    if (i == activeTabIndex) continue;
+    final tab = tabs[i];
+    if (tab.section != DesktopContentSection.files ||
+        tab.serverId != serverId ||
+        tab.snapshot == null) {
+      continue;
+    }
+    if (tab.snapshot!.isSearching) {
+      tab.searchText = '';
+      tab.localFilter = '';
+    }
+    tab.snapshot = null;
+    invalidatedAny = true;
+  }
+  return invalidatedAny;
+}
+
+/// Prunes deleted server IDs from all Primary tab history stacks and resets any
+/// tab targeting a removed server back to Local Storage [fallbackLocalPath].
+({bool changedUiState, bool activeTabReset}) reconcileDesktopTabsForServerList({
+  required List<DesktopBrowserTab> tabs,
+  required int activeTabIndex,
+  required Set<String> validServerIds,
+  required String fallbackLocalPath,
+}) {
+  final normFallback = normalizeBoundaryPath(fallbackLocalPath);
+  var changedUiState = false;
+  var activeTabReset = false;
+
+  bool pruneStack(List<DesktopNavEntry> stack) {
+    if (stack.isEmpty) return false;
+    final next = <DesktopNavEntry>[];
+    var mutated = false;
+    for (final entry in stack) {
+      if (entry.section == DesktopContentSection.files &&
+          entry.serverId != null &&
+          !validServerIds.contains(entry.serverId)) {
+        mutated = true;
+        continue;
+      }
+      if (next.isEmpty ||
+          next.last.section != entry.section ||
+          next.last.serverId != entry.serverId ||
+          normalizeBoundaryPath(next.last.path) !=
+              normalizeBoundaryPath(entry.path)) {
+        next.add(entry);
+      } else {
+        mutated = true;
+      }
+    }
+    if (!mutated) return false;
+    stack
+      ..clear()
+      ..addAll(next);
+    return true;
+  }
+
+  for (var i = 0; i < tabs.length; i += 1) {
+    final tab = tabs[i];
+    if (pruneStack(tab.navBackStack)) changedUiState = true;
+    if (pruneStack(tab.navForwardStack)) changedUiState = true;
+    final deadTabServer =
+        tab.serverId != null && !validServerIds.contains(tab.serverId);
+    if (deadTabServer) {
+      tab
+        ..serverId = kLocalServerId
+        ..path = normFallback
+        ..snapshot = null
+        ..selectedPaths.clear()
+        ..selectionAnchorPath = null
+        ..focusedIndex = null
+        ..localFilter = ''
+        ..searchText = '';
+      if (tab.section == DesktopContentSection.files) {
+        tab.trackedNavEntry = DesktopNavEntry(
+          section: DesktopContentSection.files,
+          serverId: kLocalServerId,
+          path: normFallback,
+        );
+      }
+      changedUiState = true;
+      if (i == activeTabIndex) activeTabReset = true;
+    } else if (tab.trackedNavEntry != null &&
+        tab.trackedNavEntry!.section == DesktopContentSection.files &&
+        tab.trackedNavEntry!.serverId != null &&
+        !validServerIds.contains(tab.trackedNavEntry!.serverId)) {
+      tab.trackedNavEntry = DesktopNavEntry(
+        section: DesktopContentSection.files,
+        serverId: kLocalServerId,
+        path: normFallback,
+      );
+      changedUiState = true;
+    }
+  }
+  return (changedUiState: changedUiState, activeTabReset: activeTabReset);
 }
 
 /// Location snapshot stored in `DesktopSecondaryPane`'s navigation stacks.

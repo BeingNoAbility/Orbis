@@ -1,7 +1,7 @@
 #!/usr/bin/env dart
 
 // Permanent zero-allowlist, zero-ratchet AST Architecture, Security, A11y,
-// L10n/ARB, Test-Honesty & Kotlin Guardrail Gate (OG-01..OG-18, OG-T1..OG-T2,
+// L10n/ARB, Test-Honesty & Kotlin Guardrail Gate (OG-01..OG-19, OG-T1..OG-T2,
 // OG-K1..OG-K6) for Orbis v3.2.0+.
 //
 // Usage:

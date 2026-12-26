@@ -14,9 +14,44 @@ import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
 import 'package:orbis/l10n/app_localizations.dart';
 import 'package:orbis/src/rust/models.dart';
 
+/// Exhaustive action identifiers for the Desktop file/folder entry context menu.
+enum DesktopEntryMenuAction {
+  open,
+  preview,
+  openExternal,
+  remoteCopy,
+  remoteCut,
+  remotePaste,
+  remoteCopyTo,
+  remoteMove,
+  copyToOtherPane,
+  moveToOtherPane,
+  download,
+  shareLink,
+  copyLink,
+  pin,
+  inspect,
+  rename,
+  delete,
+  deletePermanent,
+}
+
+/// Exhaustive action identifiers for the Desktop blank-area context menu.
+enum DesktopBlankMenuAction {
+  refresh,
+  remotePaste,
+  newFolder,
+  upload,
+  uploadFolder,
+  offlineDownload,
+  toggleView,
+  toggleGridPreview,
+  selectAll,
+}
+
 /// Displays the unified anchored frosted-glass context menu for a file or
-/// folder row/card and returns the chosen action identifier.
-Future<String?> showDesktopEntryContextMenu({
+/// folder row/card and returns the chosen typed [DesktopEntryMenuAction].
+Future<DesktopEntryMenuAction?> showDesktopEntryContextMenu({
   required BuildContext context,
   required WidgetRef ref,
   required Offset globalPosition,
@@ -28,7 +63,7 @@ Future<String?> showDesktopEntryContextMenu({
   bool canMoveToOtherPane = false,
   String? copyToOtherLabel,
   String? moveToOtherLabel,
-}) {
+}) async {
   final strings = ref.read(appLocalizationsProvider);
   final shortcuts = ref.read(appSettingsProvider).shortcuts;
   final activeServerId = serverIdOverride ?? ref.read(activeServerIdProvider);
@@ -74,13 +109,18 @@ Future<String?> showDesktopEntryContextMenu({
     ),
   ];
 
-  return showOrbisFrostedMenu(
+  final picked = await showOrbisFrostedMenu(
     context: context,
     anchorPosition: globalPosition,
     entries: entries,
     minWidth: 224,
     maxWidth: 280,
   );
+  if (picked == null) return null;
+  for (final action in DesktopEntryMenuAction.values) {
+    if (action.name == picked) return action;
+  }
+  return null;
 }
 
 List<OrbisMenuEntry> _buildEntryTransferMenuItems({
@@ -99,7 +139,9 @@ List<OrbisMenuEntry> _buildEntryTransferMenuItems({
   return <OrbisMenuEntry>[
     OrbisMenuAction(
       OrbisMenuItem(
-        id: entry.isDir ? 'open' : 'preview',
+        id: entry.isDir
+            ? DesktopEntryMenuAction.open.name
+            : DesktopEntryMenuAction.preview.name,
         label: entry.isDir ? strings.open : strings.preview,
         icon: entry.isDir
             ? Icons.folder_open_rounded
@@ -110,7 +152,7 @@ List<OrbisMenuEntry> _buildEntryTransferMenuItems({
     if (!entry.isDir)
       OrbisMenuAction(
         OrbisMenuItem(
-          id: 'open_external',
+          id: DesktopEntryMenuAction.openExternal.name,
           label: strings.openExternalApp,
           icon: Icons.open_in_new_rounded,
         ),
@@ -118,7 +160,7 @@ List<OrbisMenuEntry> _buildEntryTransferMenuItems({
     const OrbisMenuDivider(),
     OrbisMenuAction(
       OrbisMenuItem(
-        id: 'remote_copy',
+        id: DesktopEntryMenuAction.remoteCopy.name,
         label: strings.copy,
         icon: Icons.copy_rounded,
         trailingHint: hint('copy') ?? 'Ctrl+C',
@@ -127,7 +169,7 @@ List<OrbisMenuEntry> _buildEntryTransferMenuItems({
     if (perms.canMove)
       OrbisMenuAction(
         OrbisMenuItem(
-          id: 'remote_cut',
+          id: DesktopEntryMenuAction.remoteCut.name,
           label: strings.cut,
           icon: Icons.content_cut_rounded,
           trailingHint: hint('cut') ?? 'Ctrl+X',
@@ -136,7 +178,7 @@ List<OrbisMenuEntry> _buildEntryTransferMenuItems({
     if (canPasteHere && clip != null)
       OrbisMenuAction(
         OrbisMenuItem(
-          id: 'remote_paste',
+          id: DesktopEntryMenuAction.remotePaste.name,
           label: clip.isCut
               ? strings.pasteHereMove(clip.names.length)
               : strings.pasteHereCopy(clip.names.length),
@@ -146,7 +188,7 @@ List<OrbisMenuEntry> _buildEntryTransferMenuItems({
       ),
     OrbisMenuAction(
       OrbisMenuItem(
-        id: 'remote_copy_to',
+        id: DesktopEntryMenuAction.remoteCopyTo.name,
         label: strings.copyTo,
         icon: Icons.file_copy_outlined,
       ),
@@ -154,7 +196,7 @@ List<OrbisMenuEntry> _buildEntryTransferMenuItems({
     if (perms.canMove)
       OrbisMenuAction(
         OrbisMenuItem(
-          id: 'remote_move',
+          id: DesktopEntryMenuAction.remoteMove.name,
           label: strings.moveTo,
           icon: Icons.drive_file_move_outlined,
         ),
@@ -162,7 +204,7 @@ List<OrbisMenuEntry> _buildEntryTransferMenuItems({
     if (canCopyToOtherPane)
       OrbisMenuAction(
         OrbisMenuItem(
-          id: 'copy_to_other_pane',
+          id: DesktopEntryMenuAction.copyToOtherPane.name,
           label: copyToOtherLabel ?? strings.copyToRightPane,
           icon: Icons.compare_arrows_rounded,
         ),
@@ -170,7 +212,7 @@ List<OrbisMenuEntry> _buildEntryTransferMenuItems({
     if (canMoveToOtherPane)
       OrbisMenuAction(
         OrbisMenuItem(
-          id: 'move_to_other_pane',
+          id: DesktopEntryMenuAction.moveToOtherPane.name,
           label: moveToOtherLabel ?? strings.moveToRightPane,
           icon: Icons.drive_file_move_rounded,
         ),
@@ -193,7 +235,7 @@ List<OrbisMenuEntry> _buildEntryMetadataMenuItems({
     if (activeServerId != null && activeServerId != kLocalServerId)
       OrbisMenuAction(
         OrbisMenuItem(
-          id: 'download',
+          id: DesktopEntryMenuAction.download.name,
           label: strings.downloadTo,
           icon: Icons.download_outlined,
         ),
@@ -201,14 +243,14 @@ List<OrbisMenuEntry> _buildEntryMetadataMenuItems({
     if (!entry.isDir) ...[
       OrbisMenuAction(
         OrbisMenuItem(
-          id: 'share_link',
+          id: DesktopEntryMenuAction.shareLink.name,
           label: strings.shareLinkQr,
           icon: Icons.share_outlined,
         ),
       ),
       OrbisMenuAction(
         OrbisMenuItem(
-          id: 'copy_link',
+          id: DesktopEntryMenuAction.copyLink.name,
           label: strings.copyProxyLink,
           icon: Icons.link_rounded,
         ),
@@ -216,7 +258,7 @@ List<OrbisMenuEntry> _buildEntryMetadataMenuItems({
     ],
     OrbisMenuAction(
       OrbisMenuItem(
-        id: 'pin',
+        id: DesktopEntryMenuAction.pin.name,
         label: isStarred ? strings.removeFromFavorites : strings.addToFavorites,
         icon: isStarred ? Icons.star_rounded : Icons.star_border_rounded,
       ),
@@ -224,7 +266,7 @@ List<OrbisMenuEntry> _buildEntryMetadataMenuItems({
     if (showInspect)
       OrbisMenuAction(
         OrbisMenuItem(
-          id: 'inspect',
+          id: DesktopEntryMenuAction.inspect.name,
           label: strings.inspect,
           icon: Icons.info_outline_rounded,
         ),
@@ -232,7 +274,7 @@ List<OrbisMenuEntry> _buildEntryMetadataMenuItems({
     if (perms.canRename)
       OrbisMenuAction(
         OrbisMenuItem(
-          id: 'rename',
+          id: DesktopEntryMenuAction.rename.name,
           label: strings.rename,
           icon: Icons.drive_file_rename_outline,
           trailingHint: hint('rename') ?? 'F2',
@@ -243,7 +285,7 @@ List<OrbisMenuEntry> _buildEntryMetadataMenuItems({
       if (supportsDesktopTrash) ...[
         OrbisMenuAction(
           OrbisMenuItem(
-            id: 'delete',
+            id: DesktopEntryMenuAction.delete.name,
             label: strings.moveToTrash,
             icon: Icons.delete_outline_rounded,
             trailingHint: hint('delete') ?? 'Del',
@@ -251,7 +293,7 @@ List<OrbisMenuEntry> _buildEntryMetadataMenuItems({
         ),
         OrbisMenuAction(
           OrbisMenuItem(
-            id: 'delete_permanent',
+            id: DesktopEntryMenuAction.deletePermanent.name,
             label: strings.deletePermanently,
             icon: Icons.delete_forever_outlined,
             trailingHint: 'Shift+Del',
@@ -261,7 +303,7 @@ List<OrbisMenuEntry> _buildEntryMetadataMenuItems({
       ] else
         OrbisMenuAction(
           OrbisMenuItem(
-            id: 'delete',
+            id: DesktopEntryMenuAction.delete.name,
             label: strings.delete,
             icon: Icons.delete_outline_rounded,
             trailingHint: hint('delete') ?? 'Del',
@@ -273,8 +315,8 @@ List<OrbisMenuEntry> _buildEntryMetadataMenuItems({
 }
 
 /// Displays the unified anchored frosted-glass context menu for blank
-/// whitespace inside the Desktop file pane.
-Future<String?> showDesktopBlankContextMenu({
+/// whitespace inside the Desktop file pane and returns a typed [DesktopBlankMenuAction].
+Future<DesktopBlankMenuAction?> showDesktopBlankContextMenu({
   required BuildContext context,
   required WidgetRef ref,
   required Offset globalPosition,
@@ -283,7 +325,7 @@ Future<String?> showDesktopBlankContextMenu({
   bool supportsUploadFolder = false,
   String? serverIdOverride,
   AccountPermissions? permissionsOverride,
-}) {
+}) async {
   final strings = ref.read(appLocalizationsProvider);
   final settings = ref.read(appSettingsProvider);
   final shortcuts = settings.shortcuts;
@@ -300,7 +342,7 @@ Future<String?> showDesktopBlankContextMenu({
   final entries = <OrbisMenuEntry>[
     OrbisMenuAction(
       OrbisMenuItem(
-        id: 'refresh',
+        id: DesktopBlankMenuAction.refresh.name,
         label: strings.refresh,
         icon: Icons.refresh_rounded,
         trailingHint: shortcuts['refresh'] ?? 'F5',
@@ -309,7 +351,7 @@ Future<String?> showDesktopBlankContextMenu({
     if (canPasteHere && clip != null)
       OrbisMenuAction(
         OrbisMenuItem(
-          id: 'remote_paste',
+          id: DesktopBlankMenuAction.remotePaste.name,
           label: clip.isCut
               ? strings.pasteHereMove(clip.names.length)
               : strings.pasteHereCopy(clip.names.length),
@@ -320,7 +362,7 @@ Future<String?> showDesktopBlankContextMenu({
     if (perms.canWrite) ...[
       OrbisMenuAction(
         OrbisMenuItem(
-          id: 'new_folder',
+          id: DesktopBlankMenuAction.newFolder.name,
           label: strings.newFolder,
           icon: Icons.create_new_folder_outlined,
           trailingHint: shortcuts['newFolder'],
@@ -329,7 +371,7 @@ Future<String?> showDesktopBlankContextMenu({
       if (activeServerId != kLocalServerId)
         OrbisMenuAction(
           OrbisMenuItem(
-            id: 'upload',
+            id: DesktopBlankMenuAction.upload.name,
             label: strings.uploadFile,
             icon: Icons.upload_file_outlined,
           ),
@@ -337,7 +379,7 @@ Future<String?> showDesktopBlankContextMenu({
       if (supportsUploadFolder)
         OrbisMenuAction(
           OrbisMenuItem(
-            id: 'upload_folder',
+            id: DesktopBlankMenuAction.uploadFolder.name,
             label: strings.uploadFolder,
             icon: Icons.drive_folder_upload_outlined,
           ),
@@ -346,7 +388,7 @@ Future<String?> showDesktopBlankContextMenu({
     if (supportsOfflineDl && perms.canOfflineDl)
       OrbisMenuAction(
         OrbisMenuItem(
-          id: 'offline_download',
+          id: DesktopBlankMenuAction.offlineDownload.name,
           label: strings.addCloudOfflineDownload,
           icon: Icons.cloud_download_outlined,
         ),
@@ -354,7 +396,7 @@ Future<String?> showDesktopBlankContextMenu({
     const OrbisMenuDivider(),
     OrbisMenuAction(
       OrbisMenuItem(
-        id: 'toggle_view',
+        id: DesktopBlankMenuAction.toggleView.name,
         label: viewMode == DesktopViewMode.details
             ? strings.switchToGrid
             : strings.switchToList,
@@ -366,7 +408,7 @@ Future<String?> showDesktopBlankContextMenu({
     ),
     OrbisMenuAction(
       OrbisMenuItem(
-        id: 'toggle_grid_preview',
+        id: DesktopBlankMenuAction.toggleGridPreview.name,
         label: strings.toggleGridPreview,
         icon: settings.gridInlinePreview
             ? Icons.check_box_outlined
@@ -376,7 +418,7 @@ Future<String?> showDesktopBlankContextMenu({
     ),
     OrbisMenuAction(
       OrbisMenuItem(
-        id: 'select_all',
+        id: DesktopBlankMenuAction.selectAll.name,
         label: strings.selectAll,
         icon: Icons.select_all_rounded,
         trailingHint: shortcuts['selectAll'] ?? 'Ctrl+A',
@@ -384,11 +426,16 @@ Future<String?> showDesktopBlankContextMenu({
     ),
   ];
 
-  return showOrbisFrostedMenu(
+  final picked = await showOrbisFrostedMenu(
     context: context,
     anchorPosition: globalPosition,
     entries: entries,
     minWidth: 224,
     maxWidth: 280,
   );
+  if (picked == null) return null;
+  for (final action in DesktopBlankMenuAction.values) {
+    if (action.name == picked) return action;
+  }
+  return null;
 }

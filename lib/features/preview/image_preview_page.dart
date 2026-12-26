@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +13,7 @@ import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/controllers/smart_external_opener.dart';
 import 'package:orbis/src/rust/models.dart';
+import 'package:path/path.dart' as p;
 
 /// Swipeable, zoomable image gallery preview served through the loopback proxy.
 ///
@@ -97,36 +99,94 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
   }
 
   void _initGalleryItems() {
-    final sameServer =
-        widget.serverId == null ||
-        widget.serverId == ref.read(activeServerIdProvider);
-    final browserEntries = sameServer
-        ? ref.read(browserProvider).entries
-        : const <FileEntry>[];
-    final siblings = browserEntries
-        .where((e) => !e.isDir && e.fileType == FileType.image)
-        .toList();
-    final foundIdx = siblings.indexWhere((e) => e.path == widget.remotePath);
-    if (foundIdx >= 0) {
-      _images = siblings;
-      _currentIndex = foundIdx;
-    } else {
-      _images = <FileEntry>[
-        FileEntry(
-          name: widget.displayName.isEmpty
-              ? widget.remotePath.split('/').last
-              : widget.displayName,
-          path: widget.remotePath,
-          isDir: false,
-          size: 0,
-          modifiedAt: 0,
-          fileType: FileType.image,
-          thumbUrl: null,
-          etag: null,
-          sign: null,
-        ),
-      ];
-      _currentIndex = 0;
+    final effectiveSid = _effectiveServerId;
+    final primaryMatches =
+        effectiveSid != null &&
+        effectiveSid == ref.read(activeServerIdProvider);
+    final secondaryMatches =
+        effectiveSid != null &&
+        effectiveSid == ref.read(secondaryPaneServerIdProvider);
+
+    for (final entries in <List<FileEntry>>[
+      if (primaryMatches) ref.read(browserProvider).entries,
+      if (secondaryMatches)
+        ref.read(directoryPaneProvider(BrowserPaneId.secondary)).entries,
+    ]) {
+      final siblings = entries
+          .where((e) => !e.isDir && e.fileType == FileType.image)
+          .toList(growable: false);
+      final foundIdx = siblings.indexWhere((e) => e.path == widget.remotePath);
+      if (foundIdx >= 0) {
+        _images = siblings;
+        _currentIndex = foundIdx;
+        return;
+      }
+    }
+
+    _images = <FileEntry>[
+      FileEntry(
+        name: widget.displayName.isEmpty
+            ? widget.remotePath.split('/').last
+            : widget.displayName,
+        path: widget.remotePath,
+        isDir: false,
+        size: 0,
+        modifiedAt: 0,
+        fileType: FileType.image,
+        thumbUrl: null,
+        etag: null,
+        sign: null,
+      ),
+    ];
+    _currentIndex = 0;
+    if (effectiveSid != null) {
+      unawaited(_loadSiblingImagesFromRepository(effectiveSid));
+    }
+  }
+
+  Future<void> _loadSiblingImagesFromRepository(String serverId) async {
+    final generation = _loadGeneration;
+    final rawParent = p.posix.dirname(widget.remotePath);
+    final parentDir = (rawParent.isEmpty || rawParent == '.') ? '/' : rawParent;
+    try {
+      final page = await ref
+          .read(coreRepositoryProvider)
+          .listDirectory(
+            serverId: serverId,
+            path: parentDir,
+            page: 1,
+            perPage: 200,
+            refresh: false,
+          );
+      if (generation != _loadGeneration || !mounted) return;
+      final siblings = page.entries
+          .where((e) => !e.isDir && e.fileType == FileType.image)
+          .toList(growable: false);
+      final foundIdx = siblings.indexWhere((e) => e.path == widget.remotePath);
+      if (siblings.length <= 1 || foundIdx < 0) return;
+      final prevUrl = _resolvedUrls[0];
+      final prevErr = _errors[0];
+      final nextGen = ++_loadGeneration;
+      setState(() {
+        _resolvedUrls.clear();
+        _errors.clear();
+        _inFlight.clear();
+        if (prevUrl != null) _resolvedUrls[foundIdx] = prevUrl;
+        if (prevErr != null) _errors[foundIdx] = prevErr;
+        _images = siblings;
+        _currentIndex = foundIdx;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (nextGen != _loadGeneration || !mounted) return;
+        if (_pageController.hasClients) {
+          _pageController.jumpToPage(foundIdx);
+        }
+      });
+      _prefetchWindow(foundIdx);
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('ImagePreviewPage sibling load failed: $error');
+      }
     }
   }
 

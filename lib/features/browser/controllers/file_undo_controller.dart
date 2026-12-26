@@ -191,21 +191,22 @@ class FileUndoNotifier extends Notifier<FileUndoState> {
   }
 
   /// Emits a cache-invalidation mutation pulse for non-undoable operations
-  /// so inactive tabs drop stale snapshots.
+  /// so inactive tabs drop stale snapshots and relocate moved paths.
   void notifyDirectoryMutation({
     required String serverId,
     required Iterable<String> affectedDirs,
+    List<UndoRelocatedDir> relocatedDirs = const <UndoRelocatedDir>[],
   }) {
     final dirs = <String>{
       for (final d in affectedDirs) normalizeBoundaryPath(d),
     };
-    if (dirs.isEmpty) return;
+    if (dirs.isEmpty && relocatedDirs.isEmpty) return;
     state = state.copyWith(
       lastMutationEpoch: state.lastMutationEpoch + 1,
       lastMutationServerId: serverId,
       lastMutationDirs: Set<String>.unmodifiable(dirs),
       lastRemovedDirs: const <String>{},
-      lastRelocatedDirs: const <UndoRelocatedDir>[],
+      lastRelocatedDirs: List<UndoRelocatedDir>.unmodifiable(relocatedDirs),
     );
   }
 
@@ -228,16 +229,31 @@ class FileUndoNotifier extends Notifier<FileUndoState> {
   }
 
   /// Invalidates all Undo/Redo entries whose source or destination hits any
-  /// permanently deleted path (or lies within a deleted folder subtree).
-  void invalidateDeletedPaths(String serverId, List<String> deletedPaths) {
-    if (deletedPaths.isEmpty) return;
+  /// permanently deleted path (or lies within a deleted folder subtree), and
+  /// atomically publishes affected, removed, and optionally relocated dirs.
+  void invalidateDeletedPaths(
+    String serverId,
+    List<String> deletedPaths, {
+    List<UndoRelocatedDir> relocatedDirs = const <UndoRelocatedDir>[],
+    Iterable<String> extraAffectedDirs = const <String>[],
+    List<String> extraInvalidatedPaths = const <String>[],
+  }) {
+    if (deletedPaths.isEmpty &&
+        relocatedDirs.isEmpty &&
+        extraAffectedDirs.isEmpty) {
+      return;
+    }
     final caseInsensitive = isCaseInsensitiveLocalForServer(serverId);
     final normDeleted = deletedPaths
         .map(normalizeBoundaryPath)
         .toList(growable: false);
+    final normInvalidated = <String>[
+      ...normDeleted,
+      for (final extra in extraInvalidatedPaths) normalizeBoundaryPath(extra),
+    ];
     bool affected(UndoableFileAction action) {
       if (action.serverId != serverId) return false;
-      for (final del in normDeleted) {
+      for (final del in normInvalidated) {
         if (action.referencesPathOrSubtree(
           del,
           caseInsensitive: caseInsensitive,
@@ -256,6 +272,7 @@ class FileUndoNotifier extends Notifier<FileUndoState> {
         .toList(growable: false);
     final touchedDirs = <String>{
       for (final del in normDeleted) ...<String>[del, undoParentDirOf(del)],
+      for (final d in extraAffectedDirs) normalizeBoundaryPath(d),
     };
     final removedDirs = <String>{
       for (final del in normDeleted)
@@ -268,7 +285,7 @@ class FileUndoNotifier extends Notifier<FileUndoState> {
       lastMutationServerId: serverId,
       lastMutationDirs: Set<String>.unmodifiable(touchedDirs),
       lastRemovedDirs: Set<String>.unmodifiable(removedDirs),
-      lastRelocatedDirs: const <UndoRelocatedDir>[],
+      lastRelocatedDirs: List<UndoRelocatedDir>.unmodifiable(relocatedDirs),
     );
   }
 
@@ -615,21 +632,38 @@ Future<UndoableFileAction?> recordUndoableFileTransferWith({
     for (final g in outcome.executedGroups) normalizeBoundaryPath(g.srcDir),
   };
 
+  final movedRelocations = <UndoRelocatedDir>[
+    if (isMove && srcServerId == dstServerId && outcome.queuedTasks == 0)
+      for (final group in outcome.executedGroups)
+        for (final item in group.items)
+          if (joinUndoPath(normalizeBoundaryPath(group.srcDir), item.srcName) !=
+              joinUndoPath(normDst, item.dstName))
+            (
+              oldPath: joinUndoPath(
+                normalizeBoundaryPath(group.srcDir),
+                item.srcName,
+              ),
+              newPath: joinUndoPath(normDst, item.dstName),
+            ),
+  ];
+
   final overwrittenDstPaths = <String>[
     for (final group in outcome.executedGroups)
       for (final item in group.items)
         if (item.overwrite) joinUndoPath(normDst, item.dstName),
   ];
   if (overwrittenDstPaths.isNotEmpty) {
-    undoNotifier.invalidateDeletedPaths(dstServerId, overwrittenDstPaths);
-    if (outcome.executedCount > 0 &&
-        outcome.queuedTasks == 0 &&
-        touchedDirs.isNotEmpty) {
-      undoNotifier.notifyDirectoryMutation(
-        serverId: dstServerId,
-        affectedDirs: touchedDirs,
-      );
-    }
+    undoNotifier.invalidateDeletedPaths(
+      dstServerId,
+      overwrittenDstPaths,
+      relocatedDirs: movedRelocations,
+      extraAffectedDirs: outcome.queuedTasks == 0
+          ? touchedDirs
+          : const <String>{},
+      extraInvalidatedPaths: movedRelocations
+          .map((r) => r.oldPath)
+          .toList(growable: false),
+    );
     return null;
   }
 
@@ -643,6 +677,7 @@ Future<UndoableFileAction?> recordUndoableFileTransferWith({
       undoNotifier.notifyDirectoryMutation(
         serverId: dstServerId,
         affectedDirs: touchedDirs,
+        relocatedDirs: movedRelocations,
       );
     }
     return null;

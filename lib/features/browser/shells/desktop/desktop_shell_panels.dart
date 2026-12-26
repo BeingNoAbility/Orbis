@@ -1,19 +1,24 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
 import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_external_drop_handler.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_inspector_pane.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_pane_action_coordinator.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_sidebar.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_split_pane.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_controller.dart';
+import 'package:orbis/l10n/app_localizations.dart';
 import 'package:orbis/src/rust/models.dart';
 
 /// Left frosted sidebar panel wrapper for [DesktopShell].
@@ -27,6 +32,7 @@ class DesktopSidebarPanelHost extends ConsumerWidget {
     required this.searchController,
     required this.scrollController,
     required this.onClearFilter,
+    required this.onClearSecondarySelection,
     required this.onToggleTransfers,
     required this.isMounted,
     super.key,
@@ -39,6 +45,7 @@ class DesktopSidebarPanelHost extends ConsumerWidget {
   final TextEditingController searchController;
   final ScrollController scrollController;
   final void Function({required bool reloadIfSearching}) onClearFilter;
+  final VoidCallback onClearSecondarySelection;
   final VoidCallback onToggleTransfers;
   final bool Function() isMounted;
 
@@ -85,7 +92,7 @@ class DesktopSidebarPanelHost extends ConsumerWidget {
                 isSidebarTarget: true,
                 onClearSelection: payload.sourcePane == BrowserPaneId.primary
                     ? tabController.clearSelection
-                    : null,
+                    : onClearSecondarySelection,
               ),
           onToggleTransfers: onToggleTransfers,
           pinnedFolders: libraryState
@@ -218,6 +225,137 @@ class DesktopPrimarySelectionBar extends ConsumerWidget {
   }
 }
 
+/// Center split-view container hosting Primary pane, draggable splitter,
+/// external OS drop overlays, and Offstage-preserved Secondary Split pane.
+class DesktopCenterSplitHost extends ConsumerWidget {
+  /// Creates the center split host.
+  const DesktopCenterSplitHost({
+    required this.paneConstraints,
+    required this.strings,
+    required this.state,
+    required this.inFiles,
+    required this.mountSplit,
+    required this.showSplit,
+    required this.showHiddenFiles,
+    required this.dragSplitRatio,
+    required this.splitScopeNode,
+    required this.clearSecondarySelectionTrigger,
+    required this.primaryPane,
+    required this.onResizeSplitRatio,
+    required this.onResetSplitRatio,
+    required this.onOpenFolderInNewTab,
+    required this.onOpenPrimaryEntry,
+    required this.onCloseSplit,
+    super.key,
+  });
+
+  final BoxConstraints paneConstraints;
+  final AppLocalizations strings;
+  final BrowserState state;
+  final bool inFiles;
+  final bool mountSplit;
+  final bool showSplit;
+  final bool showHiddenFiles;
+  final ValueListenable<double?> dragSplitRatio;
+  final FocusScopeNode splitScopeNode;
+  final ValueListenable<int> clearSecondarySelectionTrigger;
+  final Widget primaryPane;
+  final void Function({
+    required double dx,
+    required double splitTotalWidth,
+    required double effectiveMin,
+  })
+  onResizeSplitRatio;
+  final VoidCallback onResetSplitRatio;
+  final void Function(String serverId, String path) onOpenFolderInNewTab;
+  final ValueChanged<FileEntry> onOpenPrimaryEntry;
+  final VoidCallback onCloseSplit;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final persistedSplitRatio = ref.watch(
+      appSettingsProvider.select((s) => s.desktopSplitRatio),
+    );
+    return ValueListenableBuilder<double?>(
+      valueListenable: dragSplitRatio,
+      builder: (context, dragRatio, _) {
+        const handleW = AppTheme.gutter;
+        final splitTotalWidth = math.max(
+          0.0,
+          paneConstraints.maxWidth - handleW,
+        );
+        final effectiveMin = math.min(280.0, splitTotalWidth / 2);
+        final ratio = (dragRatio ?? persistedSplitRatio).clamp(0.25, 0.75);
+        final renderedPrimaryW = showSplit
+            ? (splitTotalWidth * ratio).clamp(
+                effectiveMin,
+                splitTotalWidth - effectiveMin,
+              )
+            : paneConstraints.maxWidth;
+        final renderedSecondaryW = showSplit
+            ? math.max(0.0, splitTotalWidth - renderedPrimaryW)
+            : math.max(280.0, splitTotalWidth * (1 - ratio));
+        return DesktopExternalDropHost(
+          showSplit: showSplit,
+          primaryInFiles: inFiles,
+          builder: (context, primaryKey, secondaryKey, wrapPane) => Row(
+            children: [
+              SizedBox(
+                key: primaryKey,
+                width: renderedPrimaryW,
+                child: wrapPane(BrowserPaneId.primary, primaryPane),
+              ),
+              if (mountSplit) ...[
+                Offstage(
+                  key: const ValueKey<String>('desktop-split-handle-slot'),
+                  offstage: !showSplit,
+                  child: DesktopSplitResizeHandle(
+                    width: handleW,
+                    tooltip: strings.dragToResizeSplitPanes,
+                    onDragDelta: (dx) => onResizeSplitRatio(
+                      dx: dx,
+                      splitTotalWidth: splitTotalWidth,
+                      effectiveMin: effectiveMin,
+                    ),
+                    onReset: onResetSplitRatio,
+                  ),
+                ),
+                Offstage(
+                  key: const ValueKey<String>('desktop-secondary-split-slot'),
+                  offstage: !showSplit,
+                  child: ExcludeFocus(
+                    excluding: !showSplit,
+                    child: TickerMode(
+                      enabled: showSplit,
+                      child: SizedBox(
+                        key: secondaryKey,
+                        width: renderedSecondaryW,
+                        child: wrapPane(
+                          BrowserPaneId.secondary,
+                          DesktopSecondarySplitHost(
+                            state: state,
+                            showHiddenFiles: showHiddenFiles,
+                            splitScopeNode: splitScopeNode,
+                            clearSelectionTrigger:
+                                clearSecondarySelectionTrigger,
+                            onOpenFolderInNewTab: onOpenFolderInNewTab,
+                            onOpenPrimaryEntry: onOpenPrimaryEntry,
+                            onClose: onCloseSplit,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// Secondary Split View panel host wired to Primary transfer callbacks.
 class DesktopSecondarySplitHost extends ConsumerWidget {
   /// Creates the secondary split host.
@@ -225,6 +363,7 @@ class DesktopSecondarySplitHost extends ConsumerWidget {
     required this.state,
     required this.showHiddenFiles,
     required this.splitScopeNode,
+    required this.clearSelectionTrigger,
     required this.onOpenFolderInNewTab,
     required this.onOpenPrimaryEntry,
     required this.onClose,
@@ -234,6 +373,7 @@ class DesktopSecondarySplitHost extends ConsumerWidget {
   final BrowserState state;
   final bool showHiddenFiles;
   final FocusScopeNode splitScopeNode;
+  final ValueListenable<int> clearSelectionTrigger;
   final void Function(String serverId, String path) onOpenFolderInNewTab;
   final ValueChanged<FileEntry> onOpenPrimaryEntry;
   final VoidCallback onClose;
@@ -249,6 +389,7 @@ class DesktopSecondarySplitHost extends ConsumerWidget {
         primaryPath: state.path,
         showHiddenFiles: showHiddenFiles,
         focusScopeNode: splitScopeNode,
+        clearSelectionTrigger: clearSelectionTrigger,
         onOpenFolderInNewTab: onOpenFolderInNewTab,
         onOpenEntry: (sid, entry) {
           if (!entry.isDir) {

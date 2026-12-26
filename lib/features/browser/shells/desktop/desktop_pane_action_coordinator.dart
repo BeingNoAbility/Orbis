@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/bridge/rust_core_repository.dart';
 import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/platform/local_path_boundary.dart';
@@ -23,6 +24,50 @@ import 'package:orbis/features/browser/widgets/orbis_share_dialog.dart';
 import 'package:orbis/l10n/app_localizations.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:path/path.dart' as p;
+
+/// Async host filesystem existence predicate used to verify which paths were
+/// actually removed after a partial or failed OS Trash attempt.
+typedef OsPathExistsChecker = Future<bool> Function(String osPath);
+
+Future<bool> _defaultOsPathExists(String osPath) async {
+  try {
+    final type = await FileSystemEntity.type(osPath, followLinks: false);
+    return type != FileSystemEntityType.notFound;
+  } catch (error) {
+    if (kDebugMode) {
+      debugPrint(
+        'osPathExistsCheckerProvider: failed checking $osPath: $error',
+      );
+    }
+    return true;
+  }
+}
+
+/// Injectable Riverpod provider for checking whether a host OS path still exists.
+/// Uses async `FileSystemEntity.type` against live [RustCoreRepository] and
+/// probes the in-memory [CoreRepository] during headless tests.
+final osPathExistsCheckerProvider = Provider<OsPathExistsChecker>((ref) {
+  final repo = ref.watch(coreRepositoryProvider);
+  if (repo is RustCoreRepository) {
+    return _defaultOsPathExists;
+  }
+  return (String osPath) async {
+    final virtualPath = normalizeBoundaryPath(
+      BrowserEntryActions.localOsPathToVirtual(osPath),
+    );
+    if (virtualPath == '/') return true;
+    final parent = p.posix.dirname(virtualPath);
+    final name = p.posix.basename(virtualPath);
+    final hits = await repo.probeTransferConflicts(
+      srcServerId: kLocalServerId,
+      srcDir: parent.isEmpty || parent == '.' ? '/' : parent,
+      dstServerId: kLocalServerId,
+      dstDir: parent.isEmpty || parent == '.' ? '/' : parent,
+      names: <String>[name],
+    );
+    return hits.isNotEmpty;
+  };
+});
 
 /// Result of handling a single/modifier/double click on a Desktop file item.
 @immutable
@@ -237,6 +282,7 @@ abstract final class DesktopPaneActionCoordinator {
   static Future<bool> pasteRemoteClipboard(
     BuildContext context,
     WidgetRef ref, {
+    BrowserPaneId paneId = BrowserPaneId.primary,
     String? dstServerIdOverride,
     String? dstDirOverride,
   }) async {
@@ -245,6 +291,7 @@ abstract final class DesktopPaneActionCoordinator {
     return BrowserEntryActions.pasteClipboardWithConflictResolution(
       context,
       ref,
+      paneId: paneId,
       dstServerIdOverride: dstServerIdOverride,
       dstDirOverride: dstDirOverride,
       openTransferDrawer: true,
@@ -290,6 +337,7 @@ abstract final class DesktopPaneActionCoordinator {
     WidgetRef ref, {
     required List<FileEntry> targets,
     required bool isCopy,
+    BrowserPaneId paneId = BrowserPaneId.primary,
     String? srcServerIdOverride,
     String? srcDirOverride,
     VoidCallback? onCompleted,
@@ -302,6 +350,7 @@ abstract final class DesktopPaneActionCoordinator {
       ref,
       targets: targets,
       isCopy: isCopy,
+      paneId: paneId,
       srcServerIdOverride: srcServerIdOverride,
       srcDirOverride: srcDirOverride,
       openTransferDrawer: true,
@@ -511,17 +560,24 @@ abstract final class DesktopPaneActionCoordinator {
     required DirectoryPaneNotifier primaryNotifier,
     required String? otherPaneServerId,
     required DirectoryPaneNotifier otherPaneNotifier,
-    required String otherPanePath,
+    required BrowserState otherPaneState,
     required List<FileEntry> entries,
     required List<LocalRootEntry> localRoots,
     required bool isAndroid,
     required ArtworkCacheEpochNotifier artworkEpoch,
     required StorageSpaceEpochNotifier storageSpaceEpoch,
   }) async {
+    if (entries.isEmpty) return;
     final removedDirs = entries
         .where((e) => e.isDir)
         .map((e) => normalizeBoundaryPath(e.path))
         .toSet();
+    final affectedParents = <String>{
+      for (final e in entries)
+        normalizeBoundaryPath(
+          e.path.isNotEmpty ? p.posix.dirname(e.path) : '/',
+        ),
+    };
     final caseInsensitive = FileUndoNotifier.isCaseInsensitiveLocalForServer(
       kLocalServerId,
     );
@@ -531,7 +587,7 @@ abstract final class DesktopPaneActionCoordinator {
     storageSpaceEpoch.bump(kLocalServerId);
     await primaryNotifier.refresh();
     if (otherPaneServerId != kLocalServerId) return;
-    final normOtherPath = normalizeBoundaryPath(otherPanePath);
+    final normOtherPath = normalizeBoundaryPath(otherPaneState.path);
     final matchingRemoved = findShallowestRemovedDir(
       normOtherPath,
       removedDirs,
@@ -545,9 +601,45 @@ abstract final class DesktopPaneActionCoordinator {
         isAndroid: isAndroid,
       );
       await otherPaneNotifier.load(path: parent, refresh: true);
-    } else {
+      return;
+    }
+    if (otherPaneState.isSearching) {
+      final inScope = affectedParents.any((dir) {
+        return normOtherPath == '/' ||
+            isSameOrInsideStrictDir(
+              dir,
+              normOtherPath,
+              caseInsensitive: caseInsensitive,
+            );
+      });
+      if (inScope) {
+        await otherPaneNotifier.search(otherPaneState.searchKeyword);
+      }
+      return;
+    }
+    final touchesOther = affectedParents.any((dir) {
+      return caseInsensitive
+          ? dir.toLowerCase() == normOtherPath.toLowerCase()
+          : dir == normOtherPath;
+    });
+    if (touchesOther) {
       await otherPaneNotifier.refresh();
     }
+  }
+
+  static Future<List<FileEntry>> _filterMissingOnDisk(
+    List<FileEntry> entries,
+    OsPathExistsChecker pathExists,
+  ) async {
+    final removed = <FileEntry>[];
+    for (final entry in entries) {
+      final osPath = BrowserEntryActions.localVirtualPathToOs(entry.path);
+      if (osPath.trim().isEmpty) continue;
+      if (!await pathExists(osPath)) {
+        removed.add(entry);
+      }
+    }
+    return removed;
   }
 
   static Future<void> _trashLocalEntries(
@@ -566,12 +658,13 @@ abstract final class DesktopPaneActionCoordinator {
     final otherPaneNotifier = ref.read(
       directoryPaneProvider(otherPane).notifier,
     );
-    final initialOtherPath = ref.read(directoryPaneProvider(otherPane)).path;
+    final initialOtherState = ref.read(directoryPaneProvider(otherPane));
     final localRoots = ref.read(localRootsProvider);
     final isAndroid = ref.read(isAndroidHostProvider);
     final artworkEpoch = ref.read(artworkCacheEpochProvider.notifier);
     final storageSpaceEpoch = ref.read(storageSpaceEpochProvider.notifier);
     final trashHandler = ref.read(osTrashHandlerProvider);
+    final pathExists = ref.read(osPathExistsCheckerProvider);
     final messenger = ScaffoldMessenger.maybeOf(context);
     final strings = ref.read(appLocalizationsProvider);
     final deletedPaths = entries.map((e) => e.path).toList(growable: false);
@@ -581,16 +674,16 @@ abstract final class DesktopPaneActionCoordinator {
         .toList(growable: false);
     if (osPaths.isEmpty) return;
 
-    Future<void> refreshPanes() {
-      final currentOtherPath = context.mounted
-          ? ref.read(directoryPaneProvider(otherPane)).path
-          : initialOtherPath;
+    Future<void> refreshPanes(List<FileEntry> removedEntries) {
+      final currentOtherState = context.mounted
+          ? ref.read(directoryPaneProvider(otherPane))
+          : initialOtherState;
       return _refreshLocalPanesAfterTrash(
         primaryNotifier: paneNotifier,
         otherPaneServerId: otherPaneServerId,
         otherPaneNotifier: otherPaneNotifier,
-        otherPanePath: currentOtherPath,
-        entries: entries,
+        otherPaneState: currentOtherState,
+        entries: removedEntries,
         localRoots: localRoots,
         isAndroid: isAndroid,
         artworkEpoch: artworkEpoch,
@@ -598,10 +691,20 @@ abstract final class DesktopPaneActionCoordinator {
       );
     }
 
+    Future<void> reconcilePartialRemoval() async {
+      final missing = await _filterMissingOnDisk(entries, pathExists);
+      if (missing.isEmpty) return;
+      await refreshPanes(missing);
+      undoNotifier.invalidateDeletedPaths(
+        kLocalServerId,
+        missing.map((e) => e.path).toList(growable: false),
+      );
+    }
+
     try {
       await trashHandler(osPaths);
+      await refreshPanes(entries);
       undoNotifier.invalidateDeletedPaths(kLocalServerId, deletedPaths);
-      await refreshPanes();
       if (context.mounted) {
         onDeleted?.call();
       }
@@ -613,8 +716,7 @@ abstract final class DesktopPaneActionCoordinator {
       }
     } on TrashUnavailableException {
       if (!context.mounted) {
-        undoNotifier.invalidateDeletedPaths(kLocalServerId, deletedPaths);
-        await refreshPanes();
+        await reconcilePartialRemoval();
         return;
       }
       final confirmedPermanent =
@@ -624,10 +726,7 @@ abstract final class DesktopPaneActionCoordinator {
             count: entries.length,
           );
       if (!confirmedPermanent || !context.mounted) {
-        // Earlier items in a multi-item batch may already have been trashed
-        // before the failing volume item threw TRASH_UNAVAILABLE.
-        undoNotifier.invalidateDeletedPaths(kLocalServerId, deletedPaths);
-        await refreshPanes();
+        await reconcilePartialRemoval();
         return;
       }
       await _permanentlyDeleteEntries(
@@ -640,16 +739,14 @@ abstract final class DesktopPaneActionCoordinator {
         onDeleted: onDeleted,
       );
     } on TrashOperationException catch (error) {
-      undoNotifier.invalidateDeletedPaths(kLocalServerId, deletedPaths);
-      await refreshPanes();
+      await reconcilePartialRemoval();
       if (messenger != null && messenger.mounted) {
         messenger.showSnackBar(
           SnackBar(content: Text(strings.trashFailedMessage(error.message))),
         );
       }
     } catch (error) {
-      undoNotifier.invalidateDeletedPaths(kLocalServerId, deletedPaths);
-      await refreshPanes();
+      await reconcilePartialRemoval();
       if (messenger != null && messenger.mounted) {
         messenger.showSnackBar(
           SnackBar(
@@ -696,7 +793,7 @@ abstract final class DesktopPaneActionCoordinator {
         messenger.hideCurrentSnackBar();
       }
     }
-    if (context.mounted && (ok || paneId == BrowserPaneId.primary)) {
+    if (context.mounted && ok) {
       onDeleted?.call();
     }
   }
@@ -835,6 +932,7 @@ abstract final class DesktopPaneActionCoordinator {
           dstDir: dstDir,
           isMove: isMove,
           openTransferDrawer: true,
+          paneId: isSidebarTarget ? payload.sourcePane : targetPane,
         );
     if (outcome.cancelled) return;
     final undoAction = await recordUndoableDesktopTransferWith(
@@ -940,6 +1038,9 @@ abstract final class DesktopPaneActionCoordinator {
           dstDir: dstDir,
           isMove: isMove,
           openTransferDrawer: true,
+          paneId: targetIsRightPane
+              ? BrowserPaneId.primary
+              : BrowserPaneId.secondary,
         );
     if (outcome.cancelled) return false;
     final undoAction = await recordUndoableDesktopTransferWith(

@@ -208,6 +208,7 @@ Future<void> handleExternalDropUris({
         dstDir: target.dirPath,
         isMove: false,
         openTransferDrawer: !target.isLocal,
+        paneId: target.paneId,
       );
   if (outcome.cancelled || outcome.hasError) {
     if (parsed.rejectedCount > 0 && context.mounted) {

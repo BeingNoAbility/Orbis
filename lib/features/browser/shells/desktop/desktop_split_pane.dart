@@ -13,12 +13,12 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
-import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_drag_drop.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_file_undo.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_file_viewport.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_pane_action_coordinator.dart';
-import 'package:orbis/features/browser/shells/desktop/desktop_split_pane_shortcuts.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_pane_menu_dispatcher.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_pane_shortcuts.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_split_pane_toolbar.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_mutation_sync.dart';
@@ -45,6 +45,7 @@ class DesktopSecondaryPane extends ConsumerStatefulWidget {
     this.onOpenEntry,
     this.onOpenFolderInNewTab,
     this.refreshTrigger,
+    this.clearSelectionTrigger,
     this.focusScopeNode,
     this.showHiddenFiles = false,
     super.key,
@@ -70,6 +71,7 @@ class DesktopSecondaryPane extends ConsumerStatefulWidget {
   final void Function(String serverId, FileEntry entry)? onOpenEntry;
   final void Function(String serverId, String path)? onOpenFolderInNewTab;
   final ValueListenable<int>? refreshTrigger;
+  final ValueListenable<int>? clearSelectionTrigger;
   final FocusScopeNode? focusScopeNode;
   final VoidCallback onClose;
 
@@ -123,6 +125,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     _ownedScope = FocusScopeNode(debugLabel: 'desktop-split-scope');
     _showHiddenFiles = widget.showHiddenFiles;
     widget.refreshTrigger?.addListener(_onExternalRefresh);
+    widget.clearSelectionTrigger?.addListener(_clearSelection);
 
     final visibleRoots = ref.read(visibleLocalRootsProvider);
     final roots = visibleRoots.isNotEmpty
@@ -161,11 +164,16 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       oldWidget.refreshTrigger?.removeListener(_onExternalRefresh);
       widget.refreshTrigger?.addListener(_onExternalRefresh);
     }
+    if (oldWidget.clearSelectionTrigger != widget.clearSelectionTrigger) {
+      oldWidget.clearSelectionTrigger?.removeListener(_clearSelection);
+      widget.clearSelectionTrigger?.addListener(_clearSelection);
+    }
   }
 
   @override
   void dispose() {
     widget.refreshTrigger?.removeListener(_onExternalRefresh);
+    widget.clearSelectionTrigger?.removeListener(_clearSelection);
     _scrollController.dispose();
     _searchCtrl.dispose();
     _viewportFocus.dispose();
@@ -437,7 +445,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       lastTapAt: _lastTapAt,
       index: index,
       entry: entry,
-      allowKeyboardEnterActivation: false,
+      allowKeyboardEnterActivation: true,
     );
     _lastTappedPath = result.lastTappedPath;
     _lastTapAt = result.lastTapAt;
@@ -455,15 +463,13 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
   }
 
   Future<void> _pasteClipboard() async {
-    final ok = await DesktopPaneActionCoordinator.pasteRemoteClipboard(
+    await DesktopPaneActionCoordinator.pasteRemoteClipboard(
       context,
       ref,
+      paneId: BrowserPaneId.secondary,
       dstServerIdOverride: _serverId,
       dstDirOverride: ref.read(_secondaryPaneProvider).path,
     );
-    if (ok && mounted) {
-      await ref.read(_secondaryPaneProvider.notifier).refresh();
-    }
   }
 
   Future<void> _promptMoveOrCopy(
@@ -472,6 +478,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
   }) => DesktopPaneActionCoordinator.promptMoveOrCopy(
     context,
     ref,
+    paneId: BrowserPaneId.secondary,
     targets: targets,
     isCopy: isCopy,
     srcServerIdOverride: _serverId,
@@ -479,7 +486,6 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     onCompleted: () {
       if (!mounted) return;
       _clearSelection();
-      unawaited(ref.read(_secondaryPaneProvider.notifier).refresh());
     },
   );
 
@@ -686,24 +692,27 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       child: Focus(
         canRequestFocus: false,
         skipTraversal: true,
-        onKeyEvent: (node, event) => handleDesktopSplitPaneKeyEvent(
+        onKeyEvent: (node, event) => handleDesktopPaneKeyEvent(
           context,
           event,
-          DesktopSplitPaneKeyContext(
+          DesktopPaneKeyContext(
             ref: ref,
-            state: state,
+            paneId: BrowserPaneId.secondary,
             serverId: serverId,
+            state: state,
             perms: secondaryPerms,
+            searchController: _searchCtrl,
             searchFocus: _searchFocus,
             viewportFocus: _viewportFocus,
-            narrowSearchExpanded: _narrowSearchExpanded,
+            paneScopeNode: _scopeNode,
+            narrowSearchOpen: _narrowSearchExpanded,
             localFilter: _localFilter,
             selectedPaths: _selectedPaths,
             selectedEntries: selected,
             onClearSearchAndFilter: () => unawaited(_clearSearchAndFilter()),
             onCloseNarrowSearch: () =>
                 setState(() => _narrowSearchExpanded = false),
-            onExpandNarrowSearch: () {
+            onFocusSearch: () {
               if (!_narrowSearchExpanded) {
                 setState(() => _narrowSearchExpanded = true);
                 WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -713,14 +722,20 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
                 _searchFocus.requestFocus();
               }
             },
-            onClearSelection: _clearSelection,
-            onSelectAll: () => _selectAll(state, serverId),
-            onGoBack: _goBack,
-            onGoForward: _goForward,
+            onToggleViewMode: () => setState(() {
+              _viewMode = _viewMode == DesktopViewMode.details
+                  ? DesktopViewMode.grid
+                  : DesktopViewMode.details;
+            }),
+            onNavigateBack: _goBack,
+            onNavigateForward: _goForward,
             onGoUp: _goUp,
             onRefresh: () =>
                 unawaited(ref.read(_secondaryPaneProvider.notifier).refresh()),
+            onClearSelection: _clearSelection,
+            onSelectAll: () => _selectAll(state, serverId),
             onPasteClipboard: () => unawaited(_pasteClipboard()),
+            onOpenEntry: _openEntry,
           ),
         ),
         child: Listener(
@@ -788,14 +803,16 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       isAndroid: isAndroidHost,
     );
     final (
-      :canCopyLeft,
-      :canMoveLeft,
-    ) = resolveSecondaryLeftTransferCapabilities(
+      canCopy: canCopyLeft,
+      canMove: canMoveLeft,
+    ) = resolveCrossPaneTransferCapabilities(
       ref,
-      primaryServerId: widget.primaryServerId,
-      primaryPath: widget.primaryPath,
-      serverId: serverId,
-      secondaryPerms: secondaryPerms,
+      srcServerId: serverId,
+      srcPerms: secondaryPerms,
+      dstServerId: widget.primaryServerId,
+      dstPath: widget.primaryPath,
+      splitOpen: true,
+      watch: true,
     );
     final caps = PlatformCapabilities.resolve(
       formFactor: AppFormFactor.desktop,
@@ -866,8 +883,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         ),
         if (selected.isNotEmpty) ...[
           const Divider(height: 1),
-          _buildSelectionBar(
-            context,
+          DesktopSplitPaneSelectionBar(
             strings: strings,
             state: state,
             serverId: serverId,
@@ -876,6 +892,9 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
             selected: selected,
             canCopyLeft: canCopyLeft,
             canMoveLeft: canMoveLeft,
+            onPromptMoveOrCopy: _promptMoveOrCopy,
+            onTransferToLeft: _transferToLeft,
+            onClearSelection: _clearSelection,
           ),
         ],
         const Divider(height: 1),
@@ -1007,6 +1026,11 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
     final effectiveState = !_initialized
         ? state.copyWith(isLoading: true)
         : state;
+    final hiddenOnly =
+        serverId == kLocalServerId &&
+        !_showHiddenFiles &&
+        _localFilter.isEmpty &&
+        !state.isSearching;
     return DesktopFileViewport(
       paneId: BrowserPaneId.secondary,
       serverId: serverId,
@@ -1020,6 +1044,8 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       gridTileExtent: _gridTileExtent,
       onGridTileExtentChanged: (next) => setState(() => _gridTileExtent = next),
       showLoadMore: _localFilter.isEmpty && state.hasMore,
+      showHiddenOnlyHint: hiddenOnly,
+      onShowHiddenFiles: () => setState(() => _showHiddenFiles = true),
       showInlineErrorState: true,
       onRetry: () => unawaited(notifier.retryLastFailedTarget()),
       onUnlockPassword: () => unawaited(_promptFolderPassword()),
@@ -1036,22 +1062,30 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       onItemContextMenu: (pos, entry) {
         _viewportFocus.requestFocus();
         _lastEntryMenuAt = DateTime.now();
+        final strings = ref.read(appLocalizationsProvider);
         unawaited(
-          showSecondaryEntryContextMenuAndHandle(
+          showAndDispatchDesktopEntryContextMenu(
             context: context,
             ref: ref,
             globalPosition: pos,
-            entry: entry,
-            serverId: _serverId,
-            secondaryPerms: secondaryPerms,
-            canCopyLeft: canCopyLeft,
-            canMoveLeft: canMoveLeft,
-            getSelectedEntries: _selectedEntries,
-            onOpenEntry: _openEntry,
-            onPasteClipboard: _pasteClipboard,
-            onPromptMoveOrCopy: _promptMoveOrCopy,
-            onTransferToLeft: _transferToLeft,
-            onClearSelection: _clearSelection,
+            menu: DesktopPaneEntryMenuContext(
+              paneId: BrowserPaneId.secondary,
+              serverId: _serverId,
+              entry: entry,
+              perms: secondaryPerms,
+              showInspect: false,
+              canCopyToOtherPane: canCopyLeft,
+              canMoveToOtherPane: canMoveLeft,
+              copyToOtherLabel: strings.copyToLeftPane,
+              moveToOtherLabel: strings.moveToLeftPane,
+              getSelectedEntries: (s) => _selectedEntries(s, _serverId),
+              onOpen: _openEntry,
+              onPreview: _openEntry,
+              onPasteClipboard: _pasteClipboard,
+              onPromptMoveOrCopy: _promptMoveOrCopy,
+              onTransferToOtherPane: _transferToLeft,
+              onClearSelection: _clearSelection,
+            ),
           ),
         );
       },
@@ -1063,23 +1097,26 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
           return;
         }
         unawaited(
-          showSecondaryBlankContextMenuAndHandle(
+          showAndDispatchDesktopBlankContextMenu(
             context: context,
             ref: ref,
             globalPosition: pos,
-            serverId: _serverId,
-            secondaryPerms: secondaryPerms,
-            viewMode: _viewMode,
-            onPasteClipboard: _pasteClipboard,
-            onToggleViewMode: () {
-              if (!mounted) return;
-              setState(() {
-                _viewMode = _viewMode == DesktopViewMode.details
-                    ? DesktopViewMode.grid
-                    : DesktopViewMode.details;
-              });
-            },
-            onSelectAll: _selectAll,
+            menu: DesktopPaneBlankMenuContext(
+              paneId: BrowserPaneId.secondary,
+              serverId: _serverId,
+              perms: secondaryPerms,
+              viewMode: _viewMode,
+              onPasteClipboard: _pasteClipboard,
+              onToggleViewMode: () {
+                if (!mounted) return;
+                setState(() {
+                  _viewMode = _viewMode == DesktopViewMode.details
+                      ? DesktopViewMode.grid
+                      : DesktopViewMode.details;
+                });
+              },
+              onSelectAll: (s) => _selectAll(s, _serverId),
+            ),
           ),
         );
       },
@@ -1102,83 +1139,6 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       },
       onAcceptDrop: (payload, dstDir, isMove) =>
           _handleDropIntoSecondary(payload, dstDir, isMove: isMove),
-    );
-  }
-
-  Widget _buildSelectionBar(
-    BuildContext context, {
-    required AppLocalizations strings,
-    required BrowserState state,
-    required String serverId,
-    required bool isLocal,
-    required AccountPermissions secondaryPerms,
-    required List<FileEntry> selected,
-    required bool canCopyLeft,
-    required bool canMoveLeft,
-  }) {
-    return DesktopSelectionBar(
-      selected: selected,
-      isLocalOverride: isLocal,
-      canRename: secondaryPerms.canRename,
-      canMove: secondaryPerms.canMove,
-      canDelete: secondaryPerms.canDelete,
-      onCopy: () => DesktopPaneActionCoordinator.stageEntriesToClipboard(
-        context,
-        ref,
-        serverId: serverId,
-        fallbackDir: state.path,
-        targets: selected,
-        isCut: false,
-      ),
-      onCopyTo: () => unawaited(_promptMoveOrCopy(selected, isCopy: true)),
-      onCut: () => DesktopPaneActionCoordinator.stageEntriesToClipboard(
-        context,
-        ref,
-        serverId: serverId,
-        fallbackDir: state.path,
-        targets: selected,
-        isCut: true,
-      ),
-      onMoveTo: () => unawaited(_promptMoveOrCopy(selected, isCopy: false)),
-      onCopyToSplit: canCopyLeft
-          ? () => unawaited(_transferToLeft(selected, isMove: false))
-          : null,
-      onMoveToSplit: canMoveLeft
-          ? () => unawaited(_transferToLeft(selected, isMove: true))
-          : null,
-      copyToSplitLabel: strings.copyLeft,
-      moveToSplitLabel: strings.moveLeft,
-      copyToSplitIcon: Icons.arrow_back_rounded,
-      onDownload: () => unawaited(
-        BrowserEntryActions.downloadEntries(
-          context,
-          ref,
-          entries: selected,
-          serverIdOverride: serverId,
-          fallbackSrcDir: state.path,
-          openTransferDrawer: true,
-        ),
-      ),
-      onRename: (entry) => unawaited(
-        DesktopPaneActionCoordinator.promptRename(
-          context,
-          ref,
-          paneId: BrowserPaneId.secondary,
-          entry: entry,
-          serverIdOverride: serverId,
-        ),
-      ),
-      onDelete: () => unawaited(
-        DesktopPaneActionCoordinator.confirmAndDelete(
-          context,
-          ref,
-          paneId: BrowserPaneId.secondary,
-          entries: selected,
-          serverId: serverId,
-          onDeleted: _clearSelection,
-        ),
-      ),
-      onClear: _clearSelection,
     );
   }
 }

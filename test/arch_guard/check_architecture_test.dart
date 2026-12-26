@@ -1203,4 +1203,113 @@ val label = if (isZh) "正在传输" else "Transferring"
       );
     });
   });
+
+  group('OG-19: Cross-pane provider & unified menu dispatcher invariants', () {
+    test(
+      'OG-19 FAIL: pane-agnostic transfer helper hardcodes browserProvider',
+      () {
+        const bad = '''
+void run(dynamic ref) {
+  final n = ref.read(browserProvider.notifier);
+}
+''';
+        expect(
+          _hasRule(
+            checkLibSourceForTesting(
+              path: 'lib/features/browser/controllers/browser_transfer_actions.dart',
+              content: bad,
+            ),
+            'OG-19',
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'OG-19 PASS: pane-agnostic helper reads directoryPaneProvider(paneId)',
+      () {
+        const good = '''
+void run(Object ref, Object paneId) {
+  final _ = directoryPaneProvider(paneId);
+}
+''';
+        expect(
+          _hasRule(
+            checkLibSourceForTesting(
+              path: 'lib/features/browser/controllers/browser_transfer_actions.dart',
+              content: good,
+            ),
+            'OG-19',
+          ),
+          isFalse,
+        );
+      },
+    );
+
+    test('OG-19 FAIL: direct or prefixed showDesktopEntryContextMenu outside dispatcher & browser_download_helper hardcode', () {
+      const badDirect = '''
+Future<void> openMenu() async {
+  await showDesktopEntryContextMenu();
+}
+''';
+      const badPrefixed = '''
+Future<void> openMenu() async {
+  await menus.showDesktopBlankContextMenu();
+}
+''';
+      const badDownloadHelper = '''
+String path(Object ref) => browserProvider.toString();
+''';
+      expect(
+        _hasRule(
+          checkLibSourceForTesting(
+            path: 'lib/features/browser/shells/desktop_shell.dart',
+            content: badDirect,
+          ),
+          'OG-19',
+        ),
+        isTrue,
+      );
+      expect(
+        _hasRule(
+          checkLibSourceForTesting(
+            path: 'lib/features/browser/shells/desktop_shell.dart',
+            content: badPrefixed,
+          ),
+          'OG-19',
+        ),
+        isTrue,
+      );
+      expect(
+        _hasRule(
+          checkLibSourceForTesting(
+            path:
+                'lib/features/browser/controllers/browser_download_helper.dart',
+            content: badDownloadHelper,
+          ),
+          'OG-19',
+        ),
+        isTrue,
+      );
+    });
+
+    test('OG-19 PASS: showDesktopEntryContextMenu allowed inside unified dispatcher', () {
+      const good = '''
+Future<void> openMenu() async {
+  await showDesktopEntryContextMenu();
+}
+''';
+      expect(
+        _hasRule(
+          checkLibSourceForTesting(
+            path: 'lib/features/browser/shells/desktop/desktop_pane_menu_dispatcher.dart',
+            content: good,
+          ),
+          'OG-19',
+        ),
+        isFalse,
+      );
+    });
+  });
 }

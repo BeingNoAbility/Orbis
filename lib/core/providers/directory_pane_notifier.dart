@@ -8,12 +8,16 @@ import 'package:orbis/core/platform/local_path_boundary.dart';
 import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/browser_state.dart';
 import 'package:orbis/core/providers/core_providers.dart';
+import 'package:orbis/core/providers/local_openlist_provider.dart';
 import 'package:orbis/core/providers/remote_clipboard_notifier.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/providers/transfer_provider.dart';
 import 'package:orbis/src/rust/error.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:path/path.dart' as p;
+
+export 'package:orbis/core/providers/browser_permissions_provider.dart'
+    show activeDirectoryPermissionsProvider, paneDirectoryPermissionsProvider;
 
 /// Drives one independent browser pane (primary or Desktop split secondary):
 /// navigation, pagination, SWR live refresh, sorting, search and mutations.
@@ -38,6 +42,15 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
     _suppressNextServerReload = true;
   }
 
+  ({SortField field, bool ascending}) _savedSortPrefs() {
+    final savedSettings = ref.read(appSettingsProvider);
+    final field = SortField.values.firstWhere(
+      (f) => f.name == savedSettings.browserSortField,
+      orElse: () => SortField.name,
+    );
+    return (field: field, ascending: savedSettings.browserSortAscending);
+  }
+
   @override
   BrowserState build() {
     ref.listen<String?>(paneServerIdProvider(paneId), _handleServerChanged);
@@ -45,23 +58,43 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       dirUpdatesStreamProvider,
       _handleDirUpdated,
     );
+    ref.listen<Map<String, int>>(
+      serverSessionEpochProvider,
+      _handleServerSessionEpochChanged,
+    );
+    ref.listen<bool>(localOpenListProvider.select((s) => s.isRunning), (
+      previous,
+      running,
+    ) {
+      if (previous == false &&
+          running &&
+          _serverId == kLocalOpenListServerId &&
+          state.errorMessage != null &&
+          !state.isLoading) {
+        unawaited(refresh());
+      }
+    });
+    final saved = _savedSortPrefs();
     if (_isPrimary) {
-      final savedSettings = ref.read(appSettingsProvider);
-      final initialSortField = SortField.values.firstWhere(
-        (f) => f.name == savedSettings.browserSortField,
-        orElse: () => SortField.name,
-      );
       Future<void>.microtask(() {
         if (ref.mounted && _loadGeneration == 0) {
           load();
         }
       });
-      return BrowserState(
-        sortField: initialSortField,
-        ascending: savedSettings.browserSortAscending,
-      );
     }
-    return const BrowserState();
+    return BrowserState(sortField: saved.field, ascending: saved.ascending);
+  }
+
+  void _handleServerSessionEpochChanged(
+    Map<String, int>? previous,
+    Map<String, int> next,
+  ) {
+    final sid = _serverId;
+    if (sid == null || sid == kLocalServerId) return;
+    if ((previous?[sid] ?? 0) == (next[sid] ?? 0) || state.isLoading) return;
+    if (state.hasLoaded || state.requires2fa || state.errorMessage != null) {
+      unawaited(retryLastFailedTarget());
+    }
   }
 
   void _handleServerChanged(String? previous, String? next) {
@@ -86,19 +119,7 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       isAndroid: ref.read(isAndroidHostProvider),
     );
     if (previous != null) {
-      state = state.copyWith(
-        path: defaultPath,
-        entries: const <FileEntry>[],
-        hasLoaded: false,
-        isLoading: true,
-        isLoadingMore: false,
-        isSearching: false,
-        searchKeyword: '',
-        clearPendingTarget: true,
-        clearError: true,
-        requiresPassword: false,
-        requires2fa: false,
-      );
+      _resetListingState(path: defaultPath, isLoading: true);
     } else if (state.hasLoaded ||
         state.isSearching ||
         state.searchKeyword.isNotEmpty ||
@@ -217,38 +238,33 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
     }
   }
 
+  void _resetListingState({String? path, required bool isLoading}) {
+    _loadedServerId = null;
+    state = state.copyWith(
+      path: path,
+      entries: const <FileEntry>[],
+      hasLoaded: false,
+      isLoading: isLoading,
+      isLoadingMore: false,
+      page: 1,
+      total: 0,
+      hasMore: false,
+      isSearching: false,
+      searchKeyword: '',
+      clearPendingTarget: true,
+      requiresPassword: false,
+      requires2fa: false,
+      clearError: true,
+    );
+  }
+
   void _prepareLoadState({
     required String target,
     required bool effectiveReplace,
     required bool isBranchA,
   }) {
     if (effectiveReplace) {
-      _loadedServerId = null;
-      state = state.copyWith(
-        path: target,
-        entries: const <FileEntry>[],
-        hasLoaded: false,
-        isLoading: true,
-        isLoadingMore: false,
-        page: 1,
-        total: 0,
-        hasMore: false,
-        isSearching: false,
-        searchKeyword: '',
-        clearPendingTarget: true,
-        requiresPassword: false,
-        requires2fa: false,
-        clearError: true,
-      );
-    } else if (isBranchA) {
-      state = state.copyWith(
-        isLoading: true,
-        isLoadingMore: false,
-        clearError: true,
-        requiresPassword: false,
-        requires2fa: false,
-        pendingTargetPath: target,
-      );
+      _resetListingState(path: target, isLoading: true);
     } else {
       state = state.copyWith(
         isLoading: true,
@@ -256,7 +272,8 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
         clearError: true,
         requiresPassword: false,
         requires2fa: false,
-        clearPendingTarget: true,
+        pendingTargetPath: isBranchA ? target : null,
+        clearPendingTarget: !isBranchA,
       );
     }
   }
@@ -300,22 +317,7 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
     final target = path ?? state.path;
     final serverId = _serverId;
     if (serverId == null) {
-      _loadedServerId = null;
-      state = state.copyWith(
-        entries: const <FileEntry>[],
-        hasLoaded: false,
-        isLoading: false,
-        isLoadingMore: false,
-        page: 1,
-        total: 0,
-        hasMore: false,
-        isSearching: false,
-        searchKeyword: '',
-        clearPendingTarget: true,
-        requiresPassword: false,
-        requires2fa: false,
-        clearError: true,
-      );
+      _resetListingState(isLoading: false);
       return false;
     }
     final sameDir =
@@ -460,14 +462,7 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
         return;
       }
-      state = state.copyWith(
-        isLoadingMore: false,
-        error: error is CoreFfiError ? error : null,
-        errorMessage: error is CoreFfiError ? error.message : error.toString(),
-        clearPendingTarget: true,
-        requiresPassword: false,
-        requires2fa: false,
-      );
+      _setErrorState(error, clearLoadingMore: true);
     }
   }
 
@@ -560,11 +555,17 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
 
   /// Restores a previously captured tab [snapshot] immediately without
   /// triggering a redundant network fetch, invalidating any in-flight load
-  /// from the previous tab.
+  /// from the previous tab while syncing with current global sort settings.
   void restoreSnapshot(BrowserState snapshot) {
-    _loadGeneration += 1;
+    final saved = _savedSortPrefs();
+    final sortChanged =
+        snapshot.sortField != saved.field ||
+        snapshot.ascending != saved.ascending;
+    final gen = ++_loadGeneration;
     _loadedServerId = _serverId;
     state = snapshot.copyWith(
+      sortField: saved.field,
+      ascending: saved.ascending,
       hasLoaded: snapshot.hasLoaded || snapshot.entries.isNotEmpty,
       isLoading: false,
       isLoadingMore: false,
@@ -573,6 +574,14 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       requiresPassword: false,
       requires2fa: false,
     );
+    if (sortChanged && snapshot.entries.length > 1) {
+      _reapplySortAsync(
+        snapshot.entries,
+        gen: gen,
+        field: saved.field,
+        ascending: saved.ascending,
+      );
+    }
   }
 
   /// Goes one level up (respecting Android local storage volume boundaries).
@@ -600,7 +609,20 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
           .read(appSettingsProvider.notifier)
           .setBrowserSort(field: field.name, ascending: ascending);
     }
-    final entriesSnapshot = state.entries;
+    _reapplySortAsync(
+      state.entries,
+      gen: gen,
+      field: field,
+      ascending: ascending,
+    );
+  }
+
+  void _reapplySortAsync(
+    List<FileEntry> entriesSnapshot, {
+    required int gen,
+    required SortField field,
+    required bool ascending,
+  }) {
     _sortedAsync(entriesSnapshot, field: field, ascending: ascending)
         .then((sorted) {
           if (!ref.mounted ||
@@ -616,6 +638,22 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
             debugPrint('DirectoryPaneNotifier.sortBy: $error');
           }
         });
+  }
+
+  void _setErrorState(
+    Object error, {
+    bool clearLoading = false,
+    bool clearLoadingMore = false,
+  }) {
+    state = state.copyWith(
+      isLoading: clearLoading ? false : state.isLoading,
+      isLoadingMore: clearLoadingMore ? false : state.isLoadingMore,
+      error: error is CoreFfiError ? error : null,
+      errorMessage: error is CoreFfiError ? error.message : error.toString(),
+      clearPendingTarget: true,
+      requiresPassword: false,
+      requires2fa: false,
+    );
   }
 
   /// Runs a server-side search under the current directory.
@@ -668,14 +706,7 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       if (!ref.mounted || gen != _loadGeneration || _serverId != serverId) {
         return;
       }
-      state = state.copyWith(
-        isLoading: false,
-        error: error is CoreFfiError ? error : null,
-        errorMessage: error is CoreFfiError ? error.message : error.toString(),
-        clearPendingTarget: true,
-        requiresPassword: false,
-        requires2fa: false,
-      );
+      _setErrorState(error, clearLoading: true);
     }
   }
 
@@ -702,13 +733,7 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
-      state = state.copyWith(
-        error: error is CoreFfiError ? error : null,
-        errorMessage: error is CoreFfiError ? error.message : error.toString(),
-        clearPendingTarget: true,
-        requiresPassword: false,
-        requires2fa: false,
-      );
+      _setErrorState(error);
       return false;
     }
   }
@@ -740,13 +765,7 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
-      state = state.copyWith(
-        error: error is CoreFfiError ? error : null,
-        errorMessage: error is CoreFfiError ? error.message : error.toString(),
-        clearPendingTarget: true,
-        requiresPassword: false,
-        requires2fa: false,
-      );
+      _setErrorState(error);
       return false;
     }
   }
@@ -777,13 +796,7 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
-      state = state.copyWith(
-        error: error is CoreFfiError ? error : null,
-        errorMessage: error is CoreFfiError ? error.message : error.toString(),
-        clearPendingTarget: true,
-        requiresPassword: false,
-        requires2fa: false,
-      );
+      _setErrorState(error);
       return false;
     }
   }
@@ -814,13 +827,7 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
-      state = state.copyWith(
-        error: error is CoreFfiError ? error : null,
-        errorMessage: error is CoreFfiError ? error.message : error.toString(),
-        clearPendingTarget: true,
-        requiresPassword: false,
-        requires2fa: false,
-      );
+      _setErrorState(error);
       return false;
     }
   }
@@ -866,8 +873,32 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
             ref.read(storageSpaceEpochProvider.notifier).bump(srcServerId);
           }
         }
-        if (srcServerId == _serverId || dstServerId == _serverId) {
-          await refresh();
+        final selfNorm = normalizeBoundaryPath(state.path);
+        final selfCi =
+            _serverId == kLocalServerId && isCaseInsensitiveLocalPlatform();
+        bool matchesSelf(String sid, String dir) {
+          if (sid != _serverId) return false;
+          final normDir = normalizeBoundaryPath(dir);
+          if (state.isSearching) {
+            return selfNorm == '/' ||
+                isSameOrInsideStrictDir(
+                  normDir,
+                  selfNorm,
+                  caseInsensitive: selfCi,
+                );
+          }
+          return selfCi
+              ? normDir.toLowerCase() == selfNorm.toLowerCase()
+              : normDir == selfNorm;
+        }
+
+        if (matchesSelf(dstServerId, dstDir) ||
+            (isMove && matchesSelf(srcServerId, srcDir))) {
+          if (state.isSearching) {
+            await search(state.searchKeyword);
+          } else {
+            await refresh();
+          }
         }
         await _refreshOppositePaneIfAffected(
           serverId: dstServerId,
@@ -883,13 +914,7 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       return tasks.length;
     } catch (error) {
       if (!ref.mounted) return -1;
-      state = state.copyWith(
-        error: error is CoreFfiError ? error : null,
-        errorMessage: error is CoreFfiError ? error.message : error.toString(),
-        clearPendingTarget: true,
-        requiresPassword: false,
-        requires2fa: false,
-      );
+      _setErrorState(error);
       return -1;
     }
   }
@@ -937,13 +962,7 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       return tasks.length;
     } catch (error) {
       if (!ref.mounted) return -1;
-      state = state.copyWith(
-        error: error is CoreFfiError ? error : null,
-        errorMessage: error is CoreFfiError ? error.message : error.toString(),
-        clearPendingTarget: true,
-        requiresPassword: false,
-        requires2fa: false,
-      );
+      _setErrorState(error);
       return -1;
     }
   }
@@ -1022,13 +1041,7 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       return true;
     } catch (error) {
       if (!ref.mounted) return false;
-      state = state.copyWith(
-        error: error is CoreFfiError ? error : null,
-        errorMessage: error is CoreFfiError ? error.message : error.toString(),
-        clearPendingTarget: true,
-        requiresPassword: false,
-        requires2fa: false,
-      );
+      _setErrorState(error);
       return false;
     }
   }
@@ -1062,7 +1075,23 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
           .load(path: clampedParent, refresh: true);
       return;
     }
-    if (otherState.isSearching) return;
+    if (otherState.isSearching) {
+      final inScope = affectedDirs.any((dir) {
+        final normDir = normalizeBoundaryPath(dir);
+        return otherNorm == '/' ||
+            isSameOrInsideStrictDir(
+              normDir,
+              otherNorm,
+              caseInsensitive: caseInsensitive,
+            );
+      });
+      if (inScope) {
+        await ref
+            .read(directoryPaneProvider(otherPane).notifier)
+            .search(otherState.searchKeyword);
+      }
+      return;
+    }
     final matches = affectedDirs.any((dir) {
       final normDir = normalizeBoundaryPath(dir);
       return caseInsensitive
@@ -1150,34 +1179,3 @@ final directoryPaneProvider =
 
 /// Primary browser state (100% source-compatible alias to `directoryPaneProvider(primary)`).
 final browserProvider = directoryPaneProvider(BrowserPaneId.primary);
-
-/// Synchronous effective permissions for the currently viewed directory of [paneId].
-final paneDirectoryPermissionsProvider =
-    Provider.family<AccountPermissions, BrowserPaneId>((ref, paneId) {
-      final serverId = ref.watch(paneServerIdProvider(paneId));
-      if (serverId == null) return defaultAccountPermissions;
-      if (serverId == kLocalServerId) {
-        final currentPath = ref.watch(
-          directoryPaneProvider(paneId).select((s) => s.path),
-        );
-        return ref
-                .watch(
-                  pathPermissionsProvider((
-                    serverId: kLocalServerId,
-                    path: currentPath,
-                  )),
-                )
-                .value ??
-            loadingReadOnlyPermissions;
-      }
-      return ref.watch(serverPermissionsProvider(serverId)).value ??
-          loadingReadOnlyPermissions;
-    });
-
-/// Synchronous effective permissions for the currently viewed directory.
-///
-/// Mirrors [activeServerPermissionsProvider] for remote sites and reflects real
-/// host filesystem writability when browsing local storage (`kLocalServerId`).
-final activeDirectoryPermissionsProvider = Provider<AccountPermissions>(
-  (ref) => ref.watch(paneDirectoryPermissionsProvider(BrowserPaneId.primary)),
-);

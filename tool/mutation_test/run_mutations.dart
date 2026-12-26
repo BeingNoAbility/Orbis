@@ -2,8 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 /// Zero-dependency sandboxed source-level mutation testing runner for Orbis's
-/// 24 highest-risk Dart security, canonical-path, undo-safety, persistence,
-/// sync, parser, error-formatting, external-launch, OS-drop & Play-gate invariants.
+/// 26 highest-risk Dart security, canonical-path, undo-safety, persistence,
+/// sync, parser, error-formatting, external-launch, OS-drop, Play-gate &
+/// cross-pane parity invariants.
 ///
 /// Guarantees:
 /// 1. Never mutates the live workspace: stages isolated temporary sandboxes
@@ -14,7 +15,7 @@ import 'dart:io';
 ///    counting any failure as a mutant kill.
 /// 4. Compilation errors and toolchain crashes are FATAL (never counted as
 ///    killed mutants).
-/// 5. Enforces 100% real kills (24/24).
+/// 5. Enforces 100% real kills (26/26).
 ///
 /// Usage:
 ///   dart run tool/mutation_test/run_mutations.dart
@@ -438,6 +439,59 @@ const List<_DartMutant> _curatedDartMutants = <_DartMutant>[
     testFiles: <String>[
       'test/contracts/inbound_share_and_update_checker_test.dart',
     ],
+  ),
+
+  // 12. Desktop Cross-Pane Parity & Overwrite-Move Relocation (2 mutants: D-MENU-01, D-UNDO-06)
+  _DartMutant(
+    id: 'D-MENU-01',
+    module: 'DesktopPaneMenuDispatcher',
+    filePath:
+        'lib/features/browser/shells/desktop/desktop_pane_menu_dispatcher.dart',
+    symbol: 'dispatchDesktopEntryMenuAction',
+    description:
+        'Drop multi-select targets to single [menu.entry] on delete dispatch',
+    target: '''
+    case DesktopEntryMenuAction.delete:
+      await DesktopPaneActionCoordinator.confirmAndDelete(
+        context,
+        ref,
+        paneId: menu.paneId,
+        entries: targets,
+        serverId: menu.serverId,
+        onDeleted: menu.onClearSelection,
+      );''',
+    replacement: '''
+    case DesktopEntryMenuAction.delete:
+      await DesktopPaneActionCoordinator.confirmAndDelete(
+        context,
+        ref,
+        paneId: menu.paneId,
+        entries: <FileEntry>[menu.entry],
+        serverId: menu.serverId,
+        onDeleted: menu.onClearSelection,
+      );''',
+    testFiles: <String>['test/contracts/desktop_pane_parity_unit_test.dart'],
+  ),
+  _DartMutant(
+    id: 'D-UNDO-06',
+    module: 'FileUndoController',
+    filePath: 'lib/features/browser/controllers/file_undo_controller.dart',
+    symbol: 'recordUndoableFileTransferWith',
+    description:
+        'Omit movedRelocations on same-site overwrite-move mutation epoch',
+    target: '''
+  if (overwrittenDstPaths.isNotEmpty) {
+    undoNotifier.invalidateDeletedPaths(
+      dstServerId,
+      overwrittenDstPaths,
+      relocatedDirs: movedRelocations,''',
+    replacement: '''
+  if (overwrittenDstPaths.isNotEmpty) {
+    undoNotifier.invalidateDeletedPaths(
+      dstServerId,
+      overwrittenDstPaths,
+      relocatedDirs: const <UndoRelocatedDir>[],''',
+    testFiles: <String>['test/contracts/desktop_pane_parity_unit_test.dart'],
   ),
 ];
 

@@ -17,8 +17,8 @@ import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_drag_drop.dart';
-import 'package:orbis/features/browser/shells/desktop/desktop_file_undo.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_pane_action_coordinator.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_pane_shortcuts.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
@@ -36,9 +36,11 @@ class DesktopShellKeyContext {
     required this.searchController,
     required this.searchFocus,
     required this.shellFocus,
+    required this.primaryScopeNode,
     required this.primaryViewportFocus,
     required this.splitScopeNode,
     required this.splitViewOpen,
+    required this.splitVisible,
     required this.narrowPrimarySearchOpen,
     required this.activeLocalFilter,
     required this.selectedPaths,
@@ -55,12 +57,7 @@ class DesktopShellKeyContext {
     required this.onOpenHub,
     required this.onClearSelection,
     required this.onSelectAll,
-    required this.onStageClipboard,
     required this.onPasteClipboard,
-    required this.onNewFolder,
-    required this.onRename,
-    required this.onDelete,
-    this.onPermanentDelete,
     required this.onOpenEntry,
   });
 
@@ -70,9 +67,11 @@ class DesktopShellKeyContext {
   final TextEditingController searchController;
   final FocusNode searchFocus;
   final FocusNode shellFocus;
+  final FocusScopeNode primaryScopeNode;
   final FocusNode primaryViewportFocus;
   final FocusScopeNode splitScopeNode;
   final bool splitViewOpen;
+  final bool splitVisible;
   final bool narrowPrimarySearchOpen;
   final String activeLocalFilter;
   final Set<String> selectedPaths;
@@ -89,17 +88,13 @@ class DesktopShellKeyContext {
   final VoidCallback onOpenHub;
   final VoidCallback onClearSelection;
   final VoidCallback onSelectAll;
-  final void Function(List<FileEntry> targets, {required bool isCut})
-  onStageClipboard;
   final VoidCallback onPasteClipboard;
-  final VoidCallback onNewFolder;
-  final ValueChanged<FileEntry> onRename;
-  final ValueChanged<List<FileEntry>> onDelete;
-  final ValueChanged<List<FileEntry>>? onPermanentDelete;
   final ValueChanged<FileEntry> onOpenEntry;
 }
 
-/// Top-level keyboard shortcut dispatcher for the Primary Desktop shell.
+/// Top-level keyboard shortcut dispatcher for the Primary Desktop shell:
+/// Layer 1 handles shell-global keys (`F6`, `Ctrl+J`, `Ctrl+\`, `Ctrl+I`) and
+/// Layer 2 delegates all pane file-manager shortcuts to [handleDesktopPaneKeyEvent].
 KeyEventResult handleDesktopShellKeyEvent(
   BuildContext context,
   KeyEvent event,
@@ -130,24 +125,10 @@ KeyEventResult handleDesktopShellKeyEvent(
   }
 
   final shortcuts = ctx.ref.read(appSettingsProvider).shortcuts;
-  final globalResult = _handleGlobalShellShortcuts(event, ctx, shortcuts);
-  if (globalResult != null) return globalResult;
-
-  if (ctx.section != DesktopContentSection.files) {
-    return KeyEventResult.ignored;
-  }
-  return _handleFileManagerShortcuts(context, event, ctx, shortcuts);
-}
-
-KeyEventResult? _handleGlobalShellShortcuts(
-  KeyDownEvent event,
-  DesktopShellKeyContext ctx,
-  Map<String, String> shortcuts,
-) {
   bool hit(String id, String fallback) =>
       ShortcutMatcher.matchesEvent(event, shortcuts[id] ?? fallback);
 
-  if (ctx.splitViewOpen && event.logicalKey == LogicalKeyboardKey.f6) {
+  if (ctx.splitVisible && event.logicalKey == LogicalKeyboardKey.f6) {
     if (ctx.splitScopeNode.hasFocus) {
       ctx.primaryViewportFocus.requestFocus();
     } else {
@@ -159,182 +140,85 @@ KeyEventResult? _handleGlobalShellShortcuts(
     ctx.onToggleTransfers();
     return KeyEventResult.handled;
   }
-  if (ctx.splitViewOpen && ctx.splitScopeNode.hasFocus) {
-    if (hit('toggleSplitView', 'Ctrl+\\')) {
-      ctx.onSetSplitViewOpen(false);
+  if (ctx.section == DesktopContentSection.files &&
+      hit('toggleSplitView', 'Ctrl+\\')) {
+    ctx.onSetSplitViewOpen(!ctx.splitViewOpen);
+    return KeyEventResult.handled;
+  }
+  if (ctx.section == DesktopContentSection.files &&
+      hit('toggleInspector', 'Ctrl+I')) {
+    ctx.onToggleInspector();
+    return KeyEventResult.handled;
+  }
+  if (ctx.splitVisible && ctx.splitScopeNode.hasFocus) {
+    return KeyEventResult.ignored;
+  }
+  if (ctx.section != DesktopContentSection.files) {
+    if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
+        HardwareKeyboard.instance.isAltPressed) {
+      ctx.onNavigateBack();
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowRight &&
+        HardwareKeyboard.instance.isAltPressed) {
+      ctx.onNavigateForward();
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
   }
-  if (event.logicalKey == LogicalKeyboardKey.escape) {
-    if (ctx.selectedPaths.isNotEmpty) {
-      ctx.onClearSelection();
-      return KeyEventResult.handled;
-    }
-    if (ctx.searchController.text.isNotEmpty ||
-        ctx.activeLocalFilter.isNotEmpty ||
-        ctx.state.isSearching) {
-      ctx.onClearFilter(reloadIfSearching: true);
-      return KeyEventResult.handled;
-    }
-  }
-  if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
-      HardwareKeyboard.instance.isAltPressed) {
-    ctx.onNavigateBack();
-    return KeyEventResult.handled;
-  }
-  if (event.logicalKey == LogicalKeyboardKey.arrowRight &&
-      HardwareKeyboard.instance.isAltPressed) {
-    ctx.onNavigateForward();
-    return KeyEventResult.handled;
-  }
-  return null;
-}
 
-KeyEventResult _handleFileManagerShortcuts(
-  BuildContext context,
-  KeyDownEvent event,
-  DesktopShellKeyContext ctx,
-  Map<String, String> shortcuts,
-) {
   final ref = ctx.ref;
   final notifier = ref.read(browserProvider.notifier);
-  bool hit(String id, String fallback) =>
-      ShortcutMatcher.matchesEvent(event, shortcuts[id] ?? fallback);
-
-  if (hit('undo', 'Ctrl+Z')) {
-    unawaited(executeDesktopUndoWithFeedback(context: context, ref: ref));
-    return KeyEventResult.handled;
-  }
-  if (hit('redo', 'Ctrl+Y') || matchesDesktopRedoAlias(event, shortcuts)) {
-    unawaited(executeDesktopRedoWithFeedback(context: context, ref: ref));
-    return KeyEventResult.handled;
-  }
-  if (hit('refresh', 'F5')) {
-    unawaited(notifier.refresh());
-    return KeyEventResult.handled;
-  }
-  if (hit('focusSearch', 'Ctrl+F')) {
-    ctx.onOpenNarrowSearch();
-    return KeyEventResult.handled;
-  }
-  if (hit('toggleInspector', 'Ctrl+I')) {
-    ctx.onToggleInspector();
-    return KeyEventResult.handled;
-  }
-  if (hit('toggleSplitView', 'Ctrl+\\')) {
-    ctx.onSetSplitViewOpen(!ctx.splitViewOpen);
-    return KeyEventResult.handled;
-  }
-  if (hit('toggleViewMode', 'Ctrl+Shift+V')) {
-    ctx.onToggleViewMode();
-    return KeyEventResult.handled;
-  }
-  if (hit('selectAll', 'Ctrl+A')) {
-    ctx.onSelectAll();
-    return KeyEventResult.handled;
-  }
-  if (hit('copy', 'Ctrl+C') && ctx.selectedPaths.isNotEmpty) {
-    ctx.onStageClipboard(ctx.selectedEntries, isCut: false);
-    return KeyEventResult.handled;
-  }
-  if (hit('cut', 'Ctrl+X') && ctx.selectedPaths.isNotEmpty) {
-    if (ref.read(activeDirectoryPermissionsProvider).canMove) {
-      ctx.onStageClipboard(ctx.selectedEntries, isCut: true);
-    }
-    return KeyEventResult.handled;
-  }
-  if (hit('paste', 'Ctrl+V')) {
-    final clip = ref.read(remoteClipboardProvider);
-    final activeId = ref.read(activeServerIdProvider);
-    final perms = ref.read(activeDirectoryPermissionsProvider);
-    if (canPasteRemoteClipboard(
-      clip: clip,
-      activeServerId: activeId,
-      activePerms: perms,
-    )) {
-      ctx.onPasteClipboard();
-    } else if (clip != null && context.mounted) {
-      final strings = ref.read(appLocalizationsProvider);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            !perms.canWrite
-                ? strings.currentFolderOrSiteIs
-                : strings.cannotPasteClipboardItemsHere,
-          ),
-        ),
-      );
-    }
-    return KeyEventResult.handled;
-  }
-  if (hit('newFolder', 'Ctrl+Shift+N')) {
-    if (ref.read(activeDirectoryPermissionsProvider).canWrite) {
-      ctx.onNewFolder();
-    }
-    return KeyEventResult.handled;
-  }
-  if (hit('rename', 'F2')) {
-    if (ctx.selectedEntries.length == 1 &&
-        ref.read(activeDirectoryPermissionsProvider).canRename) {
-      ctx.onRename(ctx.selectedEntries.first);
-    }
-    return KeyEventResult.handled;
-  }
-  if (hit('goUp', 'Backspace')) {
-    final atRoot = isAtEffectiveRootPath(
+  return handleDesktopPaneKeyEvent(
+    context,
+    event,
+    DesktopPaneKeyContext(
+      ref: ref,
+      paneId: BrowserPaneId.primary,
       serverId: ref.read(activeServerIdProvider),
-      currentPath: ctx.state.path,
-      localRoots: ref.read(localRootsProvider),
-      isAndroid: ref.read(isAndroidHostProvider),
-    );
-    if (!atRoot) {
-      unawaited(
-        notifier.goUp().then((ok) {
-          if (ok && context.mounted) {
-            ctx.onClearFilter(reloadIfSearching: false);
-          }
-        }),
-      );
-    } else {
-      ctx.onOpenHub();
-    }
-    return KeyEventResult.handled;
-  }
-  if (event.logicalKey == LogicalKeyboardKey.enter ||
-      event.logicalKey == LogicalKeyboardKey.numpadEnter) {
-    final primaryFocus = FocusManager.instance.primaryFocus;
-    if (primaryFocus == ctx.shellFocus ||
-        primaryFocus == ctx.primaryViewportFocus ||
-        primaryFocus == null) {
-      if (ctx.selectedEntries.length == 1) {
-        ctx.onOpenEntry(ctx.selectedEntries.first);
-        return KeyEventResult.handled;
-      }
-    }
-  }
-  final kb = HardwareKeyboard.instance;
-  final isShiftDelete =
-      event.logicalKey == LogicalKeyboardKey.delete &&
-      kb.isShiftPressed &&
-      !kb.isControlPressed &&
-      !kb.isMetaPressed &&
-      !kb.isAltPressed;
-  if (isShiftDelete) {
-    if (ctx.selectedEntries.isNotEmpty &&
-        ref.read(activeDirectoryPermissionsProvider).canDelete) {
-      (ctx.onPermanentDelete ?? ctx.onDelete)(ctx.selectedEntries);
-      return KeyEventResult.handled;
-    }
-  }
-  if (hit('delete', 'Delete')) {
-    if (ctx.selectedEntries.isNotEmpty &&
-        ref.read(activeDirectoryPermissionsProvider).canDelete) {
-      ctx.onDelete(ctx.selectedEntries);
-      return KeyEventResult.handled;
-    }
-  }
-  return KeyEventResult.ignored;
+      state: ctx.state,
+      perms: ref.read(activeDirectoryPermissionsProvider),
+      searchController: ctx.searchController,
+      searchFocus: ctx.searchFocus,
+      viewportFocus: ctx.primaryViewportFocus,
+      paneScopeNode: ctx.primaryScopeNode,
+      narrowSearchOpen: ctx.narrowPrimarySearchOpen,
+      localFilter: ctx.activeLocalFilter,
+      selectedPaths: ctx.selectedPaths,
+      selectedEntries: ctx.selectedEntries,
+      onClearSearchAndFilter: () => ctx.onClearFilter(reloadIfSearching: true),
+      onCloseNarrowSearch: ctx.onCloseNarrowSearch,
+      onFocusSearch: ctx.onOpenNarrowSearch,
+      onToggleViewMode: ctx.onToggleViewMode,
+      onNavigateBack: ctx.onNavigateBack,
+      onNavigateForward: ctx.onNavigateForward,
+      onGoUp: () {
+        final atRoot = isAtEffectiveRootPath(
+          serverId: ref.read(activeServerIdProvider),
+          currentPath: ctx.state.path,
+          localRoots: ref.read(localRootsProvider),
+          isAndroid: ref.read(isAndroidHostProvider),
+        );
+        if (!atRoot) {
+          unawaited(
+            notifier.goUp().then((ok) {
+              if (ok && context.mounted) {
+                ctx.onClearFilter(reloadIfSearching: false);
+              }
+            }),
+          );
+        } else {
+          ctx.onOpenHub();
+        }
+      },
+      onRefresh: () => unawaited(notifier.refresh()),
+      onClearSelection: ctx.onClearSelection,
+      onSelectAll: ctx.onSelectAll,
+      onPasteClipboard: ctx.onPasteClipboard,
+      onOpenEntry: ctx.onOpenEntry,
+      extraEnterFocusNodes: <FocusNode>[ctx.shellFocus],
+    ),
+  );
 }
 
 /// Top navigation, breadcrumb, search, and primary action toolbar for [DesktopShell].
@@ -354,6 +238,7 @@ class DesktopShellToolbar extends ConsumerWidget {
     required this.onNavigateForward,
     required this.onOpenHub,
     required this.onSearchTextChanged,
+    required this.onSubmitSearch,
     required this.onClearSearch,
     required this.onOpenNarrowSearch,
     required this.onToggleHiddenFiles,
@@ -378,6 +263,7 @@ class DesktopShellToolbar extends ConsumerWidget {
   final VoidCallback onNavigateForward;
   final VoidCallback onOpenHub;
   final ValueChanged<String> onSearchTextChanged;
+  final ValueChanged<String> onSubmitSearch;
   final void Function({required bool closeNarrow}) onClearSearch;
   final VoidCallback onOpenNarrowSearch;
   final VoidCallback onToggleHiddenFiles;
@@ -694,9 +580,8 @@ class DesktopShellToolbar extends ConsumerWidget {
                       tooltip: strings.searchEntireServerEnter,
                       iconSize: 16,
                       visualDensity: VisualDensity.compact,
-                      onPressed: () => unawaited(
-                        notifier.search(searchController.text.trim()),
-                      ),
+                      onPressed: () =>
+                          onSubmitSearch(searchController.text.trim()),
                       icon: const Icon(Icons.keyboard_return_rounded),
                     ),
                   IconButton(
@@ -713,7 +598,7 @@ class DesktopShellToolbar extends ConsumerWidget {
       onChanged: onSearchTextChanged,
       onSubmitted: (query) {
         if (supportsDeepSearch) {
-          unawaited(notifier.search(query));
+          onSubmitSearch(query);
         }
       },
     );

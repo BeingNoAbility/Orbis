@@ -511,14 +511,23 @@ void main() {
     );
 
     testWidgets(
-      'Partial batch TRASH_UNAVAILABLE -> Cancel still invalidates Undo and refreshes pane',
+      'Partial batch TRASH_UNAVAILABLE -> Cancel invalidates Undo & refreshes for already-trashed items only',
       (tester) async {
+        late FakeCoreRepository fakeRef;
         final env = await mountDesktopLocal(
           tester,
           trashHandler: (_) async {
+            // Simulate partial batch: victim.txt was moved to OS Trash before
+            // the next volume item threw TRASH_UNAVAILABLE.
+            await fakeRef.deleteItems(
+              serverId: kLocalServerId,
+              dirPath: '/home/demo',
+              names: const <String>['victim.txt'],
+            );
             throw const TrashUnavailableException('second volume unsupported');
           },
         );
+        fakeRef = env.fake;
         env.container
             .read(desktopFileUndoProvider.notifier)
             .recordRename(
@@ -542,7 +551,8 @@ void main() {
         await tester.tap(find.text('Cancel'));
         await tester.pumpAndSettle();
 
-        expect(env.fake.deleteCalls, isEmpty);
+        // Permanent delete was NOT invoked (only the simulated partial trash).
+        expect(env.fake.deleteCalls, hasLength(1));
         expect(env.container.read(desktopFileUndoProvider).undoStack, isEmpty);
         expect(env.fake.listDirectoryCalls, greaterThan(callsBefore));
       },

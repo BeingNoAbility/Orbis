@@ -3,15 +3,19 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/providers/browser_provider.dart';
+import 'package:orbis/core/providers/library_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_drag_drop.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_pane_action_coordinator.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_pane_menu_dispatcher.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
 import 'package:orbis/features/browser/widgets/breadcrumb_bar.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_menu.dart';
+import 'package:orbis/features/transfers/offline_download_dialog.dart';
 import 'package:orbis/l10n/app_localizations.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -58,6 +62,9 @@ class DesktopSplitPaneHeaderBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final hasOfflineTools =
+        supportsOfflineDownloadForServer(ref, serverId, watch: true) &&
+        secondaryPerms.canOfflineDl;
     return Container(
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -106,8 +113,14 @@ class DesktopSplitPaneHeaderBar extends ConsumerWidget {
                     tooltip: strings.more,
                     visualDensity: density,
                     iconSize: 17,
-                    onPressed: () =>
-                        unawaited(_showPaneOverflowMenu(context, btnCtx, ref)),
+                    onPressed: () => unawaited(
+                      _showPaneOverflowMenu(
+                        context,
+                        btnCtx,
+                        ref,
+                        hasOfflineTools: hasOfflineTools,
+                      ),
+                    ),
                     icon: const Icon(Icons.more_horiz_rounded),
                   ),
                 )
@@ -140,6 +153,21 @@ class DesktopSplitPaneHeaderBar extends ConsumerWidget {
                         : Icons.grid_view_outlined,
                   ),
                 ),
+                if (hasOfflineTools)
+                  IconButton(
+                    tooltip: strings.cloudOfflineDownload,
+                    visualDensity: density,
+                    iconSize: 17,
+                    onPressed: () => unawaited(
+                      showOfflineDownloadDialog(
+                        context: context,
+                        ref: ref,
+                        targetPath: state.path,
+                        serverId: serverId,
+                      ),
+                    ),
+                    icon: const Icon(Icons.cloud_download_outlined),
+                  ),
                 if (!isLocal)
                   IconButton(
                     tooltip: secondaryPerms.canWrite
@@ -174,6 +202,7 @@ class DesktopSplitPaneHeaderBar extends ConsumerWidget {
                               context,
                               ref,
                               currentDir: state.path,
+                              paneId: BrowserPaneId.secondary,
                               serverIdOverride: serverId,
                               openTransferDrawer: true,
                             ),
@@ -208,8 +237,9 @@ class DesktopSplitPaneHeaderBar extends ConsumerWidget {
   Future<void> _showPaneOverflowMenu(
     BuildContext context,
     BuildContext btnCtx,
-    WidgetRef ref,
-  ) async {
+    WidgetRef ref, {
+    required bool hasOfflineTools,
+  }) async {
     final box = btnCtx.findRenderObject() as RenderBox?;
     final anchor = box == null
         ? const Offset(900, 56)
@@ -238,6 +268,14 @@ class DesktopSplitPaneHeaderBar extends ConsumerWidget {
               : Icons.grid_view_outlined,
         ),
       ),
+      if (hasOfflineTools)
+        OrbisMenuAction(
+          OrbisMenuItem(
+            id: 'offline_dl',
+            label: strings.cloudOfflineDownload,
+            icon: Icons.cloud_download_outlined,
+          ),
+        ),
       if (!isLocal)
         OrbisMenuAction(
           OrbisMenuItem(
@@ -279,6 +317,13 @@ class DesktopSplitPaneHeaderBar extends ConsumerWidget {
         onToggleHiddenFiles();
       case 'toggle_view':
         onToggleViewMode();
+      case 'offline_dl':
+        await showOfflineDownloadDialog(
+          context: context,
+          ref: ref,
+          targetPath: state.path,
+          serverId: serverId,
+        );
       case 'upload':
         await BrowserEntryActions.promptUpload(
           context,
@@ -293,6 +338,7 @@ class DesktopSplitPaneHeaderBar extends ConsumerWidget {
           context,
           ref,
           currentDir: state.path,
+          paneId: BrowserPaneId.secondary,
           serverIdOverride: serverId,
           openTransferDrawer: true,
         );
@@ -429,6 +475,16 @@ class DesktopSplitPaneNavBar extends ConsumerWidget {
             );
           }
 
+          final pathSegments = state.path
+              .split('/')
+              .where((s) => s.isNotEmpty)
+              .toList(growable: false);
+          final canFavoriteCurrentDir =
+              !atEffectiveRoot && pathSegments.isNotEmpty;
+          final isCurrentDirStarred =
+              canFavoriteCurrentDir &&
+              ref.watch(libraryProvider).isFavorite(serverId, state.path);
+
           return Row(
             children: [
               IconButton(
@@ -463,6 +519,29 @@ class DesktopSplitPaneNavBar extends ConsumerWidget {
                   allowEdit: true,
                   onNavigate: onNavigatePath,
                   onRefresh: onRefresh,
+                  isFavorite: isCurrentDirStarred,
+                  favoriteTooltip: isCurrentDirStarred
+                      ? strings.removeFolderFromFavorites
+                      : strings.addCurrentFolderToFavorites,
+                  onToggleFavorite: canFavoriteCurrentDir
+                      ? () {
+                          final folderEntry = FileEntry(
+                            name: pathSegments.last,
+                            path: state.path,
+                            isDir: true,
+                            size: 0,
+                            modifiedAt:
+                                DateTime.now().millisecondsSinceEpoch ~/ 1000,
+                            fileType: FileType.directory,
+                          );
+                          ref
+                              .read(libraryProvider.notifier)
+                              .toggleFavorite(
+                                serverId: serverId,
+                                entry: folderEntry,
+                              );
+                        }
+                      : null,
                   crumbBuilder: (crumbCtx, targetPath, crumb) =>
                       DesktopBreadcrumbDropTarget(
                         dstServerId: serverId,
@@ -530,6 +609,108 @@ class DesktopSplitPaneNavBar extends ConsumerWidget {
         ),
         icon: const Icon(Icons.sort_rounded),
       ),
+    );
+  }
+}
+
+/// Contextual selection action bar for [DesktopSecondaryPane].
+class DesktopSplitPaneSelectionBar extends ConsumerWidget {
+  /// Creates the secondary split pane selection bar.
+  const DesktopSplitPaneSelectionBar({
+    required this.strings,
+    required this.state,
+    required this.serverId,
+    required this.isLocal,
+    required this.secondaryPerms,
+    required this.selected,
+    required this.canCopyLeft,
+    required this.canMoveLeft,
+    required this.onPromptMoveOrCopy,
+    required this.onTransferToLeft,
+    required this.onClearSelection,
+    super.key,
+  });
+
+  final AppLocalizations strings;
+  final BrowserState state;
+  final String serverId;
+  final bool isLocal;
+  final AccountPermissions secondaryPerms;
+  final List<FileEntry> selected;
+  final bool canCopyLeft;
+  final bool canMoveLeft;
+  final Future<void> Function(List<FileEntry> targets, {required bool isCopy})
+  onPromptMoveOrCopy;
+  final Future<void> Function(List<FileEntry> targets, {required bool isMove})
+  onTransferToLeft;
+  final VoidCallback onClearSelection;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return DesktopSelectionBar(
+      selected: selected,
+      isLocalOverride: isLocal,
+      canRename: secondaryPerms.canRename,
+      canMove: secondaryPerms.canMove,
+      canDelete: secondaryPerms.canDelete,
+      onCopy: () => DesktopPaneActionCoordinator.stageEntriesToClipboard(
+        context,
+        ref,
+        serverId: serverId,
+        fallbackDir: state.path,
+        targets: selected,
+        isCut: false,
+      ),
+      onCopyTo: () => unawaited(onPromptMoveOrCopy(selected, isCopy: true)),
+      onCut: () => DesktopPaneActionCoordinator.stageEntriesToClipboard(
+        context,
+        ref,
+        serverId: serverId,
+        fallbackDir: state.path,
+        targets: selected,
+        isCut: true,
+      ),
+      onMoveTo: () => unawaited(onPromptMoveOrCopy(selected, isCopy: false)),
+      onCopyToSplit: canCopyLeft
+          ? () => unawaited(onTransferToLeft(selected, isMove: false))
+          : null,
+      onMoveToSplit: canMoveLeft
+          ? () => unawaited(onTransferToLeft(selected, isMove: true))
+          : null,
+      copyToSplitLabel: strings.copyLeft,
+      moveToSplitLabel: strings.moveLeft,
+      copyToSplitIcon: Icons.arrow_back_rounded,
+      onDownload: () => unawaited(
+        BrowserEntryActions.downloadEntries(
+          context,
+          ref,
+          entries: selected,
+          paneId: BrowserPaneId.secondary,
+          serverIdOverride: serverId,
+          fallbackSrcDir: state.path,
+          openTransferDrawer: true,
+        ),
+      ),
+      onRename: (entry) => unawaited(
+        DesktopPaneActionCoordinator.promptRename(
+          context,
+          ref,
+          paneId: BrowserPaneId.secondary,
+          entry: entry,
+          serverIdOverride: serverId,
+        ),
+      ),
+      onDelete: () => unawaited(
+        DesktopPaneActionCoordinator.confirmAndDelete(
+          context,
+          ref,
+          paneId: BrowserPaneId.secondary,
+          entries: selected,
+          serverId: serverId,
+          onDeleted: onClearSelection,
+        ),
+      ),
+      onClear: onClearSelection,
     );
   }
 }

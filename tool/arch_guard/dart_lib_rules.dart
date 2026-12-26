@@ -95,6 +95,24 @@ const Set<String> _cjkExemptPaths = <String>{
   'lib/features/preview/sidecar_subtitle_matcher.dart',
 };
 
+const Set<String> _paneAgnosticSharedHelperPaths = <String>{
+  'lib/features/browser/controllers/browser_download_helper.dart',
+  'lib/features/browser/controllers/browser_transfer_actions.dart',
+  'lib/features/browser/shells/desktop/desktop_pane_action_coordinator.dart',
+  'lib/features/browser/shells/desktop/desktop_pane_menu_dispatcher.dart',
+  'lib/features/browser/shells/desktop/desktop_pane_shortcuts.dart',
+  'lib/features/browser/shells/desktop/desktop_context_menus.dart',
+};
+
+const String _desktopMenuDispatcherPath =
+    'lib/features/browser/shells/desktop/desktop_pane_menu_dispatcher.dart';
+const String _desktopContextMenusPath =
+    'lib/features/browser/shells/desktop/desktop_context_menus.dart';
+const Set<String> _directDesktopMenuCalls = <String>{
+  'showDesktopEntryContextMenu',
+  'showDesktopBlankContextMenu',
+};
+
 final RegExp _underscoreBaseClassRegex = RegExp(r'^_[A-Za-z0-9_]+Base$');
 final RegExp _hostVarRegex = RegExp(
   r'(?:host|endpoint|address|authority|uri|url|ip|server|target|rawHost|rawAddr)',
@@ -204,7 +222,10 @@ class _OrbisLibAstChecker extends RecursiveAstVisitor<void> {
            path.contains('/mobile/') ||
            path.split('/').last.startsWith('mobile_'),
        isCjkExempt =
-           path.startsWith('lib/l10n/') || _cjkExemptPaths.contains(path);
+           path.startsWith('lib/l10n/') || _cjkExemptPaths.contains(path),
+       isPaneAgnosticSharedHelper = _paneAgnosticSharedHelperPaths.contains(
+         path,
+       );
 
   final String path;
   final LineInfo lineInfo;
@@ -221,6 +242,7 @@ class _OrbisLibAstChecker extends RecursiveAstVisitor<void> {
   final bool isStrictCatchScope;
   final bool isMobileUi;
   final bool isCjkExempt;
+  final bool isPaneAgnosticSharedHelper;
 
   String? _currentClassSuper;
   final List<String> _callableStack = <String>[];
@@ -464,6 +486,22 @@ class _OrbisLibAstChecker extends RecursiveAstVisitor<void> {
   }
 
   @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    // OG-19: Pane-agnostic shared transfer/coordinator/menu/shortcut helpers
+    // must never hardcode Primary `browserProvider`; use `directoryPaneProvider(paneId)`.
+    if (isPaneAgnosticSharedHelper &&
+        node.name == 'browserProvider' &&
+        node.parent is! CommentReference) {
+      _add(
+        'OG-19',
+        node.offset,
+        'Pane-agnostic helper `$path` must not hardcode `browserProvider`; parameterize `BrowserPaneId paneId` and read `directoryPaneProvider(paneId)`.',
+      );
+    }
+    super.visitSimpleIdentifier(node);
+  }
+
+  @override
   void visitPrefixedIdentifier(PrefixedIdentifier node) {
     // OG-14: Ban Colors.<hue> outside lib/core/theme/
     if (!isTheme &&
@@ -622,6 +660,18 @@ class _OrbisLibAstChecker extends RecursiveAstVisitor<void> {
     final recv = call.receiver;
     final name = call.name;
     final args = call.args;
+
+    // OG-19: Ban direct showDesktop*ContextMenu calls outside unified dispatcher
+    // (including prefixed imports like `menus.showDesktopEntryContextMenu()`).
+    if (_directDesktopMenuCalls.contains(name) &&
+        path != _desktopMenuDispatcherPath &&
+        path != _desktopContextMenusPath) {
+      _add(
+        'OG-19',
+        node.offset,
+        'Direct call to `$name()` outside `desktop_pane_menu_dispatcher.dart` is forbidden; route all Desktop context menus through `showAndDispatchDesktop*ContextMenu`.',
+      );
+    }
 
     // OG-07: Ban raw error.toString() passed directly to SnackBar or Text in UI
     if (!isErrorFormatter &&

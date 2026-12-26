@@ -142,6 +142,97 @@ class DesktopTabController {
     }
   }
 
+  /// Drops stale cached snapshots on inactive tabs when Rust broadcasts a
+  /// background [DirUpdatedEvent] (e.g. completed upload, download, relay, or SWR).
+  void handleDirUpdated(DirUpdatedEvent event) {
+    invalidateInactiveTabsForDirUpdate(
+      tabs: _tabs,
+      activeTabIndex: _activeTabIndex,
+      event: event,
+    );
+  }
+
+  /// Drops stale cached snapshots on inactive tabs belonging to [serverId]
+  /// (e.g. site edit, 2FA unlock, or Local OpenList sidecar stop).
+  void invalidateSnapshotsForServer(String serverId) {
+    invalidateInactiveTabsForServer(
+      tabs: _tabs,
+      activeTabIndex: _activeTabIndex,
+      serverId: serverId,
+    );
+  }
+
+  /// Live-prunes deleted sites from all tab history stacks and inactive tabs,
+  /// falling back cleanly to Local Storage if the active site was deleted.
+  void handleServerListChanged(
+    WidgetRef ref,
+    List<ServerConfig> servers, {
+    List<ServerConfig>? previousServers,
+    required TextEditingController searchController,
+    required bool Function() isMounted,
+  }) {
+    final validIds = <String>{kLocalServerId, for (final s in servers) s.id};
+    final visibleRoots = ref.read(visibleLocalRootsProvider);
+    final localRoots = visibleRoots.isNotEmpty
+        ? visibleRoots.map((e) => e.root).toList(growable: false)
+        : ref.read(localRootsProvider);
+    final fallbackPath = localRoots.isNotEmpty
+        ? normalizeBoundaryPath(localRoots.first.path)
+        : '/';
+    final result = reconcileDesktopTabsForServerList(
+      tabs: _tabs,
+      activeTabIndex: _activeTabIndex,
+      validServerIds: validIds,
+      fallbackLocalPath: fallbackPath,
+    );
+    final activeSid = ref.read(activeServerIdProvider);
+    final deletedLastSite =
+        previousServers != null &&
+        previousServers.isNotEmpty &&
+        servers.isEmpty &&
+        activeSid == null &&
+        activeTab.section == DesktopContentSection.files;
+    final activeServerMissing =
+        (activeSid != null && !validIds.contains(activeSid)) || deletedLastSite;
+    if (result.activeTabReset || activeServerMissing) {
+      _navGeneration += 1;
+      _pendingHistoryNav = null;
+      searchController.clear();
+      _lastPath = fallbackPath;
+      activeTab
+        ..serverId = kLocalServerId
+        ..path = fallbackPath
+        ..snapshot = null
+        ..selectedPaths.clear()
+        ..selectionAnchorPath = null
+        ..focusedIndex = null
+        ..localFilter = ''
+        ..searchText = '';
+      if (activeTab.section == DesktopContentSection.files) {
+        activeTab.trackedNavEntry = DesktopNavEntry(
+          section: DesktopContentSection.files,
+          serverId: kLocalServerId,
+          path: fallbackPath,
+        );
+        _restoringTabServer = true;
+        try {
+          ref.read(browserProvider.notifier).suppressNextServerAutoLoad();
+          ref.read(activeServerIdProvider.notifier).select(kLocalServerId);
+        } finally {
+          _restoringTabServer = false;
+        }
+        unawaited(
+          ref
+              .read(browserProvider.notifier)
+              .navigateTo(fallbackPath, replaceCurrentListing: true),
+        );
+      }
+    }
+    if ((result.changedUiState || activeServerMissing) && isMounted()) {
+      onStateChanged();
+    }
+  }
+
   /// Resolves a valid configured server ID (or local storage fallback).
   String? resolveValidServerId(WidgetRef ref, String? candidate) {
     final servers =
@@ -441,6 +532,33 @@ class DesktopTabController {
       activeTab.focusedIndex = null;
       return;
     }
+    final visible = DesktopPaneActionCoordinator.filterVisibleEntries(
+      state: state,
+      isLocal: isLocal,
+      showHiddenFiles: showHiddenFiles,
+      localFilter: activeTab.localFilter,
+    );
+    if (activeTab.focusedIndex != null &&
+        (activeTab.focusedIndex! < 0 ||
+            activeTab.focusedIndex! >= visible.length)) {
+      activeTab.focusedIndex = visible.isEmpty ? null : visible.length - 1;
+    }
+    if (activeTab.selectedPaths.isEmpty) return;
+    final valid = visible.map((e) => e.path).toSet();
+    activeTab.selectedPaths.removeWhere((p) => !valid.contains(p));
+    if (activeTab.selectionAnchorPath != null &&
+        !valid.contains(activeTab.selectionAnchorPath)) {
+      activeTab.selectionAnchorPath = null;
+    }
+  }
+
+  /// Prunes selection and focus cursor against current visible entries after
+  /// toggling dotfiles or editing the live local filter.
+  void pruneSelectionToVisible(
+    BrowserState state, {
+    required bool isLocal,
+    required bool showHiddenFiles,
+  }) {
     final visible = DesktopPaneActionCoordinator.filterVisibleEntries(
       state: state,
       isLocal: isLocal,

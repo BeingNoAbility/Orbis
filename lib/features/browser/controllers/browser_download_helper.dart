@@ -167,6 +167,7 @@ typedef GroupTransferRunner = Future<TransferConflictOutcome> Function(
   required String dstDir,
   required bool isMove,
   bool openTransferDrawer,
+  BrowserPaneId paneId,
 });
 
 /// Host path conversion, download directory validation, and download
@@ -458,12 +459,13 @@ abstract final class BrowserDownloadHelper {
     WidgetRef ref, {
     required List<FileEntry> entries,
     required GroupTransferRunner transferGroups,
+    BrowserPaneId paneId = BrowserPaneId.primary,
     String? serverIdOverride,
     String? fallbackSrcDir,
     bool openTransferDrawer = false,
     bool? isMobileOverride,
   }) async {
-    final serverId = serverIdOverride ?? ref.read(activeServerIdProvider);
+    final serverId = serverIdOverride ?? ref.read(paneServerIdProvider(paneId));
     if (serverId == null || serverId == kLocalServerId || entries.isEmpty) {
       return;
     }
@@ -475,7 +477,8 @@ abstract final class BrowserDownloadHelper {
     final effectiveMode = settings.effectiveDownloadMode(
       isMobile: isMobilePlatform,
     );
-    final srcFallback = fallbackSrcDir ?? ref.read(browserProvider).path;
+    final srcFallback =
+        fallbackSrcDir ?? ref.read(directoryPaneProvider(paneId)).path;
 
     if (effectiveMode == DownloadDestinationMode.defaultDirectory) {
       await _downloadToDefaultDirectory(
@@ -488,6 +491,7 @@ abstract final class BrowserDownloadHelper {
         isAndroidHost: isAndroidHost,
         openTransferDrawer: openTransferDrawer,
         transferGroups: transferGroups,
+        paneId: paneId,
       );
       return;
     }
@@ -519,6 +523,7 @@ abstract final class BrowserDownloadHelper {
         targetOsDir: choice.dirPath,
         openTransferDrawer: openTransferDrawer,
         transferGroups: transferGroups,
+        paneId: paneId,
       );
       return;
     }
@@ -533,6 +538,7 @@ abstract final class BrowserDownloadHelper {
       srcFallback: srcFallback,
       openTransferDrawer: openTransferDrawer,
       transferGroups: transferGroups,
+      paneId: paneId,
     );
   }
 
@@ -546,6 +552,7 @@ abstract final class BrowserDownloadHelper {
     required bool isAndroidHost,
     required bool openTransferDrawer,
     required GroupTransferRunner transferGroups,
+    required BrowserPaneId paneId,
   }) async {
     final resolved = await resolveDownloadDirectory(
       ref,
@@ -574,6 +581,7 @@ abstract final class BrowserDownloadHelper {
       targetOsDir: resolved.dirPath,
       openTransferDrawer: openTransferDrawer,
       transferGroups: transferGroups,
+      paneId: paneId,
     );
   }
 
@@ -587,6 +595,7 @@ abstract final class BrowserDownloadHelper {
     required String srcFallback,
     required bool openTransferDrawer,
     required GroupTransferRunner transferGroups,
+    required BrowserPaneId paneId,
   }) async {
     final dirs = entries.where((e) => e.isDir).toList(growable: false);
     final files = entries.where((e) => !e.isDir).toList(growable: false);
@@ -645,6 +654,7 @@ abstract final class BrowserDownloadHelper {
       targetOsDir: dirPath,
       openTransferDrawer: openTransferDrawer,
       transferGroups: transferGroups,
+      paneId: paneId,
     );
   }
 
@@ -658,6 +668,7 @@ abstract final class BrowserDownloadHelper {
     required String targetOsDir,
     required bool openTransferDrawer,
     required GroupTransferRunner transferGroups,
+    required BrowserPaneId paneId,
   }) async {
     if (!context.mounted) return;
     final grouped = groupEntriesByParentDir(entries, fallbackDir: srcFallback);
@@ -670,6 +681,7 @@ abstract final class BrowserDownloadHelper {
       dstDir: localOsPathToVirtual(targetOsDir),
       isMove: false,
       openTransferDrawer: openTransferDrawer,
+      paneId: paneId,
     );
     if (outcome.cancelled || outcome.hasError || !context.mounted) return;
     if (outcome.executedCount == 0 && outcome.skippedCount > 0) {

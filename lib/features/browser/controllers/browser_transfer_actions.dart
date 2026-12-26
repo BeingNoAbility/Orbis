@@ -128,6 +128,7 @@ abstract final class BrowserEntryActions {
     BuildContext context,
     WidgetRef ref, {
     required List<FileEntry> entries,
+    BrowserPaneId paneId = BrowserPaneId.primary,
     String? serverIdOverride,
     String? fallbackSrcDir,
     bool openTransferDrawer = false,
@@ -137,6 +138,7 @@ abstract final class BrowserEntryActions {
     ref,
     entries: entries,
     transferGroups: transferGroupsWithConflictResolution,
+    paneId: paneId,
     serverIdOverride: serverIdOverride,
     fallbackSrcDir: fallbackSrcDir,
     openTransferDrawer: openTransferDrawer,
@@ -157,6 +159,7 @@ abstract final class BrowserEntryActions {
   promptNewFolder(
     BuildContext context,
     WidgetRef ref, {
+    BrowserPaneId paneId = BrowserPaneId.primary,
     bool checkExistenceBeforeCreate = false,
   }) async {
     final strings = ref.read(appLocalizationsProvider);
@@ -168,10 +171,11 @@ abstract final class BrowserEntryActions {
     );
     final trimmed = name?.trim() ?? '';
     if (trimmed.isEmpty || !context.mounted) return null;
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = ref.read(paneServerIdProvider(paneId));
     if (serverId == null) return null;
-    final parentDir = normalizeBoundaryPath(ref.read(browserProvider).path);
-    final browserNotifier = ref.read(browserProvider.notifier);
+    final paneProvider = directoryPaneProvider(paneId);
+    final parentDir = normalizeBoundaryPath(ref.read(paneProvider).path);
+    final paneNotifier = ref.read(paneProvider.notifier);
     final repo = ref.read(coreRepositoryProvider);
     var existedBefore = false;
     if (checkExistenceBeforeCreate && isSingleSegmentFolderName(trimmed)) {
@@ -192,7 +196,7 @@ abstract final class BrowserEntryActions {
         existedBefore = true;
       }
     }
-    final ok = await browserNotifier.createFolder(trimmed);
+    final ok = await paneNotifier.createFolder(trimmed);
     if (!ok) return null;
     return (
       serverId: serverId,
@@ -206,7 +210,12 @@ abstract final class BrowserEntryActions {
   static Future<
     ({String serverId, String parentDir, String oldName, String newName})?
   >
-  promptRename(BuildContext context, WidgetRef ref, FileEntry entry) async {
+  promptRename(
+    BuildContext context,
+    WidgetRef ref,
+    FileEntry entry, {
+    BrowserPaneId paneId = BrowserPaneId.primary,
+  }) async {
     final strings = ref.read(appLocalizationsProvider);
     final nextName = await showOrbisTextDialog(
       context: context,
@@ -219,16 +228,17 @@ abstract final class BrowserEntryActions {
     if (trimmed.isEmpty || trimmed == entry.name || !context.mounted) {
       return null;
     }
-    final serverId = ref.read(activeServerIdProvider);
+    final serverId = ref.read(paneServerIdProvider(paneId));
     if (serverId == null) return null;
-    final fallbackDir = ref.read(browserProvider).path;
+    final paneProvider = directoryPaneProvider(paneId);
+    final fallbackDir = ref.read(paneProvider).path;
     final rawParent = entry.path.isNotEmpty
         ? p.posix.dirname(entry.path)
         : fallbackDir;
     final parentDir = (rawParent.isEmpty || rawParent == '.')
         ? '/'
         : normalizeBoundaryPath(rawParent);
-    final ok = await ref.read(browserProvider.notifier).rename(entry, trimmed);
+    final ok = await ref.read(paneProvider.notifier).rename(entry, trimmed);
     if (!ok) return null;
     return (
       serverId: serverId,
@@ -250,6 +260,7 @@ abstract final class BrowserEntryActions {
     required List<String> names,
     required bool isMove,
     bool openTransferDrawer = false,
+    BrowserPaneId paneId = BrowserPaneId.primary,
   }) {
     return transferGroupsWithConflictResolution(
       context,
@@ -260,6 +271,7 @@ abstract final class BrowserEntryActions {
       dstDir: dstDir,
       isMove: isMove,
       openTransferDrawer: openTransferDrawer,
+      paneId: paneId,
     );
   }
 
@@ -275,6 +287,7 @@ abstract final class BrowserEntryActions {
     required String dstDir,
     required bool isMove,
     bool openTransferDrawer = false,
+    BrowserPaneId paneId = BrowserPaneId.primary,
   }) async {
     final nonEmptyGroups = entriesByDir.entries
         .map((e) => MapEntry(e.key, e.value.toSet().toList(growable: false)))
@@ -299,7 +312,7 @@ abstract final class BrowserEntryActions {
             Platform.isIOS ||
             (isAndroidHost && normDstDir.startsWith('/storage/')));
 
-    final browserNotifier = ref.read(browserProvider.notifier);
+    final paneNotifier = ref.read(directoryPaneProvider(paneId).notifier);
     final transferDrawerNotifier = ref.read(transferDrawerProvider.notifier);
 
     final plan = await BatchConflictResolver.resolveBatchConflicts(
@@ -336,7 +349,7 @@ abstract final class BrowserEntryActions {
     final executedGroups =
         <({String srcDir, List<ResolvedTransferItem> items})>[];
     for (final groupPlan in plan.groups) {
-      final queued = await browserNotifier.transferResolvedItemsTo(
+      final queued = await paneNotifier.transferResolvedItemsTo(
         srcServerId: srcServerId,
         srcDir: groupPlan.srcDir,
         dstServerId: dstServerId,
@@ -390,6 +403,7 @@ abstract final class BrowserEntryActions {
   static Future<bool> pasteClipboardWithConflictResolution(
     BuildContext context,
     WidgetRef ref, {
+    BrowserPaneId paneId = BrowserPaneId.primary,
     String? dstServerIdOverride,
     String? dstDirOverride,
     bool openTransferDrawer = true,
@@ -404,8 +418,10 @@ abstract final class BrowserEntryActions {
     onTransferSucceeded,
   }) async {
     final clip = ref.read(remoteClipboardProvider);
-    final dstServerId = dstServerIdOverride ?? ref.read(activeServerIdProvider);
-    final dstDir = dstDirOverride ?? ref.read(browserProvider).path;
+    final dstServerId =
+        dstServerIdOverride ?? ref.read(paneServerIdProvider(paneId));
+    final dstDir =
+        dstDirOverride ?? ref.read(directoryPaneProvider(paneId)).path;
     if (clip == null || dstServerId == null) return false;
 
     final entriesByDir = clip.entriesByDir;
@@ -434,6 +450,7 @@ abstract final class BrowserEntryActions {
       dstDir: dstDir,
       isMove: clip.isCut,
       openTransferDrawer: openTransferDrawer,
+      paneId: paneId,
     );
     if (outcome.cancelled) {
       return false;
@@ -498,6 +515,7 @@ abstract final class BrowserEntryActions {
     WidgetRef ref, {
     required List<FileEntry> targets,
     required bool isCopy,
+    BrowserPaneId paneId = BrowserPaneId.primary,
     String? srcServerIdOverride,
     String? srcDirOverride,
     bool openTransferDrawer = false,
@@ -513,10 +531,12 @@ abstract final class BrowserEntryActions {
     })?
     onTransferSucceeded,
   }) async {
-    final srcServerId = srcServerIdOverride ?? ref.read(activeServerIdProvider);
+    final srcServerId =
+        srcServerIdOverride ?? ref.read(paneServerIdProvider(paneId));
     if (srcServerId == null || targets.isEmpty) return;
     final strings = ref.read(appLocalizationsProvider);
-    final currentPath = srcDirOverride ?? ref.read(browserProvider).path;
+    final currentPath =
+        srcDirOverride ?? ref.read(directoryPaneProvider(paneId)).path;
     final choice = await showOrbisDestinationPickerDialog(
       context: context,
       ref: ref,
@@ -545,6 +565,7 @@ abstract final class BrowserEntryActions {
       dstDir: choice.dirPath,
       isMove: !isCopy,
       openTransferDrawer: openTransferDrawer,
+      paneId: paneId,
     );
     if (outcome.cancelled) {
       return;
@@ -722,10 +743,11 @@ abstract final class BrowserEntryActions {
     BuildContext context,
     WidgetRef ref, {
     required String currentDir,
+    BrowserPaneId paneId = BrowserPaneId.primary,
     String? serverIdOverride,
     bool openTransferDrawer = false,
   }) async {
-    final serverId = serverIdOverride ?? ref.read(activeServerIdProvider);
+    final serverId = serverIdOverride ?? ref.read(paneServerIdProvider(paneId));
     if (serverId == null || serverId == kLocalServerId) return;
     final strings = ref.read(appLocalizationsProvider);
     final picked = await NativeFileBridge.pickDirectoryPath(
@@ -747,6 +769,7 @@ abstract final class BrowserEntryActions {
       names: <String>[folderName],
       isMove: false,
       openTransferDrawer: openTransferDrawer,
+      paneId: paneId,
     );
     if (!context.mounted || outcome.cancelled || outcome.hasError) return;
     if (outcome.executedCount == 0 && outcome.skippedCount > 0) {
@@ -788,6 +811,7 @@ abstract final class BrowserEntryActions {
     BuildContext context,
     WidgetRef ref,
     FileEntry entry, {
+    BrowserPaneId paneId = BrowserPaneId.primary,
     String? serverIdOverride,
     void Function(FileEntry entry)? onOpenEntry,
     VoidCallback? beforeEnterDir,
@@ -796,11 +820,14 @@ abstract final class BrowserEntryActions {
     if (entry.isDir) {
       final onEntered = onEnteredDir ?? beforeEnterDir;
       unawaited(
-        ref.read(browserProvider.notifier).enterDirectory(entry).then((ok) {
-          if (ok && context.mounted) {
-            onEntered?.call();
-          }
-        }),
+        ref
+            .read(directoryPaneProvider(paneId).notifier)
+            .enterDirectory(entry)
+            .then((ok) {
+              if (ok && context.mounted) {
+                onEntered?.call();
+              }
+            }),
       );
       return;
     }
@@ -898,12 +925,29 @@ abstract final class BrowserEntryActions {
       _twoFactorDialogOpen = false;
     }
     if (!context.mounted) return;
-    final paneProvider = directoryPaneProvider(paneId);
     if (verified) {
-      await ref.read(paneProvider.notifier).retryLastFailedTarget();
-    } else if (dismissOnCancel &&
-        ref.read(paneProvider).pendingTargetPath != null) {
-      ref.read(paneProvider.notifier).dismissError();
+      for (final id in BrowserPaneId.values) {
+        final shouldRetry =
+            id == paneId ||
+            (ref.read(paneServerIdProvider(id)) == serverId &&
+                ref.read(directoryPaneProvider(id)).requires2fa);
+        if (shouldRetry) {
+          await ref
+              .read(directoryPaneProvider(id).notifier)
+              .retryLastFailedTarget();
+        }
+      }
+    } else if (dismissOnCancel) {
+      for (final id in BrowserPaneId.values) {
+        final isAffected =
+            id == paneId ||
+            (ref.read(paneServerIdProvider(id)) == serverId &&
+                ref.read(directoryPaneProvider(id)).requires2fa);
+        if (isAffected &&
+            ref.read(directoryPaneProvider(id)).pendingTargetPath != null) {
+          ref.read(directoryPaneProvider(id).notifier).dismissError();
+        }
+      }
     }
   }
 }

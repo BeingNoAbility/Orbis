@@ -17,7 +17,7 @@ dart run tool/arch_guard/check_architecture.dart
 flutter build linux --debug
 ORBIS_RUST_LIB_PATH=build/linux/x64/debug/bundle/lib/librust_lib_orbis.so flutter test
 
-## Curated Mutation Suites (45/45 real kills)
+## Curated Mutation Suites (47/47 real kills)
 python3 tool/mutation_test/run_rust_mutations.py
 dart run tool/mutation_test/run_mutations.dart --jobs=4
 
