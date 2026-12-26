@@ -198,3 +198,35 @@ String joinBreadcrumbTarget(String rootPath, List<String> relativeSegments) {
   final suffix = relativeSegments.join('/');
   return normRoot == '/' ? '/$suffix' : '$normRoot/$suffix';
 }
+
+/// If [currentPath] equals or resides inside any directory in [removedDirs]
+/// (strictly excluding `'/'`), returns the safe parent directory clamped to
+/// the effective root for [serverId]; otherwise returns `null`.
+String? resolveClampedParentIfInsideRemovedDirs({
+  required String serverId,
+  required String currentPath,
+  required Iterable<String> removedDirs,
+  required List<LocalRootEntry> localRoots,
+  required bool isAndroid,
+  required bool caseInsensitive,
+}) {
+  if (removedDirs.isEmpty) return null;
+  final matchingRemoved = findShallowestRemovedDir(
+    currentPath,
+    removedDirs,
+    caseInsensitive: caseInsensitive,
+  );
+  if (matchingRemoved == null) return null;
+  return resolveSafeParentPath(
+        serverId: serverId,
+        currentPath: matchingRemoved,
+        localRoots: localRoots,
+        isAndroid: isAndroid,
+      ) ??
+      resolveEffectiveRootPath(
+        serverId: serverId,
+        currentPath: matchingRemoved,
+        localRoots: localRoots,
+        isAndroid: isAndroid,
+      );
+}

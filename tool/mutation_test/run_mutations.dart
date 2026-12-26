@@ -111,8 +111,8 @@ const List<_DartMutant> _curatedDartMutants = <_DartMutant>[
   ),
   _DartMutant(
     id: 'D-UNDO-03',
-    module: 'FileUndoModels',
-    filePath: 'lib/features/browser/controllers/file_undo_models.dart',
+    module: 'PathNormalizer',
+    filePath: 'lib/core/platform/path_normalizer.dart',
     symbol: 'isSameOrInsideStrictDir',
     description:
         'Drop root-exclusion and segment-boundary guard in strict dir check',

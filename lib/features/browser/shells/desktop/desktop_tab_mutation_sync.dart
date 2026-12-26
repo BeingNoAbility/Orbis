@@ -149,21 +149,11 @@ String? _matchingRemovedFor(
   String path,
   Set<String> removedDirs,
   bool caseInsensitive,
-) {
-  String? shallowest;
-  for (final removed in removedDirs) {
-    if (isSameOrInsideStrictDir(
-      path,
-      removed,
-      caseInsensitive: caseInsensitive,
-    )) {
-      if (shallowest == null || removed.length < shallowest.length) {
-        shallowest = removed;
-      }
-    }
-  }
-  return shallowest;
-}
+) => findShallowestRemovedDir(
+  path,
+  removedDirs,
+  caseInsensitive: caseInsensitive,
+);
 
 bool _sameNavEntryWithCase(
   DesktopNavEntry a,
@@ -257,7 +247,18 @@ bool _rewriteNavStack(
 }) {
   var changed = false;
   String? activeTabSyncTarget;
-  final tracked = tab.trackedNavEntry;
+  var tracked = tab.trackedNavEntry;
+  if (tracked == null &&
+      isActiveTab &&
+      tab.section == DesktopContentSection.files &&
+      tab.serverId == serverId) {
+    tracked = DesktopNavEntry(
+      section: DesktopContentSection.files,
+      serverId: serverId,
+      path: normalizeBoundaryPath(tab.path),
+    );
+    tab.trackedNavEntry = tracked;
+  }
   if (tracked == null ||
       tracked.section != DesktopContentSection.files ||
       tracked.serverId != serverId) {
@@ -381,4 +382,262 @@ bool _syncInactiveTabForMutation(
     tab.snapshot = null;
   }
   return false;
+}
+
+/// Location snapshot stored in `DesktopSecondaryPane`'s navigation stacks.
+typedef SecondaryPaneLocation = ({String serverId, String path});
+
+bool _sameSecondaryLocationWithCase(
+  SecondaryPaneLocation a,
+  SecondaryPaneLocation b, {
+  required String serverId,
+  required bool caseInsensitive,
+}) {
+  if (a.serverId != b.serverId) return false;
+  final normA = normalizeBoundaryPath(a.path);
+  final normB = normalizeBoundaryPath(b.path);
+  if (caseInsensitive && a.serverId == serverId) {
+    return normA.toLowerCase() == normB.toLowerCase();
+  }
+  return normA == normB;
+}
+
+bool _rewriteSecondaryNavStack(
+  List<SecondaryPaneLocation> stack, {
+  required String serverId,
+  required Set<String> removedDirs,
+  required List<UndoRelocatedDir> relocatedDirs,
+  required bool caseInsensitive,
+}) {
+  if (stack.isEmpty || (removedDirs.isEmpty && relocatedDirs.isEmpty)) {
+    return false;
+  }
+  final next = <SecondaryPaneLocation>[];
+  var mutated = false;
+  for (final entry in stack) {
+    if (entry.serverId != serverId) {
+      if (next.isEmpty ||
+          !_sameSecondaryLocationWithCase(
+            next.last,
+            entry,
+            serverId: serverId,
+            caseInsensitive: caseInsensitive,
+          )) {
+        next.add(entry);
+      } else {
+        mutated = true;
+      }
+      continue;
+    }
+    if (_matchingRemovedFor(entry.path, removedDirs, caseInsensitive) != null) {
+      mutated = true;
+      continue;
+    }
+    final relocated = resolveRelocatedPath(
+      entry.path,
+      relocatedDirs,
+      caseInsensitive: caseInsensitive,
+    );
+    final updated = relocated != null
+        ? (serverId: entry.serverId, path: relocated)
+        : entry;
+    if (relocated != null) mutated = true;
+    if (next.isEmpty ||
+        !_sameSecondaryLocationWithCase(
+          next.last,
+          updated,
+          serverId: serverId,
+          caseInsensitive: caseInsensitive,
+        )) {
+      next.add(updated);
+    } else {
+      mutated = true;
+    }
+  }
+  if (!mutated) return false;
+  stack
+    ..clear()
+    ..addAll(next);
+  return true;
+}
+
+/// Pure reconciliation of `DesktopSecondaryPane` navigation stacks and tracked
+/// active location against [removedDirs] and [relocatedDirs] on [mutationServerId].
+({
+  bool changedUiState,
+  SecondaryPaneLocation? updatedTrackedLocation,
+  String? targetPath,
+})
+reconcileSecondaryPaneState({
+  required String currentServerId,
+  required String livePanePath,
+  required SecondaryPaneLocation? trackedLocation,
+  required List<SecondaryPaneLocation> backStack,
+  required List<SecondaryPaneLocation> forwardStack,
+  required String mutationServerId,
+  required Set<String> removedDirs,
+  required List<UndoRelocatedDir> relocatedDirs,
+  required List<LocalRootEntry> localRoots,
+  required bool isAndroid,
+  required bool caseInsensitive,
+}) {
+  if (removedDirs.isEmpty && relocatedDirs.isEmpty) {
+    return (
+      changedUiState: false,
+      updatedTrackedLocation: trackedLocation,
+      targetPath: null,
+    );
+  }
+  var changed = false;
+  if (_rewriteSecondaryNavStack(
+    backStack,
+    serverId: mutationServerId,
+    removedDirs: removedDirs,
+    relocatedDirs: relocatedDirs,
+    caseInsensitive: caseInsensitive,
+  )) {
+    changed = true;
+  }
+  if (_rewriteSecondaryNavStack(
+    forwardStack,
+    serverId: mutationServerId,
+    removedDirs: removedDirs,
+    relocatedDirs: relocatedDirs,
+    caseInsensitive: caseInsensitive,
+  )) {
+    changed = true;
+  }
+
+  var updatedTracked = trackedLocation;
+  String? targetPath;
+  if (currentServerId == mutationServerId) {
+    final normLive = normalizeBoundaryPath(livePanePath);
+    final trackedOnServer =
+        trackedLocation != null && trackedLocation.serverId == mutationServerId
+        ? normalizeBoundaryPath(trackedLocation.path)
+        : null;
+    String? resolveTarget(String candidate) {
+      final removed = _matchingRemovedFor(
+        candidate,
+        removedDirs,
+        caseInsensitive,
+      );
+      if (removed != null) {
+        return FileUndoNotifier.clampParentForRemovedDir(
+          serverId: mutationServerId,
+          removedDir: removed,
+          localRoots: localRoots,
+          isAndroid: isAndroid,
+        );
+      }
+      return resolveRelocatedPath(
+        candidate,
+        relocatedDirs,
+        caseInsensitive: caseInsensitive,
+      );
+    }
+
+    final resolved =
+        (trackedOnServer != null ? resolveTarget(trackedOnServer) : null) ??
+        resolveTarget(normLive);
+    if (resolved != null) {
+      targetPath = resolved;
+      updatedTracked = (serverId: mutationServerId, path: resolved);
+      changed = true;
+    } else {
+      updatedTracked ??= (serverId: mutationServerId, path: normLive);
+    }
+  }
+
+  if (updatedTracked != null) {
+    while (backStack.isNotEmpty &&
+        _sameSecondaryLocationWithCase(
+          backStack.last,
+          updatedTracked,
+          serverId: mutationServerId,
+          caseInsensitive: caseInsensitive,
+        )) {
+      backStack.removeLast();
+      changed = true;
+    }
+    while (forwardStack.isNotEmpty &&
+        _sameSecondaryLocationWithCase(
+          forwardStack.last,
+          updatedTracked,
+          serverId: mutationServerId,
+          caseInsensitive: caseInsensitive,
+        )) {
+      forwardStack.removeLast();
+      changed = true;
+    }
+  }
+
+  return (
+    changedUiState: changed,
+    updatedTrackedLocation: updatedTracked,
+    targetPath: targetPath,
+  );
+}
+
+/// Reconciles `DesktopSecondaryPane` stacks & active path against a
+/// [DesktopFileUndoState] mutation epoch and schedules a microtask reload when
+/// the secondary pane's live path still points inside a removed/relocated dir.
+({
+  bool changedUiState,
+  SecondaryPaneLocation? updatedTrackedLocation,
+  String? targetPath,
+})
+reconcileSecondaryPaneMutations(
+  WidgetRef ref, {
+  required String currentServerId,
+  required SecondaryPaneLocation? trackedLocation,
+  required List<SecondaryPaneLocation> backStack,
+  required List<SecondaryPaneLocation> forwardStack,
+  required String mutationServerId,
+  required Set<String> removedDirs,
+  required List<UndoRelocatedDir> relocatedDirs,
+  required bool Function() isMounted,
+}) {
+  final caseInsensitive = FileUndoNotifier.isCaseInsensitiveLocalForServer(
+    mutationServerId,
+  );
+  final secondaryProvider = directoryPaneProvider(BrowserPaneId.secondary);
+  final result = reconcileSecondaryPaneState(
+    currentServerId: currentServerId,
+    livePanePath: ref.read(secondaryProvider).path,
+    trackedLocation: trackedLocation,
+    backStack: backStack,
+    forwardStack: forwardStack,
+    mutationServerId: mutationServerId,
+    removedDirs: removedDirs,
+    relocatedDirs: relocatedDirs,
+    localRoots: ref.read(localRootsProvider),
+    isAndroid: ref.read(isAndroidHostProvider),
+    caseInsensitive: caseInsensitive,
+  );
+  final target = result.targetPath;
+  if (target != null && currentServerId == mutationServerId) {
+    Future<void>.microtask(() {
+      if (!isMounted()) return;
+      final liveSid = ref.read(secondaryPaneServerIdProvider) ?? kLocalServerId;
+      if (liveSid != mutationServerId) return;
+      final livePath = normalizeBoundaryPath(ref.read(secondaryProvider).path);
+      final stillAffected =
+          _matchingRemovedFor(livePath, removedDirs, caseInsensitive) != null ||
+          resolveRelocatedPath(
+                livePath,
+                relocatedDirs,
+                caseInsensitive: caseInsensitive,
+              ) !=
+              null;
+      if (stillAffected && livePath != target) {
+        unawaited(
+          ref
+              .read(secondaryProvider.notifier)
+              .load(path: target, refresh: true),
+        );
+      }
+    });
+  }
+  return result;
 }

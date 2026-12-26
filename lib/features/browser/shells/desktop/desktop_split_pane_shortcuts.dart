@@ -410,6 +410,46 @@ Future<void> showSecondaryEntryContextMenuAndHandle({
   }
 }
 
+/// Computes whether Secondary Split View entries can be copied or moved into
+/// the Primary pane's current location.
+({bool canCopyLeft, bool canMoveLeft}) resolveSecondaryLeftTransferCapabilities(
+  WidgetRef ref, {
+  required String? primaryServerId,
+  required String primaryPath,
+  required String serverId,
+  required AccountPermissions secondaryPerms,
+}) {
+  if (primaryServerId == null) {
+    return (canCopyLeft: false, canMoveLeft: false);
+  }
+  final primaryPerms =
+      ref
+          .watch(
+            pathPermissionsProvider((
+              serverId: primaryServerId,
+              path: primaryPath,
+            )),
+          )
+          .value ??
+      loadingReadOnlyPermissions;
+  return (
+    canCopyLeft: canAcceptTransferInto(
+      srcServerId: serverId,
+      dstServerId: primaryServerId,
+      isMove: false,
+      dstPerms: primaryPerms,
+    ),
+    canMoveLeft:
+        secondaryPerms.canMove &&
+        canAcceptTransferInto(
+          srcServerId: serverId,
+          dstServerId: primaryServerId,
+          isMove: true,
+          dstPerms: primaryPerms,
+        ),
+  );
+}
+
 /// Displays the Secondary Split View blank-area context menu and executes it.
 Future<void> showSecondaryBlankContextMenuAndHandle({
   required BuildContext context,

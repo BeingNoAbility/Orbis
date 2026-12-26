@@ -7,6 +7,9 @@ import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/l10n/app_localizations.dart';
 import 'package:path/path.dart' as p;
 
+export 'package:orbis/core/platform/path_normalizer.dart'
+    show isSameOrInsideStrictDir;
+
 /// Maximum number of reversible file actions retained per session.
 const int kMaxUndoHistory = 20;
 
@@ -58,30 +61,6 @@ String undoParentDirOf(String path) {
   return (parent.isEmpty || parent == '.')
       ? '/'
       : normalizeBoundaryPath(parent);
-}
-
-/// True when [path] equals [targetDir] or resides inside [targetDir] on a
-/// path-segment boundary. Strictly returns `false` when [targetDir] is `'/'`
-/// so root-level mutations never treat the entire filesystem as removed or
-/// relocated.
-bool isSameOrInsideStrictDir(
-  String path,
-  String targetDir, {
-  required bool caseInsensitive,
-}) {
-  final normPath = normalizeBoundaryPath(path);
-  final normTarget = normalizeBoundaryPath(targetDir);
-  if (normTarget == '/') return false;
-  final pathSegs = normPath.split('/').where((s) => s.isNotEmpty).toList();
-  final targetSegs = normTarget.split('/').where((s) => s.isNotEmpty).toList();
-  if (targetSegs.isEmpty || pathSegs.length < targetSegs.length) return false;
-  for (var i = 0; i < targetSegs.length; i += 1) {
-    final matches = caseInsensitive
-        ? pathSegs[i].toLowerCase() == targetSegs[i].toLowerCase()
-        : pathSegs[i] == targetSegs[i];
-    if (!matches) return false;
-  }
-  return true;
 }
 
 /// Rewrites [path] if it equals or sits inside [oldDir] (strictly excluding `'/'`)

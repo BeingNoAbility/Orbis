@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -32,19 +31,20 @@ class FileUndoNotifier extends Notifier<FileUndoState> {
   /// Optional test hook overriding Windows/macOS/iOS/Android local
   /// case-insensitivity detection.
   @visibleForTesting
-  static bool? caseInsensitiveLocalOverride;
+  static bool? get caseInsensitiveLocalOverride =>
+      caseInsensitiveLocalPathOverride;
+
+  /// Sets [caseInsensitiveLocalPathOverride] for headless tests.
+  @visibleForTesting
+  static set caseInsensitiveLocalOverride(bool? value) {
+    caseInsensitiveLocalPathOverride = value;
+  }
 
   /// True when [serverId] is local storage on an OS whose user-facing volumes
   /// are case-insensitive (Windows NTFS, macOS/iOS APFS, Android `/storage/`).
   static bool isCaseInsensitiveLocalForServer(String serverId) {
     if (serverId != kLocalServerId) return false;
-    final override = caseInsensitiveLocalOverride;
-    if (override != null) return override;
-    return !kIsWeb &&
-        (Platform.isWindows ||
-            Platform.isMacOS ||
-            Platform.isIOS ||
-            Platform.isAndroid);
+    return isCaseInsensitiveLocalPlatform();
   }
 
   /// Resolves the safe parent directory to navigate to when [removedDir] is

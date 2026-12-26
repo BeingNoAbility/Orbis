@@ -15,11 +15,13 @@ import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/controllers/browser_entry_actions.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_chrome_widgets.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_drag_drop.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_file_undo.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_file_viewport.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_pane_action_coordinator.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_split_pane_shortcuts.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_split_pane_toolbar.dart';
 import 'package:orbis/features/browser/shells/desktop/desktop_tab_model.dart';
+import 'package:orbis/features/browser/shells/desktop/desktop_tab_mutation_sync.dart';
 import 'package:orbis/l10n/app_localizations.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -317,13 +319,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       if (_backStack.length > 64) _backStack.removeAt(0);
       _forwardStack.clear();
     }
-    setState(() {
-      _localFilter = '';
-      _searchCtrl.clear();
-      _selectedPaths.clear();
-      _selectionAnchorPath = null;
-      _focusedIndex = null;
-    });
+    setState(_clearFilterAndSelection);
     _lastTrackedLocation = targetLoc;
     widget.onLocationChanged(serverId, normTargetPath);
     unawaited(
@@ -548,6 +544,43 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
         : null,
   );
 
+  void _clearFilterAndSelection() {
+    _localFilter = '';
+    _searchCtrl.clear();
+    _selectedPaths.clear();
+    _selectionAnchorPath = null;
+    _focusedIndex = null;
+  }
+
+  void _reconcileUndoMutation(DesktopFileUndoState next) {
+    final sid = next.lastMutationServerId;
+    if (sid == null ||
+        (next.lastRemovedDirs.isEmpty && next.lastRelocatedDirs.isEmpty)) {
+      return;
+    }
+    final res = reconcileSecondaryPaneMutations(
+      ref,
+      currentServerId: _serverId,
+      trackedLocation: _lastTrackedLocation,
+      backStack: _backStack,
+      forwardStack: _forwardStack,
+      mutationServerId: sid,
+      removedDirs: next.lastRemovedDirs,
+      relocatedDirs: next.lastRelocatedDirs,
+      isMounted: () => mounted,
+    );
+    if (res.updatedTrackedLocation != null) {
+      _lastTrackedLocation = res.updatedTrackedLocation;
+    }
+    if (res.targetPath != null) {
+      _navGeneration += 1;
+      _pendingHistoryNav = null;
+      _clearFilterAndSelection();
+      widget.onLocationChanged(sid, res.targetPath!);
+    }
+    if (res.changedUiState && mounted) setState(() {});
+  }
+
   void _registerListeners() {
     ref.listen<BrowserState>(_secondaryPaneProvider, (prev, next) {
       final sid = _serverId;
@@ -586,11 +619,7 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
             _forwardStack.clear();
           }
           _lastTrackedLocation = nextLoc;
-          _localFilter = '';
-          _searchCtrl.clear();
-          _selectedPaths.clear();
-          _selectionAnchorPath = null;
-          _focusedIndex = null;
+          _clearFilterAndSelection();
           widget.onLocationChanged(sid, normNext);
         }
       } else {
@@ -626,6 +655,11 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
             ? localRoots.first.path
             : '/';
         _navigateToLocation(kLocalServerId, fallbackPath, recordHistory: false);
+      }
+    });
+    ref.listen<DesktopFileUndoState>(desktopFileUndoProvider, (prev, next) {
+      if (prev?.lastMutationEpoch != next.lastMutationEpoch) {
+        _reconcileUndoMutation(next);
       }
     });
   }
@@ -753,7 +787,13 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
       localRoots: roots,
       isAndroid: isAndroidHost,
     );
-    final (:canCopyLeft, :canMoveLeft) = _resolveLeftTransferCapabilities(
+    final (
+      :canCopyLeft,
+      :canMoveLeft,
+    ) = resolveSecondaryLeftTransferCapabilities(
+      ref,
+      primaryServerId: widget.primaryServerId,
+      primaryPath: widget.primaryPath,
       serverId: serverId,
       secondaryPerms: secondaryPerms,
     );
@@ -847,42 +887,6 @@ class _DesktopSecondaryPaneState extends ConsumerState<DesktopSecondaryPane> {
           strings: strings,
         ),
       ],
-    );
-  }
-
-  ({bool canCopyLeft, bool canMoveLeft}) _resolveLeftTransferCapabilities({
-    required String serverId,
-    required AccountPermissions secondaryPerms,
-  }) {
-    final primaryId = widget.primaryServerId;
-    if (primaryId == null) {
-      return (canCopyLeft: false, canMoveLeft: false);
-    }
-    final primaryPerms =
-        ref
-            .watch(
-              pathPermissionsProvider((
-                serverId: primaryId,
-                path: widget.primaryPath,
-              )),
-            )
-            .value ??
-        loadingReadOnlyPermissions;
-    return (
-      canCopyLeft: canAcceptTransferInto(
-        srcServerId: serverId,
-        dstServerId: primaryId,
-        isMove: false,
-        dstPerms: primaryPerms,
-      ),
-      canMoveLeft:
-          secondaryPerms.canMove &&
-          canAcceptTransferInto(
-            srcServerId: serverId,
-            dstServerId: primaryId,
-            isMove: true,
-            dstPerms: primaryPerms,
-          ),
     );
   }
 

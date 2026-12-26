@@ -532,19 +532,11 @@ abstract final class DesktopPaneActionCoordinator {
     await primaryNotifier.refresh();
     if (otherPaneServerId != kLocalServerId) return;
     final normOtherPath = normalizeBoundaryPath(otherPanePath);
-    String? matchingRemoved;
-    for (final removed in removedDirs) {
-      if (isSameOrInsideStrictDir(
-        normOtherPath,
-        removed,
-        caseInsensitive: caseInsensitive,
-      )) {
-        if (matchingRemoved == null ||
-            removed.length < matchingRemoved.length) {
-          matchingRemoved = removed;
-        }
-      }
-    }
+    final matchingRemoved = findShallowestRemovedDir(
+      normOtherPath,
+      removedDirs,
+      caseInsensitive: caseInsensitive,
+    );
     if (matchingRemoved != null) {
       final parent = FileUndoNotifier.clampParentForRemovedDir(
         serverId: kLocalServerId,

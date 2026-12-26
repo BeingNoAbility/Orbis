@@ -999,6 +999,11 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
           : rawParent;
       grouped.putIfAbsent(parentDir, () => <String>[]).add(entry.name);
     }
+    final removedDirs = entries
+        .where((e) => e.isDir)
+        .map((e) => normalizeBoundaryPath(e.path))
+        .where((path) => path != '/')
+        .toSet();
     try {
       for (final group in grouped.entries) {
         await repository.deleteItems(
@@ -1012,6 +1017,7 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
       await _refreshOppositePaneIfAffected(
         serverId: serverId,
         affectedDirs: grouped.keys,
+        removedDirs: removedDirs,
       );
       return true;
     } catch (error) {
@@ -1030,6 +1036,7 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
   Future<void> _refreshOppositePaneIfAffected({
     required String serverId,
     required Iterable<String> affectedDirs,
+    Set<String> removedDirs = const <String>{},
   }) async {
     if (!ref.mounted) return;
     final otherPane = _isPrimary
@@ -1038,11 +1045,30 @@ class DirectoryPaneNotifier extends Notifier<BrowserState> {
     final otherServerId = ref.read(paneServerIdProvider(otherPane));
     if (otherServerId == null || otherServerId != serverId) return;
     final otherState = ref.read(directoryPaneProvider(otherPane));
-    if (otherState.isSearching) return;
     final otherNorm = normalizeBoundaryPath(otherState.path);
-    final matches = affectedDirs.any(
-      (dir) => normalizeBoundaryPath(dir) == otherNorm,
+    final caseInsensitive =
+        serverId == kLocalServerId && isCaseInsensitiveLocalPlatform();
+    final clampedParent = resolveClampedParentIfInsideRemovedDirs(
+      serverId: serverId,
+      currentPath: otherNorm,
+      removedDirs: removedDirs,
+      localRoots: ref.read(localRootsProvider),
+      isAndroid: ref.read(isAndroidHostProvider),
+      caseInsensitive: caseInsensitive,
     );
+    if (clampedParent != null) {
+      await ref
+          .read(directoryPaneProvider(otherPane).notifier)
+          .load(path: clampedParent, refresh: true);
+      return;
+    }
+    if (otherState.isSearching) return;
+    final matches = affectedDirs.any((dir) {
+      final normDir = normalizeBoundaryPath(dir);
+      return caseInsensitive
+          ? normDir.toLowerCase() == otherNorm.toLowerCase()
+          : normDir == otherNorm;
+    });
     if (matches) {
       await ref.read(directoryPaneProvider(otherPane).notifier).refresh();
     }

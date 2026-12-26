@@ -227,10 +227,85 @@ String normalizeBoundaryPath(String raw) {
   return normalizeLocalVirtualPath(safeRaw, isAndroid: true);
 }
 
+/// Optional test hook overriding Windows/macOS/iOS/Android local
+/// case-insensitivity detection across core notifiers and undo controllers.
+bool? caseInsensitiveLocalPathOverride;
+
+/// True when the host OS uses case-insensitive local storage volumes
+/// (Windows NTFS, macOS/iOS APFS, Android `/storage/`).
+bool isCaseInsensitiveLocalPlatform() {
+  final override = caseInsensitiveLocalPathOverride;
+  if (override != null) return override;
+  return !kIsWeb &&
+      (Platform.isWindows ||
+          Platform.isMacOS ||
+          Platform.isIOS ||
+          Platform.isAndroid);
+}
+
 /// True when [path] equals [root] or sits inside [root] on a path-segment boundary.
 bool isPathWithinBoundary(String path, String root) {
   final normPath = normalizeBoundaryPath(path);
   final normRoot = normalizeBoundaryPath(root);
   if (normRoot == '/') return true;
   return normPath == normRoot || normPath.startsWith('$normRoot/');
+}
+
+/// True when [path] equals [targetDir] or resides inside [targetDir] on a
+/// path-segment boundary. Strictly returns `false` when [targetDir] is `'/'`
+/// so root-level mutations never treat the entire filesystem as removed or
+/// relocated.
+bool isSameOrInsideStrictDir(
+  String path,
+  String targetDir, {
+  required bool caseInsensitive,
+}) {
+  final normPath = normalizeBoundaryPath(path);
+  final normTarget = normalizeBoundaryPath(targetDir);
+  if (normTarget == '/') return false;
+  final pathSegs = normPath.split('/').where((s) => s.isNotEmpty).toList();
+  final targetSegs = normTarget.split('/').where((s) => s.isNotEmpty).toList();
+  if (targetSegs.isEmpty || pathSegs.length < targetSegs.length) return false;
+  for (var i = 0; i < targetSegs.length; i += 1) {
+    final matches = caseInsensitive
+        ? pathSegs[i].toLowerCase() == targetSegs[i].toLowerCase()
+        : pathSegs[i] == targetSegs[i];
+    if (!matches) return false;
+  }
+  return true;
+}
+
+/// Returns the shallowest directory in [removedDirs] containing [path] (strictly
+/// excluding `'/'`), preserving the prefix casing from [path] so case-insensitive
+/// Windows paths like `/C:/Foo/Bar` matched by `/c:/foo` clamp cleanly to `/C:`.
+String? findShallowestRemovedDir(
+  String path,
+  Iterable<String> removedDirs, {
+  required bool caseInsensitive,
+}) {
+  final normPath = normalizeBoundaryPath(path);
+  String? shallowest;
+  var shallowestSegCount = 0;
+  for (final removed in removedDirs) {
+    final normRemoved = normalizeBoundaryPath(removed);
+    if (!isSameOrInsideStrictDir(
+      normPath,
+      normRemoved,
+      caseInsensitive: caseInsensitive,
+    )) {
+      continue;
+    }
+    final segCount = normRemoved.split('/').where((s) => s.isNotEmpty).length;
+    if (shallowest == null || segCount < shallowestSegCount) {
+      shallowest = normRemoved;
+      shallowestSegCount = segCount;
+    }
+  }
+  if (shallowest == null) return null;
+  if (!caseInsensitive) return shallowest;
+  final pathSegs = normPath.split('/').where((s) => s.isNotEmpty).toList();
+  if (pathSegs.length < shallowestSegCount || shallowestSegCount <= 0) {
+    return shallowest;
+  }
+  return '/${pathSegs.sublist(0, shallowestSegCount).join('/')}';
 }
