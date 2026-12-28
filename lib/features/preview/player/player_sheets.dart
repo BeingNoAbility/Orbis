@@ -46,28 +46,68 @@ Widget _cinemaSheetShell({
 }
 
 /// Formats raw Media3/FFmpeg codec MIME identifiers (`APPLICATION/PGS`,
-/// `TEXT/X-SSA`, `AUDIO/VND.DTS`, etc.) into human-friendly track labels.
-String friendlyTrackLabel(MediaTrackInfo track, AppLocalizations l10n) {
-  var label = track.localizedDisplayLabel(l10n);
-  final replacements = <RegExp, String>{
-    RegExp(r'\bAPPLICATION/PGS\b', caseSensitive: false): l10n.bluRayPgs,
-    RegExp(r'\bAPPLICATION/VOBSUB\b', caseSensitive: false): l10n.dvdVobsub,
-    RegExp(r'\bTEXT/X-SSA\b', caseSensitive: false): l10n.assSsa,
-    RegExp(r'\bAPPLICATION/X-SUBRIP\b', caseSensitive: false): 'SRT',
-    RegExp(r'\bTEXT/VTT\b', caseSensitive: false): 'WebVTT',
-    RegExp(r'\bAUDIO/VND\.DTS\.HD\b', caseSensitive: false): 'DTS-HD',
-    RegExp(r'\bAUDIO/VND\.DTS\b', caseSensitive: false): 'DTS',
-    RegExp(r'\bAUDIO/TRUE-HD\b', caseSensitive: false): 'Dolby TrueHD',
-    RegExp(r'\bAUDIO/EAC3\b', caseSensitive: false): 'Dolby Digital+',
-    RegExp(r'\bAUDIO/AC3\b', caseSensitive: false): 'Dolby AC-3',
-    RegExp(r'\bAUDIO/MP4A-LATM\b', caseSensitive: false): 'AAC',
-    RegExp(r'\bAUDIO/FLAC\b', caseSensitive: false): 'FLAC',
-    RegExp(r'\bAUDIO/OPUS\b', caseSensitive: false): 'Opus',
-  };
-  for (final entry in replacements.entries) {
-    label = label.replaceAll(entry.key, entry.value);
+/// `TEXT/X-SSA`, `AUDIO/VND.DTS`, `AC3`, `EAC3`, `TRUEHD`, etc.) into
+/// human-friendly track labels while suppressing polluted release-group titles
+/// and preserving codec visibility for long legitimate titles.
+String friendlyTrackLabel(
+  MediaTrackInfo track,
+  AppLocalizations l10n, {
+  List<MediaTrackInfo>? siblingTracks,
+}) {
+  final rawTitle = track.title?.trim() ?? '';
+  final polluted = PlayerErrorClassifier.isPollutedTrackTitle(
+    track,
+    siblingTracks: siblingTracks,
+  );
+  final String? displayTitle;
+  if (rawTitle.isEmpty || polluted) {
+    displayTitle = track.isExternal ? l10n.externalSubtitle : null;
+  } else if (rawTitle.runes.length > 40) {
+    displayTitle = '${String.fromCharCodes(rawTitle.runes.take(40))}…';
+  } else {
+    displayTitle = rawTitle;
   }
-  return label;
+
+  final lang = track.language?.trim() ?? '';
+  final codec = _friendlyCodecToken(track.codec, l10n);
+  final parts = <String>[
+    if (displayTitle != null)
+      displayTitle
+    else if (polluted)
+      l10n.trackLabel(track.id),
+    if (lang.isNotEmpty) lang.toUpperCase(),
+    if (codec != null && codec.isNotEmpty) codec,
+  ];
+  if (parts.isEmpty) {
+    return l10n.trackLabel(track.id);
+  }
+  return parts.join(' · ');
+}
+
+String? _friendlyCodecToken(String? rawCodec, AppLocalizations l10n) {
+  final trimmed = rawCodec?.trim() ?? '';
+  if (trimmed.isEmpty) return null;
+  final upper = trimmed.toUpperCase();
+  return switch (upper) {
+    'APPLICATION/PGS' => l10n.bluRayPgs,
+    'APPLICATION/VOBSUB' => l10n.dvdVobsub,
+    'TEXT/X-SSA' => l10n.assSsa,
+    'APPLICATION/X-SUBRIP' => 'SRT',
+    'TEXT/VTT' => 'WebVTT',
+    'AUDIO/VND.DTS.HD' => 'DTS-HD',
+    'AUDIO/VND.DTS' => 'DTS',
+    'AUDIO/TRUE-HD' || 'AUDIO/VND.DOLBY.MLP' || 'MLPA' => 'Dolby TrueHD',
+    'AUDIO/EAC3' || 'AUDIO/EAC3-JOC' => 'Dolby Digital+',
+    'AUDIO/AC3' => 'Dolby AC-3',
+    'AUDIO/MP4A-LATM' => 'AAC',
+    'AUDIO/FLAC' => 'FLAC',
+    'AUDIO/OPUS' => 'Opus',
+    'TRUEHD' || 'MLP' => 'TrueHD',
+    'EAC3' || 'EC-3' => 'E-AC-3',
+    'AC3' || 'AC-3' => 'AC-3',
+    'DTS' || 'DCA' => 'DTS',
+    _ => upper,
+  };
 }
 
 /// Presents a dark cinema picker modal: centered floating dialog on TV (so it
@@ -345,12 +385,22 @@ Future<void> showPlayerAudioSheet({
                       (status.activeAudioTrackId == null &&
                           track == status.audioTracks.first),
                   icon: Icons.graphic_eq_rounded,
-                  title: friendlyTrackLabel(track, strings),
+                  title: friendlyTrackLabel(
+                    track,
+                    strings,
+                    siblingTracks: status.audioTracks,
+                  ),
                   selected: status.activeAudioTrackId == track.id,
                   onTap: () {
                     unawaited(backend.setAudioTrack(track.id));
                     Navigator.of(sheetCtx).pop();
-                    onShowHud(friendlyTrackLabel(track, strings));
+                    onShowHud(
+                      friendlyTrackLabel(
+                        track,
+                        strings,
+                        siblingTracks: status.audioTracks,
+                      ),
+                    );
                   },
                 ),
           ],

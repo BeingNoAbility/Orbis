@@ -43,6 +43,14 @@ class MediaKitBackend implements PlayerBackend {
       ),
     );
     _status = PlaybackStatus(hardwareDecode: enableHw);
+    _audioFallback = AudioFallbackCoordinator(
+      onSelectTrack: (trackId) => unawaited(_selectAudioTrackInternal(trackId)),
+      onEmitWarning: (warning, message) =>
+          _emit(_status.copyWith(warningMessage: message, warning: warning)),
+      onClearWarning: _clearAudioFallbackWarning,
+      isPassthroughEnabled: () => _engineConfig.audioPassthrough,
+      suggestMedia3: Platform.isAndroid,
+    );
     _configReady = _configureEngine(
       codepage: subtitleCodepage,
       fontFamily: subtitleFont,
@@ -63,8 +71,7 @@ class MediaKitBackend implements PlayerBackend {
       StreamController<PlaybackStatus>.broadcast();
 
   PlaybackStatus _status = const PlaybackStatus();
-  String? _pendingFailedAudioCodec;
-  String? _lastAutoSwitchedFromId;
+  late final AudioFallbackCoordinator _audioFallback;
   Duration? _pendingStartPosition;
   bool _awaitingStartPosition = false;
   int _startSeekRetries = 0;
@@ -194,7 +201,10 @@ class MediaKitBackend implements PlayerBackend {
         )
         .toList(growable: false);
     _emit(_status.copyWith(audioTracks: audio, subtitleTracks: subs));
-    _tryAudioErrorFallback();
+    _audioFallback.onTracksUpdated(
+      tracks: audio,
+      activeAudioTrackId: _status.activeAudioTrackId,
+    );
   }
 
   void _handleActiveTrackUpdate(Track track) {
@@ -212,29 +222,29 @@ class MediaKitBackend implements PlayerBackend {
         clearSubtitleTrack: activeSub == null,
       ),
     );
-    _tryAudioErrorFallback();
+    _audioFallback.onActiveTrackUpdated(
+      tracks: _status.audioTracks,
+      activeAudioTrackId: activeAudio,
+    );
   }
 
   void _handleErrorMessage(String message) {
     if (PlayerErrorClassifier.isNonFatalWarning(message)) {
       final failedCodec = PlayerErrorClassifier.extractFailedCodec(message);
       if (failedCodec != null) {
-        _pendingFailedAudioCodec = failedCodec;
-        if (_tryAudioErrorFallback()) {
-          return;
-        }
+        _audioFallback.onDecoderError(
+          failedCodec: failedCodec,
+          rawMessage: message,
+          tracks: _status.audioTracks,
+          activeAudioTrackId: _status.activeAudioTrackId,
+        );
+        return;
       }
-      final cleanedCodec = PlayerErrorClassifier.formatCodecDisplayName(
-        failedCodec,
-      );
       _emit(
         _status.copyWith(
           warningMessage: message,
           warning: PlaybackWarning(
-            code: failedCodec != null
-                ? PlaybackWarningCode.audioUnsupported
-                : PlaybackWarningCode.generic,
-            codec: cleanedCodec,
+            code: PlaybackWarningCode.generic,
             message: message,
             suggestExternal: true,
           ),
@@ -249,6 +259,14 @@ class MediaKitBackend implements PlayerBackend {
         errorCategory: PlayerErrorClassifier.classifyError(message),
       ),
     );
+  }
+
+  void _clearAudioFallbackWarning() {
+    final code = _status.warning?.code;
+    if (code == PlaybackWarningCode.audioUnsupported ||
+        code == PlaybackWarningCode.decoderFallback) {
+      _emit(_status.copyWith(clearWarning: true));
+    }
   }
 
   void _clearStartPositionGuard() {
@@ -268,57 +286,13 @@ class MediaKitBackend implements PlayerBackend {
   @override
   Stream<PlaybackStatus> get statusStream => _controllerStream.stream;
 
-  /// Only switches audio track reactively when libmpv actually reports a
-  /// missing codec decoder error (e.g. stripped Android libmpv lacking truehd).
-  /// Platforms whose libavcodec supports TrueHD/MLP play natively with zero fallback.
-  bool _tryAudioErrorFallback() {
-    if (_engineConfig.audioPassthrough) return false;
-    final failedCodec = _pendingFailedAudioCodec;
-    if (failedCodec == null) return false;
-    final tracks = _status.audioTracks;
-    if (tracks.isEmpty) return false;
-    final active =
-        tracks.where((t) => t.id == _status.activeAudioTrackId).firstOrNull ??
-        tracks.first;
-    if (_lastAutoSwitchedFromId == active.id) return false;
-
-    final fallback = PlayerErrorClassifier.pickFallbackAudioTrack(
-      tracks,
-      failedCodec,
-      preferredLanguage: active.language,
-      excludeTrackId: active.id,
-    );
-    if (fallback == null || fallback.id == active.id) return false;
-
-    _lastAutoSwitchedFromId = active.id;
-    _pendingFailedAudioCodec = null;
-    unawaited(setAudioTrack(fallback.id));
-    final codecName =
-        PlayerErrorClassifier.formatCodecDisplayName(failedCodec) ??
-        failedCodec;
-    _emit(
-      _status.copyWith(
-        warningMessage: codecName,
-        warning: PlaybackWarning(
-          code: PlaybackWarningCode.decoderFallback,
-          codec: codecName,
-          fallbackTrack: fallback,
-          suggestMedia3: Platform.isAndroid,
-          suggestExternal: false,
-        ),
-      ),
-    );
-    return true;
-  }
-
   @override
   Future<void> open(
     String url, {
     bool autoPlay = true,
     Duration? startPosition,
   }) async {
-    _pendingFailedAudioCodec = null;
-    _lastAutoSwitchedFromId = null;
+    _audioFallback.reset();
     _clearStartPositionGuard();
     final effectiveStart =
         (startPosition != null && startPosition > Duration.zero)
@@ -424,6 +398,11 @@ class MediaKitBackend implements PlayerBackend {
 
   @override
   Future<void> setAudioTrack(String trackId) async {
+    _audioFallback.onManualTrackSelected(trackId);
+    await _selectAudioTrackInternal(trackId);
+  }
+
+  Future<void> _selectAudioTrackInternal(String trackId) async {
     final match = _player.state.tracks.audio.where((t) => t.id == trackId);
     final track = match.isNotEmpty
         ? match.first
@@ -487,6 +466,7 @@ class MediaKitBackend implements PlayerBackend {
 
   @override
   Future<void> dispose() async {
+    _audioFallback.dispose();
     _clearStartPositionGuard();
     for (final subscription in _subscriptions) {
       await subscription.cancel();

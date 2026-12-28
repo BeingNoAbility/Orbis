@@ -15,7 +15,7 @@ import 'package:orbis/features/preview/player/media_player_stage.dart';
 /// - Auto-hiding obsidian frosted top bar & bottom control dock
 /// - Native `MediaKitVideoSurface` (`libmpv`) and real AndroidX `Media3VideoSurface`
 /// - Keyboard shortcuts, touch/mouse gestures, long-press 2.0x boost
-/// - Auto-matched sidecar subtitles, proactive TrueHD fallback, episode playlists
+/// - Auto-matched sidecar subtitles, reactive audio-codec fallback, episode playlists
 class MediaPlayerPage extends ConsumerStatefulWidget {
   /// Creates the page.
   const MediaPlayerPage({

@@ -32,8 +32,9 @@ class PlayerAnomalyBanner extends ConsumerWidget {
 
   static String _anomalyMessageFor(
     PlaybackWarning warning,
-    AppLocalizations l10n,
-  ) {
+    AppLocalizations l10n, {
+    List<MediaTrackInfo>? audioTracks,
+  }) {
     final codec = warning.codec;
     return switch (warning.code) {
       PlaybackWarningCode.videoUnsupported =>
@@ -48,6 +49,7 @@ class PlayerAnomalyBanner extends ConsumerWidget {
       PlaybackWarningCode.decoderFallback => _decoderFallbackMessage(
         warning,
         l10n,
+        audioTracks: audioTracks,
       ),
       PlaybackWarningCode.generic =>
         warning.message.trim().isNotEmpty
@@ -58,13 +60,18 @@ class PlayerAnomalyBanner extends ConsumerWidget {
 
   static String _decoderFallbackMessage(
     PlaybackWarning warning,
-    AppLocalizations l10n,
-  ) {
+    AppLocalizations l10n, {
+    List<MediaTrackInfo>? audioTracks,
+  }) {
     final codec = warning.codec?.trim();
     final hasCodec = codec != null && codec.isNotEmpty;
     final fallbackTrack = warning.fallbackTrack;
     if (hasCodec && fallbackTrack != null) {
-      final trackLabel = friendlyTrackLabel(fallbackTrack, l10n);
+      final trackLabel = friendlyTrackLabel(
+        fallbackTrack,
+        l10n,
+        siblingTracks: audioTracks,
+      );
       return warning.suggestMedia3
           ? l10n.anomalyDecoderFallbackTrackMedia3(codec, trackLabel)
           : l10n.anomalyDecoderFallbackTrack(codec, trackLabel);
@@ -78,7 +85,11 @@ class PlayerAnomalyBanner extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = ref.watch(appLocalizationsProvider);
-    final message = _anomalyMessageFor(warning, strings);
+    final message = _anomalyMessageFor(
+      warning,
+      strings,
+      audioTracks: controller.statusNotifier.value.audioTracks,
+    );
     final showExternal = warning.suggestExternal && controller.serverId != null;
     final actions = _buildActions(context, strings, showExternal: showExternal);
     final textScale = MediaQuery.textScalerOf(context).scale(1.0);

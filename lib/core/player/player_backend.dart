@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:orbis/l10n/app_localizations.dart';
 
+export 'package:orbis/core/player/audio_fallback_coordinator.dart';
 export 'package:orbis/core/player/player_engine_config.dart';
 
 /// Maps Orbis's [VideoFitMode] to Flutter's [BoxFit] (shared across backends).
@@ -507,7 +508,9 @@ abstract final class PlayerErrorClassifier {
         lower.contains('vnd.rn-realvideo')) {
       return 'RealVideo';
     }
-    if (lower.contains('truehd') || lower.contains('mlp')) {
+    if (lower.contains('truehd') ||
+        lower.contains('true-hd') ||
+        lower.contains('mlp')) {
       return 'TrueHD';
     }
     if (lower.contains('dts')) {
@@ -547,20 +550,240 @@ abstract final class PlayerErrorClassifier {
     return false;
   }
 
-  /// Returns true when a track's codec or title indicates TrueHD / MLP lossless audio.
-  static bool isTrueHdTrack(MediaTrackInfo track, {String? activeCodecName}) {
-    final live = (activeCodecName ?? '').toLowerCase();
-    if (live.contains('truehd') || live.contains('mlp')) return true;
-    final codec = (track.codec ?? '').toLowerCase();
-    if (codec.contains('truehd') || codec.contains('mlp')) return true;
+  static const Set<String> _kUnspecificCodecs = <String>{
+    '',
+    'unknown',
+    'none',
+    'auto',
+    'und',
+    'raw',
+    'audio',
+    'video',
+    'audio/unknown',
+    'application/octet-stream',
+  };
+
+  static const List<String> _kSceneReleaseTokens = <String>[
+    '2160p',
+    '1080p',
+    '720p',
+    '4k',
+    'uhd',
+    'bluray',
+    'blu-ray',
+    'bdrip',
+    'web-dl',
+    'webdl',
+    'remux',
+    'x265',
+    'x264',
+    'h265',
+    'h264',
+    'hevc',
+    '10bit',
+    'hdr',
+    'hdr10',
+    'dovi',
+    'atmos',
+  ];
+
+  /// Returns `true` when [rawCodec] names a concrete codec rather than an
+  /// absent or generic placeholder (`unknown`, `none`, `und`, `raw`, etc.).
+  static bool hasAuthoritativeCodec(String? rawCodec) {
+    final trimmed = (rawCodec ?? '').trim().toLowerCase();
+    return !_kUnspecificCodecs.contains(trimmed);
+  }
+
+  /// Normalizes `libmpv` FFmpeg names, RFC 6381 strings, and Android Media3
+  /// MIME types into canonical lowercase codec-family tokens so `true-hd` and
+  /// `mlp` align with `truehd`, and `eac3` stays strictly distinct from `ac3`.
+  static String normalizeCodecFamily(String? rawCodec) {
+    var token = (rawCodec ?? '').trim().toLowerCase();
+    if (token.isEmpty) return '';
+    if (token.startsWith('audio/')) {
+      token = token.substring('audio/'.length);
+    } else if (token.startsWith('video/')) {
+      token = token.substring('video/'.length);
+    }
+    if (token.startsWith('vnd.')) {
+      token = token.substring('vnd.'.length);
+    } else if (token.startsWith('x-')) {
+      token = token.substring('x-'.length);
+    }
+    final buf = StringBuffer();
+    for (var i = 0; i < token.length; i++) {
+      final c = token.codeUnitAt(i);
+      final isAlnum = (c >= 0x30 && c <= 0x39) || (c >= 0x61 && c <= 0x7A);
+      if (isAlnum) buf.writeCharCode(c);
+    }
+    final compact = buf.toString();
+    if (compact.isEmpty) return '';
+    if (compact.contains('truehd') ||
+        compact == 'mlp' ||
+        compact == 'mlpa' ||
+        compact.endsWith('mlp')) {
+      return 'truehd';
+    }
+    if (compact.startsWith('eac3') ||
+        compact.startsWith('ec3') ||
+        compact.contains('eac3')) {
+      return 'eac3';
+    }
+    if (compact == 'ac3' || compact.startsWith('ac3')) {
+      return 'ac3';
+    }
+    if (compact == 'dts' || compact.startsWith('dts') || compact == 'dca') {
+      return 'dts';
+    }
+    if (compact == 'aac' ||
+        compact.startsWith('mp4a') ||
+        compact.startsWith('aac')) {
+      return 'aac';
+    }
+    if (compact.contains('flac')) return 'flac';
+    if (compact.contains('opus')) return 'opus';
+    if (compact == 'mp3' || compact == 'mpeg' || compact == 'mp3float') {
+      return 'mp3';
+    }
+    return compact;
+  }
+
+  /// Returns `true` when [track] looks like a release-group filename pasted
+  /// into MKV track metadata, is duplicated verbatim across multiple sibling
+  /// tracks, or contradicts [track]'s own authoritative [MediaTrackInfo.codec].
+  static bool isPollutedTrackTitle(
+    MediaTrackInfo track, {
+    List<MediaTrackInfo>? siblingTracks,
+  }) {
+    final trimmed = (track.title ?? '').trim();
+    if (trimmed.isEmpty) return false;
+    final lower = trimmed.toLowerCase();
+
+    if (trimmed.length >= 28 &&
+        siblingTracks != null &&
+        siblingTracks.length >= 2) {
+      var dupCount = 0;
+      for (final sibling in siblingTracks) {
+        if ((sibling.title ?? '').trim().toLowerCase() == lower) {
+          dupCount++;
+          if (dupCount >= 2) return true;
+        }
+      }
+    }
+
+    if (trimmed.length >= 36) {
+      var dotCount = 0;
+      var spaceCount = 0;
+      for (var i = 0; i < trimmed.length; i++) {
+        final c = trimmed.codeUnitAt(i);
+        if (c == 0x2E) dotCount++;
+        if (c == 0x20) spaceCount++;
+      }
+      if (dotCount >= 4 && spaceCount == 0) return true;
+      var sceneHits = 0;
+      for (final token in _kSceneReleaseTokens) {
+        if (lower.contains(token)) {
+          sceneHits++;
+          if (sceneHits >= 2) return true;
+        }
+      }
+    }
+
+    if (hasAuthoritativeCodec(track.codec)) {
+      final fam = normalizeCodecFamily(track.codec);
+      if (fam != 'truehd' &&
+          (lower.contains('truehd') || lower.contains('true-hd'))) {
+        return true;
+      }
+      if (fam != 'dts' &&
+          (lower.contains('dts-hd') ||
+              lower.contains('dts.hd') ||
+              _containsStandaloneWord(lower, 'dts'))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static bool _containsStandaloneWord(String lower, String word) {
+    var start = 0;
+    while (true) {
+      final idx = lower.indexOf(word, start);
+      if (idx < 0) return false;
+      final beforeOk = idx == 0 || !_isAsciiAlphaNum(lower.codeUnitAt(idx - 1));
+      final afterIdx = idx + word.length;
+      final afterOk =
+          afterIdx >= lower.length ||
+          !_isAsciiAlphaNum(lower.codeUnitAt(afterIdx));
+      if (beforeOk && afterOk) return true;
+      start = idx + 1;
+    }
+  }
+
+  static bool _isAsciiAlphaNum(int c) =>
+      (c >= 0x30 && c <= 0x39) || (c >= 0x61 && c <= 0x7A);
+
+  /// Returns `true` when [track] matches any normalized codec family in
+  /// [blockedFamilies], strictly trusting authoritative [MediaTrackInfo.codec]
+  /// and falling back to title heuristics ONLY when codec metadata is missing.
+  static bool trackMatchesAnyCodecFamily(
+    MediaTrackInfo track,
+    Set<String> blockedFamilies,
+  ) {
+    if (blockedFamilies.isEmpty) return false;
+    if (hasAuthoritativeCodec(track.codec)) {
+      return blockedFamilies.contains(normalizeCodecFamily(track.codec));
+    }
+    if (blockedFamilies.contains('truehd') && isTrueHdTrack(track)) {
+      return true;
+    }
     final title = (track.title ?? '').toLowerCase();
-    if (title.contains('truehd')) return true;
+    if (title.isEmpty) return false;
+    for (final fam in blockedFamilies) {
+      if (fam == 'eac3') {
+        if (title.contains('eac3') ||
+            title.contains('e-ac-3') ||
+            title.contains('ec-3') ||
+            title.contains('dd+') ||
+            title.contains('ddp')) {
+          return true;
+        }
+      } else if (fam == 'ac3') {
+        final withoutEac3 = title
+            .replaceAll('eac3', '')
+            .replaceAll('e-ac-3', '');
+        if (withoutEac3.contains('ac3') || withoutEac3.contains('ac-3')) {
+          return true;
+        }
+      } else if (fam == 'dts') {
+        if (_containsStandaloneWord(title, 'dts') ||
+            title.contains('dts-hd') ||
+            title.contains('dts.hd')) {
+          return true;
+        }
+      } else if (_containsStandaloneWord(title, fam)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Returns true when a track's authoritative codec (or title, ONLY when codec
+  /// is absent/unspecific) indicates TrueHD / MLP lossless audio.
+  static bool isTrueHdTrack(MediaTrackInfo track, {String? activeCodecName}) {
+    if (hasAuthoritativeCodec(activeCodecName)) {
+      return normalizeCodecFamily(activeCodecName) == 'truehd';
+    }
+    if (hasAuthoritativeCodec(track.codec)) {
+      return normalizeCodecFamily(track.codec) == 'truehd';
+    }
+    final title = (track.title ?? '').toLowerCase();
+    if (title.contains('truehd') || title.contains('true-hd')) return true;
     if (title.contains('atmos') &&
-        !codec.contains('eac3') &&
-        !codec.contains('ac3') &&
         !title.contains('ddp') &&
         !title.contains('dd+') &&
-        !title.contains('eac3')) {
+        !title.contains('eac3') &&
+        !title.contains('e-ac-3')) {
       return true;
     }
     return false;
@@ -603,40 +826,39 @@ abstract final class PlayerErrorClassifier {
     String failedCodec, {
     String? preferredLanguage,
     String? excludeTrackId,
+    Set<String>? excludeTrackIds,
+    Set<String>? blockedCodecs,
   }) {
-    final blocked = failedCodec.toLowerCase();
+    final blockedFamilies = <String>{
+      normalizeCodecFamily(failedCodec),
+      if (blockedCodecs != null)
+        for (final codec in blockedCodecs) normalizeCodecFamily(codec),
+    }..removeWhere((c) => c.isEmpty);
+    final excludedIds = <String>{?excludeTrackId, ...?excludeTrackIds};
     final prefLang = (preferredLanguage ?? '').trim().toLowerCase();
     final indexedCandidates = <(int, MediaTrackInfo)>[];
     for (var i = 0; i < tracks.length; i++) {
       final t = tracks[i];
-      if (excludeTrackId != null && t.id == excludeTrackId) continue;
-      final codec = (t.codec ?? '').toLowerCase();
-      final title = (t.title ?? '').toLowerCase();
-      if (codec.contains(blocked) || title.contains(blocked)) continue;
-      if (blocked == 'truehd' && isTrueHdTrack(t)) continue;
+      if (excludedIds.contains(t.id)) continue;
+      if (trackMatchesAnyCodecFamily(t, blockedFamilies)) continue;
       indexedCandidates.add((i, t));
     }
     if (indexedCandidates.isEmpty) return null;
 
     int score(MediaTrackInfo t) {
-      final c = (t.codec ?? '').toLowerCase();
-      final title = (t.title ?? '').toLowerCase();
-      var base = 50;
-      if (c.contains('eac3')) {
-        base = 100;
-      } else if (c.contains('ac3')) {
-        base = 95;
-      } else if (c.contains('aac')) {
-        base = 90;
-      } else if (c.contains('opus')) {
-        base = 85;
-      } else if (c.contains('flac')) {
-        base = 80;
-      } else if (c.contains('dts')) {
-        base = 70;
-      } else if (c.contains('mp3')) {
-        base = 60;
-      }
+      final fam = normalizeCodecFamily(t.codec);
+      final polluted = isPollutedTrackTitle(t, siblingTracks: tracks);
+      final title = polluted ? '' : (t.title ?? '').toLowerCase();
+      var base = switch (fam) {
+        'eac3' => 100,
+        'ac3' => 95,
+        'aac' => 90,
+        'opus' => 85,
+        'flac' => 80,
+        'dts' => 70,
+        'mp3' => 60,
+        _ => 50,
+      };
       final lang = (t.language ?? '').trim().toLowerCase();
       if (prefLang.isNotEmpty && lang == prefLang) {
         base += 50;
@@ -646,7 +868,7 @@ abstract final class PlayerErrorClassifier {
           title.contains('surround')) {
         base += 25;
       }
-      if (isCommentaryOrSecondaryTrack(t)) {
+      if (!polluted && isCommentaryOrSecondaryTrack(t)) {
         base -= 300;
       }
       return base;

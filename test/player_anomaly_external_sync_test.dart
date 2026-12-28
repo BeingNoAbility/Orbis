@@ -85,7 +85,7 @@ void main() {
       );
       expect(
         PlayerErrorClassifier.formatCodecDisplayName('audio/true-hd'),
-        'TRUE-HD',
+        'TrueHD',
       );
     });
   });
