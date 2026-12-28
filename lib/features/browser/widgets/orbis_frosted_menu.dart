@@ -548,7 +548,11 @@ class _OrbisEntryPopoverCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(4, 2, 2, 8),
       child: Row(
         children: [
-          FileTypeBadge(fileType: entry.fileType, size: 32),
+          FileTypeBadge(
+            fileType: entry.fileType,
+            fileName: entry.name,
+            size: 32,
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: Column(

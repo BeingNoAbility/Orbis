@@ -2364,5 +2364,7 @@
       }
     }
   },
-  "startWithLocalFiles": "Start with Local Files"
+  "startWithLocalFiles": "Start with Local Files",
+  "fileReadPermissionDenied": "No permission to read this file.",
+  "fileLockedOrInUse": "This file is locked or in use by another program."
 }

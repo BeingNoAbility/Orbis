@@ -4,6 +4,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use crate::error::{CoreError, CoreResult};
+use crate::storage::local::map_local_io_error;
 
 /// Hard safety cap on the extracted OpenList binary size (256 MiB).
 const MAX_BINARY_BYTES: u64 = 256 * 1024 * 1024;
@@ -26,13 +27,13 @@ fn finalize_binary(tmp_path: &Path, target_bin: &Path) -> CoreResult<()> {
         let _ = std::fs::remove_file(target_bin);
     }
     std::fs::rename(tmp_path, target_bin)
-        .map_err(|e| CoreError::Io(format!("failed installing OpenList binary: {e}")))?;
+        .map_err(|e| map_local_io_error(&e, "failed installing OpenList binary"))?;
     Ok(())
 }
 
 pub(super) fn copy_raw_binary(src: &Path, target_bin: &Path) -> CoreResult<()> {
     let meta = std::fs::metadata(src)
-        .map_err(|e| CoreError::Io(format!("failed reading source binary metadata: {e}")))?;
+        .map_err(|e| map_local_io_error(&e, "failed reading source binary metadata"))?;
     if meta.len() > MAX_BINARY_BYTES {
         return Err(CoreError::Unsupported(format!(
             "binary exceeds maximum allowed size ({} MiB)",
@@ -41,12 +42,12 @@ pub(super) fn copy_raw_binary(src: &Path, target_bin: &Path) -> CoreResult<()> {
     }
     if let Some(parent) = target_bin.parent() {
         std::fs::create_dir_all(parent)
-            .map_err(|e| CoreError::Io(format!("failed creating bin dir: {e}")))?;
+            .map_err(|e| map_local_io_error(&e, "failed creating bin dir"))?;
     }
     let tmp = target_bin.with_extension("tmp");
     if let Err(e) = std::fs::copy(src, &tmp) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(CoreError::Io(format!("failed copying binary: {e}")));
+        return Err(map_local_io_error(&e, "failed copying binary"));
     }
     if let Err(e) = finalize_binary(&tmp, target_bin) {
         let _ = std::fs::remove_file(&tmp);
@@ -95,10 +96,10 @@ fn copy_bounded<R: Read>(reader: R, out: &mut std::fs::File) -> CoreResult<()> {
 pub(super) fn extract_tar_gz_binary(archive_path: &Path, target_bin: &Path) -> CoreResult<()> {
     if let Some(parent) = target_bin.parent() {
         std::fs::create_dir_all(parent)
-            .map_err(|e| CoreError::Io(format!("failed creating bin dir: {e}")))?;
+            .map_err(|e| map_local_io_error(&e, "failed creating bin dir"))?;
     }
     let file = std::fs::File::open(archive_path)
-        .map_err(|e| CoreError::Io(format!("failed opening tar.gz: {e}")))?;
+        .map_err(|e| map_local_io_error(&e, "failed opening tar.gz"))?;
     let gz = flate2::read::GzDecoder::new(file);
     let mut archive = tar::Archive::new(gz);
     let entries = archive
@@ -139,10 +140,10 @@ pub(super) fn extract_tar_gz_binary(archive_path: &Path, target_bin: &Path) -> C
 pub(super) fn extract_zip_binary(archive_path: &Path, target_bin: &Path) -> CoreResult<()> {
     if let Some(parent) = target_bin.parent() {
         std::fs::create_dir_all(parent)
-            .map_err(|e| CoreError::Io(format!("failed creating bin dir: {e}")))?;
+            .map_err(|e| map_local_io_error(&e, "failed creating bin dir"))?;
     }
     let file = std::fs::File::open(archive_path)
-        .map_err(|e| CoreError::Io(format!("failed opening zip: {e}")))?;
+        .map_err(|e| map_local_io_error(&e, "failed opening zip"))?;
     let mut zip = zip::ZipArchive::new(file)
         .map_err(|e| CoreError::Io(format!("invalid zip archive: {e}")))?;
 

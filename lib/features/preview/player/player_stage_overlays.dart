@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orbis/core/l10n/error_formatter.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
+import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/preview/player/media_player_controller.dart';
 import 'package:orbis/features/preview/player/media_player_gestures.dart';
@@ -252,10 +254,20 @@ class PlayerErrorStage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = ref.watch(appLocalizationsProvider);
+    final isLocal = controller.serverId == kLocalServerId;
+    final rawMessage = stageStatus.errorMessage?.trim();
+    final httpStatus = rawMessage != null
+        ? extractHttpStatusCode(rawMessage)
+        : null;
     final preferExternal =
         stageStatus.errorCategory == PlaybackErrorCategory.formatUnsupported;
     final isNetwork =
-        stageStatus.errorCategory == PlaybackErrorCategory.networkOrIo;
+        stageStatus.errorCategory == PlaybackErrorCategory.networkOrIo &&
+        httpStatus != 403 &&
+        httpStatus != 423 &&
+        httpStatus != 404 &&
+        httpStatus != 401;
+    final detail = formatRuntimePlayerError(rawMessage, l10n, isLocal: isLocal);
     final headline = preferExternal
         ? l10n.playbackErrorFormatTitle
         : isNetwork
@@ -266,7 +278,6 @@ class PlayerErrorStage extends ConsumerWidget {
         : isNetwork
         ? l10n.playbackErrorNetworkHint
         : null;
-    final detail = stageStatus.errorMessage?.trim();
 
     final primaryFocusStyle = ButtonStyle(
       minimumSize: const WidgetStatePropertyAll<Size>(Size(0, 48)),

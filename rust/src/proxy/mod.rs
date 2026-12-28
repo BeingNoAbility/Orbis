@@ -34,7 +34,7 @@ use crate::models::ResolvedStream;
 use block_cache::{serve_from_window_cache, BlockCache};
 pub(crate) use http_client::{build_proxy_client, send_preserving_headers};
 use local_stream::{
-    copy_forwarded_headers, parse_byte_range, range_not_satisfiable_response,
+    copy_forwarded_headers, parse_byte_range, proxy_error_response, range_not_satisfiable_response,
     serve_decoded_text_preview, serve_local_file,
 };
 use subtitle::{serve_text_subtitle, SubtitleCachePool, MAX_GLOBAL_SUBTITLE_CACHE_BYTES};
@@ -514,6 +514,41 @@ impl LocalProxyServer {
     }
 }
 
+/// Strips any embedded `http://` / `https://` URLs (including presigned `?sign=`
+/// query parameters) from an upstream error string before returning it in a proxy
+/// response body.
+fn sanitize_upstream_error(err: &CoreError) -> String {
+    strip_urls_from_text(&err.to_string())
+}
+
+fn strip_urls_from_text(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    loop {
+        let next_http = rest.find("http://");
+        let next_https = rest.find("https://");
+        let start = match (next_http, next_https) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) => a,
+            (None, Some(b)) => b,
+            (None, None) => {
+                out.push_str(rest);
+                break;
+            }
+        };
+        if let Some(prefix) = rest.get(..start) {
+            out.push_str(prefix);
+        }
+        out.push_str("[redacted-url]");
+        let after_scheme = rest.get(start..).unwrap_or("");
+        let end_offset = after_scheme
+            .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '}' | '"' | '\'' | ','))
+            .unwrap_or(after_scheme.len());
+        rest = after_scheme.get(end_offset..).unwrap_or("");
+    }
+    out
+}
+
 /// Sends an upstream request and performs a single transparent re-resolution retry
 /// if upstream returns `401`, `403`, or `410` and a [`StreamResolver`] is present.
 pub(crate) async fn send_with_refresh(
@@ -536,7 +571,7 @@ pub(crate) async fn send_with_refresh(
         state.config.max_redirects,
     )
     .await
-    .map_err(|e| format!("upstream request failed: {e}"))?;
+    .map_err(|e| format!("upstream request failed: {}", sanitize_upstream_error(&e)))?;
 
     if matches!(resp.status().as_u16(), 401 | 403 | 410) && session.resolver.is_some() {
         if let Ok((fresh, _)) = session.refresh_stream(epoch).await {
@@ -548,7 +583,7 @@ pub(crate) async fn send_with_refresh(
                 state.config.max_redirects,
             )
             .await
-            .map_err(|e| format!("upstream retry failed: {e}"));
+            .map_err(|e| format!("upstream retry failed: {}", sanitize_upstream_error(&e)));
         }
     }
     Ok(resp)
@@ -588,10 +623,10 @@ async fn handle_head(
     Path((token, session_id)): Path<(String, String)>,
 ) -> Response {
     if !crate::crypto::ct_eq(token.as_bytes(), state.access_token.as_bytes()) {
-        return StatusCode::FORBIDDEN.into_response();
+        return proxy_error_response(StatusCode::FORBIDDEN, "forbidden");
     }
     let Some(session) = state.find_session(&session_id).await else {
-        return StatusCode::NOT_FOUND.into_response();
+        return proxy_error_response(StatusCode::NOT_FOUND, "session_expired");
     };
     if session.kind == StreamKind::SubtitleText {
         return serve_text_subtitle(&state, &session_id, &session, None, true).await;
@@ -614,11 +649,11 @@ async fn handle_stream(
     headers: HeaderMap,
 ) -> Response {
     if !crate::crypto::ct_eq(token.as_bytes(), state.access_token.as_bytes()) {
-        return StatusCode::FORBIDDEN.into_response();
+        return proxy_error_response(StatusCode::FORBIDDEN, "forbidden");
     }
 
     let Some(session) = state.find_session(&session_id).await else {
-        return StatusCode::NOT_FOUND.into_response();
+        return proxy_error_response(StatusCode::NOT_FOUND, "session_expired");
     };
 
     let range_str = headers
@@ -659,4 +694,24 @@ async fn handle_stream(
     }
 
     handle_remote_passthrough(&state, &session, range_str, false).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_urls_from_text_redacts_presigned_query_urls() {
+        let raw = "network error: error sending request for url (https://cdn.example.com/v.mkv?sign=SECRET_123&exp=999): connection reset";
+        let sanitized = strip_urls_from_text(raw);
+        assert_eq!(
+            sanitized,
+            "network error: error sending request for url ([redacted-url]): connection reset"
+        );
+        assert!(!sanitized.contains("SECRET_123"));
+        assert!(!sanitized.contains("sign="));
+
+        let plain = "connection refused";
+        assert_eq!(strip_urls_from_text(plain), plain);
+    }
 }

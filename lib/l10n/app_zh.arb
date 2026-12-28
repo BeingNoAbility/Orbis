@@ -1033,5 +1033,7 @@
   "updateAvailableBody": "检测到新版本 Orbis {latest}（当前：{current}）。是否打开 GitHub Releases 查看更新说明？",
   "openReleasePage": "打开下载页面",
   "updateCheckFailed": "检查更新失败：{detail}",
-  "startWithLocalFiles": "直接使用本地文件"
+  "startWithLocalFiles": "直接使用本地文件",
+  "fileReadPermissionDenied": "没有权限读取此文件。",
+  "fileLockedOrInUse": "文件正被系统或其他程序占用，无法读取。"
 }

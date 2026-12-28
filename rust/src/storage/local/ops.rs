@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::map_local_io_error;
 use crate::error::{CoreError, CoreResult};
 use crate::models::StorageSpaceInfo;
 
@@ -175,13 +176,8 @@ pub(super) fn remove_existing_blocking(target: &Path) -> CoreResult<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(CoreError::Io(format!("stat {}: {e}", target.display()))),
     };
-    let map_err = |e: std::io::Error| {
-        if e.kind() == std::io::ErrorKind::PermissionDenied {
-            CoreError::PermissionDenied(format!("remove {}: {e}", target.display()))
-        } else {
-            CoreError::Io(format!("remove {}: {e}", target.display()))
-        }
-    };
+    let map_err =
+        |e: std::io::Error| map_local_io_error(&e, format!("remove {}", target.display()));
     if meta.file_type().is_symlink() {
         #[cfg(windows)]
         {
@@ -254,8 +250,9 @@ fn copy_recursive_inner(
             std::fs::create_dir_all(parent)?;
         }
     }
-    std::fs::copy(src, dst)
-        .map_err(|e| CoreError::Io(format!("copy {} -> {}: {e}", src.display(), dst.display())))?;
+    std::fs::copy(src, dst).map_err(|e| {
+        map_local_io_error(&e, format!("copy {} -> {}", src.display(), dst.display()))
+    })?;
     Ok(())
 }
 

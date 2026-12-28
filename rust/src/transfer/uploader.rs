@@ -8,6 +8,7 @@ use tokio::io::AsyncReadExt;
 
 use crate::error::{CoreError, CoreResult};
 use crate::models::{TransferProgressEvent, TransferStatus};
+use crate::storage::local::map_local_io_error;
 use crate::storage::provider::StorageProvider;
 use crate::transfer::context::{compute_speed_bps, TransferContext};
 use crate::transfer::manager::{now_ms, PROGRESS_INTERVAL_MS};
@@ -42,7 +43,12 @@ pub(crate) async fn run_streaming_upload(
 
     let file = tokio::fs::File::open(local_path)
         .await
-        .map_err(|e| CoreError::Io(format!("failed to open {local_path}: {e}")))?;
+        .map_err(|e| map_local_io_error(&e, format!("failed to open {local_path}")))?;
+    if file.metadata().await.is_ok_and(|m| m.is_dir()) {
+        return Err(CoreError::InvalidArgument(format!(
+            "failed to open {local_path}: path is a directory"
+        )));
+    }
 
     let ctx_stream = ctx.clone();
 

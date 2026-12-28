@@ -16,7 +16,40 @@ use super::http_client::validate_content_range_start;
 use super::local_stream::guess_mime_from_url;
 use super::{send_with_refresh, ProxySession, ProxyState};
 
-type InFlightValue = Option<Result<Bytes, String>>;
+#[derive(Debug, Clone)]
+pub(crate) struct BlockFetchError {
+    pub(crate) status: StatusCode,
+    pub(crate) message: String,
+    pub(crate) is_aborted: bool,
+}
+
+impl BlockFetchError {
+    fn aborted() -> Self {
+        Self {
+            status: StatusCode::BAD_GATEWAY,
+            message: ABORTED_MARKER.to_string(),
+            is_aborted: true,
+        }
+    }
+
+    fn bad_gateway(message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::BAD_GATEWAY,
+            message: message.into(),
+            is_aborted: false,
+        }
+    }
+
+    fn upstream_status(status: StatusCode, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: message.into(),
+            is_aborted: false,
+        }
+    }
+}
+
+type InFlightValue = Option<Result<Bytes, BlockFetchError>>;
 
 const ABORTED_MARKER: &str = "__orbis_inflight_aborted__";
 
@@ -85,7 +118,7 @@ struct InFlightGuard {
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
         if let Some(tx) = self.tx.take() {
-            let _ = tx.send(Some(Err(ABORTED_MARKER.to_string())));
+            let _ = tx.send(Some(Err(BlockFetchError::aborted())));
             let session = Arc::clone(&self.session);
             let block_idx = self.block_idx;
             let owner_id = self.owner_id;
@@ -136,7 +169,7 @@ pub(crate) async fn fetch_block(
     session: &Arc<ProxySession>,
     block_idx: u64,
     total_len: u64,
-) -> Result<Bytes, String> {
+) -> Result<Bytes, BlockFetchError> {
     let block_size_usize = state.config.block_size.max(1);
     let block_size = u64::try_from(block_size_usize).unwrap_or(1);
     let start = block_idx.saturating_mul(block_size);
@@ -172,7 +205,7 @@ pub(crate) async fn fetch_block(
                     if let Some(res) = outcome {
                         match res {
                             Ok(bytes) => return Ok(bytes),
-                            Err(ref msg) if msg == ABORTED_MARKER => {
+                            Err(ref err) if err.is_aborted => {
                                 let mut cache = session.cache.lock().await;
                                 if cache
                                     .in_flight
@@ -204,21 +237,28 @@ pub(crate) async fn fetch_block(
         let want_u64 = end.saturating_sub(start).saturating_add(1);
         let want_len = usize::try_from(want_u64).unwrap_or(block_size_usize);
         let result = async {
-            let mut last_err = String::new();
+            let mut last_err: Option<BlockFetchError> = None;
             for attempt in 0..2 {
                 let attempt_res = async {
                     let resp =
                         send_with_refresh(state, session, reqwest::Method::GET, Some(&range))
-                            .await?;
-                    let status = resp.status().as_u16();
-                    if status == 206 {
-                        validate_content_range_start(resp.headers(), start)?;
-                    } else if status == 200 && start > 0 {
-                        return Err(format!(
+                            .await
+                            .map_err(BlockFetchError::bad_gateway)?;
+                    let raw_status = resp.status().as_u16();
+                    let status =
+                        StatusCode::from_u16(raw_status).unwrap_or(StatusCode::BAD_GATEWAY);
+                    if raw_status == 206 {
+                        validate_content_range_start(resp.headers(), start)
+                            .map_err(BlockFetchError::bad_gateway)?;
+                    } else if raw_status == 200 && start > 0 {
+                        return Err(BlockFetchError::bad_gateway(format!(
                             "upstream ignored Range header (returned 200 OK for offset {start})"
+                        )));
+                    } else if raw_status != 200 {
+                        return Err(BlockFetchError::upstream_status(
+                            status,
+                            format!("upstream returned {raw_status} for block {block_idx}"),
                         ));
-                    } else if status != 200 {
-                        return Err(format!("upstream returned {status} for block {block_idx}"));
                     }
                     let ct = resp
                         .headers()
@@ -235,7 +275,10 @@ pub(crate) async fn fetch_block(
                     let mut buf = BytesMut::with_capacity(want_len.min(block_size_usize));
                     while let Some(chunk_res) = stream.next().await {
                         let chunk = chunk_res.map_err(|e| {
-                            format!("failed reading block {block_idx}: {}", e.without_url())
+                            BlockFetchError::bad_gateway(format!(
+                                "failed reading block {block_idx}: {}",
+                                e.without_url()
+                            ))
                         })?;
                         if buf.len().saturating_add(chunk.len()) >= want_len {
                             let remaining = want_len.saturating_sub(buf.len());
@@ -248,10 +291,10 @@ pub(crate) async fn fetch_block(
                     }
                     // Never cache or serve a truncated block.
                     if buf.len() < want_len {
-                        return Err(format!(
+                        return Err(BlockFetchError::bad_gateway(format!(
                             "short read for block {block_idx}: got {} of {want_len} bytes",
                             buf.len()
-                        ));
+                        )));
                     }
                     let bytes = buf.freeze();
                     Ok((bytes, ct, etag))
@@ -261,14 +304,17 @@ pub(crate) async fn fetch_block(
                 match attempt_res {
                     Ok(ok) => return Ok(ok),
                     Err(e) => {
-                        last_err = e;
-                        if attempt == 0 {
+                        let is_non_retryable_client_error =
+                            e.status.is_client_error() && e.status != StatusCode::TOO_MANY_REQUESTS;
+                        last_err = Some(e);
+                        if attempt == 0 && !is_non_retryable_client_error {
                             continue;
                         }
+                        break;
                     }
                 }
             }
-            Err(last_err)
+            Err(last_err.unwrap_or_else(|| BlockFetchError::bad_gateway("block fetch failed")))
         }
         .await;
 
@@ -400,7 +446,7 @@ pub(crate) async fn serve_from_window_cache(
 
     let first_block = match fetch_block(&state, &session, start_block, total_len).await {
         Ok(b) => b,
-        Err(err) => return (StatusCode::BAD_GATEWAY, Body::from(err)).into_response(),
+        Err(err) => return (err.status, Body::from(err.message)).into_response(),
     };
 
     let (cached_ct, etag) = {
@@ -438,7 +484,7 @@ pub(crate) async fn serve_from_window_cache(
                     Ok(b) => b,
                     Err(err) => {
                         return Some((
-                            Err(std::io::Error::other(err)),
+                            Err(std::io::Error::other(err.message)),
                             (end_block.saturating_add(1), None, st, sess, gen_id),
                         ));
                     }
@@ -565,5 +611,60 @@ mod tests {
             .unwrap();
         assert_eq!(resp.status(), 206);
         assert_eq!(resp.bytes().await.unwrap().as_ref(), &full_payload[..16]);
+    }
+
+    #[tokio::test]
+    async fn window_cache_preserves_upstream_http_403_404_and_423_statuses() {
+        let rt = tokio::runtime::Handle::current();
+        let cfg = ProxyConfig {
+            block_size: 16,
+            max_cache_bytes: 64,
+            read_ahead_blocks: 0,
+            max_redirects: 3,
+        };
+        let proxy = LocalProxyServer::start_with_client_and_config(
+            &rt,
+            build_proxy_client(false).unwrap(),
+            cfg,
+        )
+        .await
+        .unwrap();
+
+        let mock_server = wiremock::MockServer::start().await;
+        for (route, status_code) in [
+            ("/forbidden.mkv", 403u16),
+            ("/missing.mkv", 404u16),
+            ("/locked.mkv", 423u16),
+        ] {
+            wiremock::Mock::given(wiremock::matchers::method("GET"))
+                .and(wiremock::matchers::path(route))
+                .respond_with(wiremock::ResponseTemplate::new(status_code))
+                .mount(&mock_server)
+                .await;
+
+            let url = proxy
+                .register_stream(ResolvedStream {
+                    url: format!("{}{route}?sign=SENSITIVE_SIG", mock_server.uri()),
+                    headers: Vec::new(),
+                    content_length: Some(64),
+                    accept_ranges: true,
+                    expires_at: None,
+                })
+                .await;
+
+            let resp = reqwest::Client::new()
+                .get(&url)
+                .header("range", "bytes=0-15")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status().as_u16(),
+                status_code,
+                "block_cache must preserve upstream HTTP {status_code} instead of flattening to 502"
+            );
+            let body = resp.text().await.unwrap();
+            assert!(!body.contains("SENSITIVE_SIG"));
+        }
     }
 }

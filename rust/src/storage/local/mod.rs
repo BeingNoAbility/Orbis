@@ -37,6 +37,107 @@ use roots::metadata_to_entry;
 /// Maximum entries scanned during a local recursive search to stay responsive.
 const MAX_LOCAL_SEARCH_SCANNED: usize = 3_000;
 
+/// Semantic classification of host OS filesystem I/O failures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalIoErrorKind {
+    NotFound,
+    PermissionDenied,
+    FileLocked,
+    IsDirectory,
+    Io,
+}
+
+impl LocalIoErrorKind {
+    /// HTTP status code matching this local I/O failure when exposed via the loopback proxy.
+    pub fn http_status(self) -> u16 {
+        match self {
+            Self::NotFound => 404,
+            Self::PermissionDenied => 403,
+            Self::FileLocked => 423,
+            Self::IsDirectory => 400,
+            Self::Io => 500,
+        }
+    }
+
+    /// Machine-readable `X-Orbis-Error-Code` value for this local I/O failure.
+    pub fn error_code(self) -> &'static str {
+        match self {
+            Self::NotFound => "not_found",
+            Self::PermissionDenied => "permission_denied",
+            Self::FileLocked => "file_locked",
+            Self::IsDirectory => "is_directory",
+            Self::Io => "io_error",
+        }
+    }
+}
+
+/// Classifies a host filesystem [`std::io::Error`] into a semantic [`LocalIoErrorKind`].
+pub fn classify_local_io_error(err: &std::io::Error) -> LocalIoErrorKind {
+    classify_local_io_error_for_platform(err.kind(), err.raw_os_error(), cfg!(windows))
+}
+
+/// Platform-parameterized classifier so Unix test suites can deterministically
+/// verify Windows Win32 error codes (`5`, `32`, `33`) alongside POSIX error kinds.
+pub fn classify_local_io_error_for_platform(
+    kind: std::io::ErrorKind,
+    raw_os_error: Option<i32>,
+    is_windows: bool,
+) -> LocalIoErrorKind {
+    if is_windows {
+        if let Some(code) = raw_os_error {
+            // Win32 ERROR_SHARING_VIOLATION (32) / ERROR_LOCK_VIOLATION (33)
+            // Rust std does not map these to ErrorKind::PermissionDenied.
+            if matches!(code, 32 | 33) {
+                return LocalIoErrorKind::FileLocked;
+            }
+            // Win32 ERROR_ACCESS_DENIED (5)
+            if code == 5 {
+                return LocalIoErrorKind::PermissionDenied;
+            }
+        }
+    }
+    match kind {
+        std::io::ErrorKind::NotFound => LocalIoErrorKind::NotFound,
+        std::io::ErrorKind::PermissionDenied => LocalIoErrorKind::PermissionDenied,
+        std::io::ErrorKind::IsADirectory => LocalIoErrorKind::IsDirectory,
+        _ => LocalIoErrorKind::Io,
+    }
+}
+
+/// Maps a host OS filesystem [`std::io::Error`] into a structured [`CoreError`].
+///
+/// - `NotFound` -> [`CoreError::NotFound`]
+/// - `PermissionDenied` (POSIX `EACCES`/`EPERM`, Win32 `ERROR_ACCESS_DENIED=5`) ->
+///   [`CoreError::PermissionDenied`]
+/// - Win32 `ERROR_SHARING_VIOLATION` (32) / `ERROR_LOCK_VIOLATION` (33) ->
+///   `CoreError::Upstream { status: 423, message: "file_locked".to_string() }`
+/// - `IsADirectory` -> [`CoreError::InvalidArgument`]
+/// - Other I/O errors -> [`CoreError::Io`]
+pub fn map_local_io_error(err: &std::io::Error, context: impl Into<String>) -> CoreError {
+    map_local_io_error_kind(classify_local_io_error(err), err, context)
+}
+
+/// Converts an already-classified [`LocalIoErrorKind`] and underlying error into [`CoreError`].
+pub fn map_local_io_error_kind(
+    kind: LocalIoErrorKind,
+    err: &std::io::Error,
+    context: impl Into<String>,
+) -> CoreError {
+    let ctx = context.into();
+    match kind {
+        LocalIoErrorKind::NotFound => CoreError::NotFound(ctx),
+        LocalIoErrorKind::PermissionDenied => CoreError::PermissionDenied(format!("{ctx}: {err}")),
+        LocalIoErrorKind::FileLocked => CoreError::Upstream {
+            status: 423,
+            message: "file_locked".to_string(),
+        },
+        LocalIoErrorKind::IsDirectory => {
+            CoreError::InvalidArgument(format!("{ctx}: path is a directory"))
+        }
+        LocalIoErrorKind::Io => CoreError::Io(format!("{ctx}: {err}")),
+    }
+}
+
 /// Host OS local storage driver.
 #[derive(Debug, Default)]
 pub struct LocalStorageProvider {}
@@ -151,13 +252,8 @@ impl StorageProvider for LocalStorageProvider {
         let norm_clone = normalized.clone();
 
         let entries = tokio::task::spawn_blocking(move || -> CoreResult<Vec<FileEntry>> {
-            let rd = std::fs::read_dir(&dir_clone).map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => CoreError::NotFound(norm_clone.clone()),
-                std::io::ErrorKind::PermissionDenied => {
-                    CoreError::PermissionDenied(format!("{}: {e}", dir_clone.display()))
-                }
-                _ => CoreError::Io(format!("read_dir {}: {e}", dir_clone.display())),
-            })?;
+            let rd =
+                std::fs::read_dir(&dir_clone).map_err(|e| map_local_io_error(&e, &norm_clone))?;
             let mut out = Vec::new();
             for item in rd.flatten() {
                 let name = item.file_name().to_string_lossy().to_string();
@@ -189,13 +285,7 @@ impl StorageProvider for LocalStorageProvider {
         let fs_path = local_virtual_to_fs_path(&normalized);
         let meta = tokio::fs::metadata(&fs_path)
             .await
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => CoreError::NotFound(normalized.clone()),
-                std::io::ErrorKind::PermissionDenied => {
-                    CoreError::PermissionDenied(format!("{}: {e}", fs_path.display()))
-                }
-                _ => CoreError::Io(format!("stat {}: {e}", fs_path.display())),
-            })?;
+            .map_err(|e| map_local_io_error(&e, &normalized))?;
         Ok(metadata_to_entry(
             file_name_of(&normalized),
             normalized,
@@ -210,12 +300,32 @@ impl StorageProvider for LocalStorageProvider {
     ) -> CoreResult<ResolvedStream> {
         let normalized = validate_local_virtual_path(path)?;
         let fs_path = local_virtual_to_fs_path(&normalized);
-        let meta = tokio::fs::metadata(&fs_path)
+        let file = match tokio::fs::File::open(&fs_path).await {
+            Ok(f) => f,
+            Err(e) => {
+                let kind = classify_local_io_error(&e);
+                if kind == LocalIoErrorKind::PermissionDenied
+                    && tokio::fs::metadata(&fs_path)
+                        .await
+                        .is_ok_and(|m| m.is_dir())
+                {
+                    return Err(CoreError::InvalidArgument(format!(
+                        "{normalized}: path is a directory"
+                    )));
+                }
+                return Err(map_local_io_error_kind(kind, &e, normalized));
+            }
+        };
+        let meta = file
+            .metadata()
             .await
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => CoreError::NotFound(normalized.clone()),
-                _ => CoreError::Io(format!("stat {}: {e}", fs_path.display())),
-            })?;
+            .map_err(|e| map_local_io_error(&e, &normalized))?;
+        drop(file);
+        if meta.is_dir() {
+            return Err(CoreError::InvalidArgument(format!(
+                "{normalized}: path is a directory"
+            )));
+        }
         Ok(ResolvedStream {
             url: format!("local://{}", fs_path.to_string_lossy()),
             headers: Vec::new(),
@@ -246,12 +356,7 @@ impl StorageProvider for LocalStorageProvider {
         let fs_path = local_virtual_to_fs_path(&normalized);
         tokio::fs::create_dir_all(&fs_path)
             .await
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::PermissionDenied => {
-                    CoreError::PermissionDenied(format!("mkdir {}: {e}", fs_path.display()))
-                }
-                _ => CoreError::Io(format!("mkdir {}: {e}", fs_path.display())),
-            })
+            .map_err(|e| map_local_io_error(&e, format!("mkdir {}", fs_path.display())))
     }
 
     async fn rename(&self, path: &str, new_name: &str) -> CoreResult<()> {
@@ -267,15 +372,8 @@ impl StorageProvider for LocalStorageProvider {
         let new_name_owned = new_name.to_string();
         let is_case_only_candidate = old_name.to_lowercase() == new_name.to_lowercase();
         tokio::task::spawn_blocking(move || -> CoreResult<()> {
-            let map_rename_err = |e: std::io::Error| match e.kind() {
-                std::io::ErrorKind::PermissionDenied => {
-                    CoreError::PermissionDenied(format!("rename {}: {e}", src.display()))
-                }
-                _ => CoreError::Io(format!(
-                    "rename {} -> {}: {e}",
-                    src.display(),
-                    dst.display()
-                )),
+            let map_rename_err = |e: std::io::Error| {
+                map_local_io_error(&e, format!("rename {} -> {}", src.display(), dst.display()))
             };
             if std::fs::symlink_metadata(&dst).is_ok() {
                 let same_file = is_case_only_candidate && same_filesystem_entry(&src, &dst);
@@ -411,15 +509,11 @@ impl StorageProvider for LocalStorageProvider {
             let (src_canon, dst_resolved) = check_self_nesting(&src, &dst)?;
             if same_directory_entry_alias(&src, &dst) {
                 if src_label != dst_label {
-                    let map_rename_err = |e: std::io::Error| match e.kind() {
-                        std::io::ErrorKind::PermissionDenied => {
-                            CoreError::PermissionDenied(format!("rename {}: {e}", src.display()))
-                        }
-                        _ => CoreError::Io(format!(
-                            "rename {} -> {}: {e}",
-                            src.display(),
-                            dst.display()
-                        )),
+                    let map_rename_err = |e: std::io::Error| {
+                        map_local_io_error(
+                            &e,
+                            format!("rename {} -> {}", src.display(), dst.display()),
+                        )
                     };
                     let tmp = unique_sibling_path(&dst, "case");
                     std::fs::rename(&src, &tmp).map_err(map_rename_err)?;
@@ -445,13 +539,8 @@ impl StorageProvider for LocalStorageProvider {
                     return Err(CoreError::Conflict(format!("file [{dst_label}] exists")));
                 }
                 let bak = unique_sibling_path(&dst, "bak");
-                std::fs::rename(&dst, &bak).map_err(|e| {
-                    if e.kind() == std::io::ErrorKind::PermissionDenied {
-                        CoreError::PermissionDenied(format!("replace {}: {e}", dst.display()))
-                    } else {
-                        CoreError::Io(format!("replace {}: {e}", dst.display()))
-                    }
-                })?;
+                std::fs::rename(&dst, &bak)
+                    .map_err(|e| map_local_io_error(&e, format!("replace {}", dst.display())))?;
                 backup = Some(bak);
             }
 
@@ -496,19 +585,10 @@ impl StorageProvider for LocalStorageProvider {
                 }
                 Err(rename_err) => {
                     restore_backup(&backup);
-                    if rename_err.kind() == std::io::ErrorKind::PermissionDenied {
-                        Err(CoreError::PermissionDenied(format!(
-                            "move {} -> {}: {rename_err}",
-                            src.display(),
-                            dst.display()
-                        )))
-                    } else {
-                        Err(CoreError::Io(format!(
-                            "move {} -> {}: {rename_err}",
-                            src.display(),
-                            dst.display()
-                        )))
-                    }
+                    Err(map_local_io_error(
+                        &rename_err,
+                        format!("move {} -> {}", src.display(), dst.display()),
+                    ))
                 }
             }
         })
@@ -760,6 +840,135 @@ mod tests {
             assert_eq!(
                 std::fs::read(&upper).expect("read Gamma.txt"),
                 b"gamma-data"
+            );
+        }
+    }
+
+    #[test]
+    fn classify_and_map_local_io_errors_cover_posix_and_windows_lock_codes() {
+        use super::{
+            classify_local_io_error_for_platform, map_local_io_error_kind, LocalIoErrorKind,
+        };
+        use crate::error::CoreErrorCode;
+        use std::io::{Error, ErrorKind};
+
+        // 1. NotFound -> 404 / not_found / CoreError::NotFound
+        let nf_kind = classify_local_io_error_for_platform(ErrorKind::NotFound, None, false);
+        assert_eq!(nf_kind, LocalIoErrorKind::NotFound);
+        assert_eq!(nf_kind.http_status(), 404);
+        assert_eq!(nf_kind.error_code(), "not_found");
+        let nf_err = map_local_io_error_kind(nf_kind, &Error::from(ErrorKind::NotFound), "/a");
+        assert!(matches!(nf_err, CoreError::NotFound(ref p) if p == "/a"));
+
+        // 2. POSIX PermissionDenied & Win32 ERROR_ACCESS_DENIED (5) -> 403 / permission_denied
+        for kind in [
+            classify_local_io_error_for_platform(ErrorKind::PermissionDenied, Some(13), false),
+            classify_local_io_error_for_platform(ErrorKind::Other, Some(5), true),
+        ] {
+            assert_eq!(kind, LocalIoErrorKind::PermissionDenied);
+            assert_eq!(kind.http_status(), 403);
+            assert_eq!(kind.error_code(), "permission_denied");
+            let mapped =
+                map_local_io_error_kind(kind, &Error::from(ErrorKind::PermissionDenied), "/b");
+            assert!(matches!(mapped, CoreError::PermissionDenied(_)));
+            assert_eq!(mapped.to_ffi_error().status, Some(403));
+        }
+
+        // 3. Win32 ERROR_SHARING_VIOLATION (32) & ERROR_LOCK_VIOLATION (33) -> 423 / file_locked
+        for raw_code in [32, 33] {
+            let kind = classify_local_io_error_for_platform(ErrorKind::Other, Some(raw_code), true);
+            assert_eq!(kind, LocalIoErrorKind::FileLocked);
+            assert_eq!(kind.http_status(), 423);
+            assert_eq!(kind.error_code(), "file_locked");
+            let mapped = map_local_io_error_kind(
+                kind,
+                &Error::other("sharing violation"),
+                "C:\\DumpStack.log",
+            );
+            assert!(matches!(
+                mapped,
+                CoreError::Upstream {
+                    status: 423,
+                    ref message
+                } if message == "file_locked"
+            ));
+            let ffi = mapped.to_ffi_error();
+            assert_eq!(ffi.code, CoreErrorCode::Upstream);
+            assert_eq!(ffi.status, Some(423));
+            assert_eq!(ffi.message, "file_locked");
+        }
+
+        // 4. POSIX raw errno 32 (EPIPE), 33 (EDOM), 5 (EIO) must NOT be misclassified as Windows codes.
+        for posix_code in [5, 32, 33] {
+            let kind =
+                classify_local_io_error_for_platform(ErrorKind::Other, Some(posix_code), false);
+            assert_eq!(kind, LocalIoErrorKind::Io);
+            assert_eq!(kind.http_status(), 500);
+            assert_eq!(kind.error_code(), "io_error");
+        }
+
+        // 5. IsADirectory -> 400 / is_directory / CoreError::InvalidArgument
+        let dir_kind = classify_local_io_error_for_platform(ErrorKind::IsADirectory, None, false);
+        assert_eq!(dir_kind, LocalIoErrorKind::IsDirectory);
+        assert_eq!(dir_kind.http_status(), 400);
+        assert_eq!(dir_kind.error_code(), "is_directory");
+        let dir_err =
+            map_local_io_error_kind(dir_kind, &Error::from(ErrorKind::IsADirectory), "/d");
+        assert!(matches!(dir_err, CoreError::InvalidArgument(_)));
+    }
+
+    #[tokio::test]
+    async fn resolve_stream_preflight_rejects_missing_directory_and_unreadable_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let provider = LocalStorageProvider::new();
+
+        // Regular readable file succeeds and returns accurate content_length.
+        let ok_file = dir.path().join("sample.txt");
+        std::fs::write(&ok_file, b"orbis-ok").expect("write ok_file");
+        let ok_res = provider
+            .resolve_stream(&fs_path_to_local_virtual(&ok_file), None)
+            .await
+            .expect("readable file resolves");
+        assert!(ok_res.url.starts_with("local://"));
+        assert_eq!(ok_res.content_length, Some(8));
+
+        // Missing file fails with CoreError::NotFound.
+        let missing = dir.path().join("missing.txt");
+        let missing_err = provider
+            .resolve_stream(&fs_path_to_local_virtual(&missing), None)
+            .await
+            .expect_err("missing file must fail");
+        assert!(matches!(missing_err, CoreError::NotFound(_)));
+
+        // Directory fails with CoreError::InvalidArgument.
+        let folder = dir.path().join("sub_folder");
+        std::fs::create_dir(&folder).expect("mkdir");
+        let dir_err = provider
+            .resolve_stream(&fs_path_to_local_virtual(&folder), None)
+            .await
+            .expect_err("directory must fail resolve_stream");
+        assert!(matches!(dir_err, CoreError::InvalidArgument(_)));
+
+        // Unreadable file (`chmod 000` on Unix) fails at FFI preflight with PermissionDenied.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let blocked = dir.path().join("unreadable.log");
+            std::fs::write(&blocked, b"secret").expect("write blocked");
+            std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000))
+                .expect("chmod 000");
+
+            let res = provider
+                .resolve_stream(&fs_path_to_local_virtual(&blocked), None)
+                .await;
+
+            // Always restore permissions before asserting so tempdir cleanup succeeds.
+            let _ = std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o644));
+
+            let err = res.expect_err("chmod 000 file must fail resolve_stream preflight");
+            assert!(
+                matches!(err, CoreError::PermissionDenied(_)),
+                "expected CoreError::PermissionDenied, got {err:?}"
             );
         }
     }

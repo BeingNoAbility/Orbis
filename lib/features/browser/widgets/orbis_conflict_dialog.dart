@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/widgets/file_icon_resolver.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/orbis_frosted_controls.dart';
 import 'package:orbis/src/rust/models.dart';
@@ -257,9 +258,11 @@ class _OrbisConflictDialogState extends State<_OrbisConflictDialog> {
                 isDir: c.srcIsDir,
                 size: c.srcSize,
                 modifiedAt: c.srcModifiedAt,
-                icon: c.srcIsDir
-                    ? Icons.folder_rounded
-                    : Icons.insert_drive_file_outlined,
+                icon: resolveFileIcon(
+                  fileType: FileType.other,
+                  fileName: c.name,
+                  isDir: c.srcIsDir,
+                ).icon,
                 accent: scheme.primary,
               ),
               const SizedBox(width: 10),
@@ -271,9 +274,11 @@ class _OrbisConflictDialogState extends State<_OrbisConflictDialog> {
                 isDir: c.dstIsDir,
                 size: c.dstSize,
                 modifiedAt: c.dstModifiedAt,
-                icon: c.dstIsDir
-                    ? Icons.folder_rounded
-                    : Icons.insert_drive_file_outlined,
+                icon: resolveFileIcon(
+                  fileType: FileType.other,
+                  fileName: c.name,
+                  isDir: c.dstIsDir,
+                ).icon,
                 accent: scheme.secondary,
               ),
             ],

@@ -250,7 +250,13 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
     } catch (error) {
       if (generation != _loadGeneration || !mounted) return;
       final l10n = ref.read(appLocalizationsProvider);
-      setState(() => _errors[index] = formatCoreError(error, l10n));
+      setState(
+        () => _errors[index] = formatCoreError(
+          error,
+          l10n,
+          isLocal: serverId == kLocalServerId,
+        ),
+      );
     } finally {
       if (generation == _loadGeneration) {
         _inFlight.remove(index);
@@ -583,10 +589,13 @@ class _ImagePreviewPageState extends ConsumerState<ImagePreviewPage> {
             },
             errorBuilder: (context, err, stack) {
               final l10n = ref.watch(appLocalizationsProvider);
+              final isLocal = _effectiveServerId == kLocalServerId;
               return Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
-                  l10n.failedToLoadImage(formatCoreError(err, l10n)),
+                  l10n.failedToLoadImage(
+                    formatCoreError(err, l10n, isLocal: isLocal),
+                  ),
                   textAlign: TextAlign.center,
                 ),
               );

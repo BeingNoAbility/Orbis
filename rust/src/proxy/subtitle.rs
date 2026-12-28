@@ -7,9 +7,11 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use futures_util::StreamExt;
+use tokio::io::AsyncReadExt;
 
 use super::local_stream::{
-    build_bytes_response, copy_forwarded_headers, guess_mime_from_url, serve_local_file,
+    build_bytes_response, copy_forwarded_headers, guess_mime_from_url, map_local_io_error_response,
+    open_local_file_checked, serve_local_file,
 };
 use super::{handle_remote_passthrough, send_with_refresh, ProxySession, ProxyState};
 
@@ -308,15 +310,26 @@ pub(crate) async fn serve_text_subtitle(
 
     let (resolved, _) = session.current_stream().await;
     if let Some(local_path) = resolved.url.strip_prefix("local://") {
-        let Ok(meta) = tokio::fs::metadata(local_path).await else {
-            return StatusCode::NOT_FOUND.into_response();
+        let (file, meta) = match open_local_file_checked(local_path).await {
+            Ok(pair) => pair,
+            Err(resp) => return resp,
         };
         if meta.len() > max_transcode_u64 {
+            drop(file);
             return serve_local_file(local_path, range_str, head_only).await;
         }
-        let Ok(raw) = tokio::fs::read(local_path).await else {
-            return StatusCode::NOT_FOUND.into_response();
-        };
+        let cap_hint = usize::try_from(meta.len())
+            .unwrap_or(16 * 1024)
+            .min(256 * 1024);
+        let mut raw = Vec::with_capacity(cap_hint);
+        let mut limited = file.take(max_transcode_u64.saturating_add(1));
+        if let Err(e) = limited.read_to_end(&mut raw).await {
+            return map_local_io_error_response(&e);
+        }
+        drop(limited);
+        if raw.len() > MAX_SUBTITLE_TRANSCODE_BYTES {
+            return serve_local_file(local_path, range_str, head_only).await;
+        }
         let Ok((payload, is_utf8_text)) =
             tokio::task::spawn_blocking(move || transcode_text_subtitle_utf8(&raw)).await
         else {

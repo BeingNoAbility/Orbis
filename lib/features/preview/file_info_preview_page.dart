@@ -7,6 +7,7 @@ import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
 import 'package:orbis/features/browser/controllers/smart_external_opener.dart';
+import 'package:orbis/features/browser/widgets/file_icon_resolver.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/l10n/app_localizations.dart';
 import 'package:orbis/src/rust/models.dart';
@@ -128,13 +129,16 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
     final (url, error) = await _ensureDirectLink();
     if (!mounted) return;
     if (url == null) {
+      final isLocal =
+          (widget.serverId ?? ref.read(activeServerIdProvider)) ==
+          kLocalServerId;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
             content: Text(
               error != null
-                  ? formatCoreError(error, strings)
+                  ? formatCoreError(error, strings, isLocal: isLocal)
                   : strings.operationFailedPleaseRetry,
             ),
           ),
@@ -155,6 +159,13 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
     final title = widget.displayName.isEmpty
         ? widget.remotePath
         : widget.displayName;
+    final extLabel = extractFileExtensionLabel(title);
+    final iconSpec = resolveFileIcon(
+      fileType: _resolvedType,
+      fileName: title,
+      isDir: false,
+    );
+    final badgeTint = iconSpec.resolveColor(theme.colorScheme);
 
     return Scaffold(
       extendBodyBehindAppBar: true,
@@ -178,7 +189,36 @@ class _FileInfoPreviewPageState extends ConsumerState<FileInfoPreviewPage> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        FileTypeBadge(fileType: _resolvedType, size: 64),
+                        FileTypeBadge(
+                          fileType: _resolvedType,
+                          fileName: title,
+                          size: 64,
+                        ),
+                        if (extLabel != null) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: badgeTint.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: badgeTint.withValues(alpha: 0.28),
+                              ),
+                            ),
+                            child: Text(
+                              extLabel,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: badgeTint,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.6,
+                              ),
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 16),
                         Text(
                           title,

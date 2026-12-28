@@ -11,8 +11,10 @@ import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/widgets/file_icon_resolver.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/l10n/app_localizations.dart';
+import 'package:orbis/src/rust/models.dart';
 
 /// Maximum number of decoded comic pages retained in RAM at once.
 const int kArchiveComicPageCacheLimit = 8;
@@ -316,7 +318,11 @@ class _LiveArchivePreviewPageState
       if (generation != _loadGeneration || !mounted) return;
       final l10n = ref.read(appLocalizationsProvider);
       setState(() {
-        _error = formatCoreError(error, l10n);
+        _error = formatCoreError(
+          error,
+          l10n,
+          isLocal: serverId == kLocalServerId,
+        );
         _loading = false;
       });
     }
@@ -348,7 +354,13 @@ class _LiveArchivePreviewPageState
     } catch (error) {
       if (generation != _loadGeneration || !mounted) return null;
       final l10n = ref.read(appLocalizationsProvider);
-      setState(() => _pageErrors[entryName] = formatCoreError(error, l10n));
+      setState(
+        () => _pageErrors[entryName] = formatCoreError(
+          error,
+          l10n,
+          isLocal: serverId == kLocalServerId,
+        ),
+      );
       return null;
     } finally {
       if (generation == _loadGeneration) {
@@ -389,7 +401,15 @@ class _LiveArchivePreviewPageState
       final strings = ref.read(appLocalizationsProvider);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(strings.extractFailed(formatCoreError(error, strings))),
+          content: Text(
+            strings.extractFailed(
+              formatCoreError(
+                error,
+                strings,
+                isLocal: serverId == kLocalServerId,
+              ),
+            ),
+          ),
         ),
       );
     } finally {
@@ -925,6 +945,11 @@ class ArchivePreviewPage extends StatelessWidget {
                       itemBuilder: (context, index) {
                         final item = entries[index];
                         final isImage = item.isImage;
+                        final iconSpec = resolveFileIcon(
+                          fileType: FileType.other,
+                          fileName: item.name,
+                          isDir: item.isDir,
+                        );
                         return DecoratedBox(
                           decoration: BoxDecoration(
                             border: Border(
@@ -937,17 +962,9 @@ class ArchivePreviewPage extends StatelessWidget {
                           child: ListTile(
                             dense: true,
                             leading: Icon(
-                              item.isDir
-                                  ? Icons.folder_rounded
-                                  : isImage
-                                  ? Icons.image_outlined
-                                  : Icons.description_outlined,
+                              iconSpec.icon,
                               size: 20,
-                              color: item.isDir
-                                  ? OrbisPalettes.warningAccent
-                                  : isImage
-                                  ? OrbisPalettes.tealAccent
-                                  : scheme.primary,
+                              color: iconSpec.resolveColor(scheme),
                             ),
                             title: Text(
                               item.name,

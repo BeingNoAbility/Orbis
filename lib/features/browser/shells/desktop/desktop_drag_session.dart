@@ -584,7 +584,11 @@ class _DesktopDragFeedbackPillState extends State<DesktopDragFeedbackPill> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  FileTypeBadge(fileType: first.fileType, size: 28),
+                  FileTypeBadge(
+                    fileType: first.fileType,
+                    fileName: first.name,
+                    size: 28,
+                  ),
                   const SizedBox(width: 9),
                   Flexible(
                     child: Column(

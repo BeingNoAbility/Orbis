@@ -5,6 +5,7 @@ import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/browser/shells/tv/tv_continue_watching_card.dart';
 import 'package:orbis/features/browser/shells/tv_directory_helpers.dart';
 import 'package:orbis/features/browser/widgets/entry_artwork.dart';
+import 'package:orbis/features/browser/widgets/file_icon_resolver.dart';
 import 'package:orbis/features/browser/widgets/file_list_tile.dart';
 import 'package:orbis/features/browser/widgets/library_lists.dart';
 import 'package:orbis/l10n/app_localizations.dart';
@@ -29,7 +30,10 @@ class TvHeroBanner extends StatelessWidget {
     final theme = Theme.of(context);
     final typeBadge = entry.isDir
         ? l10n.folderBadge
-        : entry.fileType.name.toUpperCase();
+        : (extractFileExtensionLabel(entry.name) ??
+              (entry.fileType == FileType.other
+                  ? l10n.fileTypeOther.toUpperCase()
+                  : entry.fileType.name.toUpperCase()));
     final actionText = entry.isDir ? l10n.openCardHint : l10n.playView;
 
     return Container(

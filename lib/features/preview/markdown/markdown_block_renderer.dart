@@ -8,6 +8,7 @@ import 'package:orbis/features/preview/markdown/markdown_horizontal_registry.dar
 import 'package:orbis/features/preview/markdown/markdown_image_widget.dart';
 import 'package:orbis/features/preview/markdown/markdown_inline_rich_text.dart';
 import 'package:orbis/features/preview/markdown_document.dart';
+import 'package:orbis/features/preview/syntax_highlighter.dart';
 import 'package:orbis/l10n/app_localizations.dart';
 import 'package:orbis/src/rust/models.dart';
 
@@ -505,19 +506,43 @@ class MarkdownBlockRenderer {
               bottomLeft: Radius.circular(AppTheme.radiusMd - 1),
               bottomRight: Radius.circular(AppTheme.radiusMd - 1),
             ),
-            child: Text(
-              rawCode.isEmpty ? ' ' : rawCode,
-              style: TextStyle(
+            child: _buildHighlightedCodeText(
+              rawCode: rawCode,
+              language: language,
+              codeStyle: TextStyle(
                 fontFamily: 'monospace',
                 fontSize: 13.5,
                 height: 1.5,
                 color: scheme.onSurface,
               ),
+              brightness: theme.brightness,
             ),
           ),
         ],
       ),
     );
+  }
+
+  Widget _buildHighlightedCodeText({
+    required String rawCode,
+    required String? language,
+    required TextStyle codeStyle,
+    required Brightness brightness,
+  }) {
+    final syntaxLanguage = resolveSyntaxLanguageForFence(language);
+    if (syntaxLanguage != null &&
+        rawCode.isNotEmpty &&
+        rawCode.length <= kMaxHighlightBlockLength) {
+      return Text.rich(
+        highlightSyntaxBlock(
+          rawCode,
+          language: syntaxLanguage,
+          baseStyle: codeStyle,
+          brightness: brightness,
+        ),
+      );
+    }
+    return Text(rawCode.isEmpty ? ' ' : rawCode, style: codeStyle);
   }
 
   Future<void> _copyCode(BuildContext context, String code) async {

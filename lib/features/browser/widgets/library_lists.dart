@@ -322,7 +322,7 @@ class _LibraryItemCard extends StatelessWidget {
           ),
           child: Row(
             children: [
-              FileTypeBadge(fileType: fileType, size: 36),
+              FileTypeBadge(fileType: fileType, fileName: name, size: 36),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(

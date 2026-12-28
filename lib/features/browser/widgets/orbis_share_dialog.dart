@@ -131,7 +131,11 @@ class _OrbisShareDialogState extends ConsumerState<_OrbisShareDialog> {
       ),
       title: Row(
         children: [
-          FileTypeBadge(fileType: widget.entry.fileType, size: 28),
+          FileTypeBadge(
+            fileType: widget.entry.fileType,
+            fileName: widget.entry.name,
+            size: 28,
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: Column(

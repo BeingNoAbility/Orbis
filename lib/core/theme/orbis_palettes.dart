@@ -134,3 +134,73 @@ abstract final class MicaPalette {
   static const Color darkOnSurfaceVariant = Color(0xFFB8C4D4);
   static const Color darkOutline = Color(0xFF8B9BB2);
 }
+
+/// Curated, brightness-calibrated color families for file-type icons across
+/// Light Mica, Dark Mica, and 10-foot Android TV dark cinema surfaces.
+abstract final class FileIconPalette {
+  /// Folders, certificates, and security keys.
+  static const Color amberLight = Color(0xFFD97706);
+  static const Color amberDark = Color(0xFFFBBF24);
+
+  /// Video and rich documents.
+  static const Color azureLight = Color(0xFF137CF5);
+  static const Color azureDark = Color(0xFF60A5FA);
+
+  /// Audio tracks and playlists.
+  static const Color violetLight = Color(0xFF7C3AED);
+  static const Color violetDark = Color(0xFFA78BFA);
+
+  /// Images, subtitles, and torrent files.
+  static const Color tealLight = Color(0xFF0D9488);
+  static const Color tealDark = Color(0xFF2DD4BF);
+
+  /// PDF documents.
+  static const Color coralLight = Color(0xFFDC2626);
+  static const Color coralDark = Color(0xFFF87171);
+
+  /// eBooks, comics, vector design, and fonts.
+  static const Color roseLight = Color(0xFFC026D3);
+  static const Color roseDark = Color(0xFFE879F9);
+
+  /// Spreadsheets, Android packages, and shell scripts.
+  static const Color emeraldLight = Color(0xFF15803D);
+  static const Color emeraldDark = Color(0xFF4ADE80);
+
+  /// Presentations.
+  static const Color orangeLight = Color(0xFFEA580C);
+  static const Color orangeDark = Color(0xFFFB923C);
+
+  /// Source code, 3D models, and desktop executables.
+  static const Color indigoLight = Color(0xFF4F46E5);
+  static const Color indigoDark = Color(0xFF818CF8);
+
+  /// Structured config (JSON/YAML/TOML/XML), Markdown, and databases.
+  static const Color cyanLight = Color(0xFF0284C7);
+  static const Color cyanDark = Color(0xFF38BDF8);
+
+  /// Archives, disk images, logs, and settings files (AA-safe on dark & TV).
+  static const Color slateLight = Color(0xFF475569);
+  static const Color slateDark = Color(0xFF94A3B8);
+}
+
+/// AA-calibrated Light and Dark/TV syntax token colors for lightweight code
+/// preview in `TextPreviewPage` and fenced Markdown code blocks.
+abstract final class SyntaxPalette {
+  static const Color keywordLight = Color(0xFF7C3AED);
+  static const Color keywordDark = Color(0xFFC084FC);
+
+  static const Color stringLight = Color(0xFF15803D);
+  static const Color stringDark = Color(0xFF86EFAC);
+
+  static const Color commentLight = Color(0xFF64748B);
+  static const Color commentDark = Color(0xFF94A3B8);
+
+  static const Color numberLight = Color(0xFFC2410C);
+  static const Color numberDark = Color(0xFFFDBA74);
+
+  static const Color typeOrKeyLight = Color(0xFF0369A1);
+  static const Color typeOrKeyDark = Color(0xFF7DD3FC);
+
+  static const Color metaTagLight = Color(0xFFBE185D);
+  static const Color metaTagDark = Color(0xFFF9A8D4);
+}

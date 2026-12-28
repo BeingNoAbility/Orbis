@@ -639,7 +639,11 @@ class MediaPlayerController extends ChangeNotifier {
     } catch (err) {
       if (_disposed || !isMounted()) return;
       final l10n = ref.read(appLocalizationsProvider);
-      error = formatCoreError(err, l10n);
+      error = formatCoreError(
+        err,
+        l10n,
+        isLocal: activeServerId == kLocalServerId,
+      );
       switchingEngine = false;
       _notify();
     }
@@ -895,7 +899,11 @@ class MediaPlayerController extends ChangeNotifier {
     } catch (err) {
       if (_disposed || !isMounted() || epoch != mediaEpoch) return;
       final l10n = ref.read(appLocalizationsProvider);
-      error = formatCoreError(err, l10n);
+      error = formatCoreError(
+        err,
+        l10n,
+        isLocal: activeServerId == kLocalServerId,
+      );
       loading = false;
       advancingEpisode = false;
       _notify();

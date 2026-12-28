@@ -1,6 +1,7 @@
 //! Local file streaming (`local://`), bounded text preview decoding, byte-range
 //! parsing, and response header allowlist forwarding.
 
+use std::fs::Metadata;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -12,6 +13,63 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use super::subtitle::transcode_text_subtitle_utf8;
 use super::{send_with_refresh, ProxySession, ProxyState};
+use crate::storage::local::{classify_local_io_error, LocalIoErrorKind};
+
+/// Response header carrying a stable machine-readable Orbis proxy error code.
+pub(crate) const ORBIS_ERROR_CODE_HEADER: &str = "x-orbis-error-code";
+
+/// Builds a token-free, host-path-free HTTP error response with `X-Orbis-Error-Code`.
+pub(crate) fn proxy_error_response(status: StatusCode, error_code: &'static str) -> Response {
+    let mut response = Response::new(Body::empty());
+    *response.status_mut() = status;
+    if let (Ok(name), Ok(value)) = (
+        HeaderName::from_bytes(ORBIS_ERROR_CODE_HEADER.as_bytes()),
+        HeaderValue::from_str(error_code),
+    ) {
+        response.headers_mut().insert(name, value);
+    }
+    response
+}
+
+/// Maps a classified [`LocalIoErrorKind`] into a semantic HTTP response
+/// (`404`/`403`/`423`/`400`/`500`) carrying `X-Orbis-Error-Code` and an empty body.
+pub(crate) fn local_io_kind_error_response(kind: LocalIoErrorKind) -> Response {
+    let status =
+        StatusCode::from_u16(kind.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    proxy_error_response(status, kind.error_code())
+}
+
+/// Maps a local `std::io::Error` into a semantic HTTP response carrying `X-Orbis-Error-Code`.
+pub(crate) fn map_local_io_error_response(err: &std::io::Error) -> Response {
+    local_io_kind_error_response(classify_local_io_error(err))
+}
+
+/// Opens a local regular file and returns `(file, metadata)`, translating OS open/stat
+/// failures and directory targets into semantic HTTP error responses.
+pub(crate) async fn open_local_file_checked(
+    fs_path: &str,
+) -> Result<(tokio::fs::File, Metadata), Response> {
+    let file = match tokio::fs::File::open(fs_path).await {
+        Ok(f) => f,
+        Err(e) => {
+            let kind = classify_local_io_error(&e);
+            if kind == LocalIoErrorKind::PermissionDenied
+                && tokio::fs::metadata(fs_path).await.is_ok_and(|m| m.is_dir())
+            {
+                return Err(local_io_kind_error_response(LocalIoErrorKind::IsDirectory));
+            }
+            return Err(local_io_kind_error_response(kind));
+        }
+    };
+    let meta = match file.metadata().await {
+        Ok(m) => m,
+        Err(e) => return Err(map_local_io_error_response(&e)),
+    };
+    if meta.is_dir() {
+        return Err(local_io_kind_error_response(LocalIoErrorKind::IsDirectory));
+    }
+    Ok((file, meta))
+}
 
 /// Response headers that are safe to forward to the player.
 const FORWARDED_HEADERS: [&str; 5] = [
@@ -148,13 +206,14 @@ pub(crate) async fn serve_decoded_text_preview(
 
     let (resolved, _) = session.current_stream().await;
     let mut raw = if let Some(local_path) = resolved.url.strip_prefix("local://") {
-        let Ok(file) = tokio::fs::File::open(local_path).await else {
-            return StatusCode::NOT_FOUND.into_response();
+        let (file, _meta) = match open_local_file_checked(local_path).await {
+            Ok(pair) => pair,
+            Err(resp) => return resp,
         };
         let mut buf = Vec::with_capacity(16 * 1024);
         let mut limited = file.take(MAX_PREVIEW_READ_U64);
-        if limited.read_to_end(&mut buf).await.is_err() {
-            return StatusCode::BAD_GATEWAY.into_response();
+        if let Err(e) = limited.read_to_end(&mut buf).await {
+            return map_local_io_error_response(&e);
         }
         buf
     } else {
@@ -260,11 +319,9 @@ pub(crate) async fn serve_local_file(
     range_str: Option<&str>,
     head_only: bool,
 ) -> Response {
-    let Ok(mut file) = tokio::fs::File::open(fs_path).await else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let Ok(meta) = file.metadata().await else {
-        return StatusCode::NOT_FOUND.into_response();
+    let (mut file, meta) = match open_local_file_checked(fs_path).await {
+        Ok(pair) => pair,
+        Err(resp) => return resp,
     };
     let total_len = meta.len();
     let mime = guess_mime_from_url(fs_path);
@@ -285,8 +342,10 @@ pub(crate) async fn serve_local_file(
     let mut response = if head_only {
         Response::new(Body::empty())
     } else {
-        if start > 0 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        if start > 0 {
+            if let Err(e) = file.seek(std::io::SeekFrom::Start(start)).await {
+                return map_local_io_error_response(&e);
+            }
         }
         let stream = futures_util::stream::try_unfold(
             (file, BytesMut::with_capacity(128 * 1024), length),
@@ -335,6 +394,8 @@ pub(crate) async fn serve_local_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::ResolvedStream;
+    use crate::proxy::LocalProxyServer;
 
     #[test]
     fn forwarded_header_allowlist_is_exact() {
@@ -357,5 +418,229 @@ mod tests {
         assert_eq!(parse_byte_range("bytes=50-500", 100), Some((50, 99)));
         assert_eq!(parse_byte_range("bytes=-10", 100), Some((90, 99)));
         assert_eq!(parse_byte_range("bytes=100-110", 100), None);
+    }
+
+    #[tokio::test]
+    async fn local_io_kind_error_response_emits_exact_status_header_and_empty_body() {
+        let cases = [
+            (LocalIoErrorKind::NotFound, 404u16, "not_found"),
+            (
+                LocalIoErrorKind::PermissionDenied,
+                403u16,
+                "permission_denied",
+            ),
+            (LocalIoErrorKind::FileLocked, 423u16, "file_locked"),
+            (LocalIoErrorKind::IsDirectory, 400u16, "is_directory"),
+            (LocalIoErrorKind::Io, 500u16, "io_error"),
+        ];
+        for (kind, expected_status, expected_code) in cases {
+            let resp = local_io_kind_error_response(kind);
+            assert_eq!(resp.status().as_u16(), expected_status);
+            assert_eq!(
+                resp.headers()
+                    .get(ORBIS_ERROR_CODE_HEADER)
+                    .and_then(|v| v.to_str().ok()),
+                Some(expected_code)
+            );
+            let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+            assert!(body.is_empty(), "error body must stay empty for {kind:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn proxy_local_and_auth_errors_emit_semantic_status_and_orbis_error_code() {
+        let rt = tokio::runtime::Handle::current();
+        let proxy = LocalProxyServer::start(&rt).await.unwrap();
+        let client = reqwest::Client::new();
+        let dir = tempfile::tempdir().unwrap();
+
+        // 1. Auth & expired-session rejection on both GET and HEAD.
+        let bad_token_url = format!(
+            "http://127.0.0.1:{}/stream/wrongtoken/00000000000000000000000000000000",
+            proxy.port()
+        );
+        for resp in [
+            client.get(&bad_token_url).send().await.unwrap(),
+            client.head(&bad_token_url).send().await.unwrap(),
+        ] {
+            assert_eq!(resp.status().as_u16(), 403);
+            assert_eq!(
+                resp.headers()
+                    .get(ORBIS_ERROR_CODE_HEADER)
+                    .and_then(|v| v.to_str().ok()),
+                Some("forbidden")
+            );
+            assert!(resp.bytes().await.unwrap().is_empty());
+        }
+
+        let missing_session_url = format!(
+            "http://127.0.0.1:{}/stream/{}/00000000000000000000000000000000",
+            proxy.port(),
+            proxy.access_token()
+        );
+        for resp in [
+            client.get(&missing_session_url).send().await.unwrap(),
+            client.head(&missing_session_url).send().await.unwrap(),
+        ] {
+            assert_eq!(resp.status().as_u16(), 404);
+            assert_eq!(
+                resp.headers()
+                    .get(ORBIS_ERROR_CODE_HEADER)
+                    .and_then(|v| v.to_str().ok()),
+                Some("session_expired")
+            );
+            assert!(resp.bytes().await.unwrap().is_empty());
+        }
+
+        // 2. Missing local file across raw stream, HEAD, decode_text=1, and subtitle endpoint.
+        let missing_path = dir.path().join("does_not_exist.srt");
+        let missing_stream = ResolvedStream {
+            url: format!("local://{}", missing_path.display()),
+            headers: Vec::new(),
+            content_length: Some(12),
+            accept_ranges: true,
+            expires_at: None,
+        };
+        let missing_url = proxy
+            .register_passthrough_stream(missing_stream.clone(), None, false)
+            .await;
+        let missing_sub_url = proxy
+            .register_subtitle_text_stream(missing_stream, None, false)
+            .await;
+
+        for resp in [
+            client.get(&missing_url).send().await.unwrap(),
+            client.head(&missing_url).send().await.unwrap(),
+            client
+                .get(format!("{missing_url}?decode_text=1"))
+                .send()
+                .await
+                .unwrap(),
+            client.get(&missing_sub_url).send().await.unwrap(),
+        ] {
+            assert_eq!(resp.status().as_u16(), 404);
+            assert_eq!(
+                resp.headers()
+                    .get(ORBIS_ERROR_CODE_HEADER)
+                    .and_then(|v| v.to_str().ok()),
+                Some("not_found")
+            );
+            let body = resp.text().await.unwrap();
+            assert!(body.is_empty());
+        }
+
+        // 3. Local directory rejected with 400 + is_directory across all local proxy endpoints.
+        let sub_dir = dir.path().join("folder_entry");
+        std::fs::create_dir(&sub_dir).unwrap();
+        let dir_stream = ResolvedStream {
+            url: format!("local://{}", sub_dir.display()),
+            headers: Vec::new(),
+            content_length: Some(0),
+            accept_ranges: true,
+            expires_at: None,
+        };
+        let dir_url = proxy
+            .register_passthrough_stream(dir_stream.clone(), None, false)
+            .await;
+        let dir_sub_url = proxy
+            .register_subtitle_text_stream(dir_stream, None, false)
+            .await;
+        for resp in [
+            client.get(&dir_url).send().await.unwrap(),
+            client.head(&dir_url).send().await.unwrap(),
+            client
+                .get(format!("{dir_url}?decode_text=1"))
+                .send()
+                .await
+                .unwrap(),
+            client.get(&dir_sub_url).send().await.unwrap(),
+        ] {
+            assert_eq!(resp.status().as_u16(), 400);
+            assert_eq!(
+                resp.headers()
+                    .get(ORBIS_ERROR_CODE_HEADER)
+                    .and_then(|v| v.to_str().ok()),
+                Some("is_directory")
+            );
+            assert!(resp.bytes().await.unwrap().is_empty());
+        }
+
+        // 4. Unreadable local file (chmod 000 on Unix) returns 403 + permission_denied with no path leak.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let secret_file = dir.path().join("secret_locked_000.srt");
+            std::fs::write(&secret_file, b"classified").unwrap();
+            std::fs::set_permissions(&secret_file, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+            let denied_stream = ResolvedStream {
+                url: format!("local://{}", secret_file.display()),
+                headers: Vec::new(),
+                content_length: Some(10),
+                accept_ranges: true,
+                expires_at: None,
+            };
+            let denied_url = proxy
+                .register_passthrough_stream(denied_stream.clone(), None, false)
+                .await;
+            let denied_sub_url = proxy
+                .register_subtitle_text_stream(denied_stream, None, false)
+                .await;
+
+            let results = [
+                client.get(&denied_url).send().await.unwrap(),
+                client.head(&denied_url).send().await.unwrap(),
+                client
+                    .get(format!("{denied_url}?decode_text=1"))
+                    .send()
+                    .await
+                    .unwrap(),
+                client.get(&denied_sub_url).send().await.unwrap(),
+            ];
+
+            // Always restore permissions before asserting so TempDir cleanup never fails.
+            let _ = std::fs::set_permissions(&secret_file, std::fs::Permissions::from_mode(0o644));
+
+            for resp in results {
+                assert_eq!(resp.status().as_u16(), 403);
+                assert_eq!(
+                    resp.headers()
+                        .get(ORBIS_ERROR_CODE_HEADER)
+                        .and_then(|v| v.to_str().ok()),
+                    Some("permission_denied")
+                );
+                let body = resp.text().await.unwrap();
+                assert!(body.is_empty());
+                assert!(!body.contains("secret_locked_000.srt"));
+            }
+        }
+
+        // 5. Upstream network error with presigned `?sign=` URL never leaks query token in 502 body.
+        let closed_port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let presigned_url =
+            format!("http://127.0.0.1:{closed_port}/private/movie.mkv?sign=PRESIGNED_SECRET_98765");
+        let remote_url = proxy
+            .register_passthrough_stream(
+                ResolvedStream {
+                    url: presigned_url,
+                    headers: Vec::new(),
+                    content_length: Some(1024),
+                    accept_ranges: true,
+                    expires_at: None,
+                },
+                None,
+                false,
+            )
+            .await;
+        let failed = client.get(&remote_url).send().await.unwrap();
+        assert_eq!(failed.status().as_u16(), 502);
+        let err_body = failed.text().await.unwrap();
+        assert!(
+            !err_body.contains("PRESIGNED_SECRET_98765") && !err_body.contains("sign="),
+            "presigned query secret leaked in proxy error body: {err_body}"
+        );
     }
 }

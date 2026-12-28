@@ -3823,4 +3823,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get startWithLocalFiles => 'Start with Local Files';
+
+  @override
+  String get fileReadPermissionDenied => 'No permission to read this file.';
+
+  @override
+  String get fileLockedOrInUse =>
+      'This file is locked or in use by another program.';
 }

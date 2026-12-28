@@ -2,37 +2,27 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orbis/core/l10n/l10n_provider.dart';
 import 'package:orbis/core/theme/app_theme.dart';
+import 'package:orbis/features/browser/widgets/file_icon_resolver.dart';
 import 'package:orbis/src/rust/models.dart';
 import 'package:orbis/l10n/app_localizations.dart';
 
-/// Icon shown for a given [FileType].
-IconData iconForFileType(FileType type) {
-  return switch (type) {
-    FileType.directory => Icons.folder_rounded,
-    FileType.video => Icons.movie_outlined,
-    FileType.audio => Icons.audiotrack_outlined,
-    FileType.image => Icons.image_outlined,
-    FileType.pdf => Icons.picture_as_pdf_outlined,
-    FileType.epub => Icons.menu_book_outlined,
-    FileType.archive => Icons.archive_outlined,
-    FileType.text => Icons.description_outlined,
-    FileType.other => Icons.insert_drive_file_outlined,
-  };
+/// Icon shown for a given [FileType] (optionally refined by [fileName]).
+IconData iconForFileType(FileType type, {String? fileName}) {
+  return resolveFileIcon(fileType: type, fileName: fileName).icon;
 }
 
-/// Colour tint applied to the icon of a given [FileType].
-Color colorForFileType(FileType type, ColorScheme scheme) {
-  return switch (type) {
-    FileType.directory => OrbisPalettes.warningAccent,
-    FileType.video => OrbisPalettes.brandSeed,
-    FileType.audio => OrbisPalettes.violetAccent,
-    FileType.image => OrbisPalettes.tealAccent,
-    FileType.pdf => scheme.error,
-    FileType.epub => scheme.tertiary,
-    FileType.archive => MicaPalette.lightOutline,
-    FileType.text => scheme.primary,
-    FileType.other => scheme.onSurfaceVariant,
-  };
+/// Colour tint applied to the icon of a given [FileType] (optionally refined
+/// by [fileName] and [darkSurface]).
+Color colorForFileType(
+  FileType type,
+  ColorScheme scheme, {
+  String? fileName,
+  bool darkSurface = false,
+}) {
+  return resolveFileIcon(
+    fileType: type,
+    fileName: fileName,
+  ).resolveColor(scheme, darkSurface: darkSurface);
 }
 
 /// Formats a byte count the way a desktop file manager does.
@@ -66,17 +56,26 @@ String formatModifiedAt(int seconds) {
 /// Tinted squircle icon badge used across list rows and cards.
 class FileTypeBadge extends StatelessWidget {
   /// Creates the badge.
-  const FileTypeBadge({required this.fileType, this.size = 32, super.key});
+  const FileTypeBadge({
+    required this.fileType,
+    this.fileName,
+    this.size = 32,
+    super.key,
+  });
 
-  /// File type determining icon & colour.
+  /// File type determining fallback icon & colour.
   final FileType fileType;
+
+  /// Optional filename used to resolve richer extension / special-name icons.
+  final String? fileName;
 
   /// Outer square dimension.
   final double size;
 
   @override
   Widget build(BuildContext context) {
-    final color = colorForFileType(fileType, Theme.of(context).colorScheme);
+    final spec = resolveFileIcon(fileType: fileType, fileName: fileName);
+    final color = spec.resolveColor(Theme.of(context).colorScheme);
     return Container(
       width: size,
       height: size,
@@ -85,7 +84,7 @@ class FileTypeBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(size * 0.28),
         border: Border.all(color: color.withValues(alpha: 0.22), width: 0.8),
       ),
-      child: Icon(iconForFileType(fileType), size: size * 0.56, color: color),
+      child: Icon(spec.icon, size: size * 0.56, color: color),
     );
   }
 }
@@ -260,7 +259,11 @@ class FileListTile extends StatelessWidget {
             Expanded(
               child: Row(
                 children: [
-                  FileTypeBadge(fileType: entry.fileType, size: 30),
+                  FileTypeBadge(
+                    fileType: entry.fileType,
+                    fileName: entry.name,
+                    size: 30,
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
@@ -341,7 +344,11 @@ class FileListTile extends StatelessWidget {
                     : scheme.outlineVariant.withValues(alpha: 0.25),
               ),
             ),
-            leading: FileTypeBadge(fileType: entry.fileType, size: 42),
+            leading: FileTypeBadge(
+              fileType: entry.fileType,
+              fileName: entry.name,
+              size: 42,
+            ),
             title: Text(
               entry.name,
               maxLines: 1,

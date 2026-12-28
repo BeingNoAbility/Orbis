@@ -19,7 +19,12 @@ pub(crate) fn build_proxy_client(allow_insecure_tls: bool) -> CoreResult<reqwest
         .danger_accept_invalid_certs(allow_insecure_tls)
         .user_agent(concat!("Orbis-Proxy/", env!("CARGO_PKG_VERSION")))
         .build()
-        .map_err(|e| CoreError::Network(format!("failed to build proxy HTTP client: {e}")))
+        .map_err(|e| {
+            CoreError::Network(format!(
+                "failed to build proxy HTTP client: {}",
+                e.without_url()
+            ))
+        })
 }
 
 pub(crate) fn is_sensitive_auth_header(name: &str) -> bool {
@@ -186,7 +191,10 @@ pub(crate) async fn send_preserving_headers(
         if let Some(range) = range_header {
             req = req.header(reqwest::header::RANGE, range);
         }
-        let resp = req.send().await?;
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| CoreError::from(e.without_url()))?;
         if hop < max_redirects && matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
             if let Some(loc) = resp
                 .headers()
@@ -204,7 +212,11 @@ pub(crate) async fn send_preserving_headers(
         return Ok(resp);
     }
 
-    Ok(client.request(method, current_url.as_str()).send().await?)
+    client
+        .request(method, current_url.as_str())
+        .send()
+        .await
+        .map_err(|e| CoreError::from(e.without_url()))
 }
 
 #[cfg(test)]

@@ -14,6 +14,7 @@ import 'package:orbis/core/tv/tv_focus_kit.dart';
 import 'package:orbis/features/preview/http_reader.dart';
 import 'package:orbis/features/preview/markdown_document.dart';
 import 'package:orbis/features/preview/markdown_preview_view.dart';
+import 'package:orbis/features/preview/syntax_highlighter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// Maximum number of bytes read for a text preview (keeps huge logs off the heap).
@@ -64,6 +65,8 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
   List<String>? _lines;
   String? _rawText;
   ParsedMarkdownDocument? _parsedMarkdown;
+  SyntaxLanguage? _syntaxLanguage;
+  Uint8List? _syntaxLineStates;
   String? _effectiveServerId;
   String? _error;
   bool _truncated = false;
@@ -95,6 +98,8 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
       _lines = null;
       _rawText = null;
       _parsedMarkdown = null;
+      _syntaxLanguage = null;
+      _syntaxLineStates = null;
       _effectiveServerId = null;
       _error = null;
       _truncated = false;
@@ -577,6 +582,16 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
           parsedMarkdown = null;
         }
       }
+      final syntaxLanguage = _isMarkdown
+          ? null
+          : resolveSyntaxLanguageForPath(
+              widget.displayName.isNotEmpty
+                  ? widget.displayName
+                  : widget.remotePath,
+            );
+      final syntaxLineStates = syntaxLanguage != null
+          ? computeSyntaxLineStates(lines, syntaxLanguage)
+          : null;
       if (!mounted || gen != _loadGeneration) return;
       setState(() {
         _effectiveServerId = serverId;
@@ -584,6 +599,8 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
         _lines = lines;
         _truncated = truncated;
         _parsedMarkdown = parsedMarkdown;
+        _syntaxLanguage = syntaxLanguage;
+        _syntaxLineStates = syntaxLineStates;
         if (_isMarkdown && parsedMarkdown == null) {
           _renderMarkdown = false;
         }
@@ -592,7 +609,13 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
     } catch (error) {
       if (!mounted || gen != _loadGeneration) return;
       final l10n = ref.read(appLocalizationsProvider);
-      setState(() => _error = formatCoreError(error, l10n));
+      setState(
+        () => _error = formatCoreError(
+          error,
+          l10n,
+          isLocal: serverId == kLocalServerId,
+        ),
+      );
       _scheduleTvSync();
     }
   }
@@ -930,19 +953,39 @@ class _TextPreviewPageState extends ConsumerState<TextPreviewPage> {
         onLinkTap: _handleMarkdownLinkTap,
       );
     }
+    final brightness = Theme.of(context).brightness;
+    const baseStyle = TextStyle(
+      fontFamily: 'monospace',
+      fontSize: 13,
+      height: 1.45,
+    );
+    final syntaxLanguage = _syntaxLanguage;
+    final syntaxLineStates = _syntaxLineStates;
     final sourceList = ListView.builder(
       key: const ValueKey<String>('text-source-list'),
       controller: _scrollController,
       padding: const EdgeInsets.all(16),
       itemCount: lines.length,
-      itemBuilder: (_, index) => Text(
-        lines[index].isEmpty ? ' ' : lines[index],
-        style: const TextStyle(
-          fontFamily: 'monospace',
-          fontSize: 13,
-          height: 1.45,
-        ),
-      ),
+      itemBuilder: (_, index) {
+        final line = lines[index];
+        if (syntaxLanguage != null &&
+            line.isNotEmpty &&
+            line.length <= kMaxHighlightLineLength) {
+          return Text.rich(
+            highlightSyntaxLine(
+              line,
+              language: syntaxLanguage,
+              baseStyle: baseStyle,
+              brightness: brightness,
+              startState:
+                  syntaxLineStates != null && index < syntaxLineStates.length
+                  ? syntaxLineStates[index]
+                  : kSyntaxStateNormal,
+            ),
+          );
+        }
+        return Text(line.isEmpty ? ' ' : line, style: baseStyle);
+      },
     );
     return Scrollbar(
       controller: _scrollController,

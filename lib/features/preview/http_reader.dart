@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:orbis/core/l10n/error_formatter.dart';
+
 /// Reads at most [maxBytes] bytes of [uri] over plain HTTP.
 ///
 /// The URL always points at the loopback proxy, so no TLS handling is needed.
@@ -25,10 +27,11 @@ class IoHttpReader {
         return const <int>[];
       }
       if (response.statusCode < 200 || response.statusCode >= 300) {
+        final rawCode = response.headers.value('x-orbis-error-code')?.trim();
         await response.drain<void>().timeout(_kTimeout);
-        throw HttpException(
-          'HTTP ${response.statusCode} while reading $uri',
-          uri: uri,
+        throw ProxyHttpException(
+          statusCode: response.statusCode,
+          errorCode: (rawCode != null && rawCode.isNotEmpty) ? rawCode : null,
         );
       }
       final builder = BytesBuilder(copy: false);

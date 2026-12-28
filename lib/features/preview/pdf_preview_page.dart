@@ -330,7 +330,11 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
       if (token != _reloadToken || !mounted) return;
       final l10n = ref.read(appLocalizationsProvider);
       setState(() {
-        _error = formatCoreError(error, l10n);
+        _error = formatCoreError(
+          error,
+          l10n,
+          isLocal: serverId == kLocalServerId,
+        );
         _resolving = false;
       });
     }
@@ -608,7 +612,13 @@ class _PdfPreviewPageState extends ConsumerState<PdfPreviewPage> {
           return Center(child: CircularProgressIndicator(value: progress));
         },
         errorBannerBuilder: (context, error, _, _) {
-          return _buildErrorView(context, formatCoreError(error, strings));
+          final isLocal =
+              (widget.serverId ?? ref.read(activeServerIdProvider)) ==
+              kLocalServerId;
+          return _buildErrorView(
+            context,
+            formatCoreError(error, strings, isLocal: isLocal),
+          );
         },
       ),
     );

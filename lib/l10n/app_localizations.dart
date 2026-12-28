@@ -6307,6 +6307,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Start with Local Files'**
   String get startWithLocalFiles;
+
+  /// No description provided for @fileReadPermissionDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'No permission to read this file.'**
+  String get fileReadPermissionDenied;
+
+  /// No description provided for @fileLockedOrInUse.
+  ///
+  /// In en, this message translates to:
+  /// **'This file is locked or in use by another program.'**
+  String get fileLockedOrInUse;
 }
 
 class _AppLocalizationsDelegate

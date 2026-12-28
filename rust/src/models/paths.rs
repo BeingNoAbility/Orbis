@@ -182,16 +182,38 @@ pub fn infer_mime_type(name: &str) -> String {
     .to_string()
 }
 
-/// Infers a [`FileType`] from the file extension.
+/// Infers a [`FileType`] from the filename's basename or extension.
+///
+/// Keeps `.ts` mapped to [`FileType::Video`] (MPEG-TS transport streams) and avoids
+/// routing non-ZIP archives (`.xz`, `.bz2`, `.zst`) to [`FileType::Archive`].
 pub fn infer_file_type(name: &str, is_dir: bool) -> FileType {
     if is_dir {
         return FileType::Directory;
     }
-    let ext = match name.rsplit_once('.') {
-        Some((_, e)) => e.to_ascii_lowercase(),
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let lower_base = base.to_ascii_lowercase();
+    if matches!(
+        lower_base.as_str(),
+        "dockerfile"
+            | "containerfile"
+            | "makefile"
+            | "cmakelists.txt"
+            | "justfile"
+            | "readme"
+            | "license"
+            | "changelog"
+            | ".gitignore"
+            | ".dockerignore"
+            | ".editorconfig"
+            | ".env"
+    ) {
+        return FileType::Text;
+    }
+    let ext = match lower_base.rsplit_once('.') {
+        Some((_, e)) => e,
         None => return FileType::Other,
     };
-    match ext.as_str() {
+    match ext {
         "mp4" | "mkv" | "webm" | "avi" | "mov" | "flv" | "ts" | "m2ts" | "wmv" | "m4v" => {
             FileType::Video
         }
@@ -203,7 +225,12 @@ pub fn infer_file_type(name: &str, is_dir: bool) -> FileType {
         "epub" => FileType::Epub,
         "zip" | "cbz" | "rar" | "cbr" | "7z" | "tar" | "gz" => FileType::Archive,
         "txt" | "md" | "markdown" | "mkd" | "json" | "yaml" | "yml" | "xml" | "log" | "nfo"
-        | "srt" | "ass" | "vtt" | "lrc" | "toml" | "ini" | "rs" | "dart" => FileType::Text,
+        | "srt" | "ass" | "vtt" | "lrc" | "toml" | "ini" | "rs" | "dart" | "py" | "js" | "jsx"
+        | "tsx" | "mjs" | "cjs" | "mts" | "cts" | "go" | "kt" | "kts" | "java" | "c" | "h"
+        | "cpp" | "hpp" | "cc" | "cs" | "swift" | "rb" | "php" | "sh" | "bash" | "zsh" | "ps1"
+        | "bat" | "cmd" | "html" | "htm" | "css" | "scss" | "less" | "vue" | "svelte" | "sql"
+        | "csv" | "tsv" | "conf" | "cfg" | "env" | "properties" | "diff" | "patch" | "rst"
+        | "tex" | "gradle" => FileType::Text,
         _ => FileType::Other,
     }
 }
@@ -277,4 +304,125 @@ pub fn detect_folder_cover(entries: &[FileEntry]) -> Option<&FileEntry> {
         }
     }
     best.map(|(_, _, entry)| entry)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn infer_file_type_expands_code_and_config_while_preserving_ts_video_and_non_zip_archives() {
+        // Directories always resolve to Directory regardless of name.
+        assert_eq!(infer_file_type("Dockerfile", true), FileType::Directory);
+        assert_eq!(infer_file_type("script.py", true), FileType::Directory);
+
+        // CRITICAL: `.ts` stays Video (MPEG-TS transport stream).
+        assert_eq!(infer_file_type("clip.ts", false), FileType::Video);
+        assert_eq!(infer_file_type("CLIP.TS", false), FileType::Video);
+        assert_eq!(infer_file_type("/Movies/stream.ts", false), FileType::Video);
+        assert_eq!(infer_file_type("movie.m2ts", false), FileType::Video);
+
+        // CRITICAL: Non-ZIP compressed archives stay Other (not Archive).
+        assert_eq!(infer_file_type("backup.tar.xz", false), FileType::Other);
+        assert_eq!(infer_file_type("data.bz2", false), FileType::Other);
+        assert_eq!(infer_file_type("bundle.zst", false), FileType::Other);
+        assert_eq!(infer_file_type("archive.zip", false), FileType::Archive);
+        assert_eq!(infer_file_type("comic.cbz", false), FileType::Archive);
+
+        // Expanded safe plain-text code & config extensions map to Text.
+        let text_exts = [
+            "py",
+            "js",
+            "jsx",
+            "tsx",
+            "mjs",
+            "cjs",
+            "mts",
+            "cts",
+            "go",
+            "kt",
+            "kts",
+            "java",
+            "c",
+            "h",
+            "cpp",
+            "hpp",
+            "cc",
+            "cs",
+            "swift",
+            "rb",
+            "php",
+            "sh",
+            "bash",
+            "zsh",
+            "ps1",
+            "bat",
+            "cmd",
+            "html",
+            "htm",
+            "css",
+            "scss",
+            "less",
+            "vue",
+            "svelte",
+            "sql",
+            "csv",
+            "tsv",
+            "conf",
+            "cfg",
+            "env",
+            "properties",
+            "diff",
+            "patch",
+            "rst",
+            "tex",
+            "gradle",
+        ];
+        for ext in text_exts {
+            let lower = format!("sample.{ext}");
+            let upper = format!("/src/SAMPLE.{}", ext.to_ascii_uppercase());
+            assert_eq!(
+                infer_file_type(&lower, false),
+                FileType::Text,
+                "{lower} must map to FileType::Text"
+            );
+            assert_eq!(
+                infer_file_type(&upper, false),
+                FileType::Text,
+                "{upper} must map to FileType::Text"
+            );
+        }
+
+        // Special extensionless / dotfile basenames map to Text (case-insensitively & in paths).
+        let special_names = [
+            "Dockerfile",
+            "dockerfile",
+            "/repo/Dockerfile",
+            "Containerfile",
+            "Makefile",
+            "/repo/Makefile",
+            "CMakeLists.txt",
+            "Justfile",
+            "README",
+            "LICENSE",
+            "CHANGELOG",
+            ".gitignore",
+            "/repo/.gitignore",
+            ".dockerignore",
+            ".editorconfig",
+            ".env",
+        ];
+        for name in special_names {
+            assert_eq!(
+                infer_file_type(name, false),
+                FileType::Text,
+                "{name} must map to FileType::Text"
+            );
+        }
+
+        // Binary / unknown files still fall back to Other.
+        assert_eq!(infer_file_type("app.exe", false), FileType::Other);
+        assert_eq!(infer_file_type("disk.iso", false), FileType::Other);
+        assert_eq!(infer_file_type("no_ext_binary", false), FileType::Other);
+    }
 }

@@ -278,7 +278,11 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
       if (generation != _bookGeneration || !mounted) return;
       final l10n = ref.read(appLocalizationsProvider);
       setState(() {
-        _error = formatCoreError(error, l10n);
+        _error = formatCoreError(
+          error,
+          l10n,
+          isLocal: serverId == kLocalServerId,
+        );
         _loadingBook = false;
       });
     }
@@ -405,7 +409,11 @@ class _EpubPreviewPageState extends ConsumerState<EpubPreviewPage> {
       }
       final l10n = ref.read(appLocalizationsProvider);
       setState(() {
-        _error = formatCoreError(error, l10n);
+        _error = formatCoreError(
+          error,
+          l10n,
+          isLocal: serverId == kLocalServerId,
+        );
         _loadingChapter = false;
       });
     }

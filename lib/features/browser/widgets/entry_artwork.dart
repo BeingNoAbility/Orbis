@@ -7,7 +7,7 @@ import 'package:orbis/core/providers/app_settings_provider.dart';
 import 'package:orbis/core/providers/core_providers.dart';
 import 'package:orbis/core/providers/server_provider.dart';
 import 'package:orbis/core/theme/orbis_palettes.dart';
-import 'package:orbis/features/browser/widgets/file_list_tile.dart';
+import 'package:orbis/features/browser/widgets/file_icon_resolver.dart';
 import 'package:orbis/src/rust/models.dart';
 
 export 'package:orbis/core/cache/thumbnail_memory_cache.dart';
@@ -335,9 +335,14 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
   Widget _buildFallback(BuildContext context) {
     final isDark =
         widget.darkFallback || Theme.of(context).brightness == Brightness.dark;
-    final tint = colorForFileType(
-      widget.entry.fileType,
+    final spec = resolveFileIcon(
+      fileType: widget.entry.fileType,
+      fileName: widget.entry.name,
+      isDir: widget.entry.isDir,
+    );
+    final tint = spec.resolveColor(
       Theme.of(context).colorScheme,
+      darkSurface: widget.darkFallback,
     );
     return ClipRRect(
       borderRadius: BorderRadius.circular(widget.borderRadius),
@@ -360,7 +365,7 @@ class _EntryArtworkState extends ConsumerState<EntryArtwork> {
         ),
         child: Center(
           child: Icon(
-            iconForFileType(widget.entry.fileType),
+            spec.icon,
             size: widget.iconSize,
             color: widget.darkFallback && widget.focused
                 ? TvPalette.focusHighlight

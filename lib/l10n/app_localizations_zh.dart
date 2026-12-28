@@ -3503,4 +3503,10 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get startWithLocalFiles => '直接使用本地文件';
+
+  @override
+  String get fileReadPermissionDenied => '没有权限读取此文件。';
+
+  @override
+  String get fileLockedOrInUse => '文件正被系统或其他程序占用，无法读取。';
 }
